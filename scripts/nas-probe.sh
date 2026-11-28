@@ -6,7 +6,7 @@ set -euo pipefail
 : "${NAS_USER:?NAS_USER is required}"
 : "${NAS_PASS:?NAS_PASS is required}"
 
-HOST=10.0.0.100
+HOST=${NAS_HOST:-192.168.1.20}
 REMOTE="/vol1/1000/影视/I.Will.Find.You.2026.S01.2160p.NF.WEB-DL.DDP5.1.Atmos.DV.H.265-DepWeb/I.Will.Find.You.2026.S01E01.2160p.NF.WEB-DL.DDP5.1.Atmos.DV.H.265-DepWeb.mkv"
 
 TMP=$(mktemp -d)

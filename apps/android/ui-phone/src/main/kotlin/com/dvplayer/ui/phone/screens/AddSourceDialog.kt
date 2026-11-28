@@ -95,7 +95,7 @@ fun AddSourceDialog(
                     if (isLocal) "目录" else "地址",
                     base,
                     { base = it },
-                    if (isLocal) "/sdcard/Movies" else "http://10.0.0.134:8096",
+                    if (isLocal) "/sdcard/Movies" else "http://192.168.1.10:8096",
                 )
                 if (!isLocal) {
                     Field("用户名", userName, { userName = it }, "可留空")

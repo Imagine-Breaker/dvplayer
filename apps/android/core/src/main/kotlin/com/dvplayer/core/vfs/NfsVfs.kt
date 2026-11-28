@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets
 /**
  * NFSv3 浏览与随机读（A9）。
  *
- * 地址形如 `nfs://10.0.0.134/volume1/movies`：主机后面的部分既是 URL 路径，
+ * 地址形如 `nfs://192.168.1.10/volume1/movies`：主机后面的部分既是 URL 路径，
  * 也是服务器上的导出路径 + 子目录。导出点由用户给，客户端不猜（`exports`
  * 只有服务器知道）；但 `nfs://host/a/b/c` 这种「导出在 a，后面是子目录」的
  * 情况很常见，所以挂载时从最深路径往上一层一层试 `MOUNT`，成功的那一层就是

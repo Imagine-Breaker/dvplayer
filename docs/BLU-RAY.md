@@ -177,7 +177,7 @@ duration=01:21:46 res=1920x1080 codec=H.264 / AVC fps=23.976 hwdec=d3d11va
 
 ### 4.4 下载
 
-NAS `10.0.0.100` 上的原盘通过 `pscp`/`psftp` 拉到 `D:\dvplayer\iso\`。
+NAS `<nas-ip>` 上的原盘通过 `pscp`/`psftp` 拉到 `D:\dvplayer\iso\`。
 `pscp` 不支持断点续传，中断后改用 `psftp` 的 `reget`，从 10.7% 接着下完。
 NAS 的 SSH 用户名是 `admin`，ISO 在 `/vol1/1000/`（中文目录建了 ASCII 硬链接）。
 
@@ -535,4 +535,4 @@ GPL 的 libdvdread / libdvdnav，`-Ddvdnav=enabled` 在非 GPL 构建里直接�
 | `scripts/windows/iso-titles.ps1` | 挂载 ISO，枚举 mpls 的时长/章节 |
 | `scripts/windows/iso-play.ps1` | 跑一次 `--bluray-device` 播放并抓日志 |
 | `scripts/windows/iso-verify.ps1` | 对多个 target（mpls/edition）批量验证 |
-| `scripts/windows/iso-fetch.ps1` | 计划任务里用 `psftp reget` 断点续传 ISO |
+| `scripts/windows/iso-fetch.ps1` | 计划任务里用 OpenSSH `sftp reget` 断点续传 ISO |

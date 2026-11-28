@@ -2,7 +2,7 @@
 # A9 真机 SMB 验证：列目录 → 挑最大的视频 → 经 127.0.0.1 桥接起播并 seek。
 #
 # 凭据从环境变量读，不落盘：
-#   SMB_HOST  默认 10.0.0.134
+#   SMB_HOST  默认 192.168.1.10
 #   SMB_SHARE 共享名（必填）
 #   SMB_USER  用户名（必填）
 #   SMB_PASS  密码（必填）
@@ -21,7 +21,7 @@ PLAY_LOG="$OC/dv-smb-play.log"
 APK=apps/android/app-phone/build/outputs/apk/debug/app-phone-debug.apk
 PKG=com.dvplayer.app
 ACT=$PKG/.PlayerTestActivity
-HOST="${SMB_HOST:-10.0.0.134}"
+HOST="${SMB_HOST:-192.168.1.10}"
 SHARE="${SMB_SHARE%/}"
 BASE="smb://$HOST/$SHARE"
 if [ -n "${SMB_PATH:-}" ]; then

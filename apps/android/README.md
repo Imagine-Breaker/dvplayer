@@ -157,14 +157,14 @@ NFS 的协议层测试默认跑（回环上的真实 NFSv3 服务器），真服
 
 ```bash
 cd apps/android
-NFS_LIVE=1 NFS_URL=nfs://10.0.0.134/fs/1000/nfs \
+NFS_LIVE=1 NFS_URL=nfs://<nas-ip>/fs/1000/nfs \
   ./gradlew :core:testDebugUnitTest --tests '*NfsLiveTest*' --rerun-tasks
 ```
 
 真机验证 NFS 浏览与起播（路径里的中文先 percent-encode）：
 
 ```bash
-NFS_URL=nfs://10.0.0.134/fs/1000/nfs/%E5%BD%B1%E8%A7%86 \
+NFS_URL=nfs://<nas-ip>/fs/1000/nfs/%E5%BD%B1%E8%A7%86 \
   tests/android/verify-nfs.sh
 ```
 

@@ -6,7 +6,7 @@ use dvplayer_media::models::ListQuery;
 use dvplayer_media::sources::FnOsSource;
 
 fn main() {
-    let base = std::env::var("FN_BASE").unwrap_or_else(|_| "http://10.0.0.134:8005".into());
+    let base = std::env::var("FN_BASE").unwrap_or_else(|_| "http://192.168.1.10:8005".into());
     let user = std::env::var("FN_USER").expect("FN_USER");
     let pass = std::env::var("FN_PASS").expect("FN_PASS");
     let id = std::env::args().nth(1).expect("item id");

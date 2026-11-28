@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
-HOST=10.0.0.100
+HOST=${NAS_HOST:-192.168.1.20}
 REMOTE=${1:?remote file path is required}
 OUT=${2:-samples/p7-fel.mkv}
 START=${3:-60}

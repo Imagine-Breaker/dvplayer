@@ -11,7 +11,7 @@ import traceback
 
 from impacket.smbconnection import SMBConnection
 
-HOST = os.environ.get("SMB_HOST", "10.0.0.134")
+HOST = os.environ.get("SMB_HOST", "192.168.1.10")
 USER = os.environ.get("SMB_USER", "")
 PASS = os.environ.get("SMB_PASS", "")
 DOMAIN = os.environ.get("SMB_DOMAIN", "")

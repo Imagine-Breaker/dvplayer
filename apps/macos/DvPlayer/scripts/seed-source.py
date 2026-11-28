@@ -6,14 +6,14 @@
 
     FNOS_USER=xxx FNOS_PASS=yyy python3 scripts/seed-source.py [地址]
 
-默认地址 http://10.0.0.134:8005（家里的测试机）。
+默认地址 http://192.168.1.10:8005（家里的测试机）。
 """
 import json
 import os
 import pathlib
 import sys
 
-base = sys.argv[1] if len(sys.argv) > 1 else "http://10.0.0.134:8005"
+base = sys.argv[1] if len(sys.argv) > 1 else "http://192.168.1.10:8005"
 user = os.environ.get("FNOS_USER", "")
 password = os.environ.get("FNOS_PASS", "")
 

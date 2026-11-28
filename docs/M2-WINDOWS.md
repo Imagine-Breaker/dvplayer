@@ -328,6 +328,9 @@ DvPlayer.exe --play <itemId> --play-series <剧容器 id> \
 - `--search-text <词>`：进搜索页直接带一个查询；`--search-history-pick <词>` 走
   「点历史标签」同一条路径（验证重搜与历史排序），`--search-history-clear` 走
   「清空」同一条路径。历史存在 `AppSettings.SearchHistory`。
+- `--libs-test`：逐个媒体库往 `player.log` 写 `libs test` 行（总数 + 前 6 条的
+  id / 标题 / 海报），用来核对多库时数据有没有串号——同一台服务器的不同库
+  总数和条目必须不一样。
 - `DVPLAYER_PREFETCH_TEST=1`：把「预加载下一集」的阈值放大到起播就触发，验证
   `player.log` 里的 `[Prefetch] ready` 和切集时的 `[Prefetch] hit`。
 - `mark:intro:<秒>` / `mark:outro:<秒>`：**开窗前**写进 `skip-markers.json`，

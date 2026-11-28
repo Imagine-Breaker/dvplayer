@@ -21,7 +21,7 @@ data class Credential(val user: String, val password: String)
  * 这里用 Android Keystore 里的 AES-256-GCM 密钥加密后再存；密钥不出 TEE /
  * StrongBox，应用卸载时一起销毁。
  *
- * scope 用「协议 + 主机 + 端口」（`smb://10.0.0.134:445`、
+ * scope 用「协议 + 主机 + 端口」（`smb://192.168.1.10:445`、
  * `https://dav.example.com:443`），换共享不用重存。
  *
  * 解密失败（系统换了密钥、备份恢复到新机）时直接删掉那条记录，让用户重输，

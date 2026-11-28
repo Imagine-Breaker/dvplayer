@@ -112,7 +112,7 @@ public partial class SourcesPage : Page
         _ => "服务器",
     };
 
-    private const string DefaultBase = "http://10.0.0.134:8005";
+    private const string DefaultBase = "http://192.168.1.10:8005";
 
     private void OnKindChanged(object sender, RoutedEventArgs e) => UpdateKindUi();
 
@@ -897,7 +897,7 @@ public partial class SourcesPage : Page
 
         if (!mount && !Uri.TryCreate(baseUri, UriKind.Absolute, out _))
         {
-            AddStatus.Text = "服务器地址无效，例如 http://10.0.0.134:8005";
+            AddStatus.Text = "服务器地址无效，例如 http://192.168.1.10:8005";
             return;
         }
 

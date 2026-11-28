@@ -8,8 +8,8 @@ class CredentialScopeTest {
     @Test
     fun `SMB 默认端口是 445`() {
         assertEquals(
-            "smb://10.0.0.134:445",
-            CredentialScope.of("smb://10.0.0.134/影视/电影.mkv"),
+            "smb://192.168.1.10:445",
+            CredentialScope.of("smb://192.168.1.10/影视/电影.mkv"),
         )
     }
 

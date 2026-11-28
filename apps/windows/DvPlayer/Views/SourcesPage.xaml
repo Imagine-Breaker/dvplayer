@@ -172,7 +172,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
               </Grid.ColumnDefinitions>
-              <TextBox x:Name="BaseBox" Text="http://10.0.0.134:8005" Style="{StaticResource Input}" />
+              <TextBox x:Name="BaseBox" Text="http://192.168.1.10:8005" Style="{StaticResource Input}" />
               <Button x:Name="BrowseButton" Grid.Column="1" Content="浏览…" Margin="8,0,0,0"
                       Click="OnBrowseClick" Style="{StaticResource GhostButton}"
                       Visibility="Collapsed" />

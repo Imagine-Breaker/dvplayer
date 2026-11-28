@@ -260,6 +260,29 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
+        // --libs-test：逐个媒体库打印前几条，核对多库时数据有没有串。
+        if (Environment.GetCommandLineArgs().Contains("--libs-test") &&
+            AppServices.Instance.Core is { } libsCore)
+        {
+            var libs = await Task.Run(libsCore.Libraries);
+            var list = libs.Data ?? new List<MediaLibraryDto>();
+            Trace.Write($"libs test n={list.Count} ok={libs.Ok} err={libs.Error}");
+            foreach (var library in list)
+            {
+                var page = await Task.Run(() => libsCore.Items(
+                    library.Id, 1, 6, new ListQuery { Sort = "added", Descending = true }));
+                Trace.Write($"libs test {library.Id} | {library.Title} | " +
+                            $"total={page.Data?.Total} ok={page.Ok} err={page.Error}");
+                foreach (var item in page.Data?.Items ?? new List<MediaItemDto>())
+                {
+                    Trace.Write($"  item {item.Id} | {item.Title} | {item.PosterPath}");
+                }
+            }
+
+            Close();
+            return;
+        }
+
         // --drag-test：模拟「指针停在同一格」两次，验证不会 A/B 来回换。
         if (Environment.GetCommandLineArgs().Contains("--drag-test"))
         {

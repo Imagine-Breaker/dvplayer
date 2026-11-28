@@ -12,7 +12,7 @@ import org.junit.Test
  * 真实句柄长度、AUTH_SYS 身份、`exports` 的写法、`READDIRPLUS` 的分页行为。
  *
  * ```bash
- * NFS_LIVE=1 NFS_URL=nfs://10.0.0.134/fs/1000/nfs \
+ * NFS_LIVE=1 NFS_URL=nfs://192.168.1.10/fs/1000/nfs \
  *   ./gradlew :core:testDebugUnitTest --tests '*NfsLiveTest*'
  * ```
  */
@@ -21,7 +21,7 @@ class NfsLiveTest {
     @Test
     fun `列出导出并读一个文件`() {
         assumeTrue(System.getenv("NFS_LIVE") == "1")
-        val url = System.getenv("NFS_URL") ?: "nfs://10.0.0.134/fs/1000/nfs"
+        val url = System.getenv("NFS_URL") ?: "nfs://192.168.1.10/fs/1000/nfs"
         NfsVfs(url).use { vfs ->
             val entries = vfs.list(url)
             println("NFS 列表 ${entries.size} 项：$url")

@@ -7,7 +7,7 @@ set -euo pipefail
 : "${NAS_USER:?NAS_USER is required}"
 : "${NAS_PASS:?NAS_PASS is required}"
 
-HOST=10.0.0.100
+HOST=${NAS_HOST:-192.168.1.20}
 CMD=${1:?command is required}
 
 TMP=$(mktemp -d)

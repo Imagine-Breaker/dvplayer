@@ -23,10 +23,10 @@ samples/p7-fel.mkv
 | `samples/p7-fel.mkv` | 4K HEVC，`dv_profile=7`，单轨带内交织，EL 1920×1080，DTS-HD MA 5.1 | **A1 / A2 主样本**（已判定 P7 FEL） |
 | `samples/p5.mkv` | 4K24 HEVC，`dv_profile=5`，`el_present_flag=0`，EAC3 Atmos | P5 路径冒烟（**本机颜色是紫的**，见下） |
 
-- `p7-fel.mkv` 来源：10.0.0.100 的
+- `p7-fel.mkv` 来源：`<nas-ip>` 的
   `歪心狼大电影.Coyote.vs.Acme.2026.GBR.UHD.BluRay.2160p.REMUX.DV.HDR.HEVC...mkv`，
   第 300 秒起无损 20 秒（`scripts/nas-fetch-p7.sh`）。
-- `p5.mkv` 来源：10.0.0.100 的
+- `p5.mkv` 来源：`<nas-ip>` 的
   `I.Will.Find.You.2026.S01E01...DV.H.265-DepWeb.mkv`，第 30 秒起 20 秒
   （`scripts/nas-fetch-sample.sh`）。**不是 P7，不能用于 A1/A2。**
 

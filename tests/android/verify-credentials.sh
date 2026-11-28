@@ -4,7 +4,7 @@
 #   2. 第二次不传 smb_pass → 仍能连上（从 Keystore 加密存储里取）
 #
 # 凭据从环境变量读，不落盘：
-#   SMB_URL   共享地址，默认 smb://10.0.0.134/影视/
+#   SMB_URL   共享地址，默认 smb://192.168.1.10/影视/
 #   SMB_USER  用户名（必填）
 #   SMB_PASS  密码（必填）
 set -u
@@ -14,7 +14,7 @@ if [ -n "${ADB:-}" ]; then read -r -a ADB_CMD <<< "$ADB"; else ADB_CMD=(adb -d);
 PKG=com.dvplayer.app
 ACT=$PKG/.PlayerTestActivity
 APK=apps/android/app-phone/build/outputs/apk/debug/app-phone-debug.apk
-URL="${SMB_URL:-smb://10.0.0.134/影视/}"
+URL="${SMB_URL:-smb://192.168.1.10/影视/}"
 URL="${URL// /%20}"
 USER_NAME="${SMB_USER:?需要 SMB_USER}"
 PASS="${SMB_PASS:?需要 SMB_PASS}"

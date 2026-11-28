@@ -157,7 +157,7 @@ sh scripts/windows/wssh.sh 'schtasks /run /tn decode-check'   # B：纯解码
 sh scripts/windows/wssh.sh 'schtasks /run /tn decode-ipc'     # A：壳 + IPC
 sh scripts/windows/wssh.sh 'schtasks /run /tn decode-render'  # C：渲染吞吐
 
-scp -i ~/.ssh/dvplayer_win -r wucl@192.168.194.3:D:/dvplayer/out/decode3 out/
+scp -i ~/.ssh/dvplayer_win -r wucl@<测试机-ip>:D:/dvplayer/out/decode3 out/
 ```
 
 ## 8. Android / TV（未验证）
