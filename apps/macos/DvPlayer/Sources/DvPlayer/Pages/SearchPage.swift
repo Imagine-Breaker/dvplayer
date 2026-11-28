@@ -17,6 +17,10 @@ struct SearchPage: View {
     @State private var searchTask: Task<Void, Never>?
     /// 搜索世代号：已经发出去的旧搜索晚到，不能覆盖新词的结果。
     @State private var searchVersion = 0
+    /// 最近搜索：最新在前，来源是 `AppSettings.searchHistory`。
+    @State private var history: [String] = []
+    /// 最多留多少条。
+    private static let historyLimit = 10
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: 160, maximum: 240), spacing: 16, alignment: .top)]
@@ -33,6 +37,14 @@ struct SearchPage: View {
             .padding(.trailing, 32)
             .padding(.top, 18)
 
+            // 输入框为空时把「最近搜索」放在标题下面，点一下就能重搜。
+            if showIdle && !history.isEmpty {
+                historyPanel
+                    .padding(.leading, Theme.contentLeading)
+                    .padding(.trailing, 32)
+                    .padding(.top, 14)
+            }
+
             PageScroll {
                 VStack(alignment: .leading, spacing: 14) {
                     if searching {
@@ -44,7 +56,7 @@ struct SearchPage: View {
                         HStack(spacing: 10) {
                             if let errorText {
                                 Text("搜索失败：\(errorText)")
-                                    .font(.system(size: 12))
+                                    .font(.system(size: 12.5))
                                     .foregroundStyle(Theme.danger)
                                     .lineLimit(2)
                             } else {
@@ -74,22 +86,30 @@ struct SearchPage: View {
                 .padding(.bottom, 40)
             }
             .overlay {
-                if !searched && !searching {
+                if showIdle {
                     EmptyState(icon: "magnifyingglass", title: "搜索所有已连接的源",
                                hint: "输入片名、剧名或关键词")
                 }
             }
         }
         .onAppear {
+            history = state.settings.searchHistory
             // 截图巡检：`DVPLAYER_SEARCH=<关键词>` 优先；
             // 否则接着上次的查询词，切页 / 重启回来还在。
             let env = ProcessInfo.processInfo.environment
-            if let wanted = env["DVPLAYER_SEARCH"], !wanted.isEmpty {
+            if let pick = env["DVPLAYER_SEARCH_PICK"], !pick.isEmpty {
+                // 和点「最近搜索」标签走同一条路径。
+                pickHistory(pick)
+            } else if let wanted = env["DVPLAYER_SEARCH"], !wanted.isEmpty {
                 keyword = wanted
             } else if keyword.isEmpty,
                       let saved = state.settings.searchKeyword,
                       !saved.trimmingCharacters(in: .whitespaces).isEmpty {
                 keyword = saved
+            }
+
+            if env["DVPLAYER_SEARCH_CLEAR"] == "1" {
+                clearHistory()
             }
         }
         .onSubmit(of: .text) {
@@ -120,7 +140,7 @@ struct SearchPage: View {
         if !failures.isEmpty {
             Text("\(failures.count) 个源没响应："
                  + failures.map(\.sourceName).joined(separator: "、"))
-                .font(.system(size: 12))
+                .font(.system(size: 12.5))
                 .foregroundStyle(Theme.danger)
                 .lineLimit(1)
                 .help(failures.map { "\($0.sourceName)：\($0.error)" }
@@ -130,6 +150,60 @@ struct SearchPage: View {
 
     private var sourceCount: Int {
         Set(results.flatMap { $0.sources.map(\.sourceId) }).count
+    }
+
+    /// 空态：还没搜，或输入框被清空。清空输入时立刻显示历史，不等防抖。
+    private var showIdle: Bool {
+        keyword.trimmingCharacters(in: .whitespaces).isEmpty || (!searched && !searching)
+    }
+
+    /// 最近搜索：点一下重新搜，右侧可清空。
+    private var historyPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Caption(text: "最近搜索", size: 12)
+                Button("清空") { clearHistory() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.faint)
+                    .help("清空搜索记录")
+                Spacer(minLength: 0)
+            }
+
+            FlowChips(items: history.map { ($0, $0) }, active: nil) { word in
+                pickHistory(word)
+            }
+        }
+        .frame(width: 620, alignment: .leading)
+    }
+
+    /// 点历史标签：填回搜索框，交给 `onChange` 的防抖去搜（自检 `DVPLAYER_SEARCH_PICK`
+    /// 也走这里）。
+    private func pickHistory(_ word: String) {
+        keyword = word
+    }
+
+    /// 记住这次查询：最新在前、忽略大小写去重、最多 `historyLimit` 条。
+    private func remember(_ text: String) {
+        guard !text.isEmpty else { return }
+        var next = state.settings.searchHistory.filter {
+            $0.caseInsensitiveCompare(text) != .orderedSame
+        }
+        next.insert(text, at: 0)
+        if next.count > Self.historyLimit {
+            next = Array(next.prefix(Self.historyLimit))
+        }
+        guard next != state.settings.searchHistory else { return }
+        state.settings.searchHistory = next
+        state.settings.save()
+        history = next
+    }
+
+    private func clearHistory() {
+        guard !state.settings.searchHistory.isEmpty else { return }
+        state.settings.searchHistory = []
+        state.settings.save()
+        history = []
     }
 
     private func saveKeyword(_ text: String) {
@@ -146,7 +220,6 @@ struct SearchPage: View {
         searchVersion &+= 1
         let version = searchVersion
 
-        guard let core = state.core else { return }
         guard !text.isEmpty else {
             results = []
             failures = []
@@ -154,6 +227,9 @@ struct SearchPage: View {
             searched = false
             return
         }
+        remember(text)
+
+        guard let core = state.core else { return }
 
         searching = true
         defer {
@@ -232,7 +308,7 @@ struct SettingsPage: View {
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 6)
                                             .background(
-                                                RoundedRectangle(cornerRadius: 8)
+                                                RoundedRectangle(cornerRadius: 9)
                                                     .fill(appearanceRaw == mode.rawValue
                                                           ? Theme.accentSoft : .clear)
                                             )
@@ -305,6 +381,28 @@ struct SettingsPage: View {
 
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 3) {
+                                    Text("打开时显示")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(Theme.text)
+                                    Text("启动后先看到哪一页")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(Theme.faint)
+                                }
+                                Spacer()
+                                Picker("", selection: $state.settings.startPage) {
+                                    Text("服务器").tag("sources")
+                                    Text("每日推荐").tag("daily")
+                                    Text("记录").tag("records")
+                                    Text("搜索").tag("search")
+                                    Text("上次打开的媒体库").tag("lastLibrary")
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .frame(width: 160)
+                            }
+
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
                                     Text("播放缓冲")
                                         .font(.system(size: 14))
                                         .foregroundStyle(Theme.text)
@@ -344,7 +442,10 @@ struct SettingsPage: View {
                                     Spacer()
                                     Toggle("自动", isOn: hdrPeakAuto)
                                         .toggleStyle(DvSwitchStyle())
-                                        .font(.system(size: 12))
+                                        .font(.system(size: 12.5))
+                                        // 样式里的 Spacer 会把标签撑到整行左边，
+                                        // 这里只想要紧凑的「自动 + 开关」。
+                                        .fixedSize()
                                 }
 
                                 HStack(spacing: 10) {
@@ -357,7 +458,7 @@ struct SettingsPage: View {
                                         .tint(Theme.accent)
                                         .disabled(hdrPeakAuto.wrappedValue)
                                     Text(hdrPeakText)
-                                        .font(.system(size: 12, design: .monospaced))
+                                        .font(.system(size: 12.5, design: .monospaced))
                                         .foregroundStyle(Theme.faint)
                                         .fixedSize(horizontal: true, vertical: false)
                                         .frame(width: 104, alignment: .trailing)
@@ -371,7 +472,7 @@ struct SettingsPage: View {
                             SectionTitle(text: "弹幕（弹弹play）")
                             Text("弹幕凭据已经内置在应用里，不用填任何东西；打开播放页「更多」里的"
                                  + "弹幕开关，会按「剧名 + 集号」自动匹配。")
-                                .font(.system(size: 12))
+                                .font(.system(size: 12.5))
                                 .foregroundStyle(Theme.faint)
                                 .fixedSize(horizontal: false, vertical: true)
 
@@ -396,7 +497,7 @@ struct SettingsPage: View {
                             SectionTitle(text: "在线字幕（OpenSubtitles）")
                             Text("注册 OpenSubtitles 后就能拿到 API Key；用户名 / 密码可以不填，"
                                  + "填了下载更稳。")
-                                .font(.system(size: 12))
+                                .font(.system(size: 12.5))
                                 .foregroundStyle(Theme.faint)
                                 .fixedSize(horizontal: false, vertical: true)
 
@@ -509,6 +610,7 @@ struct SettingsPage: View {
         .onChange(of: state.settings.prefetchNextEpisode) { _ in state.settings.save() }
         .onChange(of: state.settings.showResolution) { _ in state.settings.save() }
         .onChange(of: state.settings.autoConnect) { _ in state.settings.save() }
+        .onChange(of: state.settings.startPage) { _ in state.settings.save() }
         .onChange(of: state.settings.bufferSizeMb) { _ in state.settings.save() }
         .onChange(of: state.settings.hdrPeakNits) { _ in state.settings.save() }
         // 进设置页自动查一次（有 10 分钟缓存，切页面不会反复打接口）。

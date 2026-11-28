@@ -290,13 +290,13 @@ struct DailyDetailPage: View {
     private func peopleRow(label: String, names: [String]) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Text(label)
-                .font(.system(size: 12))
+                .font(.system(size: 12.5))
                 .foregroundStyle(Theme.faint)
                 .frame(width: 34, alignment: .leading)
                 .padding(.top, 1)
 
             Text(names.joined(separator: " / "))
-                .font(.system(size: 13))
+                .font(.system(size: 13.5))
                 .foregroundStyle(Theme.muted)
                 .lineSpacing(4)
                 .frame(maxWidth: 860, alignment: .leading)
@@ -319,7 +319,7 @@ struct DailyDetailPage: View {
             if !hasPilot {
                 Text("还没配 MoviePilot：到「设置 → 每日推荐」填地址和 API Token 后，"
                      + "这里的「添加订阅」才能用。")
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(Theme.accentInk.opacity(0.9))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -337,10 +337,10 @@ struct DailyDetailPage: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "link")
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(Theme.muted)
                 Text(label)
-                    .font(.system(size: 13))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(Theme.text)
             }
             .padding(.horizontal, 15)

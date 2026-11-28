@@ -33,7 +33,7 @@ struct ConfirmDialogView: View {
                             Image(systemName: request.danger
                                   ? "exclamationmark.triangle"
                                   : "info.circle")
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.system(size: 18, weight: .semibold))
                                 .foregroundStyle(tint)
                         )
 

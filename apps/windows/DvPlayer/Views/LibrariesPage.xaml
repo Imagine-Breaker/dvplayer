@@ -18,7 +18,7 @@
           <ControlTemplate TargetType="Button">
             <Border x:Name="Bd" CornerRadius="23" Background="#66000000">
               <TextBlock Text="{TemplateBinding Content}" FontFamily="{StaticResource IconFont}"
-                         FontSize="15" Foreground="#F2FFFFFF"
+                         FontSize="14" Foreground="#F2FFFFFF"
                          HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
             <ControlTemplate.Triggers>
@@ -90,14 +90,14 @@
                         Click="OnMenuFavorite">
                 <MenuItem.Icon>
                   <TextBlock Text="&#xE734;" FontFamily="{StaticResource IconFont}"
-                             FontSize="13" Foreground="{DynamicResource MutedBrush}" />
+                             FontSize="14" Foreground="{DynamicResource MutedBrush}" />
                 </MenuItem.Icon>
               </MenuItem>
               <MenuItem Style="{StaticResource DarkMenuItem}" Header="标记为已观看"
                         Click="OnMenuWatched">
                 <MenuItem.Icon>
                   <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}"
-                             FontSize="13" Foreground="{DynamicResource MutedBrush}" />
+                             FontSize="14" Foreground="{DynamicResource MutedBrush}" />
                 </MenuItem.Icon>
               </MenuItem>
             </ContextMenu>
@@ -114,11 +114,11 @@
             </Border>
           </Grid>
         </Border>
-        <TextBlock Text="{Binding Title}" FontSize="13" Margin="1,9,0,0"
+        <TextBlock Text="{Binding Title}" FontSize="13.5" Margin="1,9,0,0"
                    Width="{Binding CardWidth, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}, FallbackValue=148}"
                    Foreground="{DynamicResource TextBrush}"
                    TextTrimming="CharacterEllipsis" />
-        <TextBlock Text="{Binding Sub}" FontSize="12" Foreground="{DynamicResource FaintBrush}"
+        <TextBlock Text="{Binding Sub}" FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                    Width="{Binding CardWidth, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}, FallbackValue=148}"
                    Margin="1,2,0,0" TextTrimming="CharacterEllipsis" />
       </StackPanel>
@@ -139,7 +139,7 @@
                         Click="OnMenuPlay">
                 <MenuItem.Icon>
                   <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}"
-                             FontSize="13" Foreground="{DynamicResource MutedBrush}" />
+                             FontSize="14" Foreground="{DynamicResource MutedBrush}" />
                 </MenuItem.Icon>
               </MenuItem>
               <Separator Style="{StaticResource DarkMenuSeparator}" />
@@ -147,21 +147,21 @@
                         Click="OnMenuFavorite">
                 <MenuItem.Icon>
                   <TextBlock Text="&#xE734;" FontFamily="{StaticResource IconFont}"
-                             FontSize="13" Foreground="{DynamicResource MutedBrush}" />
+                             FontSize="14" Foreground="{DynamicResource MutedBrush}" />
                 </MenuItem.Icon>
               </MenuItem>
               <MenuItem Style="{StaticResource DarkMenuItem}" Header="标记为已观看"
                         Click="OnMenuWatched">
                 <MenuItem.Icon>
                   <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}"
-                             FontSize="13" Foreground="{DynamicResource MutedBrush}" />
+                             FontSize="14" Foreground="{DynamicResource MutedBrush}" />
                 </MenuItem.Icon>
               </MenuItem>
               <MenuItem Style="{StaticResource DarkMenuItem}" Header="标记为未观看"
                         Click="OnMenuUnwatched">
                 <MenuItem.Icon>
                   <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}"
-                             FontSize="13" Foreground="{DynamicResource MutedBrush}" />
+                             FontSize="14" Foreground="{DynamicResource MutedBrush}" />
                 </MenuItem.Icon>
               </MenuItem>
               <Separator Style="{StaticResource DarkMenuSeparator}" />
@@ -169,7 +169,7 @@
                         Click="OnMenuRemoveRecord">
                 <MenuItem.Icon>
                   <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}"
-                             FontSize="13" Foreground="{DynamicResource MutedBrush}" />
+                             FontSize="14" Foreground="{DynamicResource MutedBrush}" />
                 </MenuItem.Icon>
               </MenuItem>
             </ContextMenu>
@@ -206,7 +206,7 @@
           <TextBlock Text="{Binding Title}" FontSize="14" Margin="2,9,0,0"
                      Foreground="{DynamicResource TextBrush}"
                      TextTrimming="CharacterEllipsis" />
-          <TextBlock Text="{Binding Sub}" FontSize="12" Foreground="{DynamicResource FaintBrush}"
+          <TextBlock Text="{Binding Sub}" FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                      Margin="2,3,0,0" TextTrimming="CharacterEllipsis" />
         </StackPanel>
       </StackPanel>
@@ -236,7 +236,7 @@
             <StackPanel Orientation="Horizontal">
               <TextBlock Text="{Binding CountLabel}" FontSize="14"
                          Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
-              <TextBlock Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="12"
+              <TextBlock Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="14"
                          Foreground="{DynamicResource FaintBrush}" Margin="5,0,0,0"
                          VerticalAlignment="Center" />
             </StackPanel>
@@ -308,7 +308,7 @@
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
                     <Border Background="{DynamicResource ChipBrush}" CornerRadius="5" Padding="8,3" Margin="4,0">
-                      <TextBlock Text="{Binding}" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
+                      <TextBlock Text="{Binding}" FontSize="12.5" Foreground="{DynamicResource MutedBrush}" />
                     </Border>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
@@ -479,7 +479,7 @@
       <Grid Height="44">
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
           <Button Style="{StaticResource ToolButton}" Click="OnBackToOverview" ToolTip="返回">
-            <TextBlock Text="&#xE72B;" FontFamily="{StaticResource IconFont}" FontSize="15" />
+            <TextBlock Text="&#xE72B;" FontFamily="{StaticResource IconFont}" FontSize="14" />
           </Button>
           <TextBlock x:Name="BrowseTitle" Text="" Style="{StaticResource PageTitle}"
                      FontSize="21" Margin="8,0,0,0" VerticalAlignment="Center" />
@@ -530,7 +530,7 @@
           <Button x:Name="SortDirButton" Style="{StaticResource ToolButton}"
                   Click="OnSortDirClick" Margin="6,0,0,0" ToolTip="切换升序 / 降序">
             <TextBlock x:Name="SortDirIcon" Text="&#xE74B;" FontFamily="{StaticResource IconFont}"
-                       FontSize="12" />
+                       FontSize="14" />
           </Button>
         </StackPanel>
       </Grid>
@@ -547,7 +547,7 @@
           <ItemsControl.ItemTemplate>
             <DataTemplate>
               <Border Tag="{Binding Id}" MouseLeftButtonUp="OnGenreClick" Cursor="Hand"
-                      CornerRadius="8" Padding="12,6" Margin="0,0,8,6">
+                      CornerRadius="9" Padding="12,6" Margin="0,0,8,6">
                 <Border.Style>
                   <Style TargetType="Border">
                     <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
@@ -560,7 +560,7 @@
                     </Style.Triggers>
                   </Style>
                 </Border.Style>
-                <TextBlock Text="{Binding Title}" FontSize="13" />
+                <TextBlock Text="{Binding Title}" FontSize="13.5" />
               </Border>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
@@ -570,12 +570,12 @@
       <StackPanel Grid.Row="3" Margin="0,6,0,0">
         <StackPanel x:Name="Breadcrumb" Orientation="Horizontal" Visibility="Collapsed"
                     Margin="0,0,0,10">
-          <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="8" Padding="12,6"
+          <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="9" Padding="12,6"
                   Cursor="Hand" MouseLeftButtonUp="OnBackClick">
             <TextBlock Text="&#xE72B;  返回上层" FontFamily="{StaticResource IconFont}"
-                       FontSize="12.5" Foreground="{DynamicResource AccentInkBrush}" />
+                       FontSize="14" Foreground="{DynamicResource AccentInkBrush}" />
           </Border>
-          <TextBlock x:Name="BreadcrumbText" FontSize="13"
+          <TextBlock x:Name="BreadcrumbText" FontSize="13.5"
                      Foreground="{DynamicResource MutedBrush}"
                      VerticalAlignment="Center" Margin="12,0,0,0" />
         </StackPanel>
@@ -590,7 +590,7 @@
             <ItemsControl.ItemTemplate>
               <DataTemplate>
                 <Border Tag="{Binding Id}" MouseLeftButtonUp="OnChipClick" Cursor="Hand"
-                        CornerRadius="8" Padding="14,7" Margin="0,0,8,0">
+                        CornerRadius="9" Padding="14,7" Margin="0,0,8,0">
                   <Border.Style>
                     <Style TargetType="Border">
                       <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
@@ -633,14 +633,14 @@
                                   Click="OnMenuFavorite">
                           <MenuItem.Icon>
                             <TextBlock Text="&#xE734;" FontFamily="{StaticResource IconFont}"
-                                       FontSize="13" Foreground="{DynamicResource MutedBrush}" />
+                                       FontSize="14" Foreground="{DynamicResource MutedBrush}" />
                           </MenuItem.Icon>
                         </MenuItem>
                         <MenuItem Style="{StaticResource DarkMenuItem}" Header="标记为已观看"
                                   Click="OnMenuWatched">
                           <MenuItem.Icon>
                             <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}"
-                                       FontSize="13" Foreground="{DynamicResource MutedBrush}" />
+                                       FontSize="14" Foreground="{DynamicResource MutedBrush}" />
                           </MenuItem.Icon>
                         </MenuItem>
                       </ContextMenu>
@@ -657,11 +657,11 @@
                       </Border>
                     </Grid>
                   </Border>
-                  <TextBlock Text="{Binding Title}" FontSize="13" Margin="1,9,0,0"
+                  <TextBlock Text="{Binding Title}" FontSize="13.5" Margin="1,9,0,0"
                              Width="{Binding CardWidth, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}"
                              Foreground="{DynamicResource TextBrush}"
                              TextTrimming="CharacterEllipsis" />
-                  <TextBlock Text="{Binding Sub}" FontSize="12" Foreground="{DynamicResource FaintBrush}"
+                  <TextBlock Text="{Binding Sub}" FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                              Margin="1,2,0,0"
                              Width="{Binding CardWidth, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}"
                              TextTrimming="CharacterEllipsis" />
@@ -710,7 +710,7 @@
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
                     Margin="0,0,148,0">
           <Button Style="{StaticResource ToolButton}" Click="OnRefreshClick" ToolTip="刷新">
-            <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="15" />
+            <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="14" />
           </Button>
         </StackPanel>
       </Grid>

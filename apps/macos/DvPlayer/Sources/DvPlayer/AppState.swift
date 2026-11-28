@@ -20,12 +20,23 @@ final class AppState: ObservableObject {
     /// 启动时查到的新版本；侧栏左下角据此提示，nil = 已是最新 / 还没查。
     @Published var availableUpdate: AvailableUpdate?
 
-    @Published var page: Page = .sources {
+    @Published var page: Page = AppState.initialPage() {
         // 侧栏换页时收起详情，避免「搜索 → 详情 → 点记录」还停在详情上。
         didSet {
             if page != oldValue {
                 detailItemId = nil
             }
+        }
+    }
+
+    /// 截图巡检：`DVPLAYER_PAGE=search` 直接落在某一页，省得用合成点击切页。
+    private static func initialPage() -> Page {
+        switch ProcessInfo.processInfo.environment["DVPLAYER_PAGE"] {
+        case "daily": return .daily
+        case "records": return .records
+        case "search": return .search
+        case "settings": return .settings
+        default: return .sources
         }
     }
 
@@ -78,6 +89,28 @@ final class AppState: ObservableObject {
 
     func openSource(_ id: String) {
         page = .home(id)
+        if settings.lastSourceId != id {
+            settings.lastSourceId = id
+            settings.save()
+        }
+    }
+
+    /// 启动时的「打开时显示」：设置页选的页面；「上次打开的媒体库」就是
+    /// `lastSourceId` 的源首页。自检的 `DVPLAYER_PAGE` 会在后面覆盖它。
+    private func applyStartPage() {
+        switch settings.startPage {
+        case "daily": page = .daily
+        case "records": page = .records
+        case "search": page = .search
+        case "lastLibrary":
+            if let last = settings.lastSourceId,
+               settings.sources.contains(where: { $0.id == last }) {
+                page = .home(last)
+            } else {
+                page = .sources
+            }
+        default: page = .sources
+        }
     }
 
     /// 截图巡检用：直接落在某页 / 某个条目上（`DVPLAYER_PAGE` / `DVPLAYER_DETAIL` / `DVPLAYER_LIBRARY`）。
@@ -103,6 +136,9 @@ final class AppState: ObservableObject {
             return
         }
 
+        // 设置 → 「打开时显示」决定启动落在哪一页（默认服务器）。
+        applyStartPage()
+
         // 自检：直接落到某个源的首页（`DVPLAYER_SOURCE=<id 或名字>`）。
         // 放在连接之前——另一个源很慢时，不用等它连完才能点到这个源。
         if let wanted = ProcessInfo.processInfo.environment["DVPLAYER_SOURCE"],
@@ -123,18 +159,9 @@ final class AppState: ObservableObject {
             return
         }
 
-        if settings.autoConnect {
-            await connectAll()
-        } else if let last = settings.lastSourceId {
-            page = .home(last)
-        }
-
-        DailyStore.shared.refreshIfNeeded(core: core, settings: settings)
-
         let env = ProcessInfo.processInfo.environment
-        debugDetail = env["DVPLAYER_DETAIL"]
-        debugLibrary = env["DVPLAYER_LIBRARY"]
 
+        // 自检页在连接之前就切好：慢源连 4–5 秒，截图别等它。
         switch env["DVPLAYER_PAGE"] {
         case "home":
             if let last = settings.lastSourceId { page = .home(last) }
@@ -145,6 +172,15 @@ final class AppState: ObservableObject {
         case "sources": page = .sources
         default: break
         }
+
+        if settings.autoConnect {
+            await connectAll()
+        }
+
+        DailyStore.shared.refreshIfNeeded(core: core, settings: settings)
+
+        debugDetail = env["DVPLAYER_DETAIL"]
+        debugLibrary = env["DVPLAYER_LIBRARY"]
 
         // 自检：直接从全局详情路由打开（搜索 / 记录页点卡片走的就是这一条）。
         // 放在切页之后——切页会把详情收起来。

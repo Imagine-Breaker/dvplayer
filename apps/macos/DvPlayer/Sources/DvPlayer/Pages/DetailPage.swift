@@ -243,7 +243,7 @@ struct DetailPage: View {
                                             .controlSize(.small)
                                             .tint(Theme.accentInk)
                                         Text("正在读取选集…")
-                                            .font(.system(size: 13))
+                                            .font(.system(size: 13.5))
                                             .foregroundStyle(Theme.faint)
                                     }
                                     .padding(.vertical, 4)
@@ -276,12 +276,12 @@ struct DetailPage: View {
 
                                         HStack(alignment: .top, spacing: 8) {
                                             Image(systemName: "folder")
-                                                .font(.system(size: 11.5))
+                                                .font(.system(size: 12))
                                                 .foregroundStyle(Theme.faint)
                                                 .padding(.top, 2)
 
                                             Text(location)
-                                                .font(.system(size: 12, design: .monospaced))
+                                                .font(.system(size: 12.5, design: .monospaced))
                                                 .foregroundStyle(Theme.muted)
                                                 .lineLimit(3)
                                                 .truncationMode(.middle)
@@ -524,7 +524,7 @@ struct DetailPage: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(season.id == seasonId ? Theme.accentSoft : Theme.surface,
-                                    in: RoundedRectangle(cornerRadius: 8))
+                                    in: RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(.plain)
             }
@@ -688,10 +688,10 @@ struct DetailPage: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "link")
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(Theme.muted)
                 Text(label)
-                    .font(.system(size: 13))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(Theme.text)
             }
             .padding(.horizontal, 15)
@@ -1710,7 +1710,7 @@ private struct MediaInfoCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: card.icon)
-                    .font(.system(size: 13))
+                    .font(.system(size: 14))
                     .foregroundStyle(Theme.muted)
 
                 Text(card.title)
@@ -1720,7 +1720,7 @@ private struct MediaInfoCard: View {
 
                 if card.active {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Theme.muted)
                 }
 
@@ -1778,10 +1778,10 @@ private struct PersonWorksPanel: View {
                     HStack(spacing: 12) {
                         Button(action: onBack) {
                             Image(systemName: "chevron.left")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(Theme.muted)
                                 .frame(width: 32, height: 32)
-                                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+                                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
                         }
                         .buttonStyle(.plain)
 
@@ -1834,7 +1834,7 @@ private struct TrackMenuView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(title)
-                .font(.system(size: 12))
+                .font(.system(size: 12.5))
                 .foregroundStyle(Theme.faint)
                 .padding(.horizontal, 10)
                 .padding(.top, 9)
@@ -1844,14 +1844,14 @@ private struct TrackMenuView: View {
                 Button(action: choice.pick) {
                     HStack(alignment: .center, spacing: 8) {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Theme.accentInk)
                             .opacity(choice.selected ? 1 : 0)
                             .frame(width: 12)
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(choice.label)
-                                .font(.system(size: 13))
+                                .font(.system(size: 13.5))
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(1)
 

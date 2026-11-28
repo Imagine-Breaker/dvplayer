@@ -121,10 +121,10 @@ struct BrowseView: View {
         HStack(spacing: 10) {
             Button(action: onBack) {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Theme.muted)
                     .frame(width: 32, height: 32)
-                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
             }
             .buttonStyle(.plain)
 
@@ -151,7 +151,7 @@ struct BrowseView: View {
                                 .padding(.horizontal, 15)
                                 .padding(.vertical, 6)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 8)
+                                    RoundedRectangle(cornerRadius: 9)
                                         .fill(category == name ? Theme.accentSoft : .clear)
                                 )
                         }
@@ -177,10 +177,10 @@ struct BrowseView: View {
                     descending.toggle()
                 } label: {
                     Image(systemName: descending ? "arrow.down" : "arrow.up")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Theme.muted)
                         .frame(width: 30, height: 28)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(.plain)
 
@@ -304,12 +304,12 @@ struct FlowChips: View {
                     onTap(item.id)
                 } label: {
                     Text(item.title)
-                        .font(.system(size: 13))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(active == item.id ? Theme.accentInk : Theme.muted)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(active == item.id ? Theme.accentSoft : Theme.surface,
-                                    in: RoundedRectangle(cornerRadius: 8))
+                                    in: RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(.plain)
             }

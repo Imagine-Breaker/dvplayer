@@ -123,14 +123,14 @@ struct PosterCard: View {
             .buttonStyle(.plain)
 
             Text(item.title)
-                .font(.system(size: 13))
+                .font(.system(size: 13.5))
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .padding(.top, 9)
 
             Text(MediaText.describe(item))
-                .font(.system(size: 12))
+                .font(.system(size: 12.5))
                 .foregroundStyle(Theme.faint)
                 .lineLimit(1)
                 .padding(.top, 2)
@@ -211,7 +211,7 @@ struct ContinueCard: View {
                     .padding(.top, 9)
 
                 Text(recordSub)
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(Theme.faint)
                     .lineLimit(1)
                     .padding(.top, 3)
@@ -429,7 +429,7 @@ struct HorizontalRow<Item: Identifiable, Content: View>: View {
     private func arrow(_ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.9))
                 .frame(width: 34, height: 34)
                 .background(Color.black.opacity(0.55), in: Circle())

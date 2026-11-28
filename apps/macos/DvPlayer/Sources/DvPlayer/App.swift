@@ -73,6 +73,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 顶部会顶到菜单栏上面，顶栏和红绿灯都点不到。放不下就收进
             // `visibleFrame`（已扣掉菜单栏与 Dock），放得下就一点不动。
             Self.fitToVisibleFrame(NSApp.windows.first(where: { $0.contentView != nil }))
+
+            // 自检：`DVPLAYER_WINDOW=1080x700` 换成一个指定的窗口尺寸，
+            // 用来验证自适应网格在不同宽度下的列数（不写回设置）。
+            if let spec = ProcessInfo.processInfo.environment["DVPLAYER_WINDOW"] {
+                let size = spec.split(separator: "x").compactMap { Double($0) }
+                if size.count == 2,
+                   let window = NSApp.windows.first(where: { $0.contentView != nil }) {
+                    window.setContentSize(NSSize(width: size[0], height: size[1]))
+                    window.center()
+                }
+            }
         }
 
         // 自检：`DVPLAYER_WINDOWTEST=1` 依次点一下三个窗口按钮，验证

@@ -124,7 +124,7 @@ struct RecordsPage: View {
                             .padding(.horizontal, 15)
                             .padding(.vertical, 6)
                             .background(
-                                RoundedRectangle(cornerRadius: 8)
+                                RoundedRectangle(cornerRadius: 9)
                                     .fill(tab == item ? Theme.accentSoft : .clear)
                             )
                     }
@@ -140,10 +140,10 @@ struct RecordsPage: View {
                 Task { await reload() }
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 14))
                     .foregroundStyle(Theme.muted)
                     .frame(width: 30, height: 28)
-                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
             }
             .buttonStyle(.plain)
         }
@@ -167,7 +167,7 @@ struct RecordsPage: View {
                                 .foregroundStyle(Theme.text)
 
                             Text("\(group.records.count) 条")
-                                .font(.system(size: 12))
+                                .font(.system(size: 12.5))
                                 .foregroundStyle(Theme.faint)
 
                             Spacer(minLength: 0)
@@ -216,7 +216,7 @@ struct RecordsPage: View {
                     PosterImage(path: record.posterPath,
                                 title: record.seriesTitle ?? record.title)
                         .frame(width: 128, height: 72)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
                         .overlay(alignment: .bottom) {
                             ProgressBar(value: record.progress, height: 3)
                         }
@@ -235,7 +235,7 @@ struct RecordsPage: View {
                                     .foregroundStyle(Theme.faint)
                             }
                             Text("看到 \(MediaText.duration(Double(record.positionSeconds)))")
-                                .font(.system(size: 12))
+                                .font(.system(size: 12.5))
                                 .foregroundStyle(Theme.faint)
                         }
                     }
@@ -256,7 +256,7 @@ struct RecordsPage: View {
                         }
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Theme.faint)
                             .frame(width: 26, height: 26)
                     }

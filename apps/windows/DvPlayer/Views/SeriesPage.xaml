@@ -73,7 +73,7 @@
             <TextBlock x:Name="TitleText" FontFamily="{StaticResource DisplayFont}"
                        FontSize="31" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}"
                        TextWrapping="Wrap" />
-            <TextBlock x:Name="OriginalTitleText" FontSize="13" Foreground="{DynamicResource FaintBrush}"
+            <TextBlock x:Name="OriginalTitleText" FontSize="13.5" Foreground="{DynamicResource FaintBrush}"
                        Margin="0,6,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
 
             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
@@ -314,13 +314,13 @@
           <Button x:Name="EpisodeLeftButton" Style="{StaticResource RowArrowButton}"
                   HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,0,18"
                   Click="OnEpisodeScrollLeft">
-            <TextBlock Text="&#xE76B;" FontFamily="{StaticResource IconFont}" FontSize="15"
+            <TextBlock Text="&#xE76B;" FontFamily="{StaticResource IconFont}" FontSize="14"
                        Foreground="{DynamicResource TextBrush}" />
           </Button>
           <Button x:Name="EpisodeRightButton" Style="{StaticResource RowArrowButton}"
                   HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,18"
                   Click="OnEpisodeScrollRight">
-            <TextBlock Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="15"
+            <TextBlock Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="14"
                        Foreground="{DynamicResource TextBrush}" />
           </Button>
         </Grid>
@@ -382,13 +382,13 @@
           <Button x:Name="SourcesLeftButton" Style="{StaticResource RowArrowButton}"
                   HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,0,18"
                   Click="OnSourcesScrollLeft">
-            <TextBlock Text="&#xE76B;" FontFamily="{StaticResource IconFont}" FontSize="15"
+            <TextBlock Text="&#xE76B;" FontFamily="{StaticResource IconFont}" FontSize="14"
                        Foreground="{DynamicResource TextBrush}" />
           </Button>
           <Button x:Name="SourcesRightButton" Style="{StaticResource RowArrowButton}"
                   HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,18"
                   Click="OnSourcesScrollRight">
-            <TextBlock Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="15"
+            <TextBlock Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="14"
                        Foreground="{DynamicResource TextBrush}" />
           </Button>
         </Grid>
@@ -439,13 +439,13 @@
           <Button x:Name="CastLeftButton" Style="{StaticResource RowArrowButton}"
                   HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,0,30"
                   Click="OnCastScrollLeft">
-            <TextBlock Text="&#xE76B;" FontFamily="{StaticResource IconFont}" FontSize="15"
+            <TextBlock Text="&#xE76B;" FontFamily="{StaticResource IconFont}" FontSize="14"
                        Foreground="{DynamicResource TextBrush}" />
           </Button>
           <Button x:Name="CastRightButton" Style="{StaticResource RowArrowButton}"
                   HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,30"
                   Click="OnCastScrollRight">
-            <TextBlock Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="15"
+            <TextBlock Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="14"
                        Foreground="{DynamicResource TextBrush}" />
           </Button>
         </Grid>
@@ -459,9 +459,9 @@
                   Background="{DynamicResource SurfaceBrush}"
                   MouseLeftButtonUp="OnDoubanClick">
             <StackPanel Orientation="Horizontal">
-              <TextBlock Text="&#xE71B;" FontFamily="{StaticResource IconFont}" FontSize="12.5"
+              <TextBlock Text="&#xE71B;" FontFamily="{StaticResource IconFont}" FontSize="14"
                          Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
-              <TextBlock Text="豆瓣" FontSize="13" Foreground="{DynamicResource TextBrush}"
+              <TextBlock Text="豆瓣" FontSize="13.5" Foreground="{DynamicResource TextBrush}"
                          Margin="8,0,0,0" VerticalAlignment="Center" />
             </StackPanel>
           </Border>
@@ -471,9 +471,9 @@
                   Background="{DynamicResource SurfaceBrush}"
                   MouseLeftButtonUp="OnTmdbClick">
             <StackPanel Orientation="Horizontal">
-              <TextBlock Text="&#xE71B;" FontFamily="{StaticResource IconFont}" FontSize="12.5"
+              <TextBlock Text="&#xE71B;" FontFamily="{StaticResource IconFont}" FontSize="14"
                          Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
-              <TextBlock Text="TMDB" FontSize="13" Foreground="{DynamicResource TextBrush}"
+              <TextBlock Text="TMDB" FontSize="13.5" Foreground="{DynamicResource TextBrush}"
                          Margin="8,0,0,0" VerticalAlignment="Center" />
             </StackPanel>
           </Border>
@@ -482,9 +482,9 @@
                   Background="{DynamicResource SurfaceBrush}"
                   MouseLeftButtonUp="OnImdbClick">
             <StackPanel Orientation="Horizontal">
-              <TextBlock Text="&#xE71B;" FontFamily="{StaticResource IconFont}" FontSize="12.5"
+              <TextBlock Text="&#xE71B;" FontFamily="{StaticResource IconFont}" FontSize="14"
                          Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
-              <TextBlock Text="IMDb" FontSize="13" Foreground="{DynamicResource TextBrush}"
+              <TextBlock Text="IMDb" FontSize="13.5" Foreground="{DynamicResource TextBrush}"
                          Margin="8,0,0,0" VerticalAlignment="Center" />
             </StackPanel>
           </Border>
@@ -503,13 +503,13 @@
           <Button x:Name="MediaInfoLeftButton" Style="{StaticResource RowArrowButton}"
                   HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,0,18"
                   Click="OnMediaInfoScrollLeft">
-            <TextBlock Text="&#xE76B;" FontFamily="{StaticResource IconFont}" FontSize="15"
+            <TextBlock Text="&#xE76B;" FontFamily="{StaticResource IconFont}" FontSize="14"
                        Foreground="{DynamicResource TextBrush}" />
           </Button>
           <Button x:Name="MediaInfoRightButton" Style="{StaticResource RowArrowButton}"
                   HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,18"
                   Click="OnMediaInfoScrollRight">
-            <TextBlock Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="15"
+            <TextBlock Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="14"
                        Foreground="{DynamicResource TextBrush}" />
           </Button>
         </Grid>
@@ -526,7 +526,7 @@
           </Grid.ColumnDefinitions>
 
           <TextBlock Grid.Column="0" Text="&#xE8B7;" FontFamily="{StaticResource IconFont}"
-                     FontSize="12" Foreground="{DynamicResource FaintBrush}"
+                     FontSize="14" Foreground="{DynamicResource FaintBrush}"
                      VerticalAlignment="Top" Margin="0,2,8,0" />
           <TextBlock Grid.Column="1" x:Name="LocationText" FontSize="12.5"
                      Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"

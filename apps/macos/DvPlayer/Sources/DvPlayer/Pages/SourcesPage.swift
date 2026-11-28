@@ -112,30 +112,40 @@ struct SourcesPage: View {
                 if state.settings.sources.isEmpty && !isEditing {
                     emptyState
                 } else {
-                    ForEach(state.settings.sources) { config in
-                        // 拖到另一个源上就占它的位置，顺序写回设置。
-                        let isTarget = dropTargetId == config.id
-                        sourceCard(config)
-                            .scaleEffect(isTarget ? 1.015 : 1)
-                            .animation(.easeOut(duration: 0.12), value: isTarget)
-                            .overlay {
-                                RoundedRectangle(cornerRadius: Theme.radiusCard)
-                                    .stroke(Theme.accent, lineWidth: isTarget ? 1.5 : 0)
-                            }
-                            .onDrag {
-                                draggingId = config.id
-                                return NSItemProvider(object: config.id as NSString)
-                            }
-                            .onDrop(
-                                of: [.text],
-                                delegate: SourceDropDelegate(
-                                    targetId: config.id,
-                                    draggingId: $draggingId,
-                                    dropTargetId: $dropTargetId,
-                                    move: { id, target in state.moveSource(id, to: target) }
+                    // 卡片宽度跟着列宽走：窗口越宽列越多（每列最少 300），
+                    // 不写死 320 / 2 列。拖到另一张上仍然直接换位（不是松手才换）。
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 300), spacing: 16,
+                                           alignment: .topLeading)],
+                        alignment: .leading,
+                        spacing: 16
+                    ) {
+                        ForEach(state.settings.sources) { config in
+                            // 拖到另一个源上就占它的位置，顺序写回设置。
+                            let isTarget = dropTargetId == config.id
+                            sourceCard(config)
+                                .scaleEffect(isTarget ? 1.015 : 1)
+                                .animation(.easeOut(duration: 0.12), value: isTarget)
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: Theme.radiusCard)
+                                        .stroke(Theme.accent, lineWidth: isTarget ? 1.5 : 0)
+                                }
+                                .onDrag {
+                                    draggingId = config.id
+                                    return NSItemProvider(object: config.id as NSString)
+                                }
+                                .onDrop(
+                                    of: [.text],
+                                    delegate: SourceDropDelegate(
+                                        targetId: config.id,
+                                        draggingId: $draggingId,
+                                        dropTargetId: $dropTargetId,
+                                        move: { id, target in state.moveSource(id, to: target) }
+                                    )
                                 )
-                            )
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 if isEditing {
@@ -154,7 +164,7 @@ struct SourcesPage: View {
             .padding(.trailing, 32)
             .padding(.top, 18)
             .padding(.bottom, 32)
-            .frame(maxWidth: 900, alignment: .leading)
+            // 内容铺满窗口宽度：卡片按可用宽度自动分列，不再收在 900 里。
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         // 截图巡检：直接把确认卡片弹出来看样式。
@@ -192,6 +202,21 @@ struct SourcesPage: View {
                 Caption(text: "正在连接…", size: 12)
             }
 
+            // 和 Windows 一样：工具条右侧一个「重新连接全部」，再是「添加服务器」。
+            Button {
+                Task { await state.connectAll() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.muted)
+                    .frame(width: 32, height: 32)
+                    .background(Theme.surfaceHover,
+                                in: RoundedRectangle(cornerRadius: 9))
+            }
+            .buttonStyle(.plain)
+            .disabled(state.connecting)
+            .help("重新连接全部")
+
             if !isEditing {
                 Button("添加服务器") { beginAdd() }
                     .buttonStyle(PrimaryButtonStyle())
@@ -202,7 +227,7 @@ struct SourcesPage: View {
     private var emptyState: some View {
         VStack(spacing: 10) {
             Image(systemName: "server.rack")
-                .font(.system(size: 30))
+                .font(.system(size: 28))
                 .foregroundStyle(Theme.line)
             Text("还没有服务器")
                 .font(.system(size: 14))
@@ -223,73 +248,80 @@ struct SourcesPage: View {
     private func sourceCard(_ config: SourceConfig) -> some View {
         let connection = state.connections.first { $0.id == config.id }
 
-        return HStack(spacing: 14) {
-            // 按种类给品牌图标：飞牛牛头 / Emby 绿三角 / Jellyfin 紫三角 /
-            // 本地文件夹 / SMB 共享 / NFS 硬盘 / WebDAV 云。
-            SourceIcon(kind: config.kind, size: 42)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                // 按种类给品牌图标：飞牛牛头 / Emby 绿三角 / Jellyfin 紫三角 /
+                // 本地文件夹 / SMB 共享 / NFS 硬盘 / WebDAV 云。
+                SourceIcon(kind: config.kind, size: 42)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 7) {
-                    Text(config.name)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Theme.text)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 7) {
+                        Circle()
+                            .fill(dotColor(config, connection))
+                            .frame(width: 6, height: 6)
+                        Text(config.name)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                    }
                     Text(MediaText.sourceKindLabel(config.kind))
                         .font(.system(size: 12.5))
                         .foregroundStyle(Theme.faint)
                 }
 
-                Text(config.base)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(1)
+                Spacer(minLength: 4)
 
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(dotColor(config, connection))
-                        .frame(width: 6, height: 6)
-                    Text(statusText(config, connection))
-                        .font(.system(size: 12))
-                        .foregroundStyle(connection?.ok == true ? Theme.muted : Theme.faint)
-                        .lineLimit(1)
+                HStack(spacing: 2) {
+                    Button {
+                        beginEdit(config)
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.muted)
+                            .frame(width: 30, height: 30)
+                            .background(Theme.surfaceHover,
+                                        in: RoundedRectangle(cornerRadius: 9))
+                    }
+                    .buttonStyle(.plain)
+                    .help("编辑这个源")
+
+                    Button {
+                        // 删除会重连整库，误触代价不小，先弹确认卡片。
+                        state.askConfirm(
+                            title: "删除服务器",
+                            message: "删除服务器「\(config.name)」？\n播放记录与已收藏的进度都还在，\n重新添加这个源就能接上。",
+                            confirmTitle: "删除"
+                        ) {
+                            Task { await state.removeSource(config.id) }
+                        }
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.danger)
+                            .frame(width: 30, height: 30)
+                            .background(Theme.surfaceHover,
+                                        in: RoundedRectangle(cornerRadius: 9))
+                    }
+                    .buttonStyle(.plain)
+                    .help("删除这个源")
                 }
             }
 
-            Spacer(minLength: 8)
+            Text(config.base)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Theme.muted)
+                .lineLimit(1)
+                .padding(.top, 14)
 
-            Button {
-                beginEdit(config)
-            } label: {
-                Image(systemName: "pencil")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.muted)
-                    .frame(width: 30, height: 30)
-                    .background(Theme.surfaceHover,
-                                in: RoundedRectangle(cornerRadius: 8))
-            }
-            .buttonStyle(.plain)
-            .help("编辑这个源")
-
-            Button {
-                // 删除会重连整库，误触代价不小，先弹确认卡片。
-                state.askConfirm(
-                    title: "删除服务器",
-                    message: "删除服务器「\(config.name)」？\n播放记录与已收藏的进度都还在，\n重新添加这个源就能接上。",
-                    confirmTitle: "删除"
-                ) {
-                    Task { await state.removeSource(config.id) }
-                }
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.danger)
-                    .frame(width: 30, height: 30)
-                    .background(Theme.surfaceHover,
-                                in: RoundedRectangle(cornerRadius: 8))
-            }
-            .buttonStyle(.plain)
-            .help("删除这个源")
+            Text(statusText(config, connection))
+                .font(.system(size: 12.5))
+                .foregroundStyle(connection?.ok == true ? Theme.muted : Theme.faint)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
         }
         .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(hoveredId == config.id ? Theme.surfaceHover : Theme.surface,
                     in: RoundedRectangle(cornerRadius: Theme.radiusCard))
         // 整张卡片都能点：进这个源的媒体首页。编辑 / 删除是 Button，
@@ -337,43 +369,68 @@ struct SourcesPage: View {
         return connection.error ?? "连接失败"
     }
 
+    /// 服务器类型：和 Windows 一样分两行（媒体服务器在前，文件协议在后）。
+    private static let kindOptions: [(id: String, label: String)] = [
+        (id: "fnos", label: "飞牛影视"),
+        (id: "emby", label: "Emby"),
+        (id: "jellyfin", label: "Jellyfin"),
+        (id: "local", label: "本地文件夹"),
+        (id: "smb", label: "SMB"),
+        (id: "nfs", label: "NFS"),
+        (id: "webdav", label: "WebDAV"),
+    ]
+
+    private func kindButton(_ value: String, _ label: String) -> some View {
+        let active = kind == value
+
+        return Button {
+            kind = value
+            // 切类型时把默认名称一起换掉，别把「飞牛影视」留给本地目录。
+            if name == defaultName || name.isEmpty {
+                name = Self.defaultName(for: value)
+            }
+        } label: {
+            Text(label)
+                .font(.system(size: 12.5))
+                .foregroundStyle(active ? Theme.accentInk : Theme.muted)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(active ? Theme.accentSoft : Theme.surfaceHover,
+                            in: RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+    }
+
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(formTitle)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Theme.text)
 
             Text(hint)
-                .font(.system(size: 12))
+                .font(.system(size: 12.5))
                 .foregroundStyle(Theme.faint)
+                .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                FieldLabel(text: "类型")
                 VStack(alignment: .leading, spacing: 6) {
-                    FieldLabel(text: "类型")
-                    Picker("", selection: $kind) {
-                        Text("飞牛影视").tag("fnos")
-                        Text("Emby").tag("emby")
-                        Text("Jellyfin").tag("jellyfin")
-                        Text("SMB").tag("smb")
-                        Text("NFS").tag("nfs")
-                        Text("WebDAV").tag("webdav")
-                        Text("本地文件夹").tag("local")
+                    HStack(spacing: 2) {
+                        ForEach(Self.kindOptions.prefix(4), id: \.id) { option in
+                            kindButton(option.id, option.label)
+                        }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .frame(width: 160, alignment: .leading)
-                    .onChange(of: kind) { value in
-                        // 切类型时把默认名称一起换掉，别把「飞牛影视」留给本地目录。
-                        if name == defaultName || name.isEmpty {
-                            name = Self.defaultName(for: value)
+                    HStack(spacing: 2) {
+                        ForEach(Self.kindOptions.dropFirst(4), id: \.id) { option in
+                            kindButton(option.id, option.label)
                         }
                     }
                 }
+            }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    FieldLabel(text: "名称")
-                    InputField(placeholder: "飞牛影视", text: $name)
-                }
+            VStack(alignment: .leading, spacing: 6) {
+                FieldLabel(text: "名称")
+                InputField(placeholder: "飞牛影视", text: $name)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -412,18 +469,18 @@ struct SourcesPage: View {
                 }
             }
 
-            HStack {
-                Spacer()
-                Button("取消") { editing = nil }
-                    .buttonStyle(SecondaryButtonStyle())
-
-                Button(saving ? "保存中…" : "保存") { save() }
+            HStack(spacing: 10) {
+                Button(saving ? "保存中…" : (isExisting ? "保存" : "添加并连接")) { save() }
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(saving || base.isEmpty || name.isEmpty)
+
+                Button("取消") { editing = nil }
+                    .buttonStyle(SecondaryButtonStyle())
             }
             .padding(.top, 4)
         }
         .padding(18)
+        .frame(maxWidth: 480, alignment: .leading)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusCard))
     }
 

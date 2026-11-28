@@ -17,6 +17,7 @@ Windows 壳是 WPF（`apps/windows/DvPlayer`），视频交给官方 mpv 子进�
 | 片头片尾 | `Services/SkipMarkers.cs` | `%LOCALAPPDATA%\dvplayer\skip-markers.json`，按剧名（电影按条目 id）存 `introEnd` / `outroStart`，和 macOS 同格式 |
 | 弹幕 | `Player/Danmaku.cs` | 弹弹play v2 签名（`Base64(SHA256(AppId+Timestamp+Path+AppSecret))`）→ JSON / XML 解析 → 写 ASS → `sub-add` + `secondary-sid`；电影没有集号时按片名找 `type == "movie"` 的条目 |
 | 在线字幕 | `Player/OpenSubtitles.cs` | OpenSubtitles REST v1：搜索 → `/downloads` 取临时链接 → 存缓存 → `sub-add select` |
+| 搜索历史 | `Views/SearchPage.xaml(.cs)`、`Services/AppSettings.cs` | `searchHistory` 存最近 10 条（最新在前、忽略大小写去重）；输入框为空（空态）时贴在标题下方、左对齐（和 macOS 同位置），点标签回到搜索框重搜，「清空」清掉记录 |
 | 每日推荐 | `Services/DailyService.cs`、`Views/DailyPage.xaml`、`Views/DailyDetailPage.xaml` | 启动时抓 TMDB（要 API Key）/ 豆瓣热门，按天缓存 `daily.json`；电影 / 剧集两个 tab（只有一类时不出 tab），卡片只留「已订阅」和「在库」（在库为亮绿）；`MediaCore.Search` + 标题归一化匹配本地源，命中的点开进 `SeriesPage`，没命中的打开 `DailyDetailPage`（豆瓣 / TMDB 资料），在页内点「添加订阅」推到 MoviePilot（`POST /api/v1/subscribe/?apikey=`；不要带 Bearer，会被当成登录令牌校验）。TMDB 可单独填代理（只影响 TMDB），设置页在「通用 → 每日推荐」，详见 [DAILY.md](DAILY.md) |
 | Trakt | `Player/TraktClient.cs`、`Views/SettingsPage.xaml` | 设备码登录；token 存 `traktAccessToken` / `traktRefreshToken` / `traktExpiresAt`（DPAPI）；scrobble 挂 `time-pos` / `pause` / EOF / 关窗，串行发送；匹配优先 `TmdbId` / `ImdbId`（Emby 的 `ProviderIds`），没有才回落标题 + 年份；详情页「Trakt」菜单做评分 / 收藏 / 待看；打包内置 Client ID |
 
@@ -86,6 +87,11 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   放进 `settings.json` 的 `traktAccessToken` / `traktRefreshToken` / `traktExpiresAt`，
   和其它凭据一样在存盘时走 DPAPI 密封。设置页的「Trakt」分段用设备码登录，
   不需要在 App 里输 Trakt 密码。
+- **启动页跟着设置走**：`Settings.StartPage` 对应侧栏那一项（`daily` / `records` /
+  `search` / `settings`，默认服务器）；选「上次打开的媒体库」时没有对应菜单项，
+  `SelectNav("last")` 直接开 `LastSourceId` 那个源的媒体首页（记录不存在或源已删就
+  退回服务器页）。老配置里的 `libraries` 归一到服务器页，不会出现「选中服务器却
+  显示某个源首页」。
 - **启动检查更新 / 「关于」页**：应用启动后在后台查 GitHub Releases 的 latest
   （15 秒超时；成功结果按当前版本缓存 10 分钟，失败 / 断网不缓存）；有新版就在
   左下角版本号下面加一行「可更新 vX」，点它进「设置 → 关于」。「关于」页显示
@@ -267,6 +273,9 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   DVD 的须知页常要先放几十秒，加 `--disc-menu-delay 35`；
   直接播某个标题 `--play-iso` / `--play-iso-title` / `--play-start`；
   只截「标题」面板用 `--disc-list` / `--disc-shot`。
+- **搜索页只搜媒体库**：去掉「媒体库 / 记录」分段和本地记录搜索（`_recordIndex` /
+  `SearchRecordsAsync` 一并删掉），和 macOS 一样只有一条跨源媒体搜索：结果数 / 失败源
+  写在标题下方一行，输入框为空时显示最近搜索（也贴在标题下方，和 macOS 一致），行为不变。
 - **记录页「通用」的收藏行**：继续观看下面接一行「视频收藏」（168×252 竖卡 +
   左右箭头，空时给一句提示），和 macOS 的通用页一致。三个分段面板的显隐统一走
   `ApplyTabVisibility()`：收藏是异步拉的，晚到时之前会直接把「收藏」整块设成可见，
@@ -316,6 +325,9 @@ DvPlayer.exe --play <itemId> --play-series <剧容器 id> \
   session 0，mpv 建不了 swapchain，`time-pos` 一直没数据，播放进度和预加载都不会发生。
 - `--play-keys` / `--play-pin`：真实键盘 / 鼠标事件验证左右键快进（含 Shift ±30）
   和右上角图钉置顶，结果看 `player.log` 的 `key test` / `pin test` 行。
+- `--search-text <词>`：进搜索页直接带一个查询；`--search-history-pick <词>` 走
+  「点历史标签」同一条路径（验证重搜与历史排序），`--search-history-clear` 走
+  「清空」同一条路径。历史存在 `AppSettings.SearchHistory`。
 - `DVPLAYER_PREFETCH_TEST=1`：把「预加载下一集」的阈值放大到起播就触发，验证
   `player.log` 里的 `[Prefetch] ready` 和切集时的 `[Prefetch] hit`。
 - `mark:intro:<秒>` / `mark:outro:<秒>`：**开窗前**写进 `skip-markers.json`，

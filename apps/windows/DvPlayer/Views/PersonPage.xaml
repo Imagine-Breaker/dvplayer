@@ -12,7 +12,7 @@
         <Button x:Name="BackButton" Style="{StaticResource PlayerButton}"
                 HorizontalAlignment="Left" Click="OnBackClick" ToolTip="返回（Esc）">
           <TextBlock Text="&#xE72B;" FontFamily="{StaticResource IconFont}"
-                     FontSize="15" Foreground="{DynamicResource TextBrush}" />
+                     FontSize="14" Foreground="{DynamicResource TextBrush}" />
         </Button>
 
         <TextBlock x:Name="TitleText" Margin="58,0,0,0" VerticalAlignment="Center"
@@ -40,11 +40,11 @@
                 </Grid>
               </Border>
 
-              <TextBlock Text="{Binding Title}" FontSize="13" Margin="1,9,0,0"
+              <TextBlock Text="{Binding Title}" FontSize="13.5" Margin="1,9,0,0"
                          Width="{Binding CardWidth, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}"
                          Foreground="{DynamicResource TextBrush}"
                          TextTrimming="CharacterEllipsis" />
-              <TextBlock Text="{Binding Sub}" FontSize="12"
+              <TextBlock Text="{Binding Sub}" FontSize="12.5"
                          Width="{Binding CardWidth, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}"
                          Foreground="{DynamicResource FaintBrush}" Margin="1,2,0,0"
                          TextTrimming="CharacterEllipsis" />

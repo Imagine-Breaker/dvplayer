@@ -1413,6 +1413,12 @@ public partial class MainWindow : FluentWindow
         var page = AppServices.Instance.Settings.StartPage;
         // 老配置里的 "libraries"（服务器首页）现在统一落到「服务器」页：
         // 菜单选中哪一项，右边就该是哪一页，不能选中「服务器」却显示某个源的首页。
+        // 「上次打开的媒体库」没有对应菜单项，交给 SelectNav 直接开源首页。
+        if (page == "lastLibrary")
+        {
+            return "last";
+        }
+
         return page is "daily" or "records" or "search" or "settings" ? page : "sources";
     }
 
@@ -1916,6 +1922,25 @@ public partial class MainWindow : FluentWindow
 
                 return;
             }
+        }
+
+        // 「上次打开的媒体库」没有菜单项：直接开那个源的首页；没记过 / 源已删
+        // 就退回「服务器」页。
+        if (tag == "last")
+        {
+            var settings = AppServices.Instance.Settings;
+            var last = settings.LastSourceId;
+            if (!string.IsNullOrEmpty(last) &&
+                settings.Sources.Any(source => source.Id == last))
+            {
+                OpenSource(last);
+            }
+            else
+            {
+                SelectNav("sources");
+            }
+
+            return;
         }
 
         // 源首页没有菜单项，截图巡检直接开页面。

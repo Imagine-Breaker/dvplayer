@@ -8,6 +8,21 @@
   <FontFamily x:Key="DisplayFont">Segoe UI Variable Display, Segoe UI Semibold, Microsoft YaHei UI</FontFamily>
   <FontFamily x:Key="IconFont">Segoe MDL2 Assets</FontFamily>
 
+  <!-- 键盘焦点环：只有 Tab 到达时出现，1.5px 主题色 + 圆角外扩。
+       以前交互控件一律 {x:Null}，键盘用户看不出焦点在哪；容器（Page / 列表 /
+       ItemsControl）仍然不画，避免整块描边。 -->
+  <Style x:Key="FocusRing">
+    <Setter Property="Control.Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Rectangle Margin="-3" RadiusX="9" RadiusY="9"
+                     Stroke="{DynamicResource AccentInkBrush}" StrokeThickness="1.5"
+                     SnapsToDevicePixels="True" />
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <!-- 按 Alt 会激活焦点视觉，在深色界面里会多出一圈虚线/边框。
        这里统一关掉；键盘操作靠高亮背景本身足够辨认。 -->
   <Style TargetType="Page">
@@ -26,25 +41,25 @@
     <Setter Property="FocusVisualStyle" Value="{x:Null}" />
   </Style>
   <Style TargetType="Button">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
   </Style>
   <Style TargetType="RadioButton">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
   </Style>
   <Style TargetType="ToggleButton">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
   </Style>
   <Style TargetType="TextBox">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
   </Style>
   <Style TargetType="PasswordBox">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
   </Style>
   <Style TargetType="ComboBox">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
   </Style>
   <Style TargetType="Slider">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
   </Style>
 
   <!-- 页面标题 -->
@@ -123,7 +138,7 @@
 
   <!-- 普通按钮 -->
   <Style x:Key="GhostButton" TargetType="Button">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     <Setter Property="BorderThickness" Value="1" />
@@ -151,7 +166,7 @@
   </Style>
 
   <Style x:Key="AccentButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
     <Setter Property="BorderThickness" Value="0" />
@@ -181,7 +196,7 @@
   </Style>
 
   <Style x:Key="InputPassword" TargetType="PasswordBox">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     <Setter Property="CaretBrush" Value="{DynamicResource TextBrush}" />
@@ -208,7 +223,7 @@
   </Style>
 
   <Style x:Key="Input" TargetType="TextBox">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     <Setter Property="CaretBrush" Value="{DynamicResource TextBrush}" />
@@ -262,7 +277,7 @@
   </Style>
 
   <Style x:Key="PlayerButton" TargetType="Button">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="#E6FFFFFF" />
     <Setter Property="Cursor" Value="Hand" />
@@ -335,7 +350,7 @@
 
   <!-- 横向行两端的翻页箭头：平时藏起来，鼠标移到这一行才浮出来 -->
   <Style x:Key="RowArrowButton" TargetType="Button">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Width" Value="42" />
     <Setter Property="Height" Value="42" />
     <Setter Property="Cursor" Value="Hand" />
@@ -365,7 +380,7 @@
 
   <!-- 播放页浮层上的圆形动作按钮：半透明黑底，浅色画面上也认得出来 -->
   <Style x:Key="PlayerCircleButton" TargetType="Button">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Width" Value="44" />
     <Setter Property="Height" Value="44" />
     <Setter Property="Cursor" Value="Hand" />
@@ -391,7 +406,7 @@
 
   <!-- 播放页右上角的窗口按钮（最小化 / 最大化 / 关闭）：比圆按钮紧凑，关闭悬停红底 -->
   <Style x:Key="PlayerCaptionButton" TargetType="Button">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Width" Value="30" />
     <Setter Property="Height" Value="26" />
     <Setter Property="Margin" Value="0,0,4,0" />
@@ -440,7 +455,7 @@
 
   <!-- 音量条：比进度条细，拇指也小一点，免得抢视线 -->
   <Style x:Key="VolumeBar" TargetType="Slider">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Height" Value="16" />
     <Setter Property="Template">
       <Setter.Value>
@@ -485,7 +500,7 @@
   </Style>
 
   <Style x:Key="SeekBar" TargetType="Slider">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Height" Value="18" />
     <Setter Property="Template">
       <Setter.Value>
@@ -534,7 +549,7 @@
 
   <!-- 进度条只画滑块：已观看 / 已缓冲 / 未观看三层由播放页自己铺（SeekPlayedBar 等）。 -->
   <Style x:Key="SeekBarHit" TargetType="Slider">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Height" Value="18" />
     <Setter Property="Template">
       <Setter.Value>
@@ -579,7 +594,7 @@
 
 <!-- 顶栏里的图标按钮：加号 / 刷新 / 更多 -->
   <Style x:Key="ToolButton" TargetType="Button">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
     <Setter Property="Cursor" Value="Hand" />
@@ -605,7 +620,7 @@
   <!-- 无标题栏窗口的自绘按钮（46×32，贴在右上角）。
        和系统一样：平时透明、悬停出底色，关闭悬停变红。 -->
   <Style x:Key="CaptionButton" TargetType="Button">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Focusable" Value="False" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
@@ -633,7 +648,7 @@
   </Style>
 
   <Style x:Key="CloseCaptionButton" TargetType="Button">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Focusable" Value="False" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
@@ -740,7 +755,7 @@
   </Style>
 
   <Style x:Key="SegmentItem" TargetType="RadioButton">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
     <Setter Property="FontSize" Value="13.5" />
     <Setter Property="Cursor" Value="Hand" />
@@ -748,7 +763,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="RadioButton">
-          <Border x:Name="Bd" Background="Transparent" CornerRadius="8"
+          <Border x:Name="Bd" Background="Transparent" CornerRadius="9"
                   Padding="{TemplateBinding Padding}">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Border>
@@ -798,7 +813,7 @@
   </Style>
 
   <Style x:Key="Select" TargetType="ComboBox">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
@@ -881,7 +896,7 @@
 
   <!-- 开关 -->
   <Style x:Key="Switch" TargetType="ToggleButton">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Width" Value="44" />
     <Setter Property="Height" Value="26" />
     <Setter Property="Cursor" Value="Hand" />
@@ -909,7 +924,7 @@
 
   <!-- 设置页主题色的预设色块：圆形 + 选中打勾（内容由 SettingsPage 在代码里拼） -->
   <Style x:Key="SwatchButton" TargetType="Button">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Padding" Value="2" />
@@ -933,7 +948,7 @@
 
   <!-- 主题色取色滑块：已选部分用强调色，和开关 / 进度条同一套 -->
   <Style x:Key="AccentSlider" TargetType="Slider">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Height" Value="20" />
     <!-- 点轨道直接跳到该位置：取色时不用一格格挪。 -->
     <Setter Property="IsMoveToPointEnabled" Value="True" />
@@ -1005,7 +1020,7 @@
   </Style>
 
   <Style x:Key="SearchBoxInput" TargetType="TextBox">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     <Setter Property="CaretBrush" Value="{DynamicResource TextBrush}" />
@@ -1104,7 +1119,7 @@
 
   <!-- 横向列表两侧的滚动箭头：默认隐藏，鼠标进入这一行才淡入 -->
   <Style x:Key="ScrollArrow" TargetType="Button">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Width" Value="34" />
     <Setter Property="Height" Value="34" />
     <Setter Property="Background" Value="#99000000" />
