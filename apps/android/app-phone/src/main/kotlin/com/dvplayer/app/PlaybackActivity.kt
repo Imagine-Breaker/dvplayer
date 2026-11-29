@@ -284,6 +284,8 @@ class PlaybackActivity : ComponentActivity() {
             val play: PlaySource,
             val engine: EngineId,
             val dvProfile: Int?,
+            /** 这个源的 HTTP 代理；空表示直连。 */
+            val proxy: String,
         ) : Load
 
         data class Failed(val message: String) : Load
@@ -312,6 +314,7 @@ class PlaybackActivity : ComponentActivity() {
                 play = current.play,
                 engineId = current.engine,
                 dvProfile = current.dvProfile,
+                proxy = current.proxy,
                 panel = panel,
                 menuOpen = menuOpen,
                 autoHide = autoHide,
@@ -340,6 +343,7 @@ class PlaybackActivity : ComponentActivity() {
         play: PlaySource,
         engineId: EngineId,
         dvProfile: Int?,
+        proxy: String,
         panel: PlayerPanel,
         menuOpen: Boolean,
         autoHide: Boolean,
@@ -365,10 +369,18 @@ class PlaybackActivity : ComponentActivity() {
         val resumePosition by rememberUpdatedState(lastKnownPositionMs)
         // 会话在 PlaybackHolder 上（进程级）：Activity 被回收 / 旋转都不中断播放，
         // 这里只是拿一个引用。
-        val session = remember(play.url, currentEngine) {
+        // 代理变了也要重建内核：mpv 的 http-proxy 只在打开流时读一次。
+        val session = remember(play.url, currentEngine, proxy) {
             // 切内核时从当前位置接着播，不要跳回片头。
             val resumeMs = if (currentEngine == engineId) startMs else resumePosition
-            PlaybackHolder.open(context, play, currentEngine, dvProfile, resumeMs)
+            PlaybackHolder.open(
+                context = context,
+                source = play,
+                engineId = currentEngine,
+                dvProfile = dvProfile,
+                startPositionMs = resumeMs,
+                proxy = proxy,
+            )
         }
 
         // Activity 销毁只断开画面，播放继续（音频不断）。
@@ -530,6 +542,8 @@ class PlaybackActivity : ComponentActivity() {
                 }.getOrDefault(emptyList())
                 val sources = runCatching { media.sources() }.getOrDefault(emptyList())
                 val source = sources.firstOrNull { it.id == sourceId }
+                // 源配置里的代理（设置页 / 抽屉里填的）；没配就是空串，直连。
+                val proxy = configs.firstOrNull { it.id == sourceId }?.proxy.orEmpty()
 
                 val engineHint = intent.getStringExtra("engine")
                     ?.takeIf { it == "mpv" || it == "Media3" }
@@ -565,6 +579,7 @@ class PlaybackActivity : ComponentActivity() {
                     play = play,
                     engine = engineId,
                     dvProfile = dvProfile,
+                    proxy = proxy,
                 )
             }
         } catch (err: Exception) {

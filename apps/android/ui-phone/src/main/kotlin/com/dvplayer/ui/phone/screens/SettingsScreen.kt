@@ -47,9 +47,12 @@ import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.TabReserve
 import com.dvplayer.design.clickableNoRipple
+import com.dvplayer.core.SourceConfig
 import com.dvplayer.ui.phone.data.AppearanceMode
 import com.dvplayer.ui.phone.data.AppearancePrefs
 import com.dvplayer.ui.phone.data.PhoneRepository
+import com.dvplayer.ui.phone.data.sourceSubtitle
+import com.dvplayer.ui.phone.ui.SourceIcon
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -59,6 +62,7 @@ fun SettingsScreen(
     appearance: AppearancePrefs,
     onAddSource: () -> Unit,
     onReconnect: (String) -> Unit,
+    onRemoveSource: (SourceConfig) -> Unit,
 ) {
     val p = DvTheme.palette
     val context = LocalContext.current
@@ -94,13 +98,14 @@ fun SettingsScreen(
                 repo.configs.forEachIndexed { index, cfg ->
                     val conn = repo.connections[cfg.id]
                     SourceRow(
+                        kind = cfg.kind,
                         name = cfg.name,
-                        detail = "${cfg.kind.uppercase()} · ${cfg.base}",
+                        detail = sourceSubtitle(cfg.kind, cfg.base),
                         ok = conn?.ok == true,
                         failed = conn != null && !conn.ok,
                         connecting = repo.connecting && conn == null,
                         onClick = { onReconnect(cfg.id) },
-                        onRemove = { repo.removeSource(cfg.id) },
+                        onRemove = { onRemoveSource(cfg) },
                         showDivider = index != repo.configs.lastIndex,
                     )
                 }
@@ -541,6 +546,7 @@ private fun IconBox(glyph: DvGlyph) {
 
 @Composable
 private fun SourceRow(
+    kind: String,
     name: String,
     detail: String,
     ok: Boolean,
@@ -564,15 +570,7 @@ private fun SourceRow(
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(22.dp)
-                .clip(RoundedCornerShape(6.5.dp))
-                .background(color.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            DvGlyph(DvGlyph.Media, tint = color, sizeDp = 12)
-        }
+        SourceIcon(kind, 22.dp)
         Spacer(Modifier.width(9.dp))
         Column(Modifier.weight(1f)) {
             Text(

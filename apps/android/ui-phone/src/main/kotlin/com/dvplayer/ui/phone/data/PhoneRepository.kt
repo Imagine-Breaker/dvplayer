@@ -27,6 +27,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URI
 import java.net.URL
 import androidx.compose.runtime.getValue
@@ -78,6 +80,9 @@ class PhoneRepository(context: Context) {
         private set
 
     private var hubHandle: MediaHub? = null
+
+    /** 源配置被删过：下次取句柄时先丢掉旧的再重建。 */
+    private var hubDirty = false
     private val hubLock = Mutex()
 
     private val images = LruCache<String, Bitmap>(32 * 1024 * 1024)
@@ -168,6 +173,11 @@ class PhoneRepository(context: Context) {
     }
 
     private suspend fun ensureHub(): MediaHub? = hubLock.withLock {
+        if (hubDirty) {
+            hubHandle?.close()
+            hubHandle = null
+            hubDirty = false
+        }
         hubHandle?.let { return it }
         withContext(Dispatchers.IO) { MediaHub.open() }?.also { hubHandle = it }
     }
@@ -185,6 +195,9 @@ class PhoneRepository(context: Context) {
         connections.remove(id)
         libraries = libraries.filterNot { it.sourceId == id }
         counts = counts.filterKeys { key -> libraries.any { it.id == key } }
+        // MediaHub 没有「移除源」的接口，旧句柄里被删的源还会在 libraries() 里复活；
+        // 标记一下，下次 ensureHub 丢掉句柄重建（删完紧接着 connect()）。
+        hubDirty = true
     }
 
     fun libraryOf(sourceId: String): List<MediaLibrary> =
@@ -298,7 +311,11 @@ class PhoneRepository(context: Context) {
         }
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(src.url).openConnection() as HttpURLConnection).apply {
+            val url = URL(src.url)
+            // 源设了代理就整条图片请求都走它；拿不到合法代理时和核心一样退回直连。
+            val proxy = proxyFor(src.proxy)
+            val opened = if (proxy == null) url.openConnection() else url.openConnection(proxy)
+            conn = (opened as HttpURLConnection).apply {
                 connectTimeout = 8_000
                 readTimeout = 12_000
                 instanceFollowRedirects = true
@@ -314,6 +331,31 @@ class PhoneRepository(context: Context) {
     }
 
     fun clearImages() = images.evictAll()
+
+    /**
+     * 源的代理地址 → [Proxy]。
+     *
+     * 规则和核心的 `normalize_proxy` 一致：允许只写 `127.0.0.1:7890`（补成
+     * `http://`），支持 http / https / socks5；解析不出来就返回 null，直连。
+     * `http-proxy` 管不到核心 / mpv，这里只负责 App 自己拉的图片。
+     */
+    private fun proxyFor(raw: String): Proxy? {
+        val value = raw.trim()
+        if (value.isEmpty()) return null
+        val uri = runCatching {
+            URI(if (value.contains("://")) value else "http://$value")
+        }.getOrNull() ?: return null
+        val host = uri.host ?: return null
+        val scheme = uri.scheme.orEmpty().lowercase()
+        val port = when {
+            uri.port > 0 -> uri.port
+            scheme == "https" -> 443
+            scheme.startsWith("socks") -> 1080
+            else -> 80
+        }
+        val type = if (scheme.startsWith("socks")) Proxy.Type.SOCKS else Proxy.Type.HTTP
+        return runCatching { Proxy(type, InetSocketAddress(host, port)) }.getOrNull()
+    }
 }
 
 /**

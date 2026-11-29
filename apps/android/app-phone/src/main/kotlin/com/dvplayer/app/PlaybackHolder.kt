@@ -41,6 +41,9 @@ object PlaybackHolder {
     /** 当前会话的标识，用来判断 Activity 重进时是不是同一部片。 */
     private var currentUrl: String? = null
 
+    /** 当前会话走的代理；同一个 URL 换了代理也要重建内核。 */
+    private var currentProxy: String? = null
+
     /** 通知 / 锁屏控制。跟着 session 一起建。 */
     private var mediaSession: MediaSessionController? = null
 
@@ -71,10 +74,15 @@ object PlaybackHolder {
         engineId: EngineId,
         dvProfile: Int?,
         startPositionMs: Long,
+        proxy: String = "",
     ): PlaybackSession {
         val appContext = context.applicationContext
+        val proxyValue = proxy.trim()
         session?.let { existing ->
-            if (currentUrl == source.url && existing.engineId == engineId) {
+            val sameSource = currentUrl == source.url &&
+                existing.engineId == engineId &&
+                currentProxy == proxyValue
+            if (sameSource) {
                 Log.i(TAG, "复用已有会话：${source.url}")
                 return existing
             }
@@ -91,9 +99,11 @@ object PlaybackHolder {
             startPositionMs,
             preferredAudioIndex = com.dvplayer.ui.phone.data.TrackPrefs.audioIndex(appContext),
             preferredSubtitleIndex = com.dvplayer.ui.phone.data.TrackPrefs.subtitleIndex(appContext),
+            proxy = proxyValue,
         )
         session = created
         currentUrl = source.url
+        currentProxy = proxyValue
 
         // 通知栏 / 锁屏控制 + 前台服务。
         runCatching {
@@ -145,6 +155,7 @@ object PlaybackHolder {
         session?.close()
         session = null
         currentUrl = null
+        currentProxy = null
         lastState = null
         runCatching { PlaybackForegroundService.stop(AppContextHolder.get()) }
     }

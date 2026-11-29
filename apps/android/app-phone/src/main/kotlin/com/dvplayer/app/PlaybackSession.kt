@@ -38,6 +38,8 @@ class PlaybackSession(
     /** 详情页选过的音轨 / 字幕序号；-1 = 不指定。 */
     private val preferredAudioIndex: Int = -1,
     private val preferredSubtitleIndex: Int = -1,
+    /** 这个源的 HTTP 代理；空表示直连。网络源只有 mpv 一条路，所以只设给 mpv。 */
+    private val proxy: String = "",
 ) : AutoCloseable {
 
     private companion object {
@@ -122,6 +124,15 @@ class PlaybackSession(
             if (source.headers.isNotEmpty()) {
                 val fields = source.headers.joinToString(",") { "${it.name}: ${it.value}" }
                 engine.setProperty("http-header-fields", fields)
+            }
+            // 代理必须赶在 load 之前设：mpv 打开流时才读 http-proxy。
+            // 只写 127.0.0.1:7890 也认，补成 http://；空串就是直连（新会话默认如此）。
+            val address = proxy.trim()
+            if (address.isNotEmpty()) {
+                engine.setProperty(
+                    "http-proxy",
+                    if (address.contains("://")) address else "http://$address",
+                )
             }
         }
         // ExoPlayer 必须拿到 View 才能把解码帧送进 Surface；mpv 用 attach(surface)。
