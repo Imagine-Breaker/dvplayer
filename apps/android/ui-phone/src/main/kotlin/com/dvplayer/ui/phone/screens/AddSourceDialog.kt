@@ -129,7 +129,7 @@ fun AddSourceDialog(
                 },
                 enabled = canSubmit,
             ) {
-                Text("添加", color = if (canSubmit) p.accent else p.faint)
+                Text("添加", color = if (canSubmit) p.accentInk else p.faint)
             }
         },
         dismissButton = {

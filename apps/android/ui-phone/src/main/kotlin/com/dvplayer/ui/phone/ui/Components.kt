@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,11 +34,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dvplayer.core.MediaItem
 import com.dvplayer.core.PlayRecord
+import com.dvplayer.design.DvFonts
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.clickableNoRipple
+import com.dvplayer.design.pressScale
 import com.dvplayer.design.DvOnImage
 
 // ------------------------------------------------------------------ 基础
@@ -74,7 +78,7 @@ fun DvPill(
             Text(
                 text = badge.toString(),
                 style = DvType.Micro,
-                color = if (selected) p.onAccent else p.accent,
+                color = if (selected) p.onAccent else p.accentInk,
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
                     .background(if (selected) p.onAccent.copy(alpha = 0.18f) else p.accentSoft)
@@ -99,14 +103,19 @@ fun SectionHeader(
         Text(title, style = DvType.SectionTitle, color = p.text)
         Spacer(Modifier.weight(1f))
         if (trailing != null) {
+            // 计数 / 「全部 N 个」收进一枚小胶囊：比一行灰字更像栏目，也给了点击区。
             Text(
                 trailing,
-                style = DvType.Caption,
+                style = DvType.Micro,
                 color = p.faint,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(
+                        if (p.isDark) Color.White.copy(alpha = 0.07f)
+                        else Color.Black.copy(alpha = 0.045f),
+                    )
                     .then(if (onTrailing != null) Modifier.clickableNoRipple(onTrailing) else Modifier)
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
             )
         }
     }
@@ -243,7 +252,7 @@ fun SoftButton(
     ) {
         DvGlyph(
             glyph = if (active) glyph else DvGlyph.Heart,
-            tint = if (active) p.accent else p.muted,
+            tint = if (active) p.accentInk else p.muted,
             sizeDp = 13,
         )
         Spacer(Modifier.width(4.dp))
@@ -251,7 +260,7 @@ fun SoftButton(
             text,
             style = DvType.Caption,
             fontWeight = FontWeight.SemiBold,
-            color = if (active) p.accent else p.muted,
+            color = if (active) p.accentInk else p.muted,
             maxLines = 1,
         )
     }
@@ -268,7 +277,7 @@ fun IconAction(
     tintOverride: Color? = null,
 ) {
     val p = DvTheme.palette
-    val tint = tintOverride ?: if (active) p.accent else p.muted
+    val tint = tintOverride ?: if (active) p.accentInk else p.muted
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(9.dp))
@@ -335,15 +344,22 @@ fun PosterCard(
     fillWidth: Boolean = false,
 ) {
     val p = DvTheme.palette
+    val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = (if (fillWidth) modifier.fillMaxWidth() else modifier.width(width))
-            .clickableNoRipple(onClick),
+            .clickableNoRipple(interaction, onClick)
+            .pressScale(interaction),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(10.dp)),
+                .clip(RoundedCornerShape(DvSpace.PosterRadius))
+                .border(
+                    1.dp,
+                    if (p.isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f),
+                    RoundedCornerShape(DvSpace.PosterRadius),
+                ),
         ) {
             RemoteImage(posterPath, Modifier.fillMaxSize())
             if (badge != null) {
@@ -385,6 +401,7 @@ fun PosterCard(
             Text(
                 subtitle,
                 style = DvType.Micro,
+                fontFamily = DvFonts.Latin,
                 fontSize = DvType.Micro.fontSize,
                 color = p.faint,
                 maxLines = 1,
@@ -572,6 +589,7 @@ fun WideCard(
             Text(
                 subtitle,
                 style = DvType.Micro,
+                fontFamily = DvFonts.Latin,
                 fontSize = DvType.Micro.fontSize,
                 color = p.faint,
                 maxLines = 1,
@@ -630,7 +648,7 @@ fun EmptyHint(
                 .background(p.accentSoft),
             contentAlignment = Alignment.Center,
         ) {
-            DvGlyph(glyph, tint = p.accent, sizeDp = 20)
+            DvGlyph(glyph, tint = p.accentInk, sizeDp = 20)
         }
         Text(title, style = DvType.SectionTitle, color = p.text)
         Text(

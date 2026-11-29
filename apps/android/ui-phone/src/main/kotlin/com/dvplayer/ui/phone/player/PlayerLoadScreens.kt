@@ -18,12 +18,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.DvOnImage
 
 private val titleColor = Color(0xFFF5F5F8)
 private val bodyColor = DvOnImage.Secondary
-private val accentColor = Color(0xFFFFB020)
 
 /** 真实条目加载中。 */
 @Composable
@@ -62,7 +62,7 @@ fun PlayerErrorScreen(message: String, onBack: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             Text(
                 text = "返回",
-                color = accentColor,
+                color = DvTheme.palette.accentInk,
                 fontSize = DvType.CardTitle.fontSize,
                 modifier = Modifier
                     .clickable(onClick = onBack)

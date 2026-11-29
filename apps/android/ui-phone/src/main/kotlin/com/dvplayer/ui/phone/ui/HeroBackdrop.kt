@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -94,9 +95,15 @@ fun HeroBackdrop(
 
     val repo = LocalRepo.current
     val p = DvTheme.palette
-    var image by remember(path) { mutableStateOf<ImageBitmap?>(null) }
+    // 换图时不先清空：轮播切到下一张、新图还没解码好时，继续画上一张，
+    // 避免中间闪一帧纯底色（那也是一处「突然变了」）。图加载失败就停在上一张。
+    var image by remember { mutableStateOf<ImageBitmap?>(null) }
     // 图按宽度铺满后的下沿（相对容器高度），用来定位面板和文字。
     var imageBottomRatio by remember(path) { mutableStateOf(0f) }
+    // 图的逐行平均色（16 行）。底边过渡的每一档都用「图上同一行的颜色」当
+    // 目标色：不是把图淡到一个中间色（那必然经过一段灰），而是让图在自己原
+    // 来的颜色上越压越暗。颜色逐行对得上，就看不出过渡从哪一行开始。
+    var profile by remember { mutableStateOf<List<Color>>(emptyList()) }
 
     BoxWithConstraints(modifier.background(p.surfaceAlt)) {
         val widthPx = constraints.maxWidth
@@ -116,14 +123,15 @@ fun HeroBackdrop(
         }.coerceIn(startRatio + 0.01f, 1f)
 
         LaunchedEffect(path, widthPx, heightPx, startRatio, endRatio, fitWhole) {
-            image = null
             val raw = path?.let { repo.bitmap(it) } ?: return@LaunchedEffect
             if (widthPx <= 0 || heightPx <= 0) return@LaunchedEffect
             val fitPx = widthPx.toFloat() * raw.height / raw.width
             imageBottomRatio = (fitPx / heightPx).coerceIn(0.05f, 1f)
-            image = withContext(Dispatchers.Default) {
+            val built = withContext(Dispatchers.Default) {
                 makeBackdrop(raw, widthPx, heightPx, startRatio, endRatio, fitWhole)
             }
+            image = built.bitmap
+            profile = built.profile
         }
 
         // 图的实际高度（dp）回调给正文，决定文字从哪里开始。
@@ -152,18 +160,22 @@ fun HeroBackdrop(
                 .fillMaxHeight(imageBottomRatio.coerceAtLeast(0.08f))
                 .background(
                     Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.34f),
-                        0.18f to Color.Black.copy(alpha = 0.14f),
-                        0.62f to Color.Black.copy(alpha = 0.22f),
-                        1f to Color.Black.copy(alpha = 0.34f),
+                        0f to Color.Black.copy(alpha = 0.30f),
+                        0.22f to Color.Black.copy(alpha = 0.10f),
+                        0.60f to Color.Black.copy(alpha = 0.12f),
+                        1f to Color.Black.copy(alpha = 0.16f),
                     ),
                 ),
         )
 
-        // 底边淡到页面底色。必须用「背景色的透明」，Color.Transparent 是黑色透明，
-        // 插值到浅色背景会先变黑再变白，看着像一条硬缝。
+        // 底边：用图自己的逐行颜色把它一段段压暗，最后落到页面底色。
         //
-        // 剧照要留着，只在「白字内容结束之后」淡到页面底色，再往下的选集 /
+        // 关键在「目标色 = 图上同一行的颜色」。如果目标是一个固定的中间色
+        // （平均色、灰、背景色），亮图和目标色之间必然经过一段既不亮也不黑
+        // 的灰色，那就是肉眼看到的「突然变了」。逐行取色时，每一行只是比它
+        // 自己暗一点，色相一路不断，直到最后几行才换成页面底色。
+        //
+        // 剧照要留着，只在「白字内容结束之后」开始压暗，再往下的选集 /
         // 媒体信息就是页面底色（浅色主题白、深色主题黑）。按 dp 定位，两个主题
         // 用同一套位置，换主题时过渡带不会上下跳。
         val byDp = fadeStartDp != Dp.Unspecified && fadeEndDp != Dp.Unspecified
@@ -171,44 +183,49 @@ fun HeroBackdrop(
             with(density) { fadeStartDp.toPx() } / heightPx
         } else {
             bottomFadeStart
-        }.coerceIn(0f, 0.98f)
+        }.coerceIn(0f, 0.96f)
         val fadeEndRatio = if (byDp) {
             with(density) { fadeEndDp.toPx() } / heightPx
         } else {
-            (fadeStartRatio + (1f - fadeStartRatio) * 0.86f)
-        }.coerceIn(fadeStartRatio + 0.005f, 1f)
+            (fadeStartRatio + (1f - fadeStartRatio) * 0.94f)
+        }.coerceIn(fadeStartRatio + 0.02f, 1f)
+        // 前 62% 的过渡段是「图 → 压暗的图」，剩下的是「压暗的图 → 页面底色」。
+        val glowEnd = fadeStartRatio + (fadeEndRatio - fadeStartRatio) * 0.62f
 
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to p.background.copy(alpha = 0f),
-                        fadeStartRatio to p.background.copy(alpha = 0f),
-                        // 中间一档抬得高一点：过渡段约 160dp，这一段是图的下半部，
-                        // 抬得快一点才不会拖一条长长的灰带。
-                        // 深色主题再厚一档：底色几乎是不透的黑，压下去图就退干净了；
-                        // 浅色主题留一点图，白雾太重会显得脏。
-                        (fadeStartRatio + (fadeEndRatio - fadeStartRatio) * 0.55f) to
-                            p.background.copy(
-                                alpha = when {
-                                    !byDp -> 0.55f
-                                    p.isDark -> 0.86f
-                                    else -> 0.72f
-                                },
-                            ),
-                        fadeEndRatio to
-                            p.background.copy(
-                                alpha = when {
-                                    !byDp -> 0.90f
-                                    p.isDark -> 0.98f
-                                    else -> 0.94f
-                                },
-                            ),
-                        1f to p.background,
-                    ),
-                ),
-        )
+        val prof = profile
+        if (prof.isNotEmpty()) {
+            // 换色目标：深色往黑压，浅色往白提。再随过渡进度加深，避免在
+            // 过渡起点就整块变暗（那样也会跳一下）。
+            fun darken(c: Color, t: Float): Color {
+                val k = if (p.isDark) 0.24f + 0.42f * t else 0.22f + 0.46f * t
+                return lerpColor(c, if (p.isDark) Color.Black else Color.White, k)
+            }
+            val steps = 16
+            val stops = ArrayList<Pair<Float, Color>>(steps * 2 + 4)
+            stops += 0f to Color.Transparent
+            stops += fadeStartRatio to Color.Transparent
+            for (i in 1..steps) {
+                val t = i / steps.toFloat()
+                val y = fadeStartRatio + (glowEnd - fadeStartRatio) * t
+                val ease = t * t * (3f - 2f * t)
+                stops += y to darken(profileAt(prof, y), t).copy(alpha = ease)
+            }
+            // 第二段：颜色本身从「最后一行压暗后的图色」插值到页面底色，
+            // alpha 始终是 1，所以没有第二道 alpha 台阶。
+            val tail = darken(profileAt(prof, glowEnd), 1f)
+            for (i in 1..steps) {
+                val t = i / steps.toFloat()
+                val y = glowEnd + (fadeEndRatio - glowEnd) * t
+                val ease = t * t * (3f - 2f * t)
+                stops += y to lerpColor(tail, p.background, ease)
+            }
+            if (fadeEndRatio < 0.999f) stops += 1f to p.background
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(*stops.toTypedArray())),
+            )
+        }
     }
 }
 
@@ -230,6 +247,10 @@ private fun ImageOnlyBackdrop(
     var image by remember(path) { mutableStateOf<ImageBitmap?>(null) }
     var aspect by remember(path) { mutableStateOf(0f) }
     val density = LocalDensity.current
+    // 这个 Composable 在详情页里位于可滚动容器内，constraints.maxHeight 是
+    // Infinity，拿它算比例会得到无穷大。屏高从根上量的窗口尺寸取。
+    val windowHeight = LocalDvWindow.current.height
+    val screenH = if (windowHeight > 0.dp) windowHeight else 780.dp
 
     BoxWithConstraints(modifier.background(p.background)) {
         val widthPx = constraints.maxWidth
@@ -238,6 +259,11 @@ private fun ImageOnlyBackdrop(
         // 图的完整高度：按宽度铺满后的自然高度（两边不裁），「显示全」靠它。
         // 横图在竖屏里就是这个高度，没法再高——再高就必须裁左右或拉变形。
         val fitH = if (aspect > 0f) widthDp * aspect else 0.dp
+        // 竖版剧照按宽度铺满会有整屏高（常见 2:3 / 9:16 的剧照），第一屏全被图
+        // 占掉、信息层要滑一下才露出来。所以给图上沿高度设一个上限（屏高 54%），
+        // 超出的部分上下裁掉——剧照主体一般在中间，裁完仍然完整。
+        val maxH = screenH * 0.54f
+        val drawnH = if (fitH > maxH) maxH else fitH
 
         LaunchedEffect(path, widthPx) {
             image = null
@@ -246,14 +272,17 @@ private fun ImageOnlyBackdrop(
             aspect = raw.height.toFloat() / raw.width
             image = withContext(Dispatchers.Default) { raw.asImageBitmap() }
         }
-        LaunchedEffect(fitH) { onImageHeight(fitH) }
+        LaunchedEffect(drawnH) { onImageHeight(drawnH) }
 
         if (fitH > 0.dp && image != null) {
-            // 按宽度铺满、完整显示，不裁两边、不拉伸。
+            // 按宽度铺满、完整显示，不裁两边、不拉伸；超过上限时裁上下。
             Image(
                 bitmap = image!!,
                 contentDescription = null,
-                modifier = Modifier.fillMaxWidth().height(fitH),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(drawnH)
+                    .clipToBounds(),
                 contentScale = ContentScale.FillWidth,
             )
 
@@ -262,7 +291,8 @@ private fun ImageOnlyBackdrop(
             // 并且正好在图的下沿收到纯色，之后一直是纯色。
             // 终点必须落在图的下沿：若拖到图外，图的下边缘还留着一点图像、
             // 紧接着就是纯底色，会看见「渐变没走完被纯色盖住」的那道边。
-            val containerPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+            // 渐变要铺整个页面高度（图下面是页面底色），同样不能拿 constraints。
+            val containerPx = with(density) { (drawnH.coerceAtLeast(screenH)).toPx() }
             fun at(dp: Dp) = (with(density) { dp.toPx() } / containerPx).coerceIn(0f, 1f)
             val fadeBand = 88.dp
             Box(
@@ -271,8 +301,8 @@ private fun ImageOnlyBackdrop(
                     .background(
                         Brush.verticalGradient(
                             0f to p.background.copy(alpha = 0f),
-                            at(fitH - fadeBand) to p.background.copy(alpha = 0f),
-                            at(fitH) to p.background,
+                            at(drawnH - fadeBand) to p.background.copy(alpha = 0f),
+                            at(drawnH) to p.background,
                             1f to p.background,
                         ),
                     ),
@@ -301,6 +331,12 @@ private fun ImageOnlyBackdrop(
  * 裁剪以顶部对齐（不是居中）：手机上容器比图窄，居中会把顶部一起裁掉，
  * 看着像「图上少了一块」。
  */
+private class BuiltBackdrop(
+    val bitmap: ImageBitmap,
+    /** 逐行平均色，索引 0 在顶部、最后一项在底部。 */
+    val profile: List<Color>,
+)
+
 private fun makeBackdrop(
     src: Bitmap,
     targetW: Int,
@@ -308,21 +344,25 @@ private fun makeBackdrop(
     blurStart: Float,
     blurEnd: Float,
     fitWhole: Boolean,
-): ImageBitmap {
-    if (targetW <= 0 || targetH <= 0) return src.asImageBitmap()
+): BuiltBackdrop {
+    if (targetW <= 0 || targetH <= 0) {
+        return BuiltBackdrop(src.asImageBitmap(), rowProfile(src))
+    }
 
     // 到屏幕宽度就够了（再大是白占内存）。
     val baseW = min(targetW, 720).coerceAtLeast(1)
     val baseH = (baseW.toFloat() * targetH / targetW).roundToInt().coerceAtLeast(1)
 
     val cover = scaleCover(src, baseW, baseH)
+    // 剖面要按容器几何（cover 裁过的那张）取样，才能和屏幕上的行一一对应。
+    val profile = rowProfile(cover)
     if (!fitWhole) {
         val bg = blur(cover, baseW, baseH)
         val mixed = mixRows(cover, bg, baseW, baseH, blurStart, blurEnd)
         // 中间图用完就放：一台 2G 内存的机器上，几张整屏位图叠在一起很容易 OOM。
         cover.recycle()
         bg.recycle()
-        return mixed.asImageBitmap()
+        return BuiltBackdrop(mixed.asImageBitmap(), profile)
     }
     cover.recycle()
 
@@ -341,14 +381,14 @@ private fun makeBackdrop(
         val mixed = mixRows(coverFull, bg, baseW, baseH, blurStart, blurEnd)
         coverFull.recycle()
         bg.recycle()
-        return mixed.asImageBitmap()
+        return BuiltBackdrop(mixed.asImageBitmap(), profile)
     }
     val fit = Bitmap.createScaledBitmap(src, baseW, fitH, true)
     val ambient = ambientBlur(fit, baseW, baseH)
     val mixed = fitThenAmbient(fit, ambient, baseW, baseH, blurStart)
     fit.recycle()
     ambient.recycle()
-    return mixed.asImageBitmap()
+    return BuiltBackdrop(mixed.asImageBitmap(), profile)
 }
 
 /**
@@ -567,3 +607,49 @@ private fun blurAxis(
         }
     }
 }
+
+
+/** 逐行平均色：缩到 8 x 16 再按行取平均，够用且很快。 */
+private fun rowProfile(src: Bitmap, rows: Int = 16): List<Color> {
+    val w = 8
+    val small = Bitmap.createScaledBitmap(src, w, rows, true)
+    val px = IntArray(w * rows)
+    small.getPixels(px, 0, w, 0, 0, w, rows)
+    small.recycle()
+    return (0 until rows).map { y ->
+        var r = 0
+        var g = 0
+        var b = 0
+        for (x in 0 until w) {
+            val c = px[y * w + x]
+            r += (c shr 16) and 0xFF
+            g += (c shr 8) and 0xFF
+            b += c and 0xFF
+        }
+        Color(
+            red = r.toFloat() / (w * 255f),
+            green = g.toFloat() / (w * 255f),
+            blue = b.toFloat() / (w * 255f),
+            alpha = 1f,
+        )
+    }
+}
+
+/** 按容器高度比例取剖面里那一行的颜色（相邻两行线性插值）。 */
+private fun profileAt(profile: List<Color>, ratio: Float): Color {
+    if (profile.isEmpty()) return Color.Transparent
+    val f = ratio.coerceIn(0f, 1f) * (profile.size - 1)
+    val i = f.toInt().coerceIn(0, profile.size - 1)
+    val j = (i + 1).coerceAtMost(profile.size - 1)
+    return lerpColor(profile[i], profile[j], f - i)
+}
+
+/** 两个颜色按比例插值（Compose 的 lerp 只吃 Color，这里避免再引一个 import）。 */
+private fun lerpColor(from: Color, to: Color, t: Float): Color = Color(
+    red = from.red + (to.red - from.red) * t,
+    green = from.green + (to.green - from.green) * t,
+    blue = from.blue + (to.blue - from.blue) * t,
+    alpha = from.alpha + (to.alpha - from.alpha) * t,
+)
+
+

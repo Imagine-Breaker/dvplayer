@@ -48,7 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dvplayer.design.DvColors
+import com.dvplayer.design.DvFonts
+import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.DvOnImage
 import com.dvplayer.ui.phone.ui.LocalStillLoader
@@ -58,7 +59,6 @@ object PlayerDimens {
     val TopBar = 40.dp
     val BottomBar = 40.dp
     val Edge = 12.dp
-    val Accent = DvColors.Accent
 }
 
 private val white90 = Color(0xFFF5F5F8)
@@ -223,8 +223,12 @@ fun SpecChip(text: String, accent: Boolean = false) {
     Text(
         text = text,
         color = Color.White,
+        fontFamily = DvFonts.Latin,
         modifier = Modifier
-            .background(if (accent) Color(0x33FFB020) else Color(0x66000000), RoundedCornerShape(4.dp))
+            .background(
+                if (accent) DvTheme.palette.accent.copy(alpha = 0.24f) else Color(0x66000000),
+                RoundedCornerShape(4.dp),
+            )
             .padding(horizontal = 5.dp, vertical = 2.dp),
     )
 }
@@ -249,6 +253,8 @@ fun PlayerProgress(
     val total = durationMs.coerceAtLeast(1)
     val played = (positionMs.toFloat() / total).coerceIn(0f, 1f)
     val buffered = (bufferedMs.toFloat() / total).coerceIn(played, 1f)
+    // 强调色跟设置走：进度条已看部分、选中态都用它。
+    val accent = DvTheme.palette.accent
 
     Canvas(
         modifier = modifier
@@ -285,7 +291,7 @@ fun PlayerProgress(
             cornerRadius = radius,
         )
         drawRoundRect(
-            color = PlayerDimens.Accent,
+            color = accent,
             topLeft = Offset(0f, cy - line / 2f),
             size = Size(size.width * played, line),
             cornerRadius = radius,
@@ -357,6 +363,7 @@ fun PlayerBottomChrome(
             Text(
                 text = formatTime(positionMs),
                 color = Color.White,
+                fontFamily = DvFonts.Latin,
                 fontSize = timeSize,
                 fontWeight = FontWeight.Medium,
             )
@@ -372,6 +379,7 @@ fun PlayerBottomChrome(
             Text(
                 text = formatTime(model.durationMs),
                 color = Color.White,
+                fontFamily = DvFonts.Latin,
                 fontSize = timeSize,
             )
         }
@@ -667,7 +675,7 @@ fun PlayerSideActions(
         ) {
             DvIcon(
                 DvIcon.Lock,
-                tint = if (locked) PlayerDimens.Accent else Color.White,
+                tint = if (locked) DvTheme.palette.accentInk else Color.White,
                 sizeDp = 18,
             )
         }

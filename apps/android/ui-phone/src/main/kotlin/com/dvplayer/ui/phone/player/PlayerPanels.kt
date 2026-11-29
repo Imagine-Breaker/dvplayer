@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dvplayer.design.DvColors
+import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 
 enum class PlayerPanel { None, Audio, Subtitle, Episodes, Info }
@@ -45,7 +46,6 @@ private val divider = Color(0xFF3B3B49)
 private val text = DvColors.Text
 private val subtle = DvColors.Subtle
 private val muted = DvColors.Muted
-private val accent = DvColors.Accent
 
 /** 底部弹出的选择面板：音轨 / 字幕 / 选集。 */
 @Composable
@@ -174,7 +174,7 @@ private fun TrackList(tracks: List<PlayerTrack>, onPick: (Int) -> Unit) {
                     Text(track.detail, color = muted, fontSize = DvType.Micro.fontSize)
                 }
                 if (track.selected) {
-                    DvIcon(DvIcon.Check, tint = accent, sizeDp = 16)
+                    DvIcon(DvIcon.Check, tint = DvTheme.palette.accentInk, sizeDp = 16)
                 }
             }
         }
@@ -341,12 +341,12 @@ fun PlayerInfoPanel(
             model.video.warning?.let { warning ->
                 Text(
                     text = warning,
-                    color = accent,
+                    color = DvTheme.palette.accentInk,
                     fontSize = DvType.Micro.fontSize,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 4.dp, bottom = 12.dp)
-                        .background(Color(0x14FFB020), RoundedCornerShape(6.dp))
+                        .background(DvTheme.palette.accent.copy(alpha = 0.10f), RoundedCornerShape(6.dp))
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                 )
             }
@@ -419,7 +419,7 @@ private fun PickRow(track: PlayerTrack, onClick: () -> Unit) {
             Text(track.detail, color = muted)
         }
         if (track.selected) {
-            DvIcon(DvIcon.Check, tint = accent, sizeDp = 15)
+            DvIcon(DvIcon.Check, tint = DvTheme.palette.accentInk, sizeDp = 15)
         }
     }
 }

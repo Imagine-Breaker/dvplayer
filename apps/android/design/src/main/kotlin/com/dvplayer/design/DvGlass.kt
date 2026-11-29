@@ -333,7 +333,7 @@ private fun TabItem(
 ) {
     val p = DvTheme.palette
     // 雾是浅色时用正文色：未选中的图标 / 文字要压得住，不能灰成一团。
-    val tint = if (selected) p.accent else if (p.isDark) p.subtle else p.text.copy(alpha = 0.80f)
+    val tint = if (selected) p.accentInk else if (p.isDark) p.subtle else p.text.copy(alpha = 0.80f)
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(percent = 50))
@@ -368,6 +368,16 @@ fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier = this.composed {
     val source = remember { MutableInteractionSource() }
     this.clickable(interactionSource = source, indication = null, onClick = onClick)
 }
+
+/** 同上，但由调用方持有 [interaction]，好让 [pressScale] 观察按压态。 */
+fun Modifier.clickableNoRipple(
+    interaction: MutableInteractionSource,
+    onClick: () -> Unit,
+): Modifier = this.clickable(
+    interactionSource = interaction,
+    indication = null,
+    onClick = onClick,
+)
 
 /**
  * 内容页骨架：背景 + 内容 + 浮空 tab。

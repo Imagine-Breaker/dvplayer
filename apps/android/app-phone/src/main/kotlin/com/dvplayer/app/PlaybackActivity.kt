@@ -44,6 +44,7 @@ import com.dvplayer.player.EngineId
 import com.dvplayer.player.EngineRouter
 import com.dvplayer.player.PlaybackMemory
 import com.dvplayer.player.TrackKind
+import com.dvplayer.ui.phone.data.AppearancePrefs
 import com.dvplayer.ui.phone.data.PhoneRepoHolder
 import com.dvplayer.ui.phone.player.PlayerDemo
 import com.dvplayer.ui.phone.player.PlayerErrorScreen
@@ -138,7 +139,8 @@ class PlaybackActivity : ComponentActivity() {
         val itemId = intent.getStringExtra("item")?.takeIf { it.isNotBlank() }
 
         setContent {
-            DvTheme {
+            // 播放页固定深色，但强调色跟着设置走（进度条、选中 chip 都由调色板取色）。
+            DvTheme(darkTheme = true, accent = AppearancePrefs.accentOf(this@PlaybackActivity)) {
                 // 剧照走主界面那个仓库的位图缓存；拿不到就退回占位色块。
                 CompositionLocalProvider(
                     LocalStillLoader provides { path -> PhoneRepoHolder.repo?.bitmap(path) },

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Text
@@ -38,6 +39,7 @@ import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.LocalDvWindow
 import com.dvplayer.design.TabReserve
+import com.dvplayer.design.appearStagger
 import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.ui.phone.data.PhoneRepository
 import com.dvplayer.ui.phone.ui.DvPill
@@ -177,10 +179,12 @@ fun CategoryScreen(
                 }
             }
 
-            items(items, key = { it.id }) { item ->
+            itemsIndexed(items, key = { _, it -> it.id }) { index, item ->
                 PosterCard(
                     item = item,
                     onClick = { onOpenDetail(item.id) },
+                    // 首屏逐张淡入（每张晚 26ms），滚回来不重播。
+                    modifier = Modifier.appearStagger(index),
                     fillWidth = true,
                 )
             }
@@ -197,7 +201,7 @@ fun CategoryScreen(
                         Text(
                             if (loading) "加载中…" else "加载更多",
                             style = DvType.Caption,
-                            color = p.accent,
+                            color = p.accentInk,
                         )
                     }
                 }

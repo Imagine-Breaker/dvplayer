@@ -4,9 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,7 +41,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -62,15 +66,16 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
+import com.dvplayer.design.DvFonts
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvOnImage
-import com.dvplayer.design.DvPalettes
+import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
-import com.dvplayer.design.LocalDvPalette
 import com.dvplayer.design.DvType
 import com.dvplayer.design.LocalDvWindow
 import com.dvplayer.design.TabReserve
 import com.dvplayer.design.clickableNoRipple
+import com.dvplayer.design.pressScale
 import com.dvplayer.ui.phone.data.PhoneRepository
 import com.dvplayer.ui.phone.data.TrackPrefs
 import com.dvplayer.ui.phone.ui.HeroBackdrop
@@ -93,13 +98,10 @@ fun DetailScreen(
     onBack: () -> Unit,
     onPlay: (String, String?) -> Unit,
 ) {
-    // 详情页整页压在大图（它的模糊版）上。深色主题照旧用深色调色板；
-    // 浅色主题下背景压白雾、正文和卡片都走浅色，否则「浅色模式」打开还是
-    // 一整页黑底白字。图上的文字色由 DvPalette.onImage* 一组扩展决定。
-    val palette = if (isSystemInDarkTheme()) DvPalettes.Dark else DvPalettes.Light
-    CompositionLocalProvider(LocalDvPalette provides palette) {
-        DetailBody(repo = repo, itemId = itemId, onBack = onBack, onPlay = onPlay)
-    }
+    // 详情页整页压在大图（它的模糊版）上：浅色主题下背景压白雾、正文和卡片走浅色，
+    // 深色主题照旧。深浅和强调色都跟随 App 设置（不能自己读系统主题——那样在
+    // 「固定浅色 / 固定深色」下会和其它页不一致，主题色也会掉回默认蓝）。
+    DetailBody(repo = repo, itemId = itemId, onBack = onBack, onPlay = onPlay)
 }
 
 @Composable
@@ -202,6 +204,11 @@ private fun DetailBody(
     } else {
         240.dp
     }
+    // 手机：信息层是一张压在图上沿的板子——从图下沿往上盖 56dp、顶角 22dp，
+    // 图的下边缘收在板子后面，不再是一条「渐变刚好走完」的直线。
+    // 平板是双栏、文字本来就压在模糊图上，不套这层。
+    val sheetOverlap = 56.dp
+    val sheetTop = if (twoColumn) 0.dp else (textTopPadding - 30.dp - sheetOverlap).coerceAtLeast(0.dp)
 
     val d = detail
     val playTarget = d?.playItemId ?: d?.singleChildId ?: itemId
@@ -240,7 +247,68 @@ private fun DetailBody(
                         onImageHeight = { backdropImageHeight = it },
                     )
                 }
-                Column(modifier = Modifier.fillMaxWidth()) {
+                // 内容整块往上提 sheetOverlap，顶角切圆并铺页面底色 = 一张压在
+                // 图上的板子；圆角外侧露出一点图，边缘才有厚度。
+                //
+                // 板子不是一块纯色：顶部 1dp 高光 + 一层同色光晕（surface 从上往下
+                // 淡掉）+ 一小段强调色冷光。少了这三样，深色下标题区就是一片死黑，
+                // 和上下两块割裂；有了它们才像一块压在剧照上的玻璃，而不是抠出来的洞。
+                val sheetShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = sheetTop)
+                        .then(
+                            if (twoColumn) {
+                                Modifier
+                            } else {
+                                Modifier
+                                    .clip(sheetShape)
+                                    .drawBehind {
+                                        drawRect(p.background)
+                                        // 顶部同色光晕：固定 360dp 收干净，不跟内容高度拉伸。
+                                        val glowH = 360.dp.toPx().coerceAtMost(size.height)
+                                        if (glowH > 0f) {
+                                            drawRect(
+                                                brush = Brush.verticalGradient(
+                                                    0f to p.surface,
+                                                    0.42f to p.surface.copy(alpha = 0.46f),
+                                                    1f to Color.Transparent,
+                                                    startY = 0f,
+                                                    endY = glowH,
+                                                ),
+                                                size = Size(size.width, glowH),
+                                            )
+                                        }
+                                        // 强调色冷光：只铺 240dp，很淡，玻璃被上方画面照亮的感觉。
+                                        val tintH = 240.dp.toPx().coerceAtMost(size.height)
+                                        if (tintH > 0f) {
+                                            drawRect(
+                                                brush = Brush.verticalGradient(
+                                                    0f to p.accent.copy(alpha = if (p.isDark) 0.10f else 0.05f),
+                                                    1f to Color.Transparent,
+                                                    startY = 0f,
+                                                    endY = tintH,
+                                                ),
+                                                size = Size(size.width, tintH),
+                                            )
+                                        }
+                                        // 顶边 1dp 高光：中间亮、两头淡，像玻璃的棱。
+                                        drawRect(
+                                            brush = Brush.horizontalGradient(
+                                                listOf(
+                                                    Color.Transparent,
+                                                    if (p.isDark) Color.White.copy(alpha = 0.20f)
+                                                    else Color.Black.copy(alpha = 0.07f),
+                                                    Color.Transparent,
+                                                ),
+                                            ),
+                                            size = Size(size.width, 1.dp.toPx()),
+                                        )
+                                    }
+                            },
+                        ),
+                ) {
                     // 平板：左海报 + 右信息并排，标题不再孤零零地漂在大图上；
                     // 手机（compact）保持原样：图 240dp，文字照旧往下排。
                     Row(
@@ -248,7 +316,7 @@ private fun DetailBody(
                             .fillMaxWidth()
                             .padding(
                                 start = if (twoColumn) 32.dp else 0.dp,
-                                top = if (twoColumn) 88.dp else 0.dp,
+                                top = if (twoColumn) 88.dp else sheetOverlap + 30.dp,
                             ),
                         horizontalArrangement = Arrangement.spacedBy(if (twoColumn) 28.dp else 0.dp),
                         verticalAlignment = Alignment.Top,
@@ -268,7 +336,6 @@ private fun DetailBody(
                                 .padding(
                                     start = if (twoColumn) 0.dp else 20.dp,
                                     end = if (twoColumn) 32.dp else 20.dp,
-                                    top = textTopPadding,
                                     bottom = 0.dp,
                                 ),
                         ) {
@@ -654,26 +721,33 @@ private fun PlayPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // 压在剧照上时用白胶囊（macOS 的样子）；手机上浅色主题正文在浅底上，
-    // 白胶囊会糊掉，改强调色。
-    val light = onLightPage()
-    val bg = if (light) DvTheme.palette.accent else Color.White
-    val fg = if (light) DvTheme.palette.onAccent else Color.Black
+    // 强调色渐变胶囊：顶部提亮、底部压深，再加一圈白色细描边。纯白 / 纯黑
+    // 的实心胶囊在深色页面上像贴纸，渐变 + 描边才有「灯从上面打下来」的立体感。
+    val p = DvTheme.palette
+    val pillShape = RoundedCornerShape(percent = 50)
+    val fill = Brush.verticalGradient(
+        listOf(
+            lerp(p.accent, Color.White, 0.18f),
+            p.accent,
+            lerp(p.accent, Color.Black, 0.20f),
+        ),
+    )
     // 宽度写死：续播文案长短（第几集 / 时间）不再让按钮忽大忽小。
     Row(
         modifier = modifier
             .width(208.dp)
             .height(50.dp)
-            .clip(RoundedCornerShape(percent = 50))
-            .background(bg)
+            .clip(pillShape)
+            .background(fill)
+            .border(1.dp, Color.White.copy(alpha = 0.20f), pillShape)
             .clickableNoRipple(onClick),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        DvGlyph(glyph = DvGlyph.Play, tint = fg, sizeDp = 17)
+        DvGlyph(glyph = DvGlyph.Play, tint = p.onAccent, sizeDp = 17)
         Text(
             text,
-            color = fg,
+            color = p.onAccent,
             fontSize = DvType.SectionTitle.fontSize,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -785,12 +859,14 @@ private fun GlassAction(
 private fun EpisodeCard(ep: MediaItem, active: Boolean = false, onClick: () -> Unit) {
     val p = DvTheme.palette
     val number = ep.episodeNumber?.takeIf { it > 0 }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(DvSpace.PosterRadius)
+    val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .width(176.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickableNoRipple(onClick),
+            .clip(RoundedCornerShape(DvSpace.PosterRadius))
+            .clickableNoRipple(interaction, onClick)
+            .pressScale(interaction, pressed = 0.96f),
     ) {
         Box(
             modifier = Modifier
@@ -804,6 +880,8 @@ private fun EpisodeCard(ep: MediaItem, active: Boolean = false, onClick: () -> U
             if (number != null) {
                 Text(
                     "E%02d".format(number),
+                    fontFamily = DvFonts.Latin,
+                    fontSize = DvType.Badge.fontSize,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     modifier = Modifier
@@ -835,7 +913,7 @@ private fun EpisodeCard(ep: MediaItem, active: Boolean = false, onClick: () -> U
         Text(
             if (number != null) "第 $number 集" else cleanTitle(ep.title),
             fontSize = DvType.Caption.fontSize,
-            color = if (active) p.accent else p.text,
+            color = if (active) p.accentInk else p.text,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
@@ -941,16 +1019,37 @@ private fun ActionPill(
 /** 图上的一行小标签：white 0.18 底。 */
 @Composable
 private fun Chip(text: String) {
+    val p = DvTheme.palette
+    val onImage = LocalDvWindow.current.medium
+    val shape = RoundedCornerShape(5.dp)
     Text(
         text = text,
+        // 规格全是拉丁（720p / SDR / 1080×1920）；「26 集」的汉字会自然回落系统字体。
+        fontFamily = DvFonts.Latin,
         fontSize = DvType.Caption.fontSize,
-        color = photoText(),
+        color = if (onImage) DvOnImage.Primary else p.subtle,
         modifier = Modifier
-            .clip(RoundedCornerShape(5.dp))
-            // 浅色主题的正文在浅底上：胶囊要立得住，否则和底色糊在一起。
+            .clip(shape)
+            // 落在板子上时用「一档浅底 + 1dp 发丝边」：深色下原来的白 0.22
+            // 是一块实心灰，和纯黑背景拼在一起很硬。
             .background(
-                if (onLightPage()) DvTheme.palette.glassPill
-                else Color.White.copy(alpha = 0.22f),
+                when {
+                    onImage -> Color.White.copy(alpha = 0.18f)
+                    p.isDark -> Color.White.copy(alpha = 0.06f)
+                    else -> p.surface
+                },
+            )
+            .then(
+                if (onImage) {
+                    Modifier
+                } else {
+                    Modifier.border(
+                        1.dp,
+                        if (p.isDark) Color.White.copy(alpha = 0.10f)
+                        else Color.Black.copy(alpha = 0.06f),
+                        shape,
+                    )
+                },
             )
             .padding(horizontal = 8.dp, vertical = 3.dp),
     )
@@ -989,7 +1088,18 @@ private fun SectionTitle(
             modifier = Modifier.weight(1f),
         )
         if (trailing != null) {
-            Text(trailing, fontSize = DvType.Caption.fontSize, color = p.faint)
+            Text(
+                trailing,
+                style = DvType.Micro,
+                color = p.faint,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(
+                        if (p.isDark) Color.White.copy(alpha = 0.07f)
+                        else Color.Black.copy(alpha = 0.045f),
+                    )
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
         }
     }
 }
@@ -1191,13 +1301,13 @@ private fun TrackPickerDialog(
                         Text(
                             label,
                             fontSize = DvType.Body.fontSize,
-                            color = if (index == selected) p.accent else p.text,
+                            color = if (index == selected) p.accentInk else p.text,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
                         if (index == selected) {
-                            DvGlyph(glyph = DvGlyph.CheckCircle, tint = p.accent, sizeDp = 16)
+                            DvGlyph(glyph = DvGlyph.CheckCircle, tint = p.accentInk, sizeDp = 16)
                         }
                     }
                 }

@@ -1,5 +1,10 @@
 package com.dvplayer.ui.phone.screens
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -32,8 +38,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,12 +54,15 @@ import com.dvplayer.core.MediaDetail
 import com.dvplayer.core.MediaItem
 import com.dvplayer.core.MediaLibrary
 import com.dvplayer.core.PlayRecord
+import com.dvplayer.design.DvFonts
 import com.dvplayer.design.DvGlyph
+import com.dvplayer.design.DvSkeleton
 import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.LocalDvWindow
 import com.dvplayer.design.TabReserve
+import com.dvplayer.design.appearStagger
 import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.design.DvOnImage
 import com.dvplayer.ui.phone.data.PhoneRepository
@@ -126,10 +139,21 @@ fun SourceHomeScreen(
             val window = LocalDvWindow.current
             val heroHeight =
                 if (window.compact) 392.dp else (window.width * 0.58f).coerceIn(340.dp, 520.dp)
+            // 源里没有带图的条目（本地目录常见）时别留一整屏空白：只留一条
+            // 放返回键和源名的窄栏，下面的列表整体上移。
+            val heroPresent = hero != null
+            // Ken Burns：每换一张图，从 1.0 在 6.5 秒里慢慢推到 1.045。只给 hero，
+            // 列表不动——低端机上整屏缩放会掉帧。换图时归位，所以看不到回弹。
+            val kenBurns = remember { Animatable(1f) }
+            LaunchedEffect(hero?.id) {
+                kenBurns.snapTo(1f)
+                kenBurns.animateTo(1.045f, tween(6_500, easing = LinearEasing))
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(heroHeight)
+                    .height(if (heroPresent) heroHeight else 96.dp)
+                    .clipToBounds()
                     // 整块都能点进详情：之前只有底部那几行字挂了 clickable，
                     // 点图片中间没反应。
                     .then(
@@ -140,18 +164,47 @@ fun SourceHomeScreen(
                         },
                     ),
             ) {
-                HeroBackdrop(
-                    path = hero?.backdrop ?: hero?.poster,
-                    modifier = Modifier.fillMaxSize(),
-                    // 图要露得更多：模糊和渐隐都往下压，别让整块 hero 都糊成毛玻璃。
-                    bottomFadeStart = 0.50f,
-                    blurStart = 0.44f,
-                    blurEnd = 0.80f,
-                )
+                if (!loaded && hero == null) {
+                    // 首屏还没拉到数据：先铺一块呼吸的骨架，避免「黑一下再蹦出来」。
+                    DvSkeleton(Modifier.fillMaxSize(), corner = 0.dp)
+                } else {
+                    Crossfade(
+                        targetState = heroIndex,
+                        animationSpec = tween(650),
+                        label = "heroCrossfade",
+                    ) { index ->
+                        val shown = heroes.getOrNull(index)
+                        HeroBackdrop(
+                            path = shown?.backdrop ?: shown?.poster,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = kenBurns.value
+                                    scaleY = kenBurns.value
+                                },
+                            // 图要露得更多，也不做模糊：底边是「用图自己的颜色
+                            // 逐行压暗」，糊一层反而会多出一条模糊带。
+                            bottomFadeStart = 0.42f,
+                            blurStart = 0.94f,
+                            blurEnd = 1f,
+                        )
+                    }
+                }
 
                 if (hero != null) {
+                    // hero 底部已经渐隐到页面底色，所以文字颜色要跟着主题走：
+                    // 深色下白字，浅色下深字——否则浅色主题里标题是一白片。
+                    val p = DvTheme.palette
+                    val onHero = if (p.isDark) DvOnImage.Primary else p.text
+                    val onHeroSub = if (p.isDark) DvOnImage.Secondary else p.muted
+                    // 玻璃小胶囊：半透明底 + 一圈发丝边。实心 0.22 的白是一块
+                    // 灰方块，压在剧照上很硬；描边才让它像一片玻璃片。
+                    val chipBg =
+                        if (p.isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.62f)
+                    val chipLine =
+                        if (p.isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.05f)
                     // 照 macOS 首页 hero：标题 / meta / chips / 简介水平居中贴底，
-                    // 下面是圆点（可点，也可以等它自己轮播）。
+                    // 下面是轮播指示（可点，也可以等它自己轮播）。
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -169,7 +222,16 @@ fun SourceHomeScreen(
                             fontSize = DvType.PageTitle.fontSize,
                             lineHeight = 32.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = DvOnImage.Primary,
+                            color = onHero,
+                            // 深色下白字压在亮剧照上时，渐隐未必够：补一层软阴影。
+                            // 浅色下是深字压在浅底上，加阴影反而发脏。
+                            style = TextStyle(
+                                shadow = if (p.isDark) {
+                                    Shadow(Color.Black.copy(alpha = 0.45f), blurRadius = 14f)
+                                } else {
+                                    null
+                                },
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
@@ -179,7 +241,7 @@ fun SourceHomeScreen(
                             Text(
                                 hero.meta,
                                 fontSize = DvType.CardTitle.fontSize,
-                                color = DvOnImage.Secondary,
+                                color = onHeroSub,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.padding(top = 7.dp),
                             )
@@ -191,13 +253,16 @@ fun SourceHomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 hero.chips.take(3).forEach { text ->
+                                    val chipShape = RoundedCornerShape(6.dp)
                                     Text(
                                         text,
                                         fontSize = DvType.Caption.fontSize,
-                                        color = DvOnImage.Primary,
+                                        fontFamily = DvFonts.Latin,
+                                        color = onHero,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Color.White.copy(alpha = 0.22f))
+                                            .clip(chipShape)
+                                            .background(chipBg)
+                                            .border(1.dp, chipLine, chipShape)
                                             .padding(horizontal = 9.dp, vertical = 3.dp),
                                     )
                                 }
@@ -209,7 +274,7 @@ fun SourceHomeScreen(
                                 overview,
                                 fontSize = DvType.Caption.fontSize,
                                 lineHeight = 18.sp,
-                                color = DvOnImage.Secondary,
+                                color = onHeroSub,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,
@@ -229,22 +294,27 @@ fun SourceHomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         heroes.indices.forEach { index ->
+                            val active = index == heroIndex
+                            val dotWidth by animateDpAsState(
+                                targetValue = if (active) 16.dp else 6.dp,
+                                label = "heroDot",
+                            )
                             Box(
                                 modifier = Modifier
                                     .size(22.dp)
                                     .clickableNoRipple { state.heroIndex = index }
-                                    // 视觉上还是 6dp 的点，可点区撑到 48dp。
+                                    // 视觉上只有 6dp，可点区撑到 48dp。
                                     .minimumInteractiveComponentSize(),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(6.dp)
+                                        .width(dotWidth)
+                                        .height(6.dp)
                                         .clip(RoundedCornerShape(percent = 50))
                                         .background(
-                                            Color.White.copy(
-                                                alpha = if (index == heroIndex) 0.92f else 0.35f,
-                                            ),
+                                            (if (DvTheme.palette.isDark) Color.White else DvTheme.palette.text)
+                                                .copy(alpha = if (active) 0.92f else 0.30f),
                                         ),
                                 )
                             }
@@ -295,9 +365,10 @@ fun SourceHomeScreen(
                     contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(watches, key = { it.itemId }) { record ->
+                    itemsIndexed(watches, key = { _, it -> it.itemId }) { index, record ->
                         WideCard(
                             record = record,
+                            modifier = Modifier.appearStagger(index, maxIndex = 4),
                             // 和桌面一致：点卡进详情（剧集用 parentId 回到整部剧），
                             // 想看就点详情里的播放。
                             onClick = { onOpenDetail(record.parentId ?: record.itemId) },
@@ -349,8 +420,12 @@ fun SourceHomeScreen(
                     contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(row, key = { it.id }) { item ->
-                        PosterCard(item = item, onClick = { onOpenDetail(item.id) })
+                    itemsIndexed(row, key = { _, it -> it.id }) { index, item ->
+                        PosterCard(
+                            item = item,
+                            onClick = { onOpenDetail(item.id) },
+                            modifier = Modifier.appearStagger(index),
+                        )
                     }
                 }
             }

@@ -2,6 +2,7 @@ package com.dvplayer.ui.phone
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
@@ -25,6 +26,8 @@ import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvScaffold
 import com.dvplayer.design.DvTab
 import com.dvplayer.design.DvTheme
+import com.dvplayer.ui.phone.data.AppearanceMode
+import com.dvplayer.ui.phone.data.AppearancePrefs
 import com.dvplayer.ui.phone.data.PhoneRepoHolder
 import com.dvplayer.ui.phone.data.PhoneRepository
 import com.dvplayer.ui.phone.screens.AddSourceDialog
@@ -68,6 +71,13 @@ private val PhoneTabs = listOf(
 fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
     val context = LocalContext.current
     val repo = remember { PhoneRepository(context) }
+    // 外观偏好：设置页改、这里读，Compose 状态一变整页立刻跟着换色。
+    val appearance = remember { AppearancePrefs(context) }
+    val darkTheme = when (appearance.mode) {
+        AppearanceMode.System -> isSystemInDarkTheme()
+        AppearanceMode.Dark -> true
+        AppearanceMode.Light -> false
+    }
     // 播放页（另一个 Activity）取剧照要复用这个仓库的位图缓存。
     LaunchedEffect(repo) { PhoneRepoHolder.repo = repo }
     val scope = rememberCoroutineScope()
@@ -97,7 +107,7 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
         tab = 0
     }
 
-    DvTheme {
+    DvTheme(darkTheme = darkTheme, accent = appearance.accentBase) {
         CompositionLocalProvider(LocalRepo provides repo) {
             SystemBarIcons(dark = DvTheme.palette.isDark)
             DvScaffold(
@@ -132,6 +142,7 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
                     )
                     else -> SettingsScreen(
                         repo = repo,
+                        appearance = appearance,
                         onAddSource = { addingSource = true },
                         onReconnect = { scope.launch { repo.reconnect(it) } },
                     )
