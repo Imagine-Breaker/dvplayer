@@ -1232,15 +1232,6 @@ public partial class LibrariesPage : Page
         HeroNext.BeginAnimation(OpacityProperty, animation);
     }
 
-    /// <summary>Hero 上的白图标阴影：压在图上也看得清，不靠蒙层。</summary>
-    private static readonly System.Windows.Media.Effects.DropShadowEffect OnImageShadow = new()
-    {
-        Color = Colors.Black,
-        BlurRadius = 12,
-        ShadowDepth = 0,
-        Opacity = 0.6,
-    };
-
     /// <summary>当前源名；顶部不显示（侧栏已经表达了），搜索空页提示里还会用。</summary>
     private string _sourceTitle = "媒体库";
 
@@ -1285,24 +1276,6 @@ public partial class LibrariesPage : Page
             var offset = OverviewRoot.VerticalOffset;
             TopBarScrim.Opacity = Math.Clamp(offset / 48, 0, 1);
             TopBarScrimStrong.Opacity = Math.Clamp((offset - 24) / 96, 0, 1);
-
-            // 顶部没有蒙层时刷新图标压在海报上：换白色加阴影，
-            // 滚出 Hero 后换回主题色，避免白图标落在浅色页面上。
-            if (offset < 20)
-            {
-                RefreshButton.Foreground = Brushes.White;
-                RefreshIcon.Effect = OnImageShadow;
-            }
-            else
-            {
-                RefreshButton.ClearValue(Control.ForegroundProperty);
-                RefreshIcon.Effect = null;
-            }
-        }
-        else
-        {
-            RefreshButton.ClearValue(Control.ForegroundProperty);
-            RefreshIcon.Effect = null;
         }
     }
 
@@ -1540,19 +1513,6 @@ public partial class LibrariesPage : Page
 
         await Task.WhenAll(cards.Select(c => c.ApplyPosterAsync(c.PosterPath)))
             .ConfigureAwait(true);
-    }
-
-    private async void OnRefreshClick(object sender, RoutedEventArgs e)
-    {
-        BrowseRoot.Visibility = Visibility.Collapsed;
-        OverviewPanel.Visibility = Visibility.Visible;
-        FavoriteRoot.Visibility = Visibility.Collapsed;
-        FavoriteEmpty.Visibility = Visibility.Collapsed;
-        SearchPanel.Visibility = Visibility.Collapsed;
-        MediaSegment.IsChecked = true;
-        UpdateTopBar();
-        _heroTimer.Stop();
-        await LoadOverviewAsync().ConfigureAwait(true);
     }
 
     private async void OnLibraryClick(object sender, MouseButtonEventArgs e)

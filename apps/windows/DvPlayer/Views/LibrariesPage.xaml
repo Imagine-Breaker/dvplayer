@@ -676,7 +676,7 @@
       </ScrollViewer>
     </Grid>
 
-      <!-- 顶栏浮层：源名 / 分段 / 刷新。
+      <!-- 顶栏浮层：源名 / 分段。
            只用渐变把海报压暗，不做实底——实底会在 Hero 上切出一条黑带。 -->
       <Border x:Name="TopBarScrim" Height="120" VerticalAlignment="Top" IsHitTestVisible="False"
               Background="{DynamicResource TopBarScrimBrush}" />
@@ -703,16 +703,6 @@
                          Checked="OnTabChanged" />
           </StackPanel>
         </Border>
-
-        <!-- 右侧留出无标题栏的三个窗口按钮（46×3），不然刷新会压在关闭下面 -->
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
-                    Margin="0,0,148,0">
-          <Button x:Name="RefreshButton" Style="{StaticResource ToolButton}"
-                  Click="OnRefreshClick" ToolTip="刷新">
-            <TextBlock x:Name="RefreshIcon" Text="&#xE72C;"
-                       FontFamily="{StaticResource IconFont}" FontSize="14" />
-          </Button>
-        </StackPanel>
       </Grid>
   </Grid>
 </Page>
