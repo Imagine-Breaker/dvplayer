@@ -250,15 +250,17 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   解析 `disable_residual_flag`），按条目缓存，徽标拼成 `DV P7 (FEL)` /
   `DV P7 (MEL)`；原盘 `bd://` 与探测失败都退回 `DV P7`。
 - **本地文件夹源**：「服务器」页 → 添加 → 类型「本地文件夹」→ 选目录 →
-  目录里的视频 / ISO 变成媒体库条目（卡片墙、详情、选集、继续观看全部统一，
-  见 `LOCAL-SOURCE.md`）。核心按 `Season 01` / `S01E02` 分季分集，`playSource`
-  给绝对路径；ISO 条目 `disc=true`，界面再读标题。
+  目录里的视频 / ISO / 解开的蓝光目录（含 `BDMV`）变成媒体库条目
+  （卡片墙、详情、选集、继续观看全部统一，见 `LOCAL-SOURCE.md`）。核心按
+  `Season 01` / `S01E02` 分季分集，`playSource` 给绝对路径；
+  ISO 与 BDMV 目录条目 `disc=true`，界面再读标题。
   一个源可以加多个目录（「选择文件夹…」可多选，「+ 添加一个」再补一个），
   合并成同一套媒体库；某个目录不可用时只跳过它。同目录已刮削的 `.nfo` 与
   海报 / 背景图会一起读，详情页显示简介、评分、演职人员。
-- **蓝光原盘**：ISO 条目的标题列表来自 `mpv.com` 打开盘时 libbluray 打的
+- **蓝光原盘**：ISO / BDMV 目录条目的标题列表来自 `mpv.com` 打开盘时 libbluray 打的
   `title: N (时长) (xxxxx.mpls)`，不自己挂 ISO；播放用
-  `--bluray-device=<iso>` + `bd://mpls/<n>`。进度回写核心（本地源）。
+  `--bluray-device=<iso 或含 BDMV 的目录>` + `bd://mpls/<n>`，
+  目录统一交给 `BluRayDisc.DevicePath()` 归一化。进度回写核心（本地源）。
   打开 ISO 进**盘里自带的菜单**（`--disc-menu` + `discnav`，见 `BLU-RAY.md`
   §5.4）：菜单画面和按钮高亮由 mpv 的 IG overlay 渲染，方向键 / 回车 / 鼠标
   转发给 libbluray 的按钮导航；点按钮后 mpv 自己切正片，壳不重开播放器。

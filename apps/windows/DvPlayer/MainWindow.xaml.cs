@@ -723,6 +723,7 @@ public partial class MainWindow : FluentWindow
     private async Task CaptureDiscMenuAsync(string isoPath, string dir)
     {
         Directory.CreateDirectory(dir);
+        isoPath = BluRayDisc.DevicePath(isoPath);
 
         var (probe, error) = await BluRayDisc.ProbeAsync(isoPath);
         Trace.Write($"disc menu iso={Path.GetFileName(isoPath)} " +
@@ -1066,6 +1067,7 @@ public partial class MainWindow : FluentWindow
     private async Task CaptureDiscListAsync(string isoPath, string dir)
     {
         Directory.CreateDirectory(dir);
+        isoPath = BluRayDisc.DevicePath(isoPath);
 
         var (probe, error) = await BluRayDisc.ProbeAsync(isoPath);
         Trace.Write($"disc list iso={Path.GetFileName(isoPath)} " +

@@ -7,15 +7,17 @@ import UniformTypeIdentifiers
 enum DiscUI {
     static func chooseAndPlay() {
         let panel = NSOpenPanel()
-        panel.title = "打开蓝光 / DVD 镜像"
+        panel.title = "打开蓝光 / DVD 镜像或 BDMV 目录"
         panel.prompt = "打开"
-        panel.message = "选择一个蓝光 / DVD ISO，会挂载后播放"
+        panel.message = "选择蓝光 / DVD ISO（会挂载后播放），或含 BDMV 的蓝光目录"
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
+        var types: [UTType] = [.folder]
         if let type = UTType(filenameExtension: "iso") {
-            panel.allowedContentTypes = [type]
+            types.append(type)
         }
+        panel.allowedContentTypes = types
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         open(path: url.path)

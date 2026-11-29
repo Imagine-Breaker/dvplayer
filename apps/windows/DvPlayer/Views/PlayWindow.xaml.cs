@@ -519,11 +519,14 @@ public partial class PlayWindow : Window
         string? coreItemId = null,
         bool silent = false)
     {
-        if (!File.Exists(isoPath))
+        // BDMV 目录统一上跳到含 BDMV 的那一层；ISO 原样用。
+        isoPath = BluRayDisc.DevicePath(isoPath);
+        if (!BluRayDisc.IsDiscPath(isoPath))
         {
             if (!silent)
             {
-                ConfirmDialog.Alert(owner, "无法打开原盘", "找不到 ISO 文件：" + isoPath);
+                ConfirmDialog.Alert(owner, "无法打开原盘",
+                    "找不到 ISO 文件或蓝光目录：" + isoPath);
             }
 
             return null;
@@ -600,14 +603,14 @@ public partial class PlayWindow : Window
 
     /// <summary>原盘标题的条目 id：每个标题各存一份本地进度。</summary>
     public static string DiscItemId(string isoPath, BluRayTitle title) =>
-        $"iso:{Path.GetFileNameWithoutExtension(isoPath)}:mpls{title.Mpls}";
+        $"iso:{BluRayDisc.Label(isoPath)}:mpls{title.Mpls}";
 
     /// <summary>
     /// 盘内菜单的播放源：URL 是 `bd://`（不带 mpls），mpv 加 `--disc-menu`
     /// 后进 libbluray 的 HDMV 导航，菜单画面由 mpv 自己画。
     /// </summary>
     public static PlaySourceDto DiscMenuSource(string isoPath, string display, double duration) => new(
-        $"iso:{Path.GetFileNameWithoutExtension(isoPath)}:menu",
+        $"iso:{BluRayDisc.Label(isoPath)}:menu",
         display,
         "bd://",
         new List<HttpHeaderDto>(),
@@ -666,7 +669,7 @@ public partial class PlayWindow : Window
             .OrderBy(item => item.TitleNumber)
             .ToList();
         var display = string.IsNullOrWhiteSpace(probe.DiscName)
-            ? Path.GetFileNameWithoutExtension(isoPath)
+            ? BluRayDisc.Label(isoPath)
             : probe.DiscName!;
 
         return features.Concat(extras)
@@ -691,7 +694,7 @@ public partial class PlayWindow : Window
         string? coreItemId = null)
     {
         var display = string.IsNullOrWhiteSpace(probe.DiscName)
-            ? Path.GetFileNameWithoutExtension(isoPath)
+            ? BluRayDisc.Label(isoPath)
             : probe.DiscName!;
         var duration = probe.Titles.Count > 0
             ? probe.Titles.Max(item => item.DurationSeconds)
@@ -724,7 +727,7 @@ public partial class PlayWindow : Window
         string? displayName = null,
         double start = 0)
     {
-        var name = Path.GetFileNameWithoutExtension(isoPath);
+        var name = BluRayDisc.Label(isoPath);
         var display = string.IsNullOrWhiteSpace(displayName) ? name : displayName!;
         var source = new PlaySourceDto(
             $"iso:{name}:dvd",
@@ -773,7 +776,7 @@ public partial class PlayWindow : Window
         double? startOverride = null,
         string? coreItemId = null)
     {
-        var name = Path.GetFileNameWithoutExtension(isoPath);
+        var name = BluRayDisc.Label(isoPath);
         var display = string.IsNullOrWhiteSpace(probe?.DiscName) ? name : probe!.DiscName!;
         var start = startOverride ??
             (coreItemId is null ? LocalProgress.Get(DiscItemId(isoPath, title)) : 0);

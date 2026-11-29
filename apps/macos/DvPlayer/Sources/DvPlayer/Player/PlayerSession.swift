@@ -104,7 +104,7 @@ struct DiscPlayback {
     }
 
     private var isoName: String {
-        URL(fileURLWithPath: disc.isoPath).deletingPathExtension().lastPathComponent
+        BluRayDisc.deviceName(disc.isoPath)
     }
 
     func itemId(for title: BluRayTitle) -> String {

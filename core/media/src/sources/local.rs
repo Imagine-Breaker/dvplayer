@@ -407,7 +407,8 @@ impl LocalSource {
                 }
                 let path = root.path.join(&decoded);
                 if kind == "f" {
-                    path.is_file()
+                    // 原盘目录的 rel 是目录（根本身是盘时为空），不能只看文件。
+                    path.is_file() || is_disc_path(&path)
                 } else {
                     path.is_dir()
                 }
@@ -603,7 +604,12 @@ impl LocalSource {
     fn path_of(&self, rel: &str) -> PathBuf {
         let (root, rest) = self.root_of(rel);
         if !root.path.is_file() {
-            return root.path.join(rest);
+            // 原盘目录当条目时 rel 可能就是空的（根本身就是一张盘）。
+            return if rest.is_empty() {
+                root.path.clone()
+            } else {
+                root.path.join(rest)
+            };
         }
         // 根目录本身就是一个视频 / ISO：只有它自己的 rel 指向这个文件，
         // 海报、背景图这些同目录资源要相对它的父目录。
@@ -850,7 +856,8 @@ impl LocalSource {
         episode: Option<&Episode>,
     ) -> Result<PlaySource> {
         let path = self.path_of(rel);
-        if !path.is_file() {
+        let disc = is_disc_path(&path);
+        if !path.is_file() && !disc {
             return Err(MediaError::Other(format!("文件不存在：{}", path.display())));
         }
 
@@ -858,7 +865,10 @@ impl LocalSource {
         let (position, duration) = self.position_of(&id);
         let title = match (show, episode) {
             (Some(show), Some(episode)) => format!("{} · 第 {} 集", show.title, episode.number),
-            _ => clean_title(&file_stem(&path)),
+            _ => self
+                .film_by_id(&id)
+                .map(|film| film.title.clone())
+                .unwrap_or_else(|| clean_title(&file_stem(&path))),
         };
         let poster = episode
             .and_then(|item| item.meta.poster.as_deref())
@@ -872,7 +882,7 @@ impl LocalSource {
             url: path.to_string_lossy().into_owned(),
             headers: Vec::new(),
             is_direct: true,
-            disc: is_iso(&path),
+            disc,
             media_guid: String::new(),
             video_guid: None,
             audio_guid: None,
@@ -1472,6 +1482,14 @@ fn scan(root: &Path) -> Index {
         return index;
     }
 
+    // 根目录自己就是一整张盘：`<根>/BDMV`，或者用户直接把 BDMV 加进源。
+    if bdmv_in(root).is_some() || is_bdmv_dir(root) {
+        if let Some(film) = film_from_disc(root, root) {
+            index.films.push(film);
+        }
+        return index;
+    }
+
     let children = read_children(root);
     if children.is_empty() {
         return index;
@@ -1479,11 +1497,12 @@ fn scan(root: &Path) -> Index {
 
     // 网络挂载（SMB / NFS / WebDAV）上每次 readdir 都是一次往返，串行扫十几个
     // 剧目录能拖到几十秒。顶层目录并发扫，结果按原顺序放回去。
-    for entry in scan_top_entries(root, &children) {
-        match entry {
-            Some(TopEntry::Show(show)) => index.shows.push(show),
-            Some(TopEntry::Film(film)) => index.films.push(film),
-            None => {}
+    for entries in scan_top_entries(root, &children) {
+        for entry in entries {
+            match entry {
+                TopEntry::Show(show) => index.shows.push(show),
+                TopEntry::Film(film) => index.films.push(film),
+            }
         }
     }
 
@@ -1499,33 +1518,35 @@ enum TopEntry {
 fn scan_top_entries(
     root: &Path,
     children: &[(PathBuf, bool)],
-) -> Vec<Option<TopEntry>> {
+) -> Vec<Vec<TopEntry>> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 
-    let mut slots: Vec<Option<TopEntry>> = Vec::new();
-    slots.resize_with(children.len(), || None);
+    // 一个顶层项可能产出多个条目（合集里的多张原盘），所以每格是一个列表。
+    let mut slots: Vec<Vec<TopEntry>> = Vec::new();
+    slots.resize_with(children.len(), Vec::new);
 
     let workers = children.len().clamp(1, 8);
     if workers == 1 {
         for (i, (path, is_dir)) in children.iter().enumerate() {
-            slots[i] = top_entry(root, path, *is_dir);
+            slots[i] = top_entries(root, path, *is_dir);
         }
         return slots;
     }
 
     let cursor = AtomicUsize::new(0);
-    let done: Mutex<Vec<(usize, TopEntry)>> = Mutex::new(Vec::new());
+    let done: Mutex<Vec<(usize, Vec<TopEntry>)>> = Mutex::new(Vec::new());
 
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| loop {
                 let i = cursor.fetch_add(1, Ordering::Relaxed);
                 let Some((path, is_dir)) = children.get(i) else { break };
-                if let Some(entry) = top_entry(root, path, *is_dir) {
+                let entries = top_entries(root, path, *is_dir);
+                if !entries.is_empty() {
                     // 扫描没有顺序依赖，锁只保护结果列表。
                     if let Ok(mut list) = done.lock() {
-                        list.push((i, entry));
+                        list.push((i, entries));
                     }
                 }
             });
@@ -1534,27 +1555,55 @@ fn scan_top_entries(
 
     let mut collected = done.into_inner().unwrap_or_default();
     collected.sort_by_key(|(i, _)| *i);
-    for (i, entry) in collected {
-        slots[i] = Some(entry);
+    for (i, entries) in collected {
+        slots[i] = entries;
     }
     slots
 }
 
-fn top_entry(root: &Path, path: &Path, is_dir: bool) -> Option<TopEntry> {
+fn top_entries(root: &Path, path: &Path, is_dir: bool) -> Vec<TopEntry> {
     if is_dir {
+        // BDMV 目录本身由它所在的那一层认领，不能当剧集展开 STREAM 里的 m2ts。
+        if is_bdmv_dir(path) {
+            return Vec::new();
+        }
+        if bdmv_in(path).is_some() {
+            return film_from_disc(root, path)
+                .map(|film| vec![TopEntry::Film(film)])
+                .unwrap_or_default();
+        }
+        // 合集：直接子目录各是一张原盘（`合集/Disc1/BDMV`、`Disc2/BDMV`）。
+        // 合集里还可能夹着花絮视频，不能因为 collect_videos 非空就把盘全丢掉。
+        let mut discs: Vec<PathBuf> = read_children(path)
+            .into_iter()
+            .filter(|(child, child_is_dir)| {
+                *child_is_dir && !is_bdmv_dir(child) && bdmv_in(child).is_some()
+            })
+            .map(|(child, _)| child)
+            .collect();
+        discs.sort();
+        let mut entries: Vec<TopEntry> = discs
+            .into_iter()
+            .filter_map(|child| film_from_disc(root, &child))
+            .map(TopEntry::Film)
+            .collect();
+
         let videos = collect_videos(path, MAX_DEPTH);
         if videos.is_empty() {
-            return None;
+            return entries;
         }
         if looks_like_show(path, &videos) {
-            Some(TopEntry::Show(build_show(root, path)))
-        } else {
-            film_from_dir(root, path, &videos).map(TopEntry::Film)
+            entries.push(TopEntry::Show(build_show(root, path)));
+        } else if let Some(film) = film_from_dir(root, path, &videos) {
+            entries.push(TopEntry::Film(film));
         }
+        entries
     } else if is_video(path) {
-        film_from_file(root, path, None).map(TopEntry::Film)
+        film_from_file(root, path, None)
+            .map(|film| vec![TopEntry::Film(film)])
+            .unwrap_or_default()
     } else {
-        None
+        Vec::new()
     }
 }
 
@@ -1609,6 +1658,80 @@ fn film_from_dir(root: &Path, dir: &Path, videos: &[PathBuf]) -> Option<Film> {
         year,
         meta,
     })
+}
+
+/// 一张蓝光原盘（目录形态）：标题优先 NFO，其次目录名；图同目录找。
+/// `dir` 是含 `BDMV` 的那一层；用户直接把 BDMV 加进源时用它的上一级名字。
+fn film_from_disc(root: &Path, dir: &Path) -> Option<Film> {
+    let name = if is_bdmv_dir(dir) {
+        dir.parent().map(file_name).unwrap_or_else(|| file_name(dir))
+    } else {
+        file_name(dir)
+    };
+    if name.is_empty() {
+        return None;
+    }
+
+    let meta = meta_for_disc(root, dir);
+    let title = meta
+        .title
+        .clone()
+        .unwrap_or_else(|| clean_title(&name));
+    let year = meta.year.or_else(|| year_of(&name));
+
+    Some(Film {
+        rel: rel_of(root, dir),
+        title,
+        year,
+        meta,
+    })
+}
+
+/// 原盘目录的刮削信息：`movie.nfo` / `<目录名>.nfo`，图在同目录找。
+fn meta_for_disc(root: &Path, dir: &Path) -> Scrape {
+    let name = file_name(dir);
+    let mut meta = Scrape::default();
+
+    for candidate in [format!("{name}.nfo"), "movie.nfo".to_string()] {
+        let nfo = dir.join(&candidate);
+        if nfo.is_file() {
+            apply_nfo(&mut meta, &nfo, root);
+            break;
+        }
+    }
+
+    if meta.poster.is_none() {
+        meta.poster = find_image(
+            dir,
+            &[
+                format!("{name}-poster"),
+                "poster".into(),
+                "folder".into(),
+                "cover".into(),
+            ],
+        )
+        .map(|path| rel_str(root, &path));
+    }
+    if meta.fanart.is_none() {
+        meta.fanart = find_image(
+            dir,
+            &[
+                format!("{name}-fanart"),
+                format!("{name}-backdrop"),
+                "fanart".into(),
+                "backdrop".into(),
+            ],
+        )
+        .map(|path| rel_str(root, &path));
+    }
+    if meta.logo.is_none() {
+        meta.logo = find_image(
+            dir,
+            &[format!("{name}-logo"), "logo".into(), "clearlogo".into()],
+        )
+        .map(|path| rel_str(root, &path));
+    }
+    meta
 }
 
 fn build_show(root: &Path, dir: &Path) -> Show {
@@ -1805,6 +1928,25 @@ fn is_iso(path: &Path) -> bool {
     ext_of(path)
         .map(|ext| ext == "iso")
         .unwrap_or(false)
+}
+
+/// `<dir>/BDMV` 里有 index.bdmv / MovieObject.bdmv：`dir` 是一张解开的原盘。
+fn bdmv_in(dir: &Path) -> Option<PathBuf> {
+    let bdmv = dir.join("BDMV");
+    let looks_disc = bdmv.join("index.bdmv").is_file()
+        || bdmv.join("MovieObject.bdmv").is_file();
+    looks_disc.then_some(bdmv)
+}
+
+/// 目录自己就是 `BDMV`（用户直接把 BDMV 加进源，或扫描到 BDMV 子项）。
+fn is_bdmv_dir(dir: &Path) -> bool {
+    file_name(dir).eq_ignore_ascii_case("BDMV")
+        && (dir.join("index.bdmv").is_file() || dir.join("MovieObject.bdmv").is_file())
+}
+
+/// 实际要交给播放器的原盘：存在的 ISO 文件，或含 BDMV 的目录。
+fn is_disc_path(path: &Path) -> bool {
+    (path.is_file() && is_iso(path)) || bdmv_in(path).is_some() || is_bdmv_dir(path)
 }
 
 fn ext_of(path: &Path) -> Option<String> {
@@ -3049,5 +3191,252 @@ mod tests {
 
         let _ = fs::remove_dir_all(&first);
         let _ = fs::remove_dir_all(&second);
+    }
+
+    fn make_disc(folder: &Path) {
+        touch(&folder.join("BDMV/index.bdmv"));
+        touch(&folder.join("BDMV/MovieObject.bdmv"));
+        touch(&folder.join("BDMV/PLAYLIST/00001.mpls"));
+        touch(&folder.join("BDMV/STREAM/00001.m2ts"));
+    }
+
+    #[test]
+    fn bdmv_folder_is_one_disc_item() {
+        let root = temp_root("bdmv-folder");
+        let film = root.join("星际穿越 (2014)");
+        make_disc(&film);
+        touch(&film.join("poster.jpg"));
+        fs::write(
+            film.join("movie.nfo"),
+            r#"<movie><title>星际穿越</title><year>2014</year>
+<plot>穿越虫洞。</plot><rating>9.4</rating></movie>"#,
+        )
+        .unwrap();
+
+        let source = make_source(&root);
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.total, 1, "一张盘只能是一个条目，不能展开 STREAM");
+        let item = &page.items[0];
+        assert_eq!(item.title, "星际穿越");
+        assert_eq!(item.kind, MediaKind::Movie);
+        assert_eq!(item.poster_path.as_deref(), Some("img/星际穿越 (2014)/poster.jpg"));
+
+        let play = source.play_source(&item.id).unwrap();
+        assert!(play.disc, "BDMV 目录要标成原盘");
+        assert_eq!(Path::new(&play.url), film);
+        assert!(source.detail(&item.id).is_ok());
+
+        // 进度按目录条目存，能续播。
+        source.report_progress(&item.id, 300, 7200).unwrap();
+        let play = source.play_source(&item.id).unwrap();
+        assert_eq!(play.position_seconds, 300);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn root_that_contains_bdmv_is_the_movie() {
+        let root = temp_root("bdmv-root-folder");
+        make_disc(&root);
+        touch(&root.join("poster.jpg"));
+
+        let source = make_source(&root);
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].title, clean_title(&file_name(&root)));
+        assert_eq!(page.items[0].poster_path.as_deref(), Some("img/poster.jpg"));
+
+        let play = source.play_source(&page.items[0].id).unwrap();
+        assert!(play.disc);
+        assert_eq!(Path::new(&play.url), root);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn root_that_is_a_bdmv_dir_uses_parent_name() {
+        let outer = temp_root("bdmv-self");
+        let bdmv = outer.join("星际穿越 (2014)/BDMV");
+        make_disc(outer.join("星际穿越 (2014)").as_path());
+
+        let source = make_source(&bdmv);
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.total, 1, "BDMV 根不能再展开 STREAM");
+        assert_eq!(page.items[0].title, "星际穿越");
+
+        let play = source.play_source(&page.items[0].id).unwrap();
+        assert!(play.disc);
+        assert_eq!(Path::new(&play.url), bdmv);
+
+        let _ = fs::remove_dir_all(&outer);
+    }
+
+    #[test]
+    fn multi_disc_collection_lists_each_disc() {
+        let root = temp_root("bdmv-collection");
+        make_disc(&root.join("合集/Disc1"));
+        make_disc(&root.join("合集/Disc2"));
+
+        let source = make_source(&root);
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.total, 2);
+        let titles: Vec<_> = page.items.iter().map(|i| i.title.clone()).collect();
+        assert!(titles.contains(&"Disc1".to_string()));
+        assert!(titles.contains(&"Disc2".to_string()));
+        for item in &page.items {
+            let play = source.play_source(&item.id).unwrap();
+            assert!(play.disc, "{} 应该是原盘", item.title);
+            assert!(Path::new(&play.url).is_dir());
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bdmv_in_the_second_root_gets_its_prefix() {
+        let first = temp_root("bdmv-multi-first");
+        let second = temp_root("bdmv-multi-second");
+        touch(&first.join("普通电影.mkv"));
+        make_disc(&second.join("原盘电影"));
+        touch(&second.join("原盘电影/poster.jpg"));
+
+        let mut source = LocalSource::new_with_roots(
+            "local-multi".into(),
+            "多目录".into(),
+            vec![
+                first.to_string_lossy().into_owned(),
+                second.to_string_lossy().into_owned(),
+            ],
+            first.join(".data").to_string_lossy().into_owned(),
+        );
+        source.login().unwrap();
+
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.total, 2);
+        let disc = page
+            .items
+            .iter()
+            .find(|item| item.title == "原盘电影")
+            .unwrap();
+        let prefix = root_prefix(&second);
+        assert!(disc.id.starts_with(&format!("f/{prefix}")), "{}", disc.id);
+        assert_eq!(
+            disc.poster_path.as_deref(),
+            Some(format!("img/{prefix}原盘电影/poster.jpg").as_str())
+        );
+
+        let play = source.play_source(&disc.id).unwrap();
+        assert!(play.disc);
+        assert_eq!(Path::new(&play.url), second.join("原盘电影"));
+
+        let _ = fs::remove_dir_all(&first);
+        let _ = fs::remove_dir_all(&second);
+    }
+
+    #[test]
+    fn bdmv_progress_survives_adding_second_root() {
+        let first = temp_root("bdmv-migrate-first");
+        let second = temp_root("bdmv-migrate-second");
+        make_disc(&first.join("原盘电影"));
+        let data = first.join(".data");
+
+        let mut single = LocalSource::new(
+            "local-1".into(),
+            "本地文件".into(),
+            first.to_string_lossy().into_owned(),
+            data.to_string_lossy().into_owned(),
+        );
+        single.login().unwrap();
+        let page = single
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        let item_id = page.items[0].id.clone();
+        single.report_progress(&item_id, 300, 7200).unwrap();
+
+        let prefix = root_prefix(&first);
+        let mut multi = LocalSource::new_with_roots(
+            "local-1".into(),
+            "本地文件".into(),
+            vec![
+                first.to_string_lossy().into_owned(),
+                second.to_string_lossy().into_owned(),
+            ],
+            data.to_string_lossy().into_owned(),
+        );
+        multi.login().unwrap();
+
+        // 目录型原盘的 f/ 条目也要补上所在根的前缀，不能当死记录删掉。
+        let expected = format!("f/{prefix}原盘电影");
+        let record = multi
+            .records()
+            .unwrap()
+            .into_iter()
+            .find(|record| record.item_id == expected)
+            .expect("BDMV 进度应该保留并迁移到新前缀");
+        assert_eq!(record.position_seconds, 300);
+
+        let play = multi.play_source(&expected).unwrap();
+        assert!(play.disc);
+        assert_eq!(play.position_seconds, 300);
+        assert_eq!(Path::new(&play.url), first.join("原盘电影"));
+
+        let _ = fs::remove_dir_all(&first);
+        let _ = fs::remove_dir_all(&second);
+    }
+
+    #[test]
+    fn multi_disc_collection_keeps_discs_next_to_extras() {
+        let root = temp_root("bdmv-collection-mixed");
+        make_disc(&root.join("合集/Disc1"));
+        make_disc(&root.join("合集/Disc2"));
+        touch(&root.join("合集/花絮.mkv"));
+
+        let source = make_source(&root);
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.total, 3, "两张盘 + 一条花絮视频都要在库里");
+
+        for title in ["Disc1", "Disc2"] {
+            let item = page.items.iter().find(|item| item.title == title).unwrap();
+            let play = source.play_source(&item.id).unwrap();
+            assert!(play.disc, "{title} 应该是原盘");
+            assert!(Path::new(&play.url).is_dir());
+        }
+        assert!(page.items.iter().any(|item| item.title == "花絮"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deleted_iso_is_not_a_playable_disc() {
+        let root = temp_root("iso-deleted");
+        let iso = root.join("电影.iso");
+        touch(&iso);
+
+        let source = make_source(&root);
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        let item_id = page.items[0].id.clone();
+        fs::remove_file(&iso).unwrap();
+
+        let error = source.play_source(&item_id).unwrap_err();
+        assert!(
+            error.to_string().contains("文件不存在"),
+            "删掉的 ISO 不能继续返回原盘地址：{error}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

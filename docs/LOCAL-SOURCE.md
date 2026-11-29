@@ -32,6 +32,7 @@
 | 情况 | 结果 |
 | --- | --- |
 | 视频 / ISO 文件 | 一个电影条目 |
+| 带 `BDMV` 的目录 | 一个蓝光原盘条目（不展开 STREAM，见下） |
 | 目录里 ≥2 个视频，或有季子目录，或唯一视频带集号 | 一部剧（剧集） |
 | 目录里只有一个视频且不像剧 | 一个电影，标题取视频文件名 |
 
@@ -50,8 +51,12 @@
 `poster`、`folder`、`cover`（`jpg/jpeg/png/webp`），剧目录还会找
 `<剧目录名>-poster` 和 `show`。找不到就用渐变占位。
 
-解开的蓝光目录（含 `BDMV/STREAM`）**不展开**，一个原盘应该打成 ISO 再加进库，
-否则一个原盘会变成几千个「集」。
+**解开的蓝光目录也是一个原盘条目**，不展开 `BDMV/STREAM`（否则一张盘会变成
+几千个「集」）：目录里有 `BDMV/index.bdmv` 或 `BDMV/MovieObject.bdmv` 就认成
+原盘，标题优先取同目录的 `movie.nfo` / `<目录名>.nfo`，其次目录名；海报 / 背景 /
+logo 也在盘目录里找。`合集/Disc1/BDMV`、`Disc2/BDMV` 这种多碟合集每个子目录
+一条。直接把 `BDMV` 目录加进源时上跳到它的父目录当盘根，标题用父目录名。
+条目 `disc=true`，播放和 ISO 一样走原盘流程（含盘内菜单，见 `BLU-RAY.md` §5.6）。
 
 ### 同目录刮削信息
 
@@ -73,9 +78,10 @@ NFO 里 `<thumb>` 指向的图片只认磁盘上真实存在的本地路径，**
 ## 3. 怎么播
 
 - 普通视频：`playSource` 直接给绝对路径，mpv 当本地文件打开；
-- ISO：`playSource` 带 `disc: true`，界面走原来的原盘流程——
+- 原盘：`playSource` 带 `disc: true`，界面走原来的原盘流程——
+  ISO 与解开的蓝光目录都算（含 `BDMV` 的那一层目录），
   Windows 用 `mpv.com` 读 title 后 `bd://mpls/<n>`（`BLU-RAY.md` §5.1），
-  macOS `hdiutil` 挂载 + `mpls` → EDL（§5.2）。
+  macOS `hdiutil` 挂载 ISO / 直接读目录 + `mpls` → EDL（§5.2）。
   打开先进盘里自带的菜单（`--disc-menu` + `discnav`，`BLU-RAY.md` §5.4），
   选完按钮 mpv 自己切正片；BD-J 菜单盘（`BDMV/JAR/*.jar`）跑不了菜单，
   直接播最长正片。起播后其它标题在播放器右侧「标题」面板切，播完直接关窗。
