@@ -167,16 +167,20 @@
             <TextBox x:Name="NameBox" Text="飞牛影视" Style="{StaticResource Input}" />
 
             <TextBlock x:Name="BaseLabel" Text="服务器地址" Style="{StaticResource FieldLabel}" />
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
+            <Grid x:Name="AddressPanel">
               <TextBox x:Name="BaseBox" Text="http://192.168.1.10:8005" Style="{StaticResource Input}" />
-              <Button x:Name="BrowseButton" Grid.Column="1" Content="浏览…" Margin="8,0,0,0"
-                      Click="OnBrowseClick" Style="{StaticResource GhostButton}"
-                      Visibility="Collapsed" />
             </Grid>
+
+            <!-- 本地文件夹：一个源可以加多个目录 -->
+            <StackPanel x:Name="LocalPathsPanel" Visibility="Collapsed">
+              <StackPanel x:Name="LocalPathList" />
+              <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                <Button x:Name="BrowseButton" Content="选择文件夹…" Click="OnBrowseClick"
+                        Style="{StaticResource GhostButton}" />
+                <Button Content="+ 添加一个" Click="OnAddPathRow" Margin="8,0,0,0"
+                        Style="{StaticResource GhostButton}" />
+              </StackPanel>
+            </StackPanel>
 
             <StackPanel x:Name="CredentialPanel">
               <TextBlock x:Name="UserLabel" Text="用户名" Style="{StaticResource FieldLabel}" />

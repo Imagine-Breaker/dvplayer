@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{percent_encode, MediaError, Result};
 use crate::models::{
     Genre, ImageSource, ListQuery, MediaDetail, MediaInfo, MediaItem, MediaKind, MediaLibrary,
-    Paged, PlayRecord, PlaySource,
+    Paged, Person, PlayRecord, PlaySource,
 };
 use crate::sources::fnos::parse_episode_number;
 use crate::sources::MediaSource;
@@ -44,12 +44,22 @@ const LIBRARY_ID: &str = "local";
 pub struct LocalSource {
     id: String,
     name: String,
-    root: PathBuf,
+    /// 一个本地源可以有多个根目录。单根时前缀为空，条目 id 与进度文件和
+    /// 老的「一个目录一个源」完全一致；多根时每个根带一段短哈希前缀，
+    /// 避免两个根下同名目录/文件互相覆盖，也保证调整顺序不影响进度。
+    roots: Vec<RootDir>,
     /// 进度文件放这里；留空就只记在内存里（重启丢失）。
     data_dir: Option<PathBuf>,
     index: Index,
     /// 进度是「读整个 JSON → 改一条 → 写回」：并发上报不加锁会互相覆盖。
     progress_gate: std::sync::Mutex<()>,
+}
+
+/// 一个根目录。`prefix` 形如 `r1a2b3c4d5e6f7a8b/`，只在多根时非空。
+#[derive(Clone)]
+struct RootDir {
+    prefix: String,
+    path: PathBuf,
 }
 
 #[derive(Default)]
@@ -58,11 +68,49 @@ struct Index {
     shows: Vec<Show>,
 }
 
+impl Index {
+    /// 多根合并时给所有 rel 加前缀，id / 进度 / 海报都靠它区分根。
+    fn prefix(&mut self, prefix: &str) {
+        fn bump(rel: &mut String, prefix: &str) {
+            *rel = format!("{prefix}{rel}");
+        }
+        fn bump_meta(meta: &mut Scrape, prefix: &str) {
+            for field in [&mut meta.poster, &mut meta.fanart, &mut meta.logo] {
+                if let Some(path) = field {
+                    *path = format!("{prefix}{path}");
+                }
+            }
+            for person in &mut meta.people {
+                if let Some(path) = person.image_path.as_mut() {
+                    if let Some(rest) = path.strip_prefix("img/") {
+                        *path = format!("img/{prefix}{rest}");
+                    }
+                }
+            }
+        }
+        for film in &mut self.films {
+            bump(&mut film.rel, prefix);
+            bump_meta(&mut film.meta, prefix);
+        }
+        for show in &mut self.shows {
+            bump(&mut show.rel, prefix);
+            bump_meta(&mut show.meta, prefix);
+            for season in &mut show.seasons {
+                for episode in &mut season.episodes {
+                    bump(&mut episode.rel, prefix);
+                    bump_meta(&mut episode.meta, prefix);
+                }
+            }
+        }
+    }
+}
+
 struct Film {
     /// 相对根的路径，`/` 分隔。
     rel: String,
     title: String,
     year: Option<i32>,
+    meta: Scrape,
 }
 
 struct Show {
@@ -70,6 +118,7 @@ struct Show {
     title: String,
     year: Option<i32>,
     seasons: Vec<Season>,
+    meta: Scrape,
 }
 
 struct Season {
@@ -82,6 +131,27 @@ struct Episode {
     rel: String,
     number: i32,
     title: String,
+    meta: Scrape,
+}
+
+/// 同目录刮削出来的信息（Kodi / Emby / Jellyfin 的 `<视频名>.nfo`、`tvshow.nfo`
+/// 以及海报图片）。核心不联网，只认磁盘上真实存在的文件。
+#[derive(Default, Clone)]
+struct Scrape {
+    title: Option<String>,
+    original_title: Option<String>,
+    overview: Option<String>,
+    rating: Option<f64>,
+    year: Option<i32>,
+    runtime_seconds: Option<u64>,
+    people: Vec<Person>,
+    genres: Vec<String>,
+    /// 下面三个都是相对根目录的路径；多根时由 `Index::prefix` 统一加前缀。
+    poster: Option<String>,
+    fanart: Option<String>,
+    logo: Option<String>,
+    tmdb_id: Option<String>,
+    imdb_id: Option<String>,
 }
 
 /// 一条进度是否算「看完了」（95% 以上）。
@@ -105,18 +175,52 @@ fn position_in(progress: &ProgressFile, item_id: &str) -> (u64, u64) {
 
 impl LocalSource {
     pub fn new(id: String, name: String, root: String, data_dir: String) -> Self {
-        let root = PathBuf::from(root);
+        Self::new_with_roots(id, name, vec![root], data_dir)
+    }
+
+    /// 多个根目录合成同一个源。空字符串和重复项直接丢掉；
+    /// 全空时留一个空路径，`login()` 会报「找不到这个路径」。
+    pub fn new_with_roots(id: String, name: String, roots: Vec<String>, data_dir: String) -> Self {
         let data_dir = if data_dir.trim().is_empty() {
             None
         } else {
             Some(PathBuf::from(data_dir))
         };
+
+        let mut cleaned: Vec<PathBuf> = Vec::new();
+        for raw in roots {
+            let text = raw.trim();
+            if text.is_empty() {
+                continue;
+            }
+            let path = PathBuf::from(text);
+            if !cleaned.contains(&path) {
+                cleaned.push(path);
+            }
+        }
+        if cleaned.is_empty() {
+            cleaned.push(PathBuf::new());
+        }
+
+        let multi = cleaned.len() > 1;
+        let roots = cleaned
+            .into_iter()
+            .map(|path| RootDir {
+                prefix: if multi {
+                    root_prefix(&path)
+                } else {
+                    String::new()
+                },
+                path,
+            })
+            .collect();
+
         // 这里不扫盘：接进 hub 时会调用 login()，那时再扫。
         // 以前 new 扫一遍、login 又扫一遍，网络挂载（SMB/NFS）的连接时间直接翻倍。
         Self {
             id,
             name,
-            root,
+            roots,
             data_dir,
             index: Index::default(),
             progress_gate: std::sync::Mutex::new(()),
@@ -236,6 +340,196 @@ impl LocalSource {
         }
     }
 
+    /// 加 / 删目录后修正进度里的 rel 前缀：多根补前缀，回到单根剥前缀。
+    /// 对不上盘的条目清掉，避免「继续观看 / 记录」留下点不开的死卡片。
+    fn migrate_progress_prefixes(&self) {
+        if self.roots.is_empty() {
+            return;
+        }
+        let _guard = self
+            .progress_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut progress = self.load_progress();
+        if progress.items.is_empty() {
+            return;
+        }
+
+        let changed = if self.roots.len() > 1 {
+            self.migrate_to_multi(&mut progress)
+        } else {
+            self.migrate_to_single(&mut progress)
+        };
+        if changed {
+            self.save_progress(&progress);
+        }
+    }
+
+    /// 某个根这次真的扫到了东西。只是挂载点还在、共享掉线时目录是空的，
+    /// 这时不能把旧进度当死记录删掉。
+    fn root_has_content(&self, prefix: &str) -> bool {
+        self.index.films.iter().any(|film| film.rel.starts_with(prefix))
+            || self.index.shows.iter().any(|show| show.rel.starts_with(prefix))
+    }
+
+    /// 单根 → 多根：旧 rel 没有前缀，补上它实际所在根的前缀。
+    fn migrate_to_multi(&self, progress: &mut ProgressFile) -> bool {
+        let prefixed = |rel: &str| {
+            self.roots
+                .iter()
+                .any(|root| !root.prefix.is_empty() && rel.starts_with(&root.prefix))
+        };
+        let keys: Vec<String> = progress.items.keys().cloned().collect();
+        let mut changed = false;
+
+        for key in keys {
+            let Some((kind, rest)) = key.split_once('/') else {
+                continue;
+            };
+            let (rel, season) = match kind {
+                "f" => (rest, None),
+                "d" => match rest.rsplit_once('@') {
+                    Some((rel, season)) => (rel, Some(season)),
+                    None => (rest, None),
+                },
+                _ => continue,
+            };
+            if prefixed(rel) {
+                continue;
+            }
+
+            let decoded = decode_id(rel);
+            let found = self.roots.iter().find(|root| {
+                if root.path.is_file() {
+                    // 文件根只能认它自己那一个 rel，否则任何 f/ 都会命中它；
+                    // 它下面也不可能有剧目录。
+                    return kind == "f" && decoded == file_name(&root.path);
+                }
+                let path = root.path.join(&decoded);
+                if kind == "f" {
+                    path.is_file()
+                } else {
+                    path.is_dir()
+                }
+            });
+            // 老配置的 base 就是 roots[0]；它没扫到内容（没挂上 / 共享掉线）时
+            // 不要清进度，等它回来还能用。
+            let root = found.or_else(|| {
+                self.roots
+                    .first()
+                    .filter(|root| !self.root_has_content(&root.prefix))
+            });
+            let Some(root) = root else {
+                progress.items.remove(&key);
+                changed = true;
+                continue;
+            };
+
+            let Some(mut entry) = progress.items.remove(&key) else {
+                continue;
+            };
+            // 集 / 季的父 id 和海报跟视频在同一个根，直接补同一个前缀。
+            if let Some(parent) = entry.parent.as_mut() {
+                if let Some((parent_rel, parent_season)) =
+                    parent.strip_prefix("d/").and_then(|p| p.rsplit_once('@'))
+                {
+                    if !prefixed(parent_rel) {
+                        *parent = format!("d/{}{parent_rel}@{parent_season}", root.prefix);
+                    }
+                }
+            }
+            if let Some(poster) = entry.poster.as_mut() {
+                if let Some(poster_rel) = poster.strip_prefix("img/") {
+                    if !prefixed(poster_rel) {
+                        *poster = format!("img/{}{poster_rel}", root.prefix);
+                    }
+                }
+            }
+
+            let mut new_key = format!("{kind}/{}{rel}", root.prefix);
+            if let Some(season) = season {
+                new_key.push('@');
+                new_key.push_str(season);
+            }
+            progress.items.insert(new_key, entry);
+            changed = true;
+        }
+
+        changed
+    }
+
+    /// 多根 → 单根：剥掉这个根以前的前缀；被删掉的根留下的条目清掉。
+    fn migrate_to_single(&self, progress: &mut ProgressFile) -> bool {
+        let prefix = root_prefix(&self.roots[0].path);
+        let keys: Vec<String> = progress.items.keys().cloned().collect();
+        let mut changed = false;
+
+        for key in keys {
+            let Some((kind, rest)) = key.split_once('/') else {
+                continue;
+            };
+            let (rel, season) = match kind {
+                "f" => (rest, None),
+                "d" => match rest.rsplit_once('@') {
+                    Some((rel, season)) => (rel, Some(season)),
+                    None => (rest, None),
+                },
+                _ => continue,
+            };
+            let new_rel = if let Some(stripped) = rel.strip_prefix(prefix.as_str()) {
+                stripped.to_string()
+            } else if looks_like_root_prefix(rel) {
+                // 这条属于已经被删掉的目录，单根状态下永远打不开。
+                progress.items.remove(&key);
+                changed = true;
+                continue;
+            } else {
+                // 已经是单根键。
+                continue;
+            };
+
+            let Some(mut entry) = progress.items.remove(&key) else {
+                continue;
+            };
+            if let Some(mut parent) = entry.parent.take() {
+                if let Some((parent_rel, parent_season)) =
+                    parent.strip_prefix("d/").and_then(|p| p.rsplit_once('@'))
+                {
+                    if let Some(stripped) = parent_rel.strip_prefix(prefix.as_str()) {
+                        parent = format!("d/{stripped}@{parent_season}");
+                    } else if looks_like_root_prefix(parent_rel) {
+                        parent.clear();
+                    }
+                }
+                if !parent.is_empty() {
+                    entry.parent = Some(parent);
+                }
+            }
+            if let Some(mut poster) = entry.poster.take() {
+                if let Some(poster_rel) = poster.strip_prefix("img/") {
+                    if let Some(stripped) = poster_rel.strip_prefix(prefix.as_str()) {
+                        poster = format!("img/{stripped}");
+                    } else if looks_like_root_prefix(poster_rel) {
+                        poster.clear();
+                    }
+                }
+                if !poster.is_empty() {
+                    entry.poster = Some(poster);
+                }
+            }
+
+            let mut new_key = format!("{kind}/{new_rel}");
+            if let Some(season) = season {
+                new_key.push('@');
+                new_key.push_str(season);
+            }
+            progress.items.insert(new_key, entry);
+            changed = true;
+        }
+
+        changed
+    }
+
     fn position_of(&self, item_id: &str) -> (u64, u64) {
         position_in(&self.load_progress(), item_id)
     }
@@ -274,7 +568,7 @@ impl LocalSource {
                 parent: None,
                 season: None,
                 episode: None,
-                poster: self.poster_path(&film.rel),
+                poster: film.meta.poster.as_deref().map(qualify_img),
             });
         }
 
@@ -290,7 +584,13 @@ impl LocalSource {
                 parent,
                 season: Some(season.number),
                 episode: Some(episode.number),
-                poster: self.poster_path(&episode.rel),
+                poster: episode
+                    .meta
+                    .poster
+                    .clone()
+                    .or_else(|| show.meta.poster.clone())
+                    .as_deref()
+                    .map(qualify_img),
             });
         }
 
@@ -299,17 +599,46 @@ impl LocalSource {
 
     // —— 展示用的转换 ——
 
-    /// rel → 绝对路径。root 本身就是那个文件时，rel 就是文件名。
+    /// rel → 绝对路径。多根时 rel 带 `r<hash>/` 前缀；单根直接相对根目录。
     fn path_of(&self, rel: &str) -> PathBuf {
-        if self.root.is_file() {
-            self.root.clone()
+        let (root, rest) = self.root_of(rel);
+        if !root.path.is_file() {
+            return root.path.join(rest);
+        }
+        // 根目录本身就是一个视频 / ISO：只有它自己的 rel 指向这个文件，
+        // 海报、背景图这些同目录资源要相对它的父目录。
+        if rest == file_name(&root.path) {
+            root.path.clone()
         } else {
-            self.root.join(rel)
+            root.path
+                .parent()
+                .map(|dir| dir.join(rest))
+                .unwrap_or_else(|| root.path.clone())
         }
     }
 
-    fn poster_path(&self, rel: &str) -> Option<String> {
-        poster_for(&self.root, &self.path_of(rel)).map(|p| qualify_img(&p))
+    /// 找出 rel 属于哪个根，以及去掉前缀后的相对路径。
+    fn root_of<'a>(&'a self, rel: &'a str) -> (&'a RootDir, &'a str) {
+        for root in &self.roots {
+            if root.prefix.is_empty() {
+                continue;
+            }
+            if let Some(rest) = rel.strip_prefix(root.prefix.as_str()) {
+                return (root, rest);
+            }
+        }
+        // 单根（无前缀），或前缀对不上时退回第一个根。
+        (&self.roots[0], rel)
+    }
+
+    /// 剧的封面：剧目录的海报优先，其次第一集同目录的图。
+    fn show_poster(show: &Show) -> Option<String> {
+        show.meta.poster.clone().or_else(|| {
+            show.seasons
+                .iter()
+                .flat_map(|season| season.episodes.iter())
+                .find_map(|episode| episode.meta.poster.clone())
+        })
     }
 
     fn film_item(&self, film: &Film) -> MediaItem {
@@ -325,7 +654,7 @@ impl LocalSource {
             title: film.title.clone(),
             kind: MediaKind::Movie,
             source_id: self.id.clone(),
-            poster_path: self.poster_path(&film.rel),
+            poster_path: film.meta.poster.as_deref().map(qualify_img),
             parent_id: None,
             parent_title: None,
             year: film.year,
@@ -336,7 +665,7 @@ impl LocalSource {
                 (position as f64 / duration as f64).clamp(0.0, 1.0)
             },
             is_favorite: false,
-            overview: None,
+            overview: film.meta.overview.clone(),
             resolution: resolution_label(&film.rel),
             last_played,
             season_number: None,
@@ -344,10 +673,10 @@ impl LocalSource {
             episode_count: None,
             local_episode_count: None,
             season_count: None,
-            rating: None,
+            rating: film.meta.rating,
             release_date: film.year.map(|y| format!("{y}-01-01")),
             status: None,
-            backdrop_path: None,
+            backdrop_path: film.meta.fanart.as_deref().map(qualify_img),
             single_child_id: None,
             sources: Vec::new(),
         }
@@ -384,18 +713,14 @@ impl LocalSource {
             title: show.title.clone(),
             kind: MediaKind::Series,
             source_id: self.id.clone(),
-            poster_path: show
-                .seasons
-                .iter()
-                .flat_map(|s| s.episodes.iter())
-                .find_map(|e| self.poster_path(&e.rel)),
+            poster_path: Self::show_poster(show).as_deref().map(qualify_img),
             parent_id: None,
             parent_title: None,
             year: show.year,
             runtime_seconds: None,
             progress: progress_ratio,
             is_favorite: false,
-            overview: None,
+            overview: show.meta.overview.clone(),
             resolution: None,
             last_played,
             season_number: None,
@@ -403,10 +728,10 @@ impl LocalSource {
             episode_count: Some(episodes.len() as i32),
             local_episode_count: Some(episodes.len() as i32),
             season_count: Some(show.seasons.len() as i32),
-            rating: None,
+            rating: show.meta.rating,
             release_date: show.year.map(|y| format!("{y}-01-01")),
             status: None,
-            backdrop_path: None,
+            backdrop_path: show.meta.fanart.as_deref().map(qualify_img),
             single_child_id: (show.seasons.len() == 1)
                 .then(|| format!("d/{}@{}", encode_id(&show.rel), show.seasons[0].number)),
             sources: Vec::new(),
@@ -426,11 +751,7 @@ impl LocalSource {
             title: format!("第 {} 季", season.number),
             kind: MediaKind::Season,
             source_id: self.id.clone(),
-            poster_path: show
-                .seasons
-                .iter()
-                .flat_map(|s| s.episodes.iter())
-                .find_map(|e| self.poster_path(&e.rel)),
+            poster_path: Self::show_poster(show).as_deref().map(qualify_img),
             parent_id: Some(format!("d/{}", encode_id(&show.rel))),
             parent_title: Some(show.title.clone()),
             year: show.year,
@@ -469,7 +790,13 @@ impl LocalSource {
             title: episode.title.clone(),
             kind: MediaKind::Episode,
             source_id: self.id.clone(),
-            poster_path: self.poster_path(&episode.rel),
+            poster_path: episode
+                .meta
+                .poster
+                .clone()
+                .or_else(|| show.meta.poster.clone())
+                .as_deref()
+                .map(qualify_img),
             parent_id: Some(format!("d/{}@{}", encode_id(&show.rel), season.number)),
             parent_title: Some(show.title.clone()),
             year: show.year,
@@ -480,7 +807,11 @@ impl LocalSource {
                 (position as f64 / duration as f64).clamp(0.0, 1.0)
             },
             is_favorite: false,
-            overview: None,
+            overview: episode
+                .meta
+                .overview
+                .clone()
+                .or_else(|| show.meta.overview.clone()),
             resolution: resolution_label(&episode.rel),
             last_played,
             season_number: Some(season.number),
@@ -488,10 +819,20 @@ impl LocalSource {
             episode_count: Some(season.episodes.len() as i32),
             local_episode_count: Some(season.episodes.len() as i32),
             season_count: Some(show.seasons.len() as i32),
-            rating: None,
-            release_date: None,
+            rating: episode.meta.rating.or(show.meta.rating),
+            release_date: episode
+                .meta
+                .year
+                .map(|y| format!("{y}-01-01"))
+                .or_else(|| show.year.map(|y| format!("{y}-01-01"))),
             status: None,
-            backdrop_path: None,
+            backdrop_path: episode
+                .meta
+                .fanart
+                .clone()
+                .or_else(|| show.meta.fanart.clone())
+                .as_deref()
+                .map(qualify_img),
             single_child_id: None,
             sources: Vec::new(),
         }
@@ -519,7 +860,11 @@ impl LocalSource {
             (Some(show), Some(episode)) => format!("{} · 第 {} 集", show.title, episode.number),
             _ => clean_title(&file_stem(&path)),
         };
-        let poster = self.poster_path(rel);
+        let poster = episode
+            .and_then(|item| item.meta.poster.as_deref())
+            .or_else(|| show.and_then(|item| item.meta.poster.as_deref()))
+            .or_else(|| self.film_by_id(&id).and_then(|film| film.meta.poster.as_deref()))
+            .map(qualify_img);
 
         Ok(PlaySource {
             item_id: id,
@@ -558,19 +903,51 @@ impl MediaSource for LocalSource {
     }
 
     fn login(&mut self) -> Result<()> {
-        if !self.root.exists() {
-            return Err(MediaError::Other(format!(
-                "找不到这个路径：{}",
-                self.root.display()
-            )));
+        let mut scanned = Index::default();
+        let mut missing: Vec<String> = Vec::new();
+        for root in &self.roots {
+            if !root.path.exists() {
+                missing.push(root.path.display().to_string());
+                continue;
+            }
+            let mut one = scan(&root.path);
+            if !root.prefix.is_empty() {
+                one.prefix(&root.prefix);
+            }
+            scanned.films.extend(one.films);
+            scanned.shows.extend(one.shows);
         }
-        self.index = scan(&self.root);
+
+        // 一个可用目录都没有才算失败；某个移动硬盘没插时其它目录照常能用。
+        if missing.len() == self.roots.len() {
+            let text = missing.join("、");
+            return Err(MediaError::Other(if self.roots.len() == 1 {
+                format!("找不到这个路径：{text}")
+            } else {
+                format!("找不到这些路径：{text}")
+            }));
+        }
+        if !missing.is_empty() {
+            eprintln!(
+                "本地源「{}」有 {} 个目录暂时不可用：{}",
+                self.name,
+                missing.len(),
+                missing.join("、")
+            );
+        }
+
+        self.index = scanned;
         if self.index.films.is_empty() && self.index.shows.is_empty() {
             return Err(MediaError::Other(format!(
-                "这个目录里没有认得的视频文件：{}",
-                self.root.display()
+                "这些目录里没有认得的视频文件：{}",
+                self.roots
+                    .iter()
+                    .map(|r| r.path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("、")
             )));
         }
+        self.migrate_progress_prefixes();
         Ok(())
     }
 
@@ -681,6 +1058,27 @@ impl MediaSource for LocalSource {
         Ok(Vec::new())
     }
 
+    /// 演职人员来自同目录 NFO（`<actor>` / `<director>`）。
+    fn people(&self, item_id: &str) -> Result<Vec<Person>> {
+        if let Some(film) = self.film_by_id(item_id) {
+            return Ok(film.meta.people.clone());
+        }
+        if let Some(show) = self.show_by_id(item_id) {
+            return Ok(show.meta.people.clone());
+        }
+        if let Some((show, _, episode)) = self.episode_by_id(item_id) {
+            return Ok(if episode.meta.people.is_empty() {
+                show.meta.people.clone()
+            } else {
+                episode.meta.people.clone()
+            });
+        }
+        if let Some((show, _)) = self.season_by_id(item_id) {
+            return Ok(show.meta.people.clone());
+        }
+        Ok(Vec::new())
+    }
+
     fn search(&self, query: &str) -> Result<Vec<MediaItem>> {
         let needle = query.trim().to_lowercase();
         if needle.is_empty() {
@@ -716,14 +1114,17 @@ impl MediaSource for LocalSource {
                 id: item_id.to_string(),
                 title: film.title.clone(),
                 kind: MediaKind::Movie,
-                original_title: None,
-                overview: None,
-                poster_path: self.poster_path(&film.rel),
-                backdrop_path: None,
-                logo_path: None,
-                rating: None,
+                original_title: film.meta.original_title.clone(),
+                overview: film.meta.overview.clone(),
+                poster_path: film.meta.poster.as_deref().map(qualify_img),
+                backdrop_path: film.meta.fanart.as_deref().map(qualify_img),
+                logo_path: film.meta.logo.as_deref().map(qualify_img),
+                rating: film.meta.rating,
                 release_date: film.year.map(|y| format!("{y}-01-01")),
-                runtime_seconds: (duration > 0).then_some(duration),
+                runtime_seconds: film
+                    .meta
+                    .runtime_seconds
+                    .or_else(|| (duration > 0).then_some(duration)),
                 season_count: None,
                 local_season_count: None,
                 episode_count: None,
@@ -736,8 +1137,8 @@ impl MediaSource for LocalSource {
                 single_child_id: None,
                 is_favorite: None,
                 is_watched: self.is_finished(&film.rel).then_some(true),
-                tmdb_id: None,
-                imdb_id: None,
+                tmdb_id: film.meta.tmdb_id.clone(),
+                imdb_id: film.meta.imdb_id.clone(),
             });
         }
 
@@ -751,13 +1152,36 @@ impl MediaSource for LocalSource {
                 title: episode.title.clone(),
                 kind: MediaKind::Episode,
                 original_title: None,
-                overview: None,
-                poster_path: self.poster_path(&episode.rel),
-                backdrop_path: None,
-                logo_path: None,
-                rating: None,
-                release_date: show.year.map(|y| format!("{y}-01-01")),
-                runtime_seconds: (duration > 0).then_some(duration),
+                overview: episode
+                    .meta
+                    .overview
+                    .clone()
+                    .or_else(|| show.meta.overview.clone()),
+                poster_path: episode
+                    .meta
+                    .poster
+                    .clone()
+                    .or_else(|| show.meta.poster.clone())
+                    .as_deref()
+                    .map(qualify_img),
+                backdrop_path: episode
+                    .meta
+                    .fanart
+                    .clone()
+                    .or_else(|| show.meta.fanart.clone())
+                    .as_deref()
+                    .map(qualify_img),
+                logo_path: show.meta.logo.as_deref().map(qualify_img),
+                rating: episode.meta.rating.or(show.meta.rating),
+                release_date: episode
+                    .meta
+                    .year
+                    .map(|y| format!("{y}-01-01"))
+                    .or_else(|| show.year.map(|y| format!("{y}-01-01"))),
+                runtime_seconds: episode
+                    .meta
+                    .runtime_seconds
+                    .or_else(|| (duration > 0).then_some(duration)),
                 season_count: None,
                 local_season_count: None,
                 episode_count: Some(season.episodes.len() as i32),
@@ -770,8 +1194,8 @@ impl MediaSource for LocalSource {
                 single_child_id: None,
                 is_favorite: None,
                 is_watched: self.is_finished(&episode.rel).then_some(true),
-                tmdb_id: None,
-                imdb_id: None,
+                tmdb_id: episode.meta.tmdb_id.clone().or_else(|| show.meta.tmdb_id.clone()),
+                imdb_id: episode.meta.imdb_id.clone().or_else(|| show.meta.imdb_id.clone()),
             });
         }
 
@@ -790,12 +1214,12 @@ impl MediaSource for LocalSource {
                 title: format!("{} · 第 {} 季", show.title, season.number),
                 kind: MediaKind::Season,
                 original_title: None,
-                overview: None,
-                poster_path: None,
-                backdrop_path: None,
-                logo_path: None,
-                rating: None,
-                release_date: None,
+                overview: show.meta.overview.clone(),
+                poster_path: Self::show_poster(show).as_deref().map(qualify_img),
+                backdrop_path: show.meta.fanart.as_deref().map(qualify_img),
+                logo_path: show.meta.logo.as_deref().map(qualify_img),
+                rating: show.meta.rating,
+                release_date: show.year.map(|y| format!("{y}-01-01")),
                 runtime_seconds: None,
                 season_count: None,
                 local_season_count: None,
@@ -809,8 +1233,8 @@ impl MediaSource for LocalSource {
                 single_child_id: None,
                 is_favorite: None,
                 is_watched: None,
-                tmdb_id: None,
-                imdb_id: None,
+                tmdb_id: show.meta.tmdb_id.clone(),
+                imdb_id: show.meta.imdb_id.clone(),
             });
         }
 
@@ -823,16 +1247,12 @@ impl MediaSource for LocalSource {
                 id: item_id.to_string(),
                 title: show.title.clone(),
                 kind: MediaKind::Series,
-                original_title: None,
-                overview: None,
-                poster_path: show
-                    .seasons
-                    .iter()
-                    .flat_map(|s| s.episodes.iter())
-                    .find_map(|e| self.poster_path(&e.rel)),
-                backdrop_path: None,
-                logo_path: None,
-                rating: None,
+                original_title: show.meta.original_title.clone(),
+                overview: show.meta.overview.clone(),
+                poster_path: Self::show_poster(show).as_deref().map(qualify_img),
+                backdrop_path: show.meta.fanart.as_deref().map(qualify_img),
+                logo_path: show.meta.logo.as_deref().map(qualify_img),
+                rating: show.meta.rating,
                 release_date: show.year.map(|y| format!("{y}-01-01")),
                 runtime_seconds: None,
                 season_count: Some(show.seasons.len() as i32),
@@ -848,8 +1268,8 @@ impl MediaSource for LocalSource {
                     .then(|| format!("d/{}@{}", encode_id(&show.rel), show.seasons[0].number)),
                 is_favorite: None,
                 is_watched: None,
-                tmdb_id: None,
-                imdb_id: None,
+                tmdb_id: show.meta.tmdb_id.clone(),
+                imdb_id: show.meta.imdb_id.clone(),
             });
         }
 
@@ -1143,22 +1563,26 @@ fn film_from_file(root: &Path, path: &Path, title_override: Option<&str>) -> Opt
         return None;
     }
     let stem = file_stem(path);
+    let meta = meta_for_video(root, path);
     let title = title_override
         .map(|t| t.to_string())
+        .or_else(|| meta.title.clone())
         .unwrap_or_else(|| clean_title(&stem));
     // root 本身就是这个文件时，相对路径是空的，用文件名当 rel。
     let mut rel = rel_of(root, path);
     if rel.is_empty() {
         rel = file_name(path);
     }
+    let year = meta.year.or_else(|| year_of(&stem));
     Some(Film {
         rel,
         title,
-        year: year_of(&stem),
+        year,
+        meta,
     })
 }
 
-/// 只有一两个文件的目录当电影：标题优先用视频文件名，其次用目录名。
+/// 只有一两个文件的目录当电影：标题优先用 NFO，其次视频文件名，再次目录名。
 fn film_from_dir(root: &Path, dir: &Path, videos: &[PathBuf]) -> Option<Film> {
     let biggest = videos
         .iter()
@@ -1168,17 +1592,22 @@ fn film_from_dir(root: &Path, dir: &Path, videos: &[PathBuf]) -> Option<Film> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let stem = file_stem(biggest);
+    let meta = meta_for_video(root, biggest);
     let cleaned = clean_title(&stem);
-    let title = if cleaned.is_empty() {
-        clean_title(&dir_name)
-    } else {
-        cleaned
-    };
+    let title = meta
+        .title
+        .clone()
+        .unwrap_or_else(|| if cleaned.is_empty() { clean_title(&dir_name) } else { cleaned });
+    let year = meta
+        .year
+        .or_else(|| year_of(&stem))
+        .or_else(|| year_of(&dir_name));
 
     Some(Film {
         rel: rel_of(root, biggest),
         title,
-        year: year_of(&stem).or_else(|| year_of(&dir_name)),
+        year,
+        meta,
     })
 }
 
@@ -1187,6 +1616,7 @@ fn build_show(root: &Path, dir: &Path) -> Show {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let meta = meta_for_show(root, dir);
     let mut seasons: Vec<Season> = Vec::new();
     let mut loose: Vec<PathBuf> = Vec::new();
 
@@ -1226,11 +1656,14 @@ fn build_show(root: &Path, dir: &Path) -> Show {
     // 空季（目录里没视频）不显示。
     seasons.retain(|s| !s.episodes.is_empty());
 
+    let title = meta.title.clone().unwrap_or_else(|| clean_title(&dir_name));
+    let year = meta.year.or_else(|| year_of(&dir_name));
     Show {
         rel: rel_of(root, dir),
-        title: clean_title(&dir_name),
-        year: year_of(&dir_name),
+        title,
+        year,
         seasons,
+        meta,
     }
 }
 
@@ -1240,11 +1673,14 @@ fn build_episodes(root: &Path, videos: &[PathBuf]) -> Vec<Episode> {
         .enumerate()
         .map(|(index, path)| {
             let stem = file_stem(path);
+            let meta = meta_for_video(root, path);
+            let title = meta.title.clone().unwrap_or_else(|| clean_title(&stem));
             Episode {
                 rel: rel_of(root, path),
                 // 文件名里认不出集号，就按排序位置编号，至少顺序不会乱。
                 number: parse_episode_number(&stem).unwrap_or(index as i32 + 1),
-                title: clean_title(&stem),
+                title,
+                meta,
             }
         })
         .collect();
@@ -1398,24 +1834,468 @@ fn rel_of(root: &Path, path: &Path) -> String {
     rel.to_string_lossy().replace('\\', "/")
 }
 
-/// 找不到同名海报时返回 None，界面回退到渐变占位。
-fn poster_for(root: &Path, video: &Path) -> Option<String> {
-    let dir = video.parent()?;
-    let stem = file_stem(video);
+/// 多根时每个根的 rel 前缀：路径的 FNV-1a 哈希，换了顺序也不会错位进度。
+/// 16 位十六进制，两个不同目录撞上的概率可以忽略。
+fn root_prefix(path: &Path) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in path.to_string_lossy().as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("r{hash:016x}/")
+}
 
-    let candidates = [stem.as_str(), "poster", "folder", "cover", "fanart", "backdrop"];
-    for name in candidates {
+/// 看起来像多根前缀：`r` + 16 位十六进制 + `/`。
+fn looks_like_root_prefix(rel: &str) -> bool {
+    let bytes = rel.as_bytes();
+    bytes.len() > 17
+        && bytes[0] == b'r'
+        && bytes[1..17].iter().all(u8::is_ascii_hexdigit)
+        && bytes[17] == b'/'
+}
+
+// —— 同目录刮削（NFO 与图片）——
+
+/// 一次 NFO 扫描里取出来的叶子文本。`path` 是标签路径，如 `movie/actor/name`。
+struct NfoTag {
+    path: String,
+    text: String,
+    attrs: Vec<(String, String)>,
+}
+
+fn rel_str(root: &Path, path: &Path) -> String {
+    let rel = rel_of(root, path);
+    if rel.is_empty() {
+        file_name(path)
+    } else {
+        rel
+    }
+}
+
+/// 按给定的文件名（不含扩展名，按优先级）在目录里找第一张图。
+fn find_image(dir: &Path, names: &[String]) -> Option<PathBuf> {
+    for name in names {
         if name.is_empty() {
             continue;
         }
         for ext in IMAGE_EXTS {
             let path = dir.join(format!("{name}.{ext}"));
             if path.is_file() {
-                return Some(rel_of(root, &path));
+                return Some(path);
             }
         }
     }
     None
+}
+
+/// 视频旁边的 NFO 与海报。找不到就是空 Meta，界面回退到渐变占位。
+fn meta_for_video(root: &Path, video: &Path) -> Scrape {
+    let dir = video.parent().unwrap_or(root);
+    // 根目录是单个视频 / ISO 时，同目录图片相对它的父目录，不是相对文件本身。
+    let image_root = if root.is_file() {
+        root.parent().unwrap_or(root)
+    } else {
+        root
+    };
+    let stem = file_stem(video);
+    let mut meta = Scrape::default();
+
+    for name in [format!("{stem}.nfo"), "movie.nfo".to_string()] {
+        let nfo = dir.join(&name);
+        if nfo.is_file() {
+            apply_nfo(&mut meta, &nfo, image_root);
+            break;
+        }
+    }
+
+    if meta.poster.is_none() {
+        meta.poster = find_image(
+            dir,
+            &[
+                format!("{stem}-poster"),
+                stem.clone(),
+                "poster".into(),
+                "folder".into(),
+                "cover".into(),
+            ],
+        )
+        .map(|path| rel_str(image_root, &path));
+    }
+    if meta.fanart.is_none() {
+        meta.fanart = find_image(
+            dir,
+            &[
+                format!("{stem}-fanart"),
+                format!("{stem}-backdrop"),
+                "fanart".into(),
+                "backdrop".into(),
+            ],
+        )
+        .map(|path| rel_str(image_root, &path));
+    }
+    if meta.logo.is_none() {
+        meta.logo = find_image(
+            dir,
+            &[format!("{stem}-logo"), "logo".into(), "clearlogo".into()],
+        )
+        .map(|path| rel_str(image_root, &path));
+    }
+    meta
+}
+
+/// 剧目录（含 `tvshow.nfo`）的刮削信息。
+fn meta_for_show(root: &Path, dir: &Path) -> Scrape {
+    let name = file_name(dir);
+    let mut meta = Scrape::default();
+
+    let nfo = dir.join("tvshow.nfo");
+    if nfo.is_file() {
+        apply_nfo(&mut meta, &nfo, root);
+    }
+
+    if meta.poster.is_none() {
+        meta.poster = find_image(
+            dir,
+            &[
+                format!("{name}-poster"),
+                "poster".into(),
+                "folder".into(),
+                "cover".into(),
+                "show".into(),
+            ],
+        )
+        .map(|path| rel_str(root, &path));
+    }
+    if meta.fanart.is_none() {
+        meta.fanart = find_image(
+            dir,
+            &[
+                format!("{name}-fanart"),
+                format!("{name}-backdrop"),
+                "fanart".into(),
+                "backdrop".into(),
+            ],
+        )
+        .map(|path| rel_str(root, &path));
+    }
+    if meta.logo.is_none() {
+        meta.logo = find_image(
+            dir,
+            &[format!("{name}-logo"), "logo".into(), "clearlogo".into()],
+        )
+        .map(|path| rel_str(root, &path));
+    }
+    meta
+}
+
+/// NFO 里的图片只认本地存在的相对路径；远程 URL 不下载（核心不联网）。
+fn resolve_nfo_image(dir: &Path, root: &Path, text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() || text.starts_with("http://") || text.starts_with("https://") {
+        return None;
+    }
+    let path = PathBuf::from(text);
+    let full = if path.is_absolute() {
+        path
+    } else {
+        dir.join(path)
+    };
+    let image = full
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| IMAGE_EXTS.iter().any(|known| known.eq_ignore_ascii_case(ext)))
+        .unwrap_or(false);
+    if !image || !full.is_file() || !full.starts_with(root) {
+        return None;
+    }
+    Some(rel_str(root, &full))
+}
+
+fn apply_nfo(meta: &mut Scrape, nfo: &Path, root: &Path) {
+    let Ok(bytes) = fs::read(nfo) else {
+        return;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let dir = nfo.parent().unwrap_or(root);
+    let tags = parse_nfo(&text);
+    let mut last_actor: Option<usize> = None;
+
+    for tag in &tags {
+        let path = tag.path.as_str();
+
+        if path.ends_with("/title") || path == "title" {
+            if meta.title.is_none() {
+                meta.title = Some(tag.text.clone());
+            }
+        } else if path.ends_with("/originaltitle") {
+            meta.original_title = Some(tag.text.clone());
+        } else if path.ends_with("/plot") || path.ends_with("/outline") {
+            if meta.overview.is_none() && !tag.text.trim().is_empty() {
+                meta.overview = Some(tag.text.trim().to_string());
+            }
+        } else if path.ends_with("/year") {
+            meta.year = tag.text.trim().parse::<i32>().ok().or(meta.year);
+        } else if path.ends_with("/rating") {
+            let value = tag.text.split('/').next().unwrap_or("").trim();
+            if let Ok(rating) = value.parse::<f64>() {
+                if rating > 0.0 {
+                    meta.rating = Some(rating);
+                }
+            }
+        } else if path.ends_with("/runtime") {
+            if let Ok(minutes) = tag.text.trim().parse::<u64>() {
+                if minutes > 0 {
+                    meta.runtime_seconds = Some(minutes * 60);
+                }
+            }
+        } else if path.ends_with("/genre") {
+            let name = tag.text.trim();
+            if !name.is_empty() && !meta.genres.iter().any(|g| g == name) {
+                meta.genres.push(name.to_string());
+            }
+        } else if path.ends_with("/director") {
+            let name = tag.text.trim();
+            if !name.is_empty()
+                && !meta
+                    .people
+                    .iter()
+                    .any(|p| p.name == name && p.job.as_deref() == Some("导演"))
+            {
+                meta.people.push(Person {
+                    id: String::new(),
+                    name: name.to_string(),
+                    role: None,
+                    job: Some("导演".into()),
+                    image_path: None,
+                });
+            }
+        } else if path.ends_with("/actor/name") || path == "actor/name" {
+            meta.people.push(Person {
+                id: String::new(),
+                name: tag.text.trim().to_string(),
+                role: None,
+                job: Some("演员".into()),
+                image_path: None,
+            });
+            last_actor = Some(meta.people.len() - 1);
+        } else if path.ends_with("/actor/role") || path == "actor/role" {
+            if let Some(index) = last_actor {
+                if let Some(person) = meta.people.get_mut(index) {
+                    let role = tag.text.trim();
+                    if !role.is_empty() {
+                        person.role = Some(role.to_string());
+                    }
+                }
+            }
+        } else if path.ends_with("/actor/thumb") || path == "actor/thumb" {
+            if let Some(index) = last_actor {
+                if let Some(found) = resolve_nfo_image(dir, root, &tag.text) {
+                    if let Some(person) = meta.people.get_mut(index) {
+                        person.image_path = Some(qualify_img(&found));
+                    }
+                }
+            }
+        } else if path.ends_with("/fanart/thumb") || path == "fanart/thumb" {
+            if meta.fanart.is_none() {
+                meta.fanart = resolve_nfo_image(dir, root, &tag.text);
+            }
+        } else if path.ends_with("/thumb") || path == "thumb" {
+            if path == "set/thumb" || path.starts_with("set/") {
+                continue;
+            }
+            let is_poster = tag
+                .attrs
+                .iter()
+                .any(|(key, value)| key == "aspect" && value == "poster");
+            if meta.poster.is_none() || is_poster {
+                if let Some(found) = resolve_nfo_image(dir, root, &tag.text) {
+                    meta.poster = Some(found);
+                }
+            }
+        } else if path.ends_with("/uniqueid") {
+            let kind = tag
+                .attrs
+                .iter()
+                .find(|(key, _)| key == "type")
+                .map(|(_, value)| value.to_ascii_lowercase())
+                .unwrap_or_default();
+            let value = tag.text.trim().to_string();
+            if !value.is_empty() {
+                match kind.as_str() {
+                    "tmdb" => meta.tmdb_id = Some(value),
+                    "imdb" => meta.imdb_id = Some(value),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // 界面用 person.id 做列表身份，全空会让 ForEach 只渲染第一张卡。
+    // NFO 里没有人物 id，用「序号 + 名字」凑一个，重扫也稳定。
+    for (index, person) in meta.people.iter_mut().enumerate() {
+        if person.id.is_empty() {
+            person.id = format!("p{index}-{}", person.name);
+        }
+    }
+}
+
+/// 极简 NFO 解析：只取叶子文本与开始标签的属性，足够 Kodi / Emby 的格式。
+fn parse_nfo(xml: &str) -> Vec<NfoTag> {
+    struct Open {
+        name: String,
+        attrs: Vec<(String, String)>,
+    }
+
+    let mut out = Vec::new();
+    let mut stack: Vec<Open> = Vec::new();
+    let mut pos = 0;
+
+    while pos < xml.len() {
+        let Some(offset) = xml[pos..].find('<') else {
+            break;
+        };
+        let lt = pos + offset;
+
+        if lt > pos {
+            let text = decode_xml_entities(xml[pos..lt].trim());
+            if !text.is_empty() {
+                if let Some(top) = stack.last() {
+                    out.push(NfoTag {
+                        path: stack
+                            .iter()
+                            .map(|open| open.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join("/"),
+                        text,
+                        attrs: top.attrs.clone(),
+                    });
+                }
+            }
+        }
+
+        if xml[lt..].starts_with("<!--") {
+            match xml[lt..].find("-->") {
+                Some(end) => {
+                    pos = lt + end + 3;
+                    continue;
+                }
+                None => break,
+            }
+        }
+        if xml[lt..].starts_with("<![CDATA[") {
+            match xml[lt..].find("]]>") {
+                Some(end) => {
+                    let text = xml[lt + 9..lt + end].trim().to_string();
+                    if !text.is_empty() {
+                        if let Some(top) = stack.last() {
+                            out.push(NfoTag {
+                                path: stack
+                                    .iter()
+                                    .map(|open| open.name.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("/"),
+                                text,
+                                attrs: top.attrs.clone(),
+                            });
+                        }
+                    }
+                    pos = lt + end + 3;
+                    continue;
+                }
+                None => break,
+            }
+        }
+
+        let Some(close) = xml[lt..].find('>') else {
+            break;
+        };
+        let inner = &xml[lt + 1..lt + close];
+        pos = lt + close + 1;
+
+        if inner.starts_with('?') || inner.starts_with('!') {
+            continue;
+        }
+        if inner.starts_with('/') {
+            stack.pop();
+            continue;
+        }
+
+        let self_closing = inner.ends_with('/');
+        let body = inner.trim_end_matches('/');
+        let name_end = body.find(char::is_whitespace).unwrap_or(body.len());
+        let name = &body[..name_end];
+        if name.is_empty() {
+            continue;
+        }
+        if !self_closing {
+            stack.push(Open {
+                name: name.to_string(),
+                attrs: parse_nfo_attrs(&body[name_end..]),
+            });
+        }
+    }
+    out
+}
+
+fn parse_nfo_attrs(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = text.trim();
+    while let Some(eq) = rest.find('=') {
+        let key = rest[..eq].trim();
+        let after = rest[eq + 1..].trim_start();
+        let Some(quote) = after.chars().next().filter(|c| *c == '"' || *c == '\'') else {
+            break;
+        };
+        let Some(end) = after[1..].find(quote) else {
+            break;
+        };
+        if !key.is_empty() {
+            out.push((key.to_string(), decode_xml_entities(&after[1..1 + end])));
+        }
+        rest = &after[1 + end + 1..];
+    }
+    out
+}
+
+fn decode_xml_entities(text: &str) -> String {
+    if !text.contains('&') {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(index) = rest.find('&') {
+        out.push_str(&rest[..index]);
+        let tail = &rest[index..];
+        let Some(end) = tail.find(';') else {
+            out.push_str(tail);
+            return out;
+        };
+        let entity = &tail[1..end];
+        let decoded = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                u32::from_str_radix(&entity[2..], 16).ok().and_then(char::from_u32)
+            }
+            _ if entity.starts_with('#') => entity[1..].parse::<u32>().ok().and_then(char::from_u32),
+            _ => None,
+        };
+        match decoded {
+            Some(ch) => {
+                out.push(ch);
+                rest = &tail[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// 海报路径对外统一加 `img/` 前缀，`image_source` 靠它区分「是不是本地图」。
@@ -1691,5 +2571,483 @@ mod tests {
         assert!(image.url.starts_with("file://"));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn multiple_roots_merge_without_id_collisions() {
+        let first = temp_root("multi-first");
+        let second = temp_root("multi-second");
+        // 两个根下有完全相同的相对路径，id 不能撞。
+        touch(&first.join("同一部电影/Movie.2020.1080p.mkv"));
+        touch(&second.join("同一部电影/Movie.2020.1080p.mkv"));
+        touch(&second.join("同一部电影/演员.jpg"));
+        fs::write(
+            second.join("同一部电影/Movie.2020.1080p.nfo"),
+            r#"<movie><title>第二根电影</title>
+<actor><name>演员乙</name><thumb>演员.jpg</thumb></actor></movie>"#,
+        )
+        .unwrap();
+        touch(&second.join("另一部剧/S01E01.mkv"));
+        touch(&second.join("另一部剧/S01E02.mkv"));
+
+        let mut source = LocalSource::new_with_roots(
+            "local-multi".into(),
+            "多目录".into(),
+            vec![
+                first.to_string_lossy().into_owned(),
+                second.to_string_lossy().into_owned(),
+            ],
+            first.join(".data").to_string_lossy().into_owned(),
+        );
+        source.login().unwrap();
+
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.total, 3, "两部电影 + 一部剧");
+        let ids: std::collections::HashSet<_> = page.items.iter().map(|i| i.id.clone()).collect();
+        assert_eq!(ids.len(), 3);
+
+        // 每个条目 id 都要能还原成真实文件/目录。
+        for item in &page.items {
+            let rel = decode_id(item.id.split_once('/').map(|(_, r)| r).unwrap());
+            assert!(source.path_of(&rel).exists(), "解析不到路径：{rel}");
+        }
+
+        // NFO 里的演员头像也要带第二个根的前缀，不能回落到第一个根。
+        let second_film = page.items.iter().find(|i| i.title == "第二根电影").unwrap();
+        let people = source.people(&second_film.id).unwrap();
+        let avatar = people[0].image_path.as_deref().unwrap();
+        assert!(
+            avatar.starts_with(&format!("img/{}", root_prefix(&second))),
+            "演员头像没带根前缀：{avatar}"
+        );
+        assert!(source.image_source(avatar).is_ok(), "头像路径解析不到：{avatar}");
+
+        // 某个根没了，其它根照常能扫。
+        let _ = fs::remove_dir_all(&second);
+        source.login().unwrap();
+        let kept = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(kept.total, 1);
+
+        let _ = fs::remove_dir_all(&first);
+    }
+
+    #[test]
+    fn single_file_root_reads_sibling_nfo_and_art() {
+        let dir = temp_root("single-file-root");
+        let video = dir.join("孤片.mkv");
+        touch(&video);
+        touch(&dir.join("poster.jpg"));
+        touch(&dir.join("fanart.jpg"));
+        fs::write(
+            dir.join("孤片.nfo"),
+            r#"<movie><title>孤片</title>
+<thumb>poster.jpg</thumb>
+<fanart><thumb>fanart.jpg</thumb></fanart></movie>"#,
+        )
+        .unwrap();
+
+        let mut source = LocalSource::new(
+            "local-file".into(),
+            "单文件".into(),
+            video.to_string_lossy().into_owned(),
+            dir.join(".data").to_string_lossy().into_owned(),
+        );
+        source.login().unwrap();
+
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.total, 1);
+        let item = &page.items[0];
+        assert_eq!(item.title, "孤片");
+        assert_eq!(item.poster_path.as_deref(), Some("img/poster.jpg"));
+
+        let image = source.image_source("img/poster.jpg").unwrap();
+        assert!(image.url.ends_with("poster.jpg"), "{}", image.url);
+        let detail = source.detail(&item.id).unwrap();
+        assert_eq!(detail.backdrop_path.as_deref(), Some("img/fanart.jpg"));
+
+        // 播放地址仍然指向那个视频文件本身。
+        let play = source.play_source(&item.id).unwrap();
+        assert!(play.url.ends_with("孤片.mkv"), "{}", play.url);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nfo_thumb_must_be_an_image() {
+        let root = temp_root("nfo-thumb-ext");
+        touch(&root.join("电影.mkv"));
+        touch(&root.join("poster.jpg"));
+        fs::write(
+            root.join("电影.nfo"),
+            r#"<movie><title>电影</title><thumb>电影.mkv</thumb></movie>"#,
+        )
+        .unwrap();
+
+        let source = make_source(&root);
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.items[0].poster_path.as_deref(), Some("img/poster.jpg"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn adding_a_second_root_rebases_legacy_progress() {
+        let first = temp_root("legacy-progress");
+        let second = temp_root("legacy-progress-second");
+        touch(&first.join("某剧/S01E01.mkv"));
+        touch(&first.join("某剧/S01E02.mkv"));
+        touch(&first.join("某剧/poster.jpg"));
+        let data = first.join(".data");
+
+        let mut single = LocalSource::new(
+            "local-1".into(),
+            "本地文件".into(),
+            first.to_string_lossy().into_owned(),
+            data.to_string_lossy().into_owned(),
+        );
+        single.login().unwrap();
+        let page = single
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        let show = &page.items[0];
+        let episodes = single
+            .children(&show.id, 1, 60, &ListQuery::default())
+            .unwrap();
+        let episode_id = episodes.items[0].id.clone();
+        single.report_progress(&episode_id, 90, 600).unwrap();
+        // 详情页给剧点「已观看」写的是 d/<剧>，没有 @集号。
+        single.set_watched(&show.id, true).unwrap();
+        // 一条文件早已删掉的老记录，迁移后不该继续留在记录里。
+        single.put_progress("f/已经删掉.mkv", 10, 20);
+
+        let mut multi = LocalSource::new_with_roots(
+            "local-1".into(),
+            "本地文件".into(),
+            vec![
+                first.to_string_lossy().into_owned(),
+                second.to_string_lossy().into_owned(),
+            ],
+            data.to_string_lossy().into_owned(),
+        );
+        multi.login().unwrap();
+
+        let prefix = root_prefix(&first);
+        let records = multi.records().unwrap();
+        assert_eq!(records.len(), 2, "死记录清掉，能对上盘的进度保留");
+
+        let record = records.iter().find(|r| r.item_id.starts_with("f/")).unwrap();
+        assert_eq!(record.item_id, format!("f/{prefix}某剧/S01E01.mkv"));
+        assert_eq!(record.parent_id.as_deref(), Some(format!("d/{prefix}某剧@1").as_str()));
+        assert_eq!(record.poster_path.as_deref(), Some(format!("img/{prefix}某剧/poster.jpg").as_str()));
+
+        // 剧级「已观看」（d/<剧>，没有 @）仍然要留在剧上，不能改写成 f/。
+        let watched = records.iter().find(|r| r.item_id.starts_with("d/")).unwrap();
+        assert_eq!(watched.item_id, format!("d/{prefix}某剧"));
+
+        // 迁移后的 id 能直接打开，进度也还在。
+        assert!(multi.detail(&record.item_id).is_ok());
+        assert!(multi.detail(&watched.item_id).is_ok());
+        let play = multi.play_source(&record.item_id).unwrap();
+        assert_eq!(play.position_seconds, 90);
+
+        // 再登录一次不会重复加前缀。
+        multi.login().unwrap();
+        assert_eq!(multi.records().unwrap().len(), 2);
+        assert_eq!(
+            multi
+                .records()
+                .unwrap()
+                .iter()
+                .find(|r| r.item_id.starts_with("f/"))
+                .unwrap()
+                .item_id,
+            record.item_id
+        );
+
+        let _ = fs::remove_dir_all(&first);
+        let _ = fs::remove_dir_all(&second);
+    }
+
+    #[test]
+    fn nfo_metadata_and_local_art_are_picked_up() {
+        let root = temp_root("nfo-movie");
+        touch(&root.join("刮削.mkv"));
+        touch(&root.join("刮削-poster.jpg"));
+        touch(&root.join("fanart.jpg"));
+        fs::write(
+            root.join("刮削.nfo"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<movie>
+  <title>刮削标题</title>
+  <originaltitle>Original Title</originaltitle>
+  <year>2021</year>
+  <plot>这是&amp;简介</plot>
+  <rating>8.6</rating>
+  <runtime>120</runtime>
+  <genre>动作</genre>
+  <genre>科幻</genre>
+  <director>某导演</director>
+  <actor><name>演员甲</name><role>主角</role></actor>
+  <uniqueid type="tmdb">12345</uniqueid>
+  <thumb aspect="poster">刮削-poster.jpg</thumb>
+  <fanart><thumb>fanart.jpg</thumb></fanart>
+</movie>"#,
+        )
+        .unwrap();
+
+        let source = make_source(&root);
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.total, 1);
+        let item = &page.items[0];
+        assert_eq!(item.title, "刮削标题");
+        assert_eq!(item.year, Some(2021));
+        assert_eq!(item.overview.as_deref(), Some("这是&简介"));
+        assert_eq!(item.rating, Some(8.6));
+        assert_eq!(item.poster_path.as_deref(), Some("img/刮削-poster.jpg"));
+
+        let detail = source.detail(&item.id).unwrap();
+        assert_eq!(detail.backdrop_path.as_deref(), Some("img/fanart.jpg"));
+        assert_eq!(detail.tmdb_id.as_deref(), Some("12345"));
+        assert_eq!(detail.runtime_seconds, Some(120 * 60));
+
+        let people = source.people(&item.id).unwrap();
+        assert_eq!(people.len(), 2, "一个导演 + 一个演员");
+        // 界面靠 Person.id 做列表身份，不能全空 / 重复。
+        let ids: std::collections::HashSet<_> = people.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids.len(), people.len());
+        assert!(people.iter().all(|p| !p.id.is_empty()));
+        assert!(people.iter().any(|p| p.name == "某导演" && p.job.as_deref() == Some("导演")));
+        assert!(people
+            .iter()
+            .any(|p| p.name == "演员甲" && p.role.as_deref() == Some("主角")));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tvshow_nfo_and_episode_overview() {
+        let root = temp_root("nfo-show");
+        let show_dir = root.join("某部剧");
+        touch(&show_dir.join("S01E01.mkv"));
+        touch(&show_dir.join("poster.jpg"));
+        fs::write(
+            show_dir.join("tvshow.nfo"),
+            r#"<tvshow><title>刮削剧名</title><year>2022</year>
+<plot>剧集简介</plot><genre>剧情</genre></tvshow>"#,
+        )
+        .unwrap();
+        fs::write(
+            show_dir.join("S01E01.nfo"),
+            r#"<episodedetails><title>第一集标题</title><plot>本集简介</plot></episodedetails>"#,
+        )
+        .unwrap();
+
+        let source = make_source(&root);
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.total, 1);
+        let show = &page.items[0];
+        assert_eq!(show.kind, MediaKind::Series);
+        assert_eq!(show.title, "刮削剧名");
+        assert_eq!(show.overview.as_deref(), Some("剧集简介"));
+        assert_eq!(show.poster_path.as_deref(), Some("img/某部剧/poster.jpg"));
+
+        let detail = source.detail(&show.id).unwrap();
+        let season_id = detail.single_child_id.expect("单季直接给季 id");
+        let season = source.children(&season_id, 1, 60, &ListQuery::default()).unwrap();
+        assert_eq!(season.total, 1);
+        assert_eq!(season.items[0].title, "第一集标题");
+        assert_eq!(season.items[0].overview.as_deref(), Some("本集简介"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn single_file_root_does_not_rescue_deleted_records() {
+        let first = temp_root("migrate-file-root");
+        let outside = temp_root("migrate-file-root-outside");
+        let data = outside.join(".data");
+        touch(&first.join("留下.mkv"));
+        touch(&outside.join("单个.iso"));
+
+        let mut single = LocalSource::new(
+            "local-1".into(),
+            "本地文件".into(),
+            first.to_string_lossy().into_owned(),
+            data.to_string_lossy().into_owned(),
+        );
+        single.login().unwrap();
+        single.put_progress("f/留下.mkv", 30, 100);
+        single.put_progress("f/已经删掉.mkv", 10, 20);
+
+        // 第二个根是单个 ISO：它只能收下自己那一个 rel，
+        // 不能让目录里删掉的旧记录挂到它身上活下来。
+        let mut multi = LocalSource::new_with_roots(
+            "local-1".into(),
+            "本地文件".into(),
+            vec![
+                first.to_string_lossy().into_owned(),
+                outside.join("单个.iso").to_string_lossy().into_owned(),
+            ],
+            data.to_string_lossy().into_owned(),
+        );
+        multi.login().unwrap();
+
+        let records = multi.records().unwrap();
+        assert_eq!(records.len(), 1, "单文件根不能救活已删记录");
+        assert_eq!(records[0].item_id, format!("f/{}留下.mkv", root_prefix(&first)));
+        assert!(multi.detail(&records[0].item_id).is_ok());
+
+        let _ = fs::remove_dir_all(&first);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn offline_root_keeps_its_progress() {
+        let first = temp_root("offline-first");
+        let second = temp_root("offline-second");
+        let data = second.join(".data");
+        touch(&first.join("掉线的电影.mkv"));
+
+        let mut single = LocalSource::new(
+            "local-1".into(),
+            "本地文件".into(),
+            first.to_string_lossy().into_owned(),
+            data.to_string_lossy().into_owned(),
+        );
+        single.login().unwrap();
+        single.put_progress("f/掉线的电影.mkv", 40, 100);
+
+        // 移动硬盘拔掉：目录整个不在。
+        fs::remove_dir_all(&first).unwrap();
+        touch(&second.join("在线的电影.mkv"));
+
+        let mut multi = LocalSource::new_with_roots(
+            "local-1".into(),
+            "本地文件".into(),
+            vec![
+                first.to_string_lossy().into_owned(),
+                second.to_string_lossy().into_owned(),
+            ],
+            data.to_string_lossy().into_owned(),
+        );
+        multi.login().unwrap();
+
+        let prefix = root_prefix(&first);
+        let records = multi.records().unwrap();
+        assert_eq!(records.len(), 1, "根只是没挂上，进度不能当死记录清掉");
+        assert_eq!(records[0].item_id, format!("f/{prefix}掉线的电影.mkv"));
+
+        // 硬盘插回来，这条进度还能打开、还能续播。
+        touch(&first.join("掉线的电影.mkv"));
+        multi.login().unwrap();
+        assert!(multi.detail(&records[0].item_id).is_ok());
+        assert_eq!(
+            multi.play_source(&records[0].item_id).unwrap().position_seconds,
+            40
+        );
+
+        let _ = fs::remove_dir_all(&first);
+        let _ = fs::remove_dir_all(&second);
+    }
+
+    #[test]
+    fn dropping_a_root_rebases_progress_back_to_single() {
+        let first = temp_root("back-single-first");
+        let second = temp_root("back-single-second");
+        let data = second.join(".data");
+        touch(&first.join("剧一/poster.jpg"));
+        touch(&first.join("剧一/S01E01.mkv"));
+        touch(&first.join("剧一/S01E02.mkv"));
+        touch(&second.join("另一部.mkv"));
+
+        let mut multi = LocalSource::new_with_roots(
+            "local-1".into(),
+            "本地文件".into(),
+            vec![
+                first.to_string_lossy().into_owned(),
+                second.to_string_lossy().into_owned(),
+            ],
+            data.to_string_lossy().into_owned(),
+        );
+        multi.login().unwrap();
+
+        let page = multi
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        let show = page
+            .items
+            .iter()
+            .find(|item| item.kind == MediaKind::Series)
+            .unwrap();
+        let episodes = multi
+            .children(&show.id, 1, 60, &ListQuery::default())
+            .unwrap();
+        multi
+            .report_progress(&episodes.items[0].id, 120, 600)
+            .unwrap();
+        // 剧级「已观看」：d/<剧>，没有 @集号。
+        multi.set_watched(&show.id, true).unwrap();
+        let other = page
+            .items
+            .iter()
+            .find(|item| item.kind == MediaKind::Movie)
+            .unwrap();
+        multi.report_progress(&other.id, 60, 300).unwrap();
+
+        let prefix = root_prefix(&first);
+        assert!(multi
+            .records()
+            .unwrap()
+            .iter()
+            .any(|r| r.item_id == format!("f/{prefix}剧一/S01E01.mkv")));
+
+        // 用户把第二个目录删掉，回到单根：只保留这个根里还有的进度。
+        let mut single = LocalSource::new(
+            "local-1".into(),
+            "本地文件".into(),
+            first.to_string_lossy().into_owned(),
+            data.to_string_lossy().into_owned(),
+        );
+        single.login().unwrap();
+
+        let records = single.records().unwrap();
+        assert_eq!(records.len(), 2, "被删掉的根留下的进度要清掉");
+        assert!(records.iter().any(|r| r.item_id == "d/剧一"));
+        let record = records
+            .iter()
+            .find(|r| r.item_id.starts_with("f/"))
+            .unwrap();
+        assert_eq!(record.item_id, "f/剧一/S01E01.mkv");
+        assert_eq!(record.parent_id.as_deref(), Some("d/剧一@1"));
+        assert_eq!(record.poster_path.as_deref(), Some("img/剧一/poster.jpg"));
+        assert!(single.detail(&record.item_id).is_ok());
+        assert_eq!(
+            single.play_source(&record.item_id).unwrap().position_seconds,
+            120
+        );
+
+        // 再登录一次不会重复剥前缀。
+        single.login().unwrap();
+        assert_eq!(single.records().unwrap().len(), 2);
+        assert!(single
+            .records()
+            .unwrap()
+            .iter()
+            .any(|r| r.item_id == record.item_id));
+
+        let _ = fs::remove_dir_all(&first);
+        let _ = fs::remove_dir_all(&second);
     }
 }

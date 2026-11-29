@@ -130,6 +130,7 @@ DVPLAYER_SHOT=/tmp/home.png DVPLAYER_SHOT_DELAY=16 DVPLAYER_EXIT=1 \
 | `DVPLAYER_DETAIL` | 直接打开某个条目（`<sourceId>:<itemId>`） |
 | `DVPLAYER_LIBRARY` | 直接打开某个媒体库的网格 |
 | `DVPLAYER_SCROLL` | `end` = 先把页面滚到底再截（长页面下半截） |
+| `DVPLAYER_SCROLL_AFTER` | `end` / 像素：点开详情之后再滚，截详情下半截（`DVPLAYER_SCROLL` 在点击前执行） |
 | `DVPLAYER_ARROWS` | `1` = 强制显示横向行的左右箭头（截图用，正常是悬停才出） |
 | `DVPLAYER_SHOT_SCALE` | 渲染倍数；JPEG 默认 1x，PNG 默认屏幕倍数（Retina 是 2x） |
 | `DVPLAYER_MENU` | `audio` / `subtitle` = 打开详情页后自动展开音轨 / 字幕弹层（截图用） |

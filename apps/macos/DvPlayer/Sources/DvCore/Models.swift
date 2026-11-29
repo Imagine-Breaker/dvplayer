@@ -19,13 +19,15 @@ public struct SourceConfig: Codable, Identifiable, Hashable, Sendable {
     public var password: String
     /// 本地源把进度写这里；服务器源留空。可选是为了老配置能直接解出来。
     public var dataDir: String?
+    /// 本地源的多个根目录。空或 nil 时用 `base`（老配置不用迁移）。
+    public var paths: [String]?
     /// 网络服务器的 HTTP 代理（如 `http://127.0.0.1:7890`）；空 = 直连。
     /// 可选同样是为了老配置能直接解出来。
     public var proxy: String?
 
     public init(id: String = UUID().uuidString, name: String, kind: String = "fnos",
                 base: String, username: String = "", password: String = "",
-                dataDir: String? = nil, proxy: String? = nil) {
+                dataDir: String? = nil, paths: [String]? = nil, proxy: String? = nil) {
         self.id = id
         self.name = name
         self.kind = kind
@@ -33,6 +35,7 @@ public struct SourceConfig: Codable, Identifiable, Hashable, Sendable {
         self.username = username
         self.password = password
         self.dataDir = dataDir
+        self.paths = paths
         self.proxy = proxy
     }
 }

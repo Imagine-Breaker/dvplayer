@@ -687,8 +687,6 @@
               Background="{DynamicResource TopBarScrimStrongBrush}" />
 
       <Grid Height="72" x:Name="TopBar" Margin="32,0,32,0" VerticalAlignment="Top">
-        <TextBlock x:Name="SourceTitle" Text="媒体库" FontSize="17" FontWeight="SemiBold"
-                   Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
 
         <Border Style="{StaticResource SegmentGroup}" HorizontalAlignment="Center"
                 VerticalAlignment="Center" Background="{DynamicResource GlassPanelBrush}"
@@ -709,8 +707,10 @@
         <!-- 右侧留出无标题栏的三个窗口按钮（46×3），不然刷新会压在关闭下面 -->
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
                     Margin="0,0,148,0">
-          <Button Style="{StaticResource ToolButton}" Click="OnRefreshClick" ToolTip="刷新">
-            <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="14" />
+          <Button x:Name="RefreshButton" Style="{StaticResource ToolButton}"
+                  Click="OnRefreshClick" ToolTip="刷新">
+            <TextBlock x:Name="RefreshIcon" Text="&#xE72C;"
+                       FontFamily="{StaticResource IconFont}" FontSize="14" />
           </Button>
         </StackPanel>
       </Grid>

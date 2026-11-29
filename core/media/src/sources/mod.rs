@@ -52,6 +52,10 @@ pub struct SourceConfig {
     /// 本地源的进度 / 缓存放这里（两端传 Application Support 目录）。
     #[serde(default)]
     pub data_dir: String,
+    /// 本地源的多个根目录。为空时退回 `base`，老配置不用迁移。
+    /// 单目录仍写 `base`，`paths` 只在用户加了第二个目录时才填。
+    #[serde(default)]
+    pub paths: Vec<String>,
     /// 网络服务器的 HTTP 代理，例如 `http://127.0.0.1:7890`；空表示直连。
     /// 这个源的接口、海报下载和播放请求都走它。
     #[serde(default)]
@@ -192,12 +196,19 @@ pub fn create(config: &SourceConfig) -> Option<Box<dyn MediaSource>> {
             config.password.clone(),
             config.proxy.clone(),
         ))),
-        "local" | "folder" => Some(Box::new(LocalSource::new(
-            config.id.clone(),
-            config.name.clone(),
-            config.base.clone(),
-            config.data_dir.clone(),
-        ))),
+        "local" | "folder" => {
+            let roots = if config.paths.is_empty() {
+                vec![config.base.clone()]
+            } else {
+                config.paths.clone()
+            };
+            Some(Box::new(LocalSource::new_with_roots(
+                config.id.clone(),
+                config.name.clone(),
+                roots,
+                config.data_dir.clone(),
+            )))
+        }
         _ => None,
     }
 }

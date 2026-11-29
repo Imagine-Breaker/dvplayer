@@ -10,6 +10,8 @@ struct SourcesPage: View {
     @State private var kind = "fnos"
     @State private var name = "飞牛影视"
     @State private var base = ""
+    /// 本地文件夹可以加多个目录；非本地类型不用。
+    @State private var folderPaths: [String] = [""]
     @State private var username = ""
     @State private var password = ""
     @State private var proxy = ""
@@ -24,6 +26,17 @@ struct SourcesPage: View {
 
     private var isEditing: Bool { editing != nil }
 
+    /// 本地源去掉空行后的路径；其它类型不用。
+    private var cleanedFolderPaths: [String] {
+        folderPaths
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    private var currentAddressMissing: Bool {
+        isFolder ? cleanedFolderPaths.isEmpty : base.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     /// 表单里的源已经在设置里（编辑）；新增时 `editing` 也非空，但那是草稿。
     private var isExisting: Bool {
         guard let editing else { return false }
@@ -32,6 +45,15 @@ struct SourcesPage: View {
 
     /// 本地文件夹源：地址是一个目录（或单个视频 / ISO），没有账号密码。
     private var isFolder: Bool { kind == "local" }
+
+    /// 卡片上的一行地址：多目录时显示数量 + 第一个路径。
+    private func addressSummary(_ config: SourceConfig) -> String {
+        let paths = config.paths?.filter { !$0.isEmpty } ?? []
+        if config.kind == "local", paths.count > 1 {
+            return "\(paths.count) 个文件夹 · \(paths.first ?? "")"
+        }
+        return config.base
+    }
 
     /// 需要「用户名 / 密码」的类型（飞牛影视也要，别只把文件协议算进来）。
     private var needsCredentials: Bool {
@@ -81,7 +103,7 @@ struct SourcesPage: View {
     private var hint: String {
         switch kind {
         case "local":
-            return "选一个目录：里面的每个视频是一个条目，剧按 Season / S01E01 分季分集。"
+            return "可以选多个目录：里面的每个视频是一个条目，剧按 Season / S01E01 分季分集；同目录的 .nfo 和海报会一起读。"
         case "smb", "cifs":
             return "写到共享名；系统会把它挂载成目录，播放器直接读本地路径，ISO 原盘也能播。"
         case "nfs":
@@ -307,7 +329,7 @@ struct SourcesPage: View {
                 }
             }
 
-            Text(config.base)
+            Text(addressSummary(config))
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.muted)
                 .lineLimit(1)
@@ -434,12 +456,37 @@ struct SourcesPage: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                FieldLabel(text: addressLabel)
-                HStack(spacing: 10) {
-                    InputField(placeholder: addressPlaceholder, text: $base)
-                    if isFolder {
-                        Button("选择…") { chooseFolder() }
-                            .buttonStyle(SecondaryButtonStyle())
+                FieldLabel(text: isFolder ? "文件夹 / ISO（可以加多个）" : addressLabel)
+                if isFolder {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(folderPaths.indices, id: \.self) { index in
+                            HStack(spacing: 8) {
+                                InputField(placeholder: addressPlaceholder,
+                                           text: $folderPaths[index])
+                                if folderPaths.count > 1 {
+                                    Button {
+                                        folderPaths.remove(at: index)
+                                    } label: {
+                                        Image(systemName: "minus.circle")
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(Theme.muted)
+                                            .frame(width: 30, height: 30)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("移除这个文件夹")
+                                }
+                            }
+                        }
+                        HStack(spacing: 10) {
+                            Button("选择…") { chooseFolders() }
+                                .buttonStyle(SecondaryButtonStyle())
+                            Button("+ 添加一个") { folderPaths.append("") }
+                                .buttonStyle(SecondaryButtonStyle())
+                        }
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        InputField(placeholder: addressPlaceholder, text: $base)
                     }
                 }
             }
@@ -472,7 +519,7 @@ struct SourcesPage: View {
             HStack(spacing: 10) {
                 Button(saving ? "保存中…" : (isExisting ? "保存" : "添加并连接")) { save() }
                     .buttonStyle(PrimaryButtonStyle())
-                    .disabled(saving || base.isEmpty || name.isEmpty)
+                    .disabled(saving || name.isEmpty || currentAddressMissing)
 
                 Button("取消") { editing = nil }
                     .buttonStyle(SecondaryButtonStyle())
@@ -489,6 +536,7 @@ struct SourcesPage: View {
         kind = "fnos"
         name = "飞牛影视"
         base = ""
+        folderPaths = [""]
         username = ""
         password = ""
         proxy = ""
@@ -506,20 +554,29 @@ struct SourcesPage: View {
 
     private var defaultName: String { Self.defaultName(for: kind) }
 
-    /// 选目录或单个 ISO / 视频文件。
-    private func chooseFolder() {
+    /// 选目录或单个 ISO / 视频文件；可以一次选多个。
+    private func chooseFolders() {
         let panel = NSOpenPanel()
         panel.title = "选择要加入媒体库的文件夹"
-        panel.message = "目录会整库扫描；也可以直接选一个 ISO 或视频文件。"
+        panel.message = "可以多选；目录会整库扫描，也可以直接选 ISO 或视频文件。"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
 
-        if panel.runModal() == .OK, let url = panel.url {
-            base = url.path
-            if name.isEmpty || name == defaultName || name == "飞牛影视" {
-                name = url.lastPathComponent
-            }
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        let picked = panel.urls.map(\.path)
+
+        if cleanedFolderPaths.isEmpty {
+            folderPaths = picked
+        } else {
+            folderPaths.append(contentsOf: picked)
+        }
+        // 同一个目录选两次不留重复行。
+        var seen = Set<String>()
+        folderPaths = folderPaths.filter { seen.insert($0).inserted }
+
+        if name.isEmpty || name == defaultName || name == "飞牛影视" {
+            name = panel.urls[0].lastPathComponent
         }
     }
 
@@ -528,6 +585,8 @@ struct SourcesPage: View {
         kind = config.kind
         name = config.name
         base = config.base
+        let saved = config.paths?.filter { !$0.isEmpty } ?? []
+        folderPaths = saved.isEmpty ? [config.base] : saved
         username = config.username
         password = config.password
         proxy = config.proxy ?? ""
@@ -537,7 +596,15 @@ struct SourcesPage: View {
         guard var config = editing else { return }
         config.kind = kind
         config.name = name.trimmingCharacters(in: .whitespaces)
-        config.base = base.trimmingCharacters(in: .whitespaces)
+        if kind == "local" {
+            let paths = cleanedFolderPaths
+            // 只有一个目录时仍然只写 base，老版本核心/老配置都能直接读。
+            config.paths = paths.count > 1 ? paths : nil
+            config.base = paths.first ?? ""
+        } else {
+            config.paths = nil
+            config.base = base.trimmingCharacters(in: .whitespaces)
+        }
         config.username = username
         // 编辑时密码框是空的：沿用原来的密码，别因为改个名字就把源改失联。
         if password.isEmpty,
