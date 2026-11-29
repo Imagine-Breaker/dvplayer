@@ -73,6 +73,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 顶部会顶到菜单栏上面，顶栏和红绿灯都点不到。放不下就收进
             // `visibleFrame`（已扣掉菜单栏与 Dock），放得下就一点不动。
             Self.fitToVisibleFrame(NSApp.windows.first(where: { $0.contentView != nil }))
+
+            // 自检：`DVPLAYER_WINDOW=1080x700` 换成一个指定的窗口尺寸，
+            // 用来验证自适应网格在不同宽度下的列数（不写回设置）。
+            if let spec = ProcessInfo.processInfo.environment["DVPLAYER_WINDOW"] {
+                let size = spec.split(separator: "x").compactMap { Double($0) }
+                if size.count == 2,
+                   let window = NSApp.windows.first(where: { $0.contentView != nil }) {
+                    window.setContentSize(NSSize(width: size[0], height: size[1]))
+                    window.center()
+                }
+            }
         }
 
         // 自检：`DVPLAYER_WINDOWTEST=1` 依次点一下三个窗口按钮，验证
@@ -436,6 +447,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let wait = Double(env["DVPLAYER_TAP_WAIT"] ?? "") ?? 1.8
                     try? await Task.sleep(nanoseconds: UInt64(max(0.05, wait) * 1_000_000_000))
                 }
+            }
+
+            // `DVPLAYER_SCROLL_AFTER=<像素>|end`：点开详情之后再滚，截详情下半截。
+            // `DVPLAYER_SCROLL_Y` / `DVPLAYER_SCROLL` 在点击之前执行，拿到的是下面那层页面。
+            if let after = env["DVPLAYER_SCROLL_AFTER"], !after.isEmpty {
+                if after == "end" {
+                    Self.scrollToEnd(frontmost: true)
+                } else if let dy = Double(after), dy != 0 {
+                    Self.scrollBy(CGFloat(dy), frontmost: true)
+                }
+                try? await Task.sleep(nanoseconds: 900_000_000)
             }
 
             // `DVPLAYER_PROBE_SEARCH=1`：打印搜索框的几何，验证光标与占位文字是否
@@ -1063,9 +1085,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 把主窗口里第一个纵向滚动视图滚到底，截图巡检长页面用。
     @MainActor
     /// 截图巡检：往下滚 `dy` 像素，用来截页面中段（详情页的选集行）。
-    static func scrollBy(_ dy: CGFloat) {
+    static func scrollBy(_ dy: CGFloat, frontmost: Bool = false) {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }) else { return }
-        guard let scroll = findScroll(in: window.contentView) else { return }
+        guard let scroll = findScroll(in: window.contentView, frontmost: frontmost) else { return }
         let current = scroll.contentView.bounds.origin.y
         let maxY = max(0, (scroll.documentView?.bounds.height ?? 0) - scroll.contentView.bounds.height)
         let target = min(max(0, current + dy), maxY)
@@ -1077,24 +1099,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
-    static func scrollToEnd() {
+    static func scrollToEnd(frontmost: Bool = false) {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }) else { return }
-        guard let scroll = findScroll(in: window.contentView) else { return }
+        guard let scroll = findScroll(in: window.contentView, frontmost: frontmost) else { return }
         guard let document = scroll.documentView else { return }
         let maxY = max(0, document.bounds.height - scroll.contentView.bounds.height)
         scroll.contentView.scroll(to: NSPoint(x: 0, y: maxY))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
-    private static func findScroll(in view: NSView?) -> NSScrollView? {
+    /// `frontmost`：详情页盖在首页上时，首页的滚动视图排在前面，
+    /// 默认的深度优先会拿到下面那层。要点开详情再滚就用它从后往前找。
+    private static func findScroll(in view: NSView?, frontmost: Bool = false) -> NSScrollView? {
         guard let view else { return nil }
         if let scroll = view as? NSScrollView,
            let document = scroll.documentView,
            document.bounds.height > scroll.contentView.bounds.height {
             return scroll
         }
-        for child in view.subviews {
-            if let found = findScroll(in: child) { return found }
+        let children = frontmost ? view.subviews.reversed() : view.subviews
+        for child in children {
+            if let found = findScroll(in: child, frontmost: frontmost) { return found }
         }
         return nil
     }

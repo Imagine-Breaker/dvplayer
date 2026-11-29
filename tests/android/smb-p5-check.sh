@@ -4,7 +4,7 @@ set -u
 cd /Volumes/data/dev/workspace/dvplayer || exit 1
 PKG=com.dvplayer.app
 ACT=$PKG/.PlayerTestActivity
-URL='smb://10.0.0.134/%E5%BD%B1%E8%A7%86/Lovesick.2026.S01.2160p.NF.WEB-DL.DDP5.1.Atmos.DV.H.265-DepWeb/Lovesick.2026.S01E01.Two.Weddings.2160p.NF.WEB-DL.DDP5.1.Atmos.DV.H.265-DepWeb.mkv'
+URL='smb://192.168.1.10/%E5%BD%B1%E8%A7%86/Lovesick.2026.S01.2160p.NF.WEB-DL.DDP5.1.Atmos.DV.H.265-DepWeb/Lovesick.2026.S01E01.Two.Weddings.2160p.NF.WEB-DL.DDP5.1.Atmos.DV.H.265-DepWeb.mkv'
 LOG=${TMPDIR:-/tmp}/smb-p5.log
 rm -f "$LOG"
 adb shell am force-stop "$PKG"

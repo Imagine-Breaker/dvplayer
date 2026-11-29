@@ -187,7 +187,7 @@ struct Chip: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 12))
+            .font(.system(size: 12.5))
             .foregroundStyle(Theme.muted)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
@@ -198,7 +198,7 @@ struct Chip: View {
 // MARK: - 容器
 
 struct SurfaceCard<Content: View>: View {
-    var padding: CGFloat = 16
+    var padding: CGFloat = 18
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -260,7 +260,7 @@ struct FieldLabel: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 12))
+            .font(.system(size: 12.5))
             .foregroundStyle(Theme.faint)
     }
 }

@@ -1,6 +1,6 @@
 # M2 · macOS 客户端
 
-> 状态：0.1.8 已发布；壳、浏览链路、播放页都可用（2026-11-28），播放走进程内 libmpv +
+> 状态：0.1.9 已发布；壳、浏览链路、播放页都可用（2026-11-29），播放走进程内 libmpv +
 > render API（[ADR-0011](adr/0011-macos-libmpv-inprocess.md)），DV 路径与 Windows 同一条；
 > 支持浅色 / 深色 / 跟随系统与主题色；HDR 真屏目视与签名 / 公证待做。
 > 产物：`apps/macos/DvPlayer`（Swift Package + `build.sh` 出 `.app`）。
@@ -30,8 +30,13 @@
   `visibleFrame`（已扣菜单栏和 Dock）大就收进去并重新居中，放得下不动，
   日志 `[Window] fit 1440x1200 -> 1440x954`。
 - 侧栏：服务器 / 每日推荐 / 记录 / 搜索 / 设置 + 服务器列表（连上绿点 / 未连红点）+ 左下角只显示版本（「媒体库」不单列菜单）
-- 服务器页：添加 / 编辑 / 删除源（删除走深色确认卡片，和 Windows 同一套视觉），
-  连接状态与媒体库数量；整张卡片可点（悬停提亮 + 手型光标）直接进这个源的媒体首页，
+- 服务器页：和 Windows 对齐——工具条右侧「重新连接全部」+「添加服务器」；源卡片
+  按窗口宽度自动分列（每列最少 300pt，窗口越宽列越多），内容区不再限宽 900，
+  拖动卡片可换位（拖到另一张上直接占位）；卡片里图标 / 状态点 + 名称 + 类型、
+  右上编辑 + 删除、地址、状态两行；添加 / 编辑表单 480 宽，类型用两行分段按钮
+  （媒体服务器在上、文件协议在下），按钮左对齐、新增时是「添加并连接」。删除走深色
+  确认卡片，
+  和 Windows 同一套视觉。整张卡片可点（悬停提亮 + 手型光标）直接进这个源的媒体首页，
   卡片里的编辑 / 删除按钮各管各的，不会连带打开
 - 源首页：和 Windows 一样三个页签——媒体（Hero 轮播 7 秒自动翻、悬停出箭头、
   没有横版图时海报放大模糊 + 我的媒体 + 继续观看 + 每库一行）/ 搜索（只搜当前源）/
@@ -64,11 +69,15 @@
   内容一屏放得下就不出箭头（`HorizontalRow`）
 - 记录页：通用（继续观看按媒体源分栏，标题是源名 +「N 条」，状态点在左；下面是视频收藏一行）/ 观看 / 收藏
 - 本地文件夹源：「服务器」页 → 添加 → 类型「本地文件夹」→ 选目录 →
-  目录里的视频 / ISO 成为媒体库条目（见 `LOCAL-SOURCE.md`）；ISO 条目 `disc=true`。
+  目录里的视频 / ISO / 解开的蓝光目录（含 `BDMV`）成为媒体库条目
+  （见 `LOCAL-SOURCE.md`）；ISO 与 BDMV 目录条目 `disc=true`。
+  一个源可以加多个目录（「选择…」可多选，「+ 添加一个」再补一个），合并成同一套
+  媒体库；某个目录不可用时只跳过它。同目录已刮削的 `.nfo` 与海报 / 背景图会一起读，
+  详情页显示简介、评分、演职人员。
 
 ### 2.3 原盘、搜索与推荐
 
-- 原盘：ISO 条目 → 进**盘里自带的菜单**（HDMV，`--disc-menu` + `discnav`，
+- 原盘：ISO / BDMV 目录条目 → 进**盘里自带的菜单**（HDMV，`--disc-menu` + `discnav`，
   见 `BLU-RAY.md` §5.4）：菜单画面和按钮高亮由 mpv 渲染，方向键 / 回车 /
   鼠标转发给 libbluray 的按钮导航；点按钮后 mpv 自己切正片，壳不重开播放器。
   菜单期间壳的控制条 / 片名 / 右侧按钮全部收掉，只留左上角红绿灯。
@@ -84,7 +93,8 @@
   片尾那条 mark 滤掉。
   切标题（以及 BD-J 盘直接播标题）把 mpls 里的 `(m2ts, IN_time, 时长)`
   拼成一份 mpv EDL 播；切标题重新生成 EDL 再重启 mpv，盘不卸载；
-  关播放窗时卸载 ISO。进度回写核心（本地源）。
+  关播放窗时卸载 ISO（BDMV 目录不挂载、也不卸载，见 `BLU-RAY.md` §5.6）。
+  进度回写核心（本地源）。
   **DVD 镜像**（`VIDEO_TS`，没有 BDMV）：mac 的 libmpv 是 LGPL 构建，
   mpv 的 dvdnav 要 GPL 的 libdvdread / libdvdnav，所以不走 `dvdnav://`；
   改读 `VTS_xx_0.IFO` 里最长的 PGC，按 cell 扇区把时长摊到各卷 VOB，
@@ -97,7 +107,9 @@
   `DVPLAYER_PLAY_UI=episodes,next` 切到下一个标题。
 - 搜索页：跨源搜索；结果卡片直接进详情（全局 `AppState.detailItemId` 路由，切侧栏自动收起）。
   输入框保留上次关键词（`settings.searchKeyword`），切页 / 重启回来自动再搜一次；
-  输入防抖会取消上一条待执行的搜索，不会每敲一个字并发一次请求。
+  输入防抖会取消上一条待执行的搜索，不会每敲一个字并发一次请求。最近搜索记 10 条
+  （`settings.searchHistory`，最新在前、忽略大小写去重）：输入框为空时显示在标题下方，
+  点标签直接重搜，「清空」清掉记录。
 - 每日推荐：侧栏新页，打开应用时抓 TMDB（要 API Key）/ 豆瓣热门，按天缓存
   `daily.json`；电影 / 剧集两个 tab（只有一类时不出 tab），卡片只留「已订阅」与
   「在库」（在库亮绿）。用 `Core.search` + 标题归一化匹配媒体源，命中的进媒体详情，
@@ -117,7 +129,8 @@
 - Trakt（观看记录）：「设置」里用设备码登录自己的 Trakt 账号，播放时上报进度、
   详情页可评分 / 加入收藏 / 加入待看；匹配优先 TMDB / IMDb id，没有才按片名 +
   年份；发布包内置 Client ID，用户不用申请（详见 §4.6）。
-- 设置页：续播、预加载下一集、分辨率角标、自动连接、播放缓冲、核心版本与配置路径；「关于」显示
+- 设置页：续播、预加载下一集、分辨率角标、自动连接、「打开时显示」（服务器 / 每日推荐 /
+  记录 / 搜索 / 上次打开的媒体库）、播放缓冲、核心版本与配置路径；「关于」显示
   应用 / 共享核心版本、项目地址（点开浏览器）和更新检查（GitHub Releases 的 latest，
   10 分钟缓存），发现新版本时按钮变成「下载更新」。应用启动时后台查一次，有新版就在
   侧栏左下角版本号下面加一行「可更新 vX」，点开「设置 → 关于」。侧栏显示应用版本
@@ -299,13 +312,18 @@ core.playSource() ──► PlaySource(url, headers, position, duration, 轨道)
 
 | 环境变量 | 作用 |
 | --- | --- |
-| `DVPLAYER_PAGE=records\|search\|sources\|settings` | 启动直接落在某页（见 `AppState`） |
+| `DVPLAYER_PAGE=sources\|daily\|records\|search\|settings` | 启动直接落在某一页；切页在自动连接**之前**执行，慢源不会拖到截图（见 `AppState`） |
+| `DVPLAYER_WINDOW=1080x700` | 启动换成指定窗口尺寸（不写回设置），验证自适应网格的列数 |
 | `DVPLAYER_APPEARANCE=light\|dark\|system` | 这次运行强制用某个外观（不写回设置），深浅两套截图用 |
 | `DVPLAYER_APPEARANCE_SWITCH=light@8` | 启动 8 秒后切到指定外观，验证运行中换色板整窗即时重绘 |
 | `DVPLAYER_ACCENT=blue\|3B82F6` | 这次运行强制用某个主题色（预设 id 或 hex，不写回设置） |
 | `DVPLAYER_ACCENT_SWITCH=blue@8` | 启动 8 秒后换主题色，验证运行中换色整窗即时重绘（会写回 UserDefaults） |
 | `DVPLAYER_LIBRARY=<库 id>` | 直接打开某个库的网格（配合 `DVPLAYER_CAT` 截图） |
 | `DVPLAYER_CAT=全部\|剧集\|电影\|风格\|文件夹` | 网格页直接落到某个类别 |
+| `DVPLAYER_PAGE=sources\|daily\|records\|search\|settings` | 启动直接落在某一页（截图巡检不用合成点击切页） |
+| `DVPLAYER_SEARCH=<关键词>` | 搜索页预置一个查询（配 `DVPLAYER_PAGE=search` 截图） |
+| `DVPLAYER_SEARCH_PICK=<词>` | 走「点最近搜索标签」同一条路径，验证重搜与历史排序 |
+| `DVPLAYER_SEARCH_CLEAR=1` | 走「清空搜索记录」同一条路径 |
 | `DVPLAYER_RECORD_TAB=favorites\|watch` | 记录页直接停在「收藏」/「观看」分段，截图回归用 |
 | `DVPLAYER_PLAY=<itemId>` | 等核心连上后直接开播放窗 |
 | `DVPLAYER_PLAY_CONTAINER=<剧集 id>` | 先列这一季的集，再带 playlist 打开（模拟详情页） |

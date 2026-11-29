@@ -28,7 +28,7 @@ struct TraktPanel: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Text("Trakt")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 Spacer()
                 if let match, let url = match.webURL {
@@ -41,17 +41,17 @@ struct TraktPanel: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("正在匹配…")
-                        .font(.system(size: 12))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(Theme.faint)
                 }
             } else if let error {
                 Text(error)
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(Theme.danger)
                     .fixedSize(horizontal: false, vertical: true)
             } else if let match {
                 Text("\(match.title)\(match.year.map { "（\($0)）" } ?? "")")
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(Theme.faint)
                     .lineLimit(1)
 
@@ -62,7 +62,7 @@ struct TraktPanel: View {
                 toggleRow("加入收藏", "heart", inCollection) { setCollection($0) }
             } else {
                 Text("Trakt 上没有找到「\(title)」，不挂载。")
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(Theme.faint)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -75,7 +75,7 @@ struct TraktPanel: View {
     private var ratingRow: some View {
         HStack(spacing: 8) {
             Text("评分")
-                .font(.system(size: 12))
+                .font(.system(size: 12.5))
                 .foregroundStyle(Theme.text)
             Spacer()
             Menu(rating.map { "\($0) / 10" } ?? "未评分") {

@@ -60,7 +60,7 @@
             <TextBlock x:Name="TitleText" FontFamily="{StaticResource DisplayFont}"
                        FontSize="31" FontWeight="SemiBold" Foreground="#FFFFFFFF"
                        TextWrapping="Wrap" />
-            <TextBlock x:Name="OriginalTitleText" FontSize="13" Foreground="#E6FFFFFF"
+            <TextBlock x:Name="OriginalTitleText" FontSize="13.5" Foreground="#E6FFFFFF"
                        Margin="0,6,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
 
             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
@@ -116,7 +116,7 @@
               </Button>
             </WrapPanel>
 
-            <TextBlock x:Name="NoticeText" FontSize="12" Foreground="#E6FFFFFF"
+            <TextBlock x:Name="NoticeText" FontSize="12.5" Foreground="#E6FFFFFF"
                        TextWrapping="Wrap" Margin="0,14,0,0" Visibility="Collapsed" />
           </StackPanel>
         </Grid>

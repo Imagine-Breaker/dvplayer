@@ -1,6 +1,7 @@
 <Page x:Class="DvPlayer.Views.SourcesPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:controls="clr-namespace:DvPlayer.Controls"
       Background="{DynamicResource BgBrush}">
 
   <Grid Margin="32,40,32,0">
@@ -16,10 +17,10 @@
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
         <Button x:Name="ReconnectButton" Style="{StaticResource ToolButton}"
                 Click="OnReconnectClick" ToolTip="重新连接全部">
-          <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="15" />
+          <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="14" />
         </Button>
         <Button Content="添加服务器" Style="{StaticResource AccentButton}"
-                Click="OnAddToggleClick" Margin="8,0,0,0" Padding="14,7" FontSize="13" />
+                Click="OnAddToggleClick" Margin="8,0,0,0" Padding="14,7" FontSize="13.5" />
       </StackPanel>
     </Grid>
 
@@ -36,12 +37,12 @@
                       LostMouseCapture="OnSourceGridLostCapture">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
-              <WrapPanel />
+              <controls:ServerGrid MinCardWidth="300" />
             </ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate>
-              <Border Width="320" CornerRadius="12" Padding="16" Margin="0,0,16,16"
+              <Border CornerRadius="12" Padding="16"
                       Cursor="Hand">
                 <Border.Style>
                   <Style TargetType="Border">
@@ -84,12 +85,12 @@
                       <Button Style="{StaticResource ToolButton}" Tag="{Binding Id}"
                               Click="OnEditClick" ToolTip="编辑这个源">
                         <TextBlock Text="&#xE70F;" FontFamily="{StaticResource IconFont}"
-                                   FontSize="12.5" />
+                                   FontSize="14" />
                       </Button>
                       <Button Style="{StaticResource ToolButton}" Tag="{Binding Id}"
                               Click="OnRemoveClick" Margin="2,0,0,0" ToolTip="删除这个源">
                         <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}"
-                                   FontSize="12.5" />
+                                   FontSize="14" />
                       </Button>
                     </StackPanel>
                   </Grid>
@@ -98,8 +99,8 @@
                              Foreground="{DynamicResource MutedBrush}" Margin="0,14,0,0"
                              TextTrimming="CharacterEllipsis" ToolTip="{Binding Base}" />
 
-                  <TextBlock Text="{Binding StatusText}" FontSize="12"
-                             Foreground="{Binding StatusBrush}" Margin="0,6,0,0"
+                  <TextBlock Text="{Binding StatusText}" FontSize="12.5"
+                             Foreground="{DynamicResource MutedBrush}" Margin="0,6,0,0"
                              TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                              MaxHeight="32" />
                 </StackPanel>
@@ -166,16 +167,20 @@
             <TextBox x:Name="NameBox" Text="飞牛影视" Style="{StaticResource Input}" />
 
             <TextBlock x:Name="BaseLabel" Text="服务器地址" Style="{StaticResource FieldLabel}" />
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
-              <TextBox x:Name="BaseBox" Text="http://10.0.0.134:8005" Style="{StaticResource Input}" />
-              <Button x:Name="BrowseButton" Grid.Column="1" Content="浏览…" Margin="8,0,0,0"
-                      Click="OnBrowseClick" Style="{StaticResource GhostButton}"
-                      Visibility="Collapsed" />
+            <Grid x:Name="AddressPanel">
+              <TextBox x:Name="BaseBox" Text="http://192.168.1.10:8005" Style="{StaticResource Input}" />
             </Grid>
+
+            <!-- 本地文件夹：一个源可以加多个目录 -->
+            <StackPanel x:Name="LocalPathsPanel" Visibility="Collapsed">
+              <StackPanel x:Name="LocalPathList" />
+              <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                <Button x:Name="BrowseButton" Content="选择文件夹…" Click="OnBrowseClick"
+                        Style="{StaticResource GhostButton}" />
+                <Button Content="+ 添加一个" Click="OnAddPathRow" Margin="8,0,0,0"
+                        Style="{StaticResource GhostButton}" />
+              </StackPanel>
+            </StackPanel>
 
             <StackPanel x:Name="CredentialPanel">
               <TextBlock x:Name="UserLabel" Text="用户名" Style="{StaticResource FieldLabel}" />

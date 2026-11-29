@@ -68,6 +68,47 @@ public sealed record BluRayProbe(
 /// </summary>
 public static partial class BluRayDisc
 {
+    /// <summary>目录里有 `BDMV/index.bdmv` 或 `MovieObject.bdmv`：一张解开的原盘。</summary>
+    public static bool IsBdmvFolder(string path) =>
+        Directory.Exists(path) &&
+        (File.Exists(Path.Combine(path, "BDMV", "index.bdmv")) ||
+         File.Exists(Path.Combine(path, "BDMV", "MovieObject.bdmv")));
+
+    /// <summary>这个目录自己就叫 BDMV（用户直接指到 BDMV 上）。</summary>
+    public static bool IsBdmvDir(string path)
+    {
+        var trimmed = path.TrimEnd('\\', '/');
+        return Directory.Exists(trimmed) &&
+               string.Equals(Path.GetFileName(trimmed), "BDMV", StringComparison.OrdinalIgnoreCase) &&
+               (File.Exists(Path.Combine(trimmed, "index.bdmv")) ||
+                File.Exists(Path.Combine(trimmed, "MovieObject.bdmv")));
+    }
+
+    /// <summary>ISO 文件或含 BDMV 的目录，都是能打开的原盘。</summary>
+    public static bool IsDiscPath(string path) =>
+        File.Exists(path) || IsBdmvFolder(path) || IsBdmvDir(path);
+
+    /// <summary>交给 libbluray 的路径：BDMV 目录要上跳到含 BDMV 的那一层。</summary>
+    public static string DevicePath(string path)
+    {
+        if (!IsBdmvDir(path))
+        {
+            return path;
+        }
+
+        var parent = Directory.GetParent(path.TrimEnd('\\', '/'));
+        return parent?.FullName ?? path;
+    }
+
+    /// <summary>盘名：目录用目录名（名字里的点不算扩展名），ISO 去掉扩展名。</summary>
+    public static string Label(string path)
+    {
+        var trimmed = path.TrimEnd('\\', '/');
+        return Directory.Exists(trimmed)
+            ? new DirectoryInfo(trimmed).Name
+            : Path.GetFileNameWithoutExtension(trimmed);
+    }
+
     /// <summary>mpv 打开原盘时列 title 的那一行（bd 日志）。</summary>
     [GeneratedRegex(
         @"--edition=(?<edition>\d+)\s+'title:\s*(?<title>\d+)\s+\((?<duration>[\d:.]+)\)\s+\((?<mpls>\d+)\.mpls\)'",
@@ -87,9 +128,10 @@ public static partial class BluRayDisc
     public static async Task<(BluRayProbe? Probe, string? Error)> ProbeAsync(
         string isoPath, CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(isoPath))
+        isoPath = DevicePath(isoPath);
+        if (!IsDiscPath(isoPath))
         {
-            return (null, "找不到 ISO 文件。");
+            return (null, "找不到 ISO 文件或蓝光目录。");
         }
 
         var mpv = FindConsoleMpv();
@@ -222,6 +264,7 @@ public static partial class BluRayDisc
     public static async Task<List<BluRayChapter>> ProbeChaptersAsync(
         string isoPath, int mpls, CancellationToken cancellationToken = default)
     {
+        isoPath = DevicePath(isoPath);
         var chapters = new List<BluRayChapter>();
         var mpv = FindConsoleMpv();
         if (mpv is null)

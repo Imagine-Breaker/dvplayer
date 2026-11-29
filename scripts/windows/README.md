@@ -7,7 +7,7 @@
 
 ```bash
 sh scripts/windows/wssh.sh 'Get-Date'     # 远程跑 PowerShell，base64 传参、UTF-8 输出
-scp -i ~/.ssh/dvplayer_win a.zip wucl@192.168.194.3:D:/dvplayer/
+scp -i ~/.ssh/dvplayer_win a.zip wucl@<测试机-ip>:D:/dvplayer/
 ```
 
 SSH 会话在 session 0，GUI 起在那里你看不见。要跑带窗口的东西，用计划任务在

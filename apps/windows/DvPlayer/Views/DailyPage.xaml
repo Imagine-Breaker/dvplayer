@@ -48,17 +48,17 @@
           </Grid>
         </Border>
 
-        <TextBlock Text="{Binding Title}" FontSize="13" Margin="1,9,0,0"
+        <TextBlock Text="{Binding Title}" FontSize="13.5" Margin="1,9,0,0"
                    Width="{Binding CardWidth, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}"
                    Foreground="{DynamicResource TextBrush}"
                    TextTrimming="CharacterEllipsis" />
 
         <StackPanel Orientation="Horizontal" Margin="1,2,0,0">
           <!-- 状态只留「已订阅」：「在媒体源里」已有绿色在库角标，「点按查看」是废话 -->
-          <TextBlock Text="已订阅" FontSize="12" Margin="0,0,6,0"
+          <TextBlock Text="已订阅" FontSize="12.5" Margin="0,0,6,0"
                      Foreground="{DynamicResource AccentInkBrush}"
                      Visibility="{Binding SubscribedVisibility}" />
-          <TextBlock Text="{Binding SubText}" FontSize="12"
+          <TextBlock Text="{Binding SubText}" FontSize="12.5"
                      Foreground="{DynamicResource FaintBrush}" />
         </StackPanel>
       </StackPanel>

@@ -1,13 +1,14 @@
 # 飞牛影视 API（fnOS Media）
 
 > 2026-11-19。目标：桌面客户端直接读飞牛影视的媒体库、条目、播放记录与播放地址，
-> 不再经过 Web UI。下面全部为实测结果（`10.0.0.134:8005`，版本以实际为准）。
+> 不再经过 Web UI。下面全部为实测结果（fnOS 0.9.8 / mediasrv 0.8.45；
+> 多库行为另在一台 mediasrv 0.8.43 的机器上复核）。
 
 ## 1. 基本信息
 
 | 项 | 值 |
 | --- | --- |
-| 服务 | `http://10.0.0.134:8005` |
+| 服务 | `http://<飞牛主机>:8005` |
 | Web UI | `/v`（Vue SPA） |
 | API 前缀 | `/v/api/v1` |
 | 认证 | `Authorization: <token>` + `authx` 签名头 |
@@ -100,10 +101,21 @@ GET /v/api/v1/mediadb/list
 
 ### 4.2 条目列表
 
+> **`/item/list` 不认 `guid`**（实测 fnOS 0.9.8 / mediasrv 0.8.43、0.8.45：
+> 传库 guid、随机 guid、干脆不传，返回的都是同一个全站列表），多库时每张库
+> 卡片的数据会完全一样。列库内条目改用 `ancestor_guid`，列目录子项用
+> `parent_guid`；更老的固件可能认 `guid`，客户端两个字段都带上最稳。
+
 ```http
 POST /v/api/v1/item/list
-{"guid":"<媒体库 guid>","page":1,"page_size":24}
+{"ancestor_guid":"<媒体库 guid>","tags":{"type":["Movie","TV","Directory"]},
+ "page":1,"page_size":24}
 ```
+
+- `ancestor_guid` 会连**全部子孙**一起列（含季 / 集，十万级），必须用
+  `tags.type` 收窄到顶层类型 `Movie / TV / Directory`；`Video` 是文件级，
+  带上会把每一集都铺进网格；
+- `parent_guid` 列某个目录的直接子项（文件夹浏览），不需要额外类型过滤；
 
 ```json
 {"code":0,"data":{
@@ -122,8 +134,9 @@ POST /v/api/v1/item/list
 }}
 ```
 
-- `guid` + `page` + `page_size` 列**当前层**；
-- `ancestor_guid` 列**全部子孙**（实测 63094 条），含季/集，不适合直接铺网格；
+- `parent_guid` + `page` + `page_size` 列**某个目录的直接子项**；
+- `ancestor_guid` 列**全部子孙**（实测 63094 条），含季/集，必须配 `tags.type` 收窄；
+- `guid` 会被静默忽略（返回全站列表），不要再用它当范围参数；
 - `type` 是树形的：`Directory` 表示文件夹，`Video` 是文件，`Movie` / `TV` 是刮削后的条目。
 
 筛选和排序也走这个接口（实测 2026-11-20）：
@@ -131,7 +144,7 @@ POST /v/api/v1/item/list
 ```json
 POST /v/api/v1/item/list
 {
-  "guid": "<媒体库 guid>",
+  "ancestor_guid": "<媒体库 guid>",
   "tags": { "type": ["TV"], "genres": 2 },
   "sort_column": "sort_title",
   "sort_type": "ASC",
@@ -147,10 +160,13 @@ POST /v/api/v1/item/list
 | `sort_column` | `sort_title` / `create_time` / `release_date` / `vote_average` | 名称 / 入库 / 发行 / 评分 |
 | `sort_type` | `ASC` / `DESC` | 不区分大小写 |
 
-- `guid` 和 `tags` 一起用时，过滤的是这个库的条目（`type=TV` 得到的是库里的剧，
-  不会把每一集都列出来）；
+- `ancestor_guid` 和 `tags` 一起用时，过滤的是这个库的条目（`type=TV` 得到的是
+  库里的剧，不会把每一集都列出来）；
 - `genres` 的 id 来自 `GET /tag/genres`（`[{id,value}]`，value 是 TMDB 英文名），
   某个库实际有哪些 genre 看 `GET /tag/list?guid=<库>` 的 `data.genres`；
+- **已知限制**：`/tag/list?guid=` 同样忽略 `guid`（0.9.8 / 0.8.43、0.8.45 实测），两个库返回同一份
+  genre 列表（客户端照常按 `ancestor_guid` + `tags.genres` 过滤，结果仍限定在库内，
+  只是下拉里会多出本库没有的风格）；
 - 排序不传就按服务器默认（入库时间倒序）返回。
 
 

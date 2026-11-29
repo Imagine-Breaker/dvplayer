@@ -9,7 +9,8 @@
 # Pure ASCII.
 
 param(
-    [int64]$TargetBytes = 35972448256
+    [int64]$TargetBytes = 35972448256,
+    [string]$NasHost = "192.168.1.20"
 )
 
 $ErrorActionPreference = "Continue"
@@ -17,7 +18,6 @@ $ErrorActionPreference = "Continue"
 $credFile = "D:\dvplayer\setup\nas-creds.b64"
 $log = "D:\dvplayer\out\iso-fetch.log"
 $sshDir = "C:\Program Files\OpenSSH"
-$hostKey = "SHA256:k2Fvw8LMdvdGQji+oEW/9TJyXf4HiT2K6zrZUEdQ6qw"
 $local = "D:\dvplayer\iso\hush2in1.iso"
 $remote = "hush2in1.iso"
 
@@ -57,25 +57,33 @@ $script = "D:\dvplayer\setup\iso-fetch.sftp"
     "bye"
 ) | Set-Content -Encoding ASCII $script
 
-# Pin the NAS host key: scan once, use the result only if the fingerprint matches.
-# (psftp took -hostkey directly; OpenSSH needs a known_hosts file.)
+# Pin the NAS host key without hard-coding a fingerprint: first run records
+# ssh-keyscan's result in a persistent known_hosts, later runs refuse to
+# continue if the scanned key no longer matches what was recorded.
 $known = "D:\dvplayer\setup\known_hosts"
 $keyscan = Join-Path $sshDir "ssh-keyscan.exe"
 $keygen = Join-Path $sshDir "ssh-keygen.exe"
-$scan = & $keyscan -T 10 10.0.0.100 2>$null
+$scan = & $keyscan -T 10 $NasHost 2>$null
 if (-not $scan) {
     Log "ssh-keyscan failed"
     Remove-Item $credFile -Force -ErrorAction SilentlyContinue
     exit 3
 }
 
-$scan | Set-Content -Encoding ASCII $known
-$fps = (& $keygen -lf $known 2>$null) -join "`n"
-if ($fps -notlike "*$hostKey*") {
-    Log "host key mismatch"
-    Remove-Item $known -Force -ErrorAction SilentlyContinue
-    Remove-Item $credFile -Force -ErrorAction SilentlyContinue
-    exit 3
+if (Test-Path $known) {
+    $tmp = Join-Path $env:TEMP "dvplayer-scan-$PID"
+    $scan | Set-Content -Encoding ASCII $tmp
+    $old = (& $keygen -lf $known 2>$null) -join "`n"
+    $new = (& $keygen -lf $tmp 2>$null) -join "`n"
+    Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+    if ($old -ne $new) {
+        Log "host key changed"
+        Remove-Item $credFile -Force -ErrorAction SilentlyContinue
+        exit 3
+    }
+} else {
+    $scan | Set-Content -Encoding ASCII $known
+    Log ("first use, pinned " + ((& $keygen -lf $known 2>$null) -join " "))
 }
 
 # Hand the password to sftp through an askpass helper: it never appears in argv
@@ -90,7 +98,7 @@ Log "resume $remote -> $local"
 $sw = [Diagnostics.Stopwatch]::StartNew()
 & (Join-Path $sshDir "sftp.exe") -b $script -P 22 `
     -o "UserKnownHostsFile=$known" -o "StrictHostKeyChecking=yes" `
-    "${user}@10.0.0.100" 2>&1 |
+    "${user}@$NasHost" 2>&1 |
     ForEach-Object { $_.ToString() } | Out-File -Encoding UTF8 $xfer
 $code = $LASTEXITCODE
 Log "exit=$code elapsed=$([int]$sw.Elapsed.TotalSeconds)s"

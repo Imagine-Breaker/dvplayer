@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using DvPlayer.Services;
 
@@ -20,10 +21,11 @@ public partial class SearchPage : Page
     /// <summary>多个源同时连上时，每次都重搜一遍会把同一个查询打 4 次；合并成一次。</summary>
     private readonly DispatcherTimer _reconnectDebounce = new() { Interval = TimeSpan.FromMilliseconds(500) };
 
-    private List<PlayRecordDto>? _recordIndex;
-
     /// <summary>连点输入时只认最后一次查询的结果。</summary>
     private int _version;
+
+    /// <summary>最近搜索最多保留多少条。</summary>
+    private const int HistoryLimit = 10;
 
     public SearchPage()
     {
@@ -50,6 +52,19 @@ public partial class SearchPage : Page
             SearchBox.Text = args[index + 1];
             _debounce.Stop();
         }
+
+        // 截图回归：--search-history-pick <词> 走「点历史标签」同一条路径；
+        // --search-history-clear 走「清空」同一条路径。
+        var pickIndex = Array.IndexOf(args, "--search-history-pick");
+        if (pickIndex >= 0 && pickIndex + 1 < args.Length)
+        {
+            ApplyHistoryWord(args[pickIndex + 1]);
+        }
+
+        if (args.Contains("--search-history-clear"))
+        {
+            ClearHistory();
+        }
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -58,6 +73,7 @@ public partial class SearchPage : Page
         AppServices.Instance.ConnectionChanged += OnConnectionChanged;
 
         UpdatePlaceholder();
+        RefreshHistory();
         if (!string.IsNullOrWhiteSpace(SearchBox.Text))
         {
             _ = RunSearchAsync(SearchBox.Text);
@@ -86,7 +102,6 @@ public partial class SearchPage : Page
     private void OnReconnectDebounceTick(object? sender, EventArgs e)
     {
         _reconnectDebounce.Stop();
-        _recordIndex = null;
         if (!string.IsNullOrWhiteSpace(SearchBox.Text))
         {
             _ = RunSearchAsync(SearchBox.Text);
@@ -98,20 +113,6 @@ public partial class SearchPage : Page
         UpdatePlaceholder();
         _debounce.Stop();
         _debounce.Start();
-    }
-
-    private void OnScopeChanged(object sender, RoutedEventArgs e)
-    {
-        if (!IsLoaded)
-        {
-            return;
-        }
-
-        _debounce.Stop();
-        if (!string.IsNullOrWhiteSpace(SearchBox.Text))
-        {
-            _ = RunSearchAsync(SearchBox.Text);
-        }
     }
 
     private void OnDebounceTick(object? sender, EventArgs e)
@@ -138,6 +139,97 @@ public partial class SearchPage : Page
         settings.Save();
     }
 
+    /// <summary>状态行：空文本时整行收起，别把下面的「最近搜索」推远。</summary>
+    private void SetStatus(string text)
+    {
+        StatusText.Text = text;
+        StatusText.Visibility = string.IsNullOrEmpty(text)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
+    /// <summary>把落盘的最近搜索刷到标题下方（只在空态显示）。</summary>
+    private void RefreshHistory()
+    {
+        var settings = AppServices.Instance.Settings;
+        var history = settings.SearchHistory ??= new List<string>();
+        HistoryItems.ItemsSource = null;
+        if (history.Count == 0 || EmptyState.Visibility != Visibility.Visible)
+        {
+            HistoryPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        HistoryItems.ItemsSource = history.ToList();
+        HistoryPanel.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>记住这次查询：最新在前、忽略大小写去重、最多 10 条。</summary>
+    private void RememberKeyword(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return;
+        }
+
+        var settings = AppServices.Instance.Settings;
+        var history = settings.SearchHistory ??= new List<string>();
+        if (history.Count > 0 &&
+            string.Equals(history[0], query, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        history.RemoveAll(item =>
+            string.Equals(item, query, StringComparison.OrdinalIgnoreCase));
+        history.Insert(0, query);
+        if (history.Count > HistoryLimit)
+        {
+            history.RemoveRange(HistoryLimit, history.Count - HistoryLimit);
+        }
+
+        settings.Save();
+        RefreshHistory();
+    }
+
+    /// <summary>点历史标签：填回搜索框并立刻搜，不再等防抖。</summary>
+    private void OnHistoryClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string word })
+        {
+            ApplyHistoryWord(word);
+        }
+    }
+
+    /// <summary>历史标签与 `--search-history-pick` 共用的一条路径。</summary>
+    private void ApplyHistoryWord(string word)
+    {
+        if (string.IsNullOrWhiteSpace(word))
+        {
+            return;
+        }
+
+        SearchBox.Text = word;
+        _debounce.Stop();
+        _ = RunSearchAsync(word);
+    }
+
+    private void OnClearHistory(object sender, MouseButtonEventArgs e) => ClearHistory();
+
+    /// <summary>「清空」与 `--search-history-clear` 共用的一条路径。</summary>
+    private void ClearHistory()
+    {
+        var settings = AppServices.Instance.Settings;
+        if (settings.SearchHistory is not { Count: > 0 })
+        {
+            return;
+        }
+
+        settings.SearchHistory.Clear();
+        settings.Save();
+        RefreshHistory();
+    }
+
     private async Task RunSearchAsync(string raw)
     {
         var query = raw.Trim();
@@ -148,39 +240,29 @@ public partial class SearchPage : Page
         if (query.Length == 0)
         {
             ShowEmpty("搜索「所有媒体库」中的内容", "输入片名、剧名或关键词");
-            StatusText.Text = "";
+            SetStatus("");
             return;
         }
+
+        RememberKeyword(query);
 
         var services = AppServices.Instance;
         if (!services.IsConnected)
         {
             ShowEmpty("还没有连接媒体源", "先去「媒体源」添加一个");
-            StatusText.Text = "";
+            SetStatus("");
             return;
         }
 
-        StatusText.Text = "正在搜索…";
+        SetStatus("正在搜索…");
 
         try
         {
-            List<SearchCard> cards;
-            List<SourceFailureDto> failed;
-            string? searchError = null;
-
-            if (RecordSegment.IsChecked == true)
-            {
-                cards = await SearchRecordsAsync(query);
-                failed = new List<SourceFailureDto>();
-            }
-            else
-            {
-                // 核心已经把跨源结果去重、按主源排好；这里只负责显示。
-                var outcome = await SearchMediaAsync(query);
-                cards = outcome.Cards;
-                failed = outcome.Failed;
-                searchError = outcome.Error;
-            }
+            // 核心已经把跨源结果去重、按主源排好；这里只负责显示。
+            var outcome = await SearchMediaAsync(query);
+            var cards = outcome.Cards;
+            var failed = outcome.Failed;
+            var searchError = outcome.Error;
 
             if (version != _version)
             {
@@ -191,26 +273,24 @@ public partial class SearchPage : Page
             {
                 // 整次搜索失败：直接把原因说清楚（源全挂 / 核心没返回）。
                 ShowEmpty("搜索失败", searchError);
-                StatusText.Text = "搜索失败：" + searchError;
+                SetStatus("搜索失败：" + searchError);
                 StatusText.ToolTip = null;
                 return;
             }
 
             if (cards.Count == 0)
             {
-                ShowEmpty($"没有找到「{query}」", RecordSegment.IsChecked == true
-                    ? "换个关键词，或去媒体库里翻"
-                    : "试试剧名或更短的关键词");
+                ShowEmpty($"没有找到「{query}」", "试试剧名或更短的关键词");
                 StatusText.ToolTip = null;
 
                 if (failed.Count == 0)
                 {
-                    StatusText.Text = "0 个结果";
+                    SetStatus("0 个结果");
                 }
                 else
                 {
                     var names = string.Join("、", failed.Select(f => f.SourceName));
-                    StatusText.Text = $"0 个结果 · {failed.Count} 个源没响应（{names}）";
+                    SetStatus($"0 个结果 · {failed.Count} 个源没响应（{names}）");
                     StatusText.ToolTip = string.Join("\n",
                         failed.Select(f => $"{f.SourceName}：{f.Error}"));
                 }
@@ -220,17 +300,18 @@ public partial class SearchPage : Page
             ResultGrid.ItemsSource = cards;
             EmptyState.Visibility = Visibility.Collapsed;
             ResultScroll.Visibility = Visibility.Visible;
+            RefreshHistory();
 
             if (failed.Count == 0)
             {
-                StatusText.Text = $"{cards.Count} 个结果";
+                SetStatus($"{cards.Count} 个结果");
                 StatusText.ToolTip = null;
             }
             else
             {
                 // 某个源挂了不影响其它源，但要让用户知道结果不全。
                 var names = string.Join("、", failed.Select(f => f.SourceName));
-                StatusText.Text = $"{cards.Count} 个结果 · {failed.Count} 个源没响应（{names}）";
+                SetStatus($"{cards.Count} 个结果 · {failed.Count} 个源没响应（{names}）");
                 StatusText.ToolTip = string.Join("\n",
                     failed.Select(f => $"{f.SourceName}：{f.Error}"));
             }
@@ -241,7 +322,7 @@ public partial class SearchPage : Page
         {
             if (version == _version)
             {
-                StatusText.Text = "搜索失败：" + ex.Message;
+                SetStatus("搜索失败：" + ex.Message);
             }
         }
     }
@@ -298,52 +379,6 @@ public partial class SearchPage : Page
         return (cards, failed, null);
     }
 
-    private async Task<List<SearchCard>> SearchRecordsAsync(string query)
-    {
-        if (_recordIndex is null)
-        {
-            var core = AppServices.Instance.Core;
-            if (core is null)
-            {
-                return new List<SearchCard>();
-            }
-
-            var result = await Task.Run(core.Records).ConfigureAwait(true);
-            _recordIndex = result.Data ?? new List<PlayRecordDto>();
-        }
-
-        return _recordIndex
-            .Where(r => Matches(MediaText.RecordTitle(r), query) ||
-                        Matches(r.SeriesTitle, query) ||
-                        Matches(r.Title, query))
-            .OrderByDescending(r => r.LastPlayed ?? 0)
-            .Select(r =>
-            {
-                var title = MediaText.RecordTitle(r);
-                var progress = r.DurationSeconds <= 0
-                    ? 0
-                    : Math.Clamp((double)r.PositionSeconds / r.DurationSeconds, 0, 1);
-
-                var card = new SearchCard
-                {
-                    Id = r.ItemId,
-                    Kind = "episode",
-                    Title = title,
-                    Sub = progress > 0 ? $"继续观看 · {progress:P0}" : "播放记录",
-                    PosterPath = r.PosterPath,
-                    Initial = Palette.InitialOf(title),
-                };
-                card.UseGradient(r.ItemId + title);
-                return card;
-            })
-            .Take(120)
-            .ToList();
-    }
-
-    private static bool Matches(string? text, string query) =>
-        !string.IsNullOrEmpty(text) &&
-        text.Contains(query, StringComparison.OrdinalIgnoreCase);
-
     private void ShowEmpty(string title, string hint)
     {
         EmptyTitle.Text = title;
@@ -351,6 +386,7 @@ public partial class SearchPage : Page
         EmptyState.Visibility = Visibility.Visible;
         ResultScroll.Visibility = Visibility.Collapsed;
         ResultGrid.ItemsSource = null;
+        RefreshHistory();
     }
 
     /// <summary>

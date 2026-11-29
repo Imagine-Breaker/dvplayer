@@ -157,7 +157,7 @@ struct LibrariesPage: View {
                         .padding(.horizontal, 15)
                         .padding(.vertical, 6)
                         .background(
-                            RoundedRectangle(cornerRadius: 8)
+                            RoundedRectangle(cornerRadius: 9)
                                 .fill(tab == item ? Theme.accentSoft : .clear)
                         )
                         .contentShape(Rectangle())
@@ -421,7 +421,7 @@ struct LibrariesPage: View {
     private func heroArrow(_ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.92))
                 .frame(width: 46, height: 46)
                 .background(Color.black.opacity(0.4), in: Circle())

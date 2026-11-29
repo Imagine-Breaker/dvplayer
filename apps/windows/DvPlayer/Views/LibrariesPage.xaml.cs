@@ -313,7 +313,7 @@ public partial class LibrariesPage : Page
         {
             Services.Trace.Write(
                 $"home core skip v={version} connected={services.IsConnected} visible={IsVisible}");
-            SourceTitle.Text = "媒体库";
+            _sourceTitle = "媒体库";
 
             // Hero 的 XAML 默认文案是「正在读取…」。连不上时如果不动它，
             // 整页看起来像一直在读（冷启动还没连完、自动连接关掉时尤其明显）。
@@ -367,9 +367,9 @@ public partial class LibrariesPage : Page
 
         var sourceName = services.Connections.FirstOrDefault(c => c.Id == sourceId)?.Name
                          ?? services.Settings.Sources.FirstOrDefault(s => s.Id == sourceId)?.Name;
-        SourceTitle.Text = sourceName
-                           ?? services.Connections.FirstOrDefault(c => c.Ok)?.Name
-                           ?? "媒体库";
+        _sourceTitle = sourceName
+                       ?? services.Connections.FirstOrDefault(c => c.Ok)?.Name
+                       ?? "媒体库";
         StatusText.Text = "正在读取…";
 
         if (sourceName is not null && !sourceOk)
@@ -1232,6 +1232,9 @@ public partial class LibrariesPage : Page
         HeroNext.BeginAnimation(OpacityProperty, animation);
     }
 
+    /// <summary>当前源名；顶部不显示（侧栏已经表达了），搜索空页提示里还会用。</summary>
+    private string _sourceTitle = "媒体库";
+
     /// <summary>点 Hero 进影片详情，不直接播放——详情页再决定从哪一集开始。</summary>
     private void OnHeroClick(object sender, MouseButtonEventArgs e)
     {
@@ -1244,7 +1247,7 @@ public partial class LibrariesPage : Page
     }
 
     /// <summary>
-    /// 顶栏一直浮在内容上：Hero 页用渐变压暗，滚动后渐变加深，但不做实底。
+    /// 顶栏一直浮在内容上：Hero 页顶部不铺蒙层，滚动后渐变才淡入并加深，但不做实底。
     /// 收藏 / 搜索面板和库内网格不需要这层。
     /// </summary>
     private void UpdateTopBar()
@@ -1268,8 +1271,11 @@ public partial class LibrariesPage : Page
 
         if (overview)
         {
-            // 0 → 72px 的滚动距离里，浓渐变从无到有。
-            TopBarScrimStrong.Opacity = Math.Clamp((OverviewRoot.VerticalOffset - 12) / 72, 0, 1);
+            // 停在顶部时不铺任何蒙层，Hero 直接透到窗口最上面；
+            // 往下滚才开始淡入，先浅后浓，保证顶栏文字可读。
+            var offset = OverviewRoot.VerticalOffset;
+            TopBarScrim.Opacity = Math.Clamp(offset / 48, 0, 1);
+            TopBarScrimStrong.Opacity = Math.Clamp((offset - 24) / 96, 0, 1);
         }
     }
 
@@ -1347,7 +1353,7 @@ public partial class LibrariesPage : Page
 
         if (query.Length == 0)
         {
-            ShowInlineEmpty($"搜索「{SourceTitle.Text}」中的内容", "输入片名、剧名或关键词");
+            ShowInlineEmpty($"搜索「{_sourceTitle}」中的内容", "输入片名、剧名或关键词");
             return;
         }
 
@@ -1507,19 +1513,6 @@ public partial class LibrariesPage : Page
 
         await Task.WhenAll(cards.Select(c => c.ApplyPosterAsync(c.PosterPath)))
             .ConfigureAwait(true);
-    }
-
-    private async void OnRefreshClick(object sender, RoutedEventArgs e)
-    {
-        BrowseRoot.Visibility = Visibility.Collapsed;
-        OverviewPanel.Visibility = Visibility.Visible;
-        FavoriteRoot.Visibility = Visibility.Collapsed;
-        FavoriteEmpty.Visibility = Visibility.Collapsed;
-        SearchPanel.Visibility = Visibility.Collapsed;
-        MediaSegment.IsChecked = true;
-        UpdateTopBar();
-        _heroTimer.Stop();
-        await LoadOverviewAsync().ConfigureAwait(true);
     }
 
     private async void OnLibraryClick(object sender, MouseButtonEventArgs e)

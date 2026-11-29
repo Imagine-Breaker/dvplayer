@@ -112,7 +112,7 @@ public partial class SourcesPage : Page
         _ => "服务器",
     };
 
-    private const string DefaultBase = "http://10.0.0.134:8005";
+    private const string DefaultBase = "http://192.168.1.10:8005";
 
     private void OnKindChanged(object sender, RoutedEventArgs e) => UpdateKindUi();
 
@@ -137,10 +137,15 @@ public partial class SourcesPage : Page
         ProxyPanel.Visibility = kind is "fnos" or "feiniu" or "emby" or "jellyfin"
             ? Visibility.Visible
             : Visibility.Collapsed;
-        BrowseButton.Visibility = local ? Visibility.Visible : Visibility.Collapsed;
+        AddressPanel.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
+        LocalPathsPanel.Visibility = local ? Visibility.Visible : Visibility.Collapsed;
+        if (local)
+        {
+            EnsureLocalPathRows();
+        }
         BaseLabel.Text = kind switch
         {
-            "local" => "文件夹 / ISO",
+            "local" => "文件夹 / ISO（可以加多个）",
             "smb" or "cifs" => "SMB 地址",
             "nfs" => "NFS 地址",
             "webdav" => "WebDAV 地址",
@@ -149,7 +154,7 @@ public partial class SourcesPage : Page
 
         FormHint.Text = kind switch
         {
-            "local" => "目录里的每个视频是一个条目；剧按 Season / S01E01 分季分集，ISO 原盘也能播。",
+            "local" => "可以加多个目录：里面的每个视频是一个条目；剧按 Season / S01E01 分季分集，同目录的 .nfo 和海报会一起读。",
             "smb" or "cifs" => "写到共享名，例如 smb://192.168.1.10/影视；系统挂载后直接读本地路径，ISO 原盘也能播。",
             "nfs" => "Windows 需要先启用「NFS 客户端」功能；不需要账号密码就留空。",
             "webdav" => "Windows 需要启用「WebClient」服务（默认关闭），服务器要支持 WebDAV。",
@@ -206,25 +211,106 @@ public partial class SourcesPage : Page
 
     private static bool IsDefaultName(string text) => DefaultNames.Contains(text);
 
-    /// <summary>本地源选目录（ISO 也可以直接在地址框里填路径）。</summary>
+    /// <summary>本地源选目录（ISO 也可以直接在路径框里填）。可以多选。</summary>
     private void OnBrowseClick(object sender, RoutedEventArgs e)
     {
         var picker = new Microsoft.Win32.OpenFolderDialog
         {
             Title = "选择要加入媒体库的文件夹",
-            Multiselect = false,
+            Multiselect = true,
         };
 
-        if (picker.ShowDialog(Window.GetWindow(this)) == true)
+        if (picker.ShowDialog(Window.GetWindow(this)) != true)
         {
-            BaseBox.Text = picker.FolderName;
-            if (string.IsNullOrWhiteSpace(NameBox.Text) ||
-                NameBox.Text == "飞牛影视" || NameBox.Text == "本地文件")
-            {
-                NameBox.Text = System.IO.Path.GetFileName(
-                    picker.FolderName.TrimEnd(System.IO.Path.DirectorySeparatorChar));
-            }
+            return;
         }
+
+        var picked = (picker.FolderNames ?? Array.Empty<string>())
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .ToList();
+        if (picked.Count == 0)
+        {
+            return;
+        }
+
+        // 之前只有一行空路径：直接替换，不留空行。
+        var all = CollectLocalPaths();
+        all.AddRange(picked);
+        LocalPathList.Children.Clear();
+        foreach (var path in all.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            AddLocalPathRow(path);
+        }
+
+        if (string.IsNullOrWhiteSpace(NameBox.Text) ||
+            NameBox.Text == "飞牛影视" || NameBox.Text == "本地文件")
+        {
+            NameBox.Text = System.IO.Path.GetFileName(
+                picked[0].TrimEnd(System.IO.Path.DirectorySeparatorChar));
+        }
+    }
+
+    /// <summary>加一行路径输入；本地文件夹源可以有多行。</summary>
+    private void AddLocalPathRow(string text)
+    {
+        var row = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var box = new TextBox
+        {
+            Text = text,
+            Style = (Style)FindResource("Input"),
+            Margin = new Thickness(0),
+        };
+        var remove = new Button
+        {
+            Content = "移除",
+            Style = (Style)FindResource("GhostButton"),
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        remove.Click += (_, _) =>
+        {
+            LocalPathList.Children.Remove(row);
+            EnsureLocalPathRows();
+        };
+
+        Grid.SetColumn(box, 0);
+        Grid.SetColumn(remove, 1);
+        row.Children.Add(box);
+        row.Children.Add(remove);
+        LocalPathList.Children.Add(row);
+    }
+
+    private void OnAddPathRow(object sender, RoutedEventArgs e) => AddLocalPathRow(string.Empty);
+
+    /// <summary>本地面板至少留一行，免得用户删空后没法再输入。</summary>
+    private void EnsureLocalPathRows()
+    {
+        if (LocalPathList.Children.Count == 0)
+        {
+            AddLocalPathRow(string.Empty);
+        }
+    }
+
+    private List<string> CollectLocalPaths() =>
+        LocalPathList.Children
+            .OfType<Grid>()
+            .Select(row => row.Children.OfType<TextBox>().FirstOrDefault()?.Text.Trim() ?? "")
+            .Where(text => text.Length > 0)
+            .ToList();
+
+    /// <summary>卡片上的一行地址：多目录时显示数量 + 第一个路径。</summary>
+    private static string AddressSummary(SourceConfig source)
+    {
+        var paths = source.Paths?.Where(path => !string.IsNullOrWhiteSpace(path)).ToList()
+                    ?? new List<string>();
+        if (source.Kind == "local" && paths.Count > 1)
+        {
+            return $"{paths.Count} 个文件夹 · {paths[0]}";
+        }
+        return source.Base;
     }
 
     /// <summary>拖动排序：按下卡片、移动超过阈值、松手时换位置。</summary>
@@ -652,7 +738,7 @@ public partial class SourcesPage : Page
                     Name = s.Name,
                     KindLabel = kind,
                     IconPath = SourceIcons.Pack(s.Kind),
-                    Base = s.Base,
+                    Base = AddressSummary(s),
                     StatusText = status,
                     StatusBrush = (Brush)Application.Current.Resources[brush]!,
                 };
@@ -716,6 +802,8 @@ public partial class SourcesPage : Page
         AddStatus.Text = "";
         NameBox.Text = "飞牛影视";
         BaseBox.Text = DefaultBase;
+        LocalPathList.Children.Clear();
+        AddLocalPathRow(string.Empty);
         UserBox.Text = string.Empty;
         PassBox.Password = string.Empty;
         ProxyBox.Text = string.Empty;
@@ -754,11 +842,34 @@ public partial class SourcesPage : Page
         AddTitle.Text = "编辑服务器";
         AddSubmitButton.Content = "保存并连接";
 
+        // 面板是复用的：先清掉上一个源（可能是本地源）留下的路径行，
+        // 免得之后切成本地类型时把旧路径保存到当前这个源上。
+        LocalPathList.Children.Clear();
+
         SelectKind(source.Kind);
         UpdateKindUi();
 
         NameBox.Text = source.Name;
         BaseBox.Text = source.Base;
+        if (source.Kind == "local")
+        {
+            // UpdateKindUi 刚补的空行不要，下面按保存的路径重建。
+            LocalPathList.Children.Clear();
+            var paths = source.Paths?.Where(path => !string.IsNullOrWhiteSpace(path)).ToList()
+                        ?? new List<string>();
+            if (paths.Count == 0 && !string.IsNullOrWhiteSpace(source.Base))
+            {
+                paths.Add(source.Base);
+            }
+            if (paths.Count == 0)
+            {
+                paths.Add(string.Empty);
+            }
+            foreach (var path in paths)
+            {
+                AddLocalPathRow(path);
+            }
+        }
         UserBox.Text = source.Username;
         PassBox.Password = string.Empty;
         ProxyBox.Text = source.Proxy;
@@ -840,9 +951,19 @@ public partial class SourcesPage : Page
         // 本地文件夹：校验路径，不要账号密码，进度文件放本机配置目录。
         if (kind == "local")
         {
-            if (!Directory.Exists(baseUri) && !File.Exists(baseUri))
+            var paths = CollectLocalPaths();
+            if (paths.Count == 0)
             {
-                AddStatus.Text = "路径不存在，先点「浏览…」选一个文件夹。";
+                AddStatus.Text = "至少填一个文件夹，先点「选择文件夹…」。";
+                return;
+            }
+
+            var missing = paths
+                .Where(path => !Directory.Exists(path) && !File.Exists(path))
+                .ToList();
+            if (missing.Count > 0)
+            {
+                AddStatus.Text = "这些路径不存在：" + string.Join("、", missing);
                 return;
             }
 
@@ -851,10 +972,11 @@ public partial class SourcesPage : Page
                 _editingId ?? "src-" + Guid.NewGuid().ToString("N")[..8],
                 string.IsNullOrWhiteSpace(NameBox.Text) ? "本地文件" : NameBox.Text.Trim(),
                 "local",
-                baseUri,
+                paths[0],
                 string.Empty,
                 string.Empty,
-                Path.GetDirectoryName(AppSettings.FilePath) ?? string.Empty);
+                Path.GetDirectoryName(AppSettings.FilePath) ?? string.Empty,
+                Paths: paths.Count > 1 ? paths : null);
 
             localSettings.Sources.RemoveAll(s => s.Id == localConfig.Id);
             localSettings.Sources.Add(localConfig);
@@ -897,7 +1019,7 @@ public partial class SourcesPage : Page
 
         if (!mount && !Uri.TryCreate(baseUri, UriKind.Absolute, out _))
         {
-            AddStatus.Text = "服务器地址无效，例如 http://10.0.0.134:8005";
+            AddStatus.Text = "服务器地址无效，例如 http://192.168.1.10:8005";
             return;
         }
 

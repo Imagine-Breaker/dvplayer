@@ -583,7 +583,10 @@ public sealed record SourceConfig(
     /// <summary>本地源把进度写这里；服务器源留空。</summary>
     string DataDir = "",
     /// <summary>网络服务器的 HTTP 代理（如 http://127.0.0.1:7890）；空 = 直连。</summary>
-    string Proxy = "");
+    string Proxy = "",
+    /// <summary>本地源的多个根目录；空时用 Base（老配置不用迁移）。</summary>
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    List<string>? Paths = null);
 
 public sealed record SourceInfoDto(string Id, string Name, string Kind);
 

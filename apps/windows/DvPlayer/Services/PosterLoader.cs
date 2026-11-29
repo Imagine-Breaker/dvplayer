@@ -139,6 +139,38 @@ public static class PosterLoader
                 return null;
             }
 
+            // 本地源 / 挂载源给的是 file://：HttpClient 不认这个协议，直接读盘，
+            // 不写 HTTP 下载缓存；内存里的海报缓存仍按路径复用。
+            if (source.Data.Url.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var localPath = LocalFilePath(source.Data.Url);
+                    if (localPath is null)
+                    {
+                        Trace.Write($"poster local bad url {source.Data.Url}");
+                        return null;
+                    }
+                    var localBytes = await File.ReadAllBytesAsync(localPath)
+                        .ConfigureAwait(false);
+                    var localBitmap = Decode(localBytes, width);
+                    if (localBitmap is not null)
+                    {
+                        Remember(key, localBitmap);
+                    }
+                    else
+                    {
+                        Trace.Write($"poster decode local {posterPath}");
+                    }
+                    return localBitmap;
+                }
+                catch (Exception ex)
+                {
+                    Trace.Write($"poster local {posterPath} {ex.Message}");
+                    return null;
+                }
+            }
+
             var file = Path.Combine(CacheDir, Hash(source.Data.Url) + ".img");
             byte[] bytes;
             if (File.Exists(file))
@@ -196,6 +228,29 @@ public static class PosterLoader
                 Pending.Remove(key);
             }
         }
+    }
+
+
+    /// <summary>
+    /// 把核心给的 file URL 还原成 Windows 路径。核心按 URL 规则把盘符冒号
+    /// 编码成了 %3A（<c>file:///D%3A/a.jpg</c>），直接交给 <see cref="Uri.LocalPath"/>
+    /// 会把 D: 当成普通目录，拼出 <c>D:\D:\...</c>。
+    /// </summary>
+    private static string? LocalFilePath(string url)
+    {
+        if (!url.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        var rest = url["file:".Length..].TrimStart('/');
+        // 盘符：D%3A/a.jpg
+        rest = Uri.UnescapeDataString(rest);
+        if (rest.Length >= 2 && char.IsLetter(rest[0]) && rest[1] == ':')
+        {
+            return rest.Replace('/', Path.DirectorySeparatorChar);
+        }
+        // 剩下的当作 UNC 主机 + 共享名。
+        return ("//" + rest).Replace('/', Path.DirectorySeparatorChar);
     }
 
     private static BitmapSource? Decode(byte[] bytes, int width)

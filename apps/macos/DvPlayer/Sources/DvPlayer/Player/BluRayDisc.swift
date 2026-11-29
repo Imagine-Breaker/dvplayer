@@ -135,8 +135,12 @@ enum BluRayError: LocalizedError {
 /// 用 hdiutil 挂载 ISO，自己读 `BDMV/PLAYLIST/*.mpls`，再把里面的
 /// `(m2ts, 起始秒, 时长)` 拼成一份 mpv EDL 播放。
 final class BluRaySession {
+    /// 设备路径：ISO 文件，或含 `BDMV` 的目录（菜单传给 libbluray 的就是它）。
     let isoPath: String
+    /// 读 `BDMV` 的根：目录原样，ISO 是 hdiutil 挂载点。
     let mountPoint: URL
+    /// ISO 才是挂载出来的，目录不能卸载（否则会把用户目录删掉）。
+    let mounted: Bool
     let discName: String
     let titles: [BluRayTitle]
     /// 这张盘的菜单是 BD-J（`BDMV/JAR/*.jar`）。BD-J 菜单要 Java VM +
@@ -147,10 +151,11 @@ final class BluRaySession {
     private var edlURLs: [URL] = []
     private var detached = false
 
-    init(isoPath: String, mountPoint: URL, discName: String, titles: [BluRayTitle],
-         hasBDJ: Bool) {
+    init(isoPath: String, mountPoint: URL, mounted: Bool = true,
+         discName: String, titles: [BluRayTitle], hasBDJ: Bool) {
         self.isoPath = isoPath
         self.mountPoint = mountPoint
+        self.mounted = mounted
         self.discName = discName
         self.titles = titles
         self.hasBDJ = hasBDJ
@@ -202,21 +207,62 @@ final class BluRaySession {
         }
         edlURLs.removeAll()
 
-        BluRayDisc.unmount(mountPoint)
+        if mounted {
+            BluRayDisc.unmount(mountPoint)
+        }
     }
 }
 
 enum BluRayDisc {
-    /// 挂载 ISO、读出标题列表。失败时会把临时挂载点清掉。
-    /// 挂载镜像，认出是蓝光（BDMV）还是 DVD（VIDEO_TS）。
-    static func open(isoPath: String) throws -> DiscContent {
-        guard FileManager.default.fileExists(atPath: isoPath) else {
-            throw BluRayError.message("找不到 ISO 文件。")
+    /// 交给 libbluray 的路径：BDMV 目录要上跳到含 BDMV 的那一层。
+    static func devicePath(_ path: String) -> String {
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
+              isDir.boolValue,
+              url.lastPathComponent.caseInsensitiveCompare("BDMV") == .orderedSame,
+              FileManager.default.fileExists(atPath:
+                  url.appendingPathComponent("index.bdmv").path)
+              || FileManager.default.fileExists(atPath:
+                  url.appendingPathComponent("MovieObject.bdmv").path) else {
+            return path
+        }
+        return url.deletingLastPathComponent().path
+    }
+
+    /// 盘名：目录用目录名（名字里的点不算扩展名），ISO 去掉扩展名。
+    static func deviceName(_ path: String) -> String {
+        var isDir: ObjCBool = false
+        let url = URL(fileURLWithPath: path)
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
+           isDir.boolValue {
+            return url.lastPathComponent
+        }
+        return url.deletingPathExtension().lastPathComponent
+    }
+
+    /// 打开 ISO 镜像或 BDMV 目录，读出标题列表。失败时会把临时挂载点清掉。
+    static func open(isoPath rawPath: String) throws -> DiscContent {
+        let isoPath = devicePath(rawPath)
+        let fileManager = FileManager.default
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: isoPath, isDirectory: &isDir) else {
+            throw BluRayError.message("找不到 ISO 文件或蓝光目录。")
+        }
+
+        // 目录：不挂载，直接读它里面的 BDMV（只支持蓝光目录，DVD 目录仍走 ISO）。
+        if isDir.boolValue {
+            let root = URL(fileURLWithPath: isoPath, isDirectory: true)
+            guard let bdmv = findBDMV(in: root) else {
+                throw BluRayError.message("这个目录里没有 BDMV，不是蓝光原盘目录。")
+            }
+            return .bluray(try openBluRay(isoPath: isoPath, mount: root,
+                                          mounted: false, bdmv: bdmv))
         }
 
         let mount = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("dvplayer-disc-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: mount, withIntermediateDirectories: true)
 
         do {
             _ = try run("/usr/bin/hdiutil", [
@@ -224,13 +270,14 @@ enum BluRayDisc {
                 "-mountpoint", mount.path, isoPath,
             ])
         } catch {
-            try? FileManager.default.removeItem(at: mount)
+            try? fileManager.removeItem(at: mount)
             throw BluRayError.message("挂载 ISO 失败：\(error.localizedDescription)")
         }
 
         do {
             if let bdmv = findBDMV(in: mount) {
-                return .bluray(try openBluRay(isoPath: isoPath, mount: mount, bdmv: bdmv))
+                return .bluray(try openBluRay(isoPath: isoPath, mount: mount,
+                                              mounted: true, bdmv: bdmv))
             }
             if let video = findVideoTS(in: mount) {
                 return .dvd(try openDvd(isoPath: isoPath, mount: mount, videoTS: video))
@@ -245,7 +292,8 @@ enum BluRayDisc {
     }
 
     /// 读蓝光的 mpls 标题表。
-    private static func openBluRay(isoPath: String, mount: URL, bdmv: URL) throws -> BluRaySession {
+    private static func openBluRay(isoPath: String, mount: URL, mounted: Bool,
+                                   bdmv: URL) throws -> BluRaySession {
         let playlistDir = bdmv.appendingPathComponent("PLAYLIST", isDirectory: true)
         let files = (try? FileManager.default.contentsOfDirectory(
             at: playlistDir, includingPropertiesForKeys: nil)) ?? []
@@ -270,8 +318,7 @@ enum BluRayDisc {
             throw BluRayError.message("没有从这张盘里读到可播放的标题。")
         }
 
-        let name = discName(bdmv: bdmv)
-            ?? URL(fileURLWithPath: isoPath).deletingPathExtension().lastPathComponent
+        let name = discName(bdmv: bdmv) ?? deviceName(isoPath)
 
         // BD-J 盘点菜单：`BDMV/JAR/*.jar`。这类盘的菜单要 Java VM +
         // libbluray 的 BD-J jar，随包的 libbluray 没有，mpv 会直接
@@ -281,9 +328,9 @@ enum BluRayDisc {
             at: jarDir, includingPropertiesForKeys: nil)) ?? []
         let hasBDJ = jars.contains { $0.pathExtension.lowercased() == "jar" }
 
-        NSLog("[Disc] mounted \(isoPath) at \(mount.path) titles=\(titles.count) "
-              + "bdj=\(hasBDJ)")
-        return BluRaySession(isoPath: isoPath, mountPoint: mount,
+        NSLog("[Disc] \(mounted ? "mounted" : "dir") \(isoPath) at \(mount.path) "
+              + "titles=\(titles.count) bdj=\(hasBDJ)")
+        return BluRaySession(isoPath: isoPath, mountPoint: mount, mounted: mounted,
                              discName: name, titles: titles, hasBDJ: hasBDJ)
     }
 

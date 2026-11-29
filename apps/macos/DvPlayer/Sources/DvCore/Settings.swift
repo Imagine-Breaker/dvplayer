@@ -6,9 +6,11 @@ public struct AppSettings: Codable, Sendable {
     public var sources: [SourceConfig] = []
     public var lastSourceId: String?
     public var autoConnect: Bool = true
-    public var startPage: String = "libraries"
+    public var startPage: String = "sources"
     /// 搜索页上次的查询词：切到别的页再回来、重启应用都还在。
     public var searchKeyword: String?
+    /// 搜索页的最近搜索记录：最新在前，最多 `SearchPage.historyLimit` 条。
+    public var searchHistory: [String] = []
     public var pageSize: Int = 60
     public var showResolution: Bool = true
     public var resumePlayback: Bool = true
@@ -80,8 +82,11 @@ public struct AppSettings: Codable, Sendable {
         sources = try c.decodeIfPresent([SourceConfig].self, forKey: .sources) ?? []
         lastSourceId = try c.decodeIfPresent(String.self, forKey: .lastSourceId)
         autoConnect = try c.decodeIfPresent(Bool.self, forKey: .autoConnect) ?? true
-        startPage = try c.decodeIfPresent(String.self, forKey: .startPage) ?? "libraries"
+        // 老配置里的 "libraries"（源首页）现在归一到「服务器」页。
+        let rawStartPage = try c.decodeIfPresent(String.self, forKey: .startPage) ?? "sources"
+        startPage = rawStartPage == "libraries" ? "sources" : rawStartPage
         searchKeyword = try c.decodeIfPresent(String.self, forKey: .searchKeyword)
+        searchHistory = try c.decodeIfPresent([String].self, forKey: .searchHistory) ?? []
         pageSize = try c.decodeIfPresent(Int.self, forKey: .pageSize) ?? 60
         showResolution = try c.decodeIfPresent(Bool.self, forKey: .showResolution) ?? true
         resumePlayback = try c.decodeIfPresent(Bool.self, forKey: .resumePlayback) ?? true

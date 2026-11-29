@@ -22,7 +22,7 @@ class SmbLiveTest {
     @Test
     fun `登录并列出共享`() {
         assumeTrue(System.getenv("SMB_LIVE") == "1")
-        val host = System.getenv("SMB_HOST") ?: "10.0.0.134"
+        val host = System.getenv("SMB_HOST") ?: "192.168.1.10"
         val user = System.getenv("SMB_USER").orEmpty()
         val pass = System.getenv("SMB_PASS").orEmpty()
         val domain = System.getenv("SMB_DOMAIN").orEmpty()

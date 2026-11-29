@@ -18,7 +18,7 @@ struct DailySettingsCard: View {
                 SectionTitle(text: "每日推荐")
                 Text("打开应用时取 TMDB 和豆瓣的热门。媒体源里有的点开直接进详情，"
                      + "没有的可以一键推到 MoviePilot 订阅。")
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(Theme.faint)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -62,7 +62,7 @@ struct DailySettingsCard: View {
 
                     if let testStatus {
                         Text(testStatus)
-                            .font(.system(size: 12))
+                            .font(.system(size: 12.5))
                             .foregroundStyle(testOK ? Theme.success : Theme.danger)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)

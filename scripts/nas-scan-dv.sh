@@ -7,7 +7,7 @@ set -euo pipefail
 : "${NAS_USER:?NAS_USER is required}"
 : "${NAS_PASS:?NAS_PASS is required}"
 
-HOST=10.0.0.100
+HOST=${NAS_HOST:-192.168.1.20}
 ROOT_DIR=${NAS_SCAN_DIR:-/vol1/1000/影视}
 MAX_FILES=${NAS_SCAN_MAX:-300}
 

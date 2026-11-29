@@ -22,7 +22,7 @@ struct TraktSettingsCard: View {
                 SectionTitle(text: "Trakt（观看记录）")
                 Text("连接自己的 Trakt 账号：播放时自动上报进度，详情页可以评分、"
                      + "加入收藏 / 待看。数据只写到你的 Trakt 里，不经过我们的服务器。")
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(Theme.faint)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -35,7 +35,7 @@ struct TraktSettingsCard: View {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(Theme.success)
                         Text(username.map { "已连接：\($0)" } ?? "已连接 Trakt")
-                            .font(.system(size: 13.5))
+                            .font(.system(size: 14))
                             .foregroundStyle(Theme.text)
                         Spacer()
                         Button("断开") { logOut() }
@@ -99,7 +99,7 @@ struct TraktSettingsCard: View {
         if let device {
             VStack(alignment: .leading, spacing: 10) {
                 Text("在浏览器里打开 \(device.verificationURL)，输入下面的码：")
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(Theme.faint)
 
                 HStack(spacing: 12) {

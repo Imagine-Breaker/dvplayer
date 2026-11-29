@@ -17,6 +17,10 @@
 >
 > 2026-11-27 补：`.iso` 也可能是 **DVD-Video**（`VIDEO_TS`）。两端都会先认出
 > 盘的类型再决定走蓝光还是 DVD，不再一律报「没有 BDMV」（见 §5.5）。
+>
+> 2026-11-29 补：**解开的蓝光目录**（含 `BDMV/index.bdmv`）和 ISO 同等对待：
+> 媒体库一条原盘条目，`playSource.disc=true`，非 BD-J 盘一样进 HDMV 菜单
+> （见 §5.6）。
 
 ## 1. 结论
 
@@ -177,7 +181,7 @@ duration=01:21:46 res=1920x1080 codec=H.264 / AVC fps=23.976 hwdec=d3d11va
 
 ### 4.4 下载
 
-NAS `10.0.0.100` 上的原盘通过 `pscp`/`psftp` 拉到 `D:\dvplayer\iso\`。
+NAS `<nas-ip>` 上的原盘通过 `pscp`/`psftp` 拉到 `D:\dvplayer\iso\`。
 `pscp` 不支持断点续传，中断后改用 `psftp` 的 `reget`，从 10.7% 接着下完。
 NAS 的 SSH 用户名是 `admin`，ISO 在 `/vol1/1000/`（中文目录建了 ASCII 硬链接）。
 
@@ -209,11 +213,11 @@ NAS 的 SSH 用户名是 `admin`，ISO 在 `/vol1/1000/`（中文目录建了 AS
 
 ## 5.1 正式壳（Windows）
 
-入口在媒体库里：把一个目录（里面有 `*.iso`）加成「本地文件夹源」
-（见 `LOCAL-SOURCE.md`），点 ISO 条目 → 弹原盘菜单（§5.4，标题 + 章节）
-→ 选标题或章节起播。自检仍可直接指定 ISO，不必先建源。
+入口在媒体库里：把一个目录（里面有 `*.iso` 或含 `BDMV` 的蓝光目录）加成
+「本地文件夹源」（见 `LOCAL-SOURCE.md`），点原盘条目 → 弹原盘菜单
+（§5.4，标题 + 章节）→ 选标题或章节起播。自检仍可直接指定 ISO / 目录，不必先建源。
 
-- **列 title 不自己解析 UDF**：用 `mpv.com --frames=1 --bluray-device=<iso> bd://`
+- **列 title 不自己解析 UDF**：用 `mpv.com --frames=1 --bluray-device=<iso 或含 BDMV 的目录> bd://`
   读 libbluray 打在日志里的 `--edition=N 'title: N (时长) (xxxxx.mpls)'`。
   title 号和 mpls 编号不一定对应（真实原盘常见 title 1 → 00800.mpls），
   读这行最准，也不用挂载。
@@ -243,18 +247,19 @@ macOS 用随包的 libmpv（`scripts/build-deps-macos.sh` 带 `-Dlibbluray=enabl
 HDMV 盘和 Windows 一样走 §5.1 的 `bd://` + `--disc-menu` 进菜单；切标题和
 BD-J 盘按 mpls 拼 EDL 直接播。做法是：
 
-- `hdiutil attach -readonly -nobrowse -mountpoint <临时目录> <iso>` 挂载；
+- `hdiutil attach -readonly -nobrowse -mountpoint <临时目录> <iso>` 挂载
+  （BDMV 目录不挂载，直接把它当读盘根）；
 - 自己解析 `BDMV/PLAYLIST/*.mpls`（大端，`IN_time`/`OUT_time` 按 45 kHz），
   时长与 Windows 的 libbluray 结果一致；
 - 选标题后把每一段写成 mpv EDL：
   `edl://!no_chapters;<m2ts>,<起始秒>,<时长>;...`（落成临时 `.edl` 文件，
   避免路径转义），这样多段播放列表也能连起来播；
-- 打开 ISO 进菜单（HDMV）或直接播最长正片（BD-J，§5.4）；关播放窗时
-  `hdiutil detach` 并删掉临时 EDL / 挂载点（还没起播就关窗也直接卸盘）；
+- 打开 ISO / BDMV 目录进菜单（HDMV）或直接播最长正片（BD-J，§5.4）；关播放窗时
+  ISO `hdiutil detach` 并删掉临时 EDL / 挂载点（目录不卸载，见 §5.6）；
 - 原盘进度同样存本地 JSON（`~/Library/Application Support/DvPlayer/local-progress.json`）。
-- 自检：`DVPLAYER_DISC=<iso>` 进菜单（HDMV）或直接播正片（BD-J）；
+- 自检：`DVPLAYER_DISC=<iso 或 BDMV 目录>` 进菜单（HDMV）或直接播正片（BD-J）；
   按菜单按钮 `DVPLAYER_DISC_MENU_KEYS=select,down,down,select`（逗号分隔）；
-  直接播某个标题 `DVPLAYER_DISC=<iso> DVPLAYER_DISC_TITLE=N
+  直接播某个标题 `DVPLAYER_DISC=<iso 或目录> DVPLAYER_DISC_TITLE=N
   DVPLAYER_DISC_START=<秒> DVPLAYER_PLAY_SHOT=<png>`。
 
 ## 5.3 Android / TV
@@ -517,6 +522,41 @@ GPL 的 libdvdread / libdvdnav，`-Ddvdnav=enabled` 在非 GPL 构建里直接�
 - `.mds` 是 DVD 的索引文件（配合 `.iso` 用），本身不播；
   媒体库里只有 `.iso` 会进库。
 
+## 5.6 解开的蓝光目录（BDMV，两端）
+
+把原盘直接解开（`BDMV/`、`CERTIFICATE/` 放在一个目录里）也能当原盘播，
+不用先打回 ISO：
+
+- **认盘**：目录里有 `BDMV/index.bdmv` 或 `BDMV/MovieObject.bdmv` 就是一张盘；
+  目录自己叫 `BDMV` 时上跳到父目录（用户直接把 `BDMV` 加进源也一样）。
+- **媒体库**：扫描时不展开 `BDMV/STREAM`，整张盘只出一条原盘条目，`disc=true`；
+  `合集/Disc1/BDMV`、`Disc2/BDMV` 这种多碟合集每个子目录各一条。
+  标题优先 `movie.nfo` / `<目录名>.nfo`，其次目录名（`BDMV` 目录用父目录名）；
+  海报 / 背景 / logo 在盘目录里找。
+- **交给播放器的路径**：统一是「含 `BDMV` 的那一层目录」。
+  Windows `BluRayDisc.DevicePath()`、macOS `BluRayDisc.devicePath()` 都做这个
+  归一化；libbluray 的 `--bluray-device` / `bluray-device` 直接收目录。
+- **macOS 不挂载目录**：`hdiutil` 只用于 ISO；目录原样读，`BluRaySession.mounted=false`，
+  关窗时 `detach()` 不执行 `hdiutil detach`，也不会删用户目录。
+- **菜单**：和 ISO 完全同一条路。非 BD-J 盘进 HDMV 菜单
+  （`bd://` + `--disc-menu`，`discnav` 键鼠转发，见 §5.4）；BD-J 盘仍跳过菜单
+  直接播最长正片。DVD 目录（`VIDEO_TS`）暂不支持，DVD 仍只认 `.iso`。
+- **进度 / 条目 id**：`iso:<盘名>:mpls<N>` / `iso:<盘名>:menu`，盘名取目录名
+  （不按扩展名截断，名字里的点保留）；从媒体库打开的进度照常回写核心条目。
+
+实测（2026-11-29，hush2in1 真实 HDMV 盘解开后）：
+
+- Windows：`D:\dvtest\BDMV测试\BDMV` 指向已挂载 ISO 的 junction；
+  媒体库一条「BDMV 测碟」带 NFO / 海报；`--disc-menu D:\dvtest\BDMV测试`
+  截图是盘自己的 `CHOOSE VERSION` 菜单，`discnav down` 高亮移动；
+  `--play src-bdmvtest:f/BDMV测试` 日志
+  `play open disc ... iso=...\BDMV测试` → `disc menu open ... hdmv=true`。
+- macOS：`~/Movies/dvtests/BDMV测试`（从同一张盘抽出的 49 MB 样本，
+  含菜单流和 `PLAYLIST/00000.mpls`）；媒体库一条「BDMV 测碟」；
+  `DVPLAYER_PLAY=src-bdmvtest:f/BDMV测试` 截到 `CHOOSE VERSION: ORIGINAL
+  VERSION / SHUSH CUT`；`DVPLAYER_DISC=<目录> DVPLAYER_DISC_MENU_KEYS=down`
+  截图高亮从 ORIGINAL VERSION 移到 SHUSH CUT。
+
 ## 6. 与 4K/8K/HDR 的关系
 
 蓝光原盘本身是 1080p AVC / HEVC，**不会**带来 8K 或 120 fps 的额外需求；
@@ -535,4 +575,4 @@ GPL 的 libdvdread / libdvdnav，`-Ddvdnav=enabled` 在非 GPL 构建里直接�
 | `scripts/windows/iso-titles.ps1` | 挂载 ISO，枚举 mpls 的时长/章节 |
 | `scripts/windows/iso-play.ps1` | 跑一次 `--bluray-device` 播放并抓日志 |
 | `scripts/windows/iso-verify.ps1` | 对多个 target（mpls/edition）批量验证 |
-| `scripts/windows/iso-fetch.ps1` | 计划任务里用 `psftp reget` 断点续传 ISO |
+| `scripts/windows/iso-fetch.ps1` | 计划任务里用 OpenSSH `sftp reget` 断点续传 ISO |

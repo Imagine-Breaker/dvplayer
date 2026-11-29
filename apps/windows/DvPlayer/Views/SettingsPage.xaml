@@ -129,9 +129,9 @@
                                       Opacity="0.28" />
                   </Border.Effect>
                   <StackPanel>
-                    <Border x:Name="AccentPreview" Height="34" CornerRadius="8"
+                    <Border x:Name="AccentPreview" Height="34" CornerRadius="9"
                             Background="{DynamicResource AccentBrush}" />
-                    <TextBlock x:Name="AccentHexText" Margin="0,8,0,0" FontSize="12"
+                    <TextBlock x:Name="AccentHexText" Margin="0,8,0,0" FontSize="12.5"
                                Foreground="{DynamicResource FaintBrush}" />
 
                     <TextBlock Text="红" Style="{StaticResource FieldLabel}"
@@ -195,6 +195,7 @@
                   <ComboBoxItem Content="每日推荐" Tag="daily" />
                   <ComboBoxItem Content="记录" Tag="records" />
                   <ComboBoxItem Content="搜索" Tag="search" />
+                  <ComboBoxItem Content="上次打开的媒体库" Tag="lastLibrary" />
                 </ComboBox>
               </Grid>
             </StackPanel>
@@ -435,7 +436,7 @@
                               Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
               </Grid>
 
-              <TextBlock x:Name="DanmakuHint" FontSize="12" Foreground="{DynamicResource FaintBrush}"
+              <TextBlock x:Name="DanmakuHint" FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                          Margin="0,10,0,0" TextWrapping="Wrap" />
             </StackPanel>
           </Border>
@@ -474,7 +475,7 @@
                        TextChanged="OnSettingTextChanged"
                        ToolTip="默认 zh-cn,zh-tw,en" />
 
-              <TextBlock x:Name="SubtitleHint" FontSize="12" Foreground="{DynamicResource FaintBrush}"
+              <TextBlock x:Name="SubtitleHint" FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                          Margin="0,10,0,0" TextWrapping="Wrap" />
             </StackPanel>
           </Border>
@@ -492,7 +493,7 @@
               <!-- 没有内置凭据的构建：让用户填自己的 Trakt 应用 -->
               <StackPanel x:Name="TraktCredentialPanel" Visibility="Collapsed" Margin="0,16,0,0">
                 <TextBlock Text="这个构建没有内置 Trakt 应用凭据。去 Trakt 网站建一个 API 应用（Redirect URI 填 urn:ietf:wg:oauth:2.0:oob），把 Client ID / Secret 填在这里。"
-                           FontSize="12" Foreground="{DynamicResource FaintBrush}"
+                           FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                            TextWrapping="Wrap" LineHeight="17" />
                 <Grid Margin="0,12,0,0">
                   <Grid.ColumnDefinitions>
@@ -571,7 +572,7 @@
                               Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
               </Grid>
 
-              <TextBlock x:Name="TraktHint" FontSize="12" Foreground="{DynamicResource FaintBrush}"
+              <TextBlock x:Name="TraktHint" FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                          Margin="0,10,0,0" TextWrapping="Wrap" />
             </StackPanel>
           </Border>
@@ -597,31 +598,31 @@
                   <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <TextBlock Text="DV Player" FontSize="13" Foreground="{DynamicResource MutedBrush}"
+                <TextBlock Text="DV Player" FontSize="13.5" Foreground="{DynamicResource MutedBrush}"
                            VerticalAlignment="Center" />
-                <TextBlock x:Name="AppVersionText" Grid.Column="1" FontSize="13"
+                <TextBlock x:Name="AppVersionText" Grid.Column="1" FontSize="13.5"
                            Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
 
-                <TextBlock Text="共享核心" Grid.Row="1" Margin="0,10,0,0" FontSize="13"
+                <TextBlock Text="共享核心" Grid.Row="1" Margin="0,10,0,0" FontSize="13.5"
                            Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                 <TextBlock x:Name="CoreVersionText" Grid.Row="1" Grid.Column="1" Margin="0,10,0,0"
-                           FontSize="13" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                           FontSize="13.5" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
 
                 <!-- 项目地址：地址完整显示，点开默认浏览器 -->
-                <TextBlock Text="项目" Grid.Row="2" Margin="0,10,0,0" FontSize="13"
+                <TextBlock Text="项目" Grid.Row="2" Margin="0,10,0,0" FontSize="13.5"
                            Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                 <TextBlock x:Name="ProjectLink" Grid.Row="2" Grid.Column="1" Margin="0,10,0,0"
-                           Text="github.com/wurxxx/dvplayer" FontSize="13"
+                           Text="github.com/wurxxx/dvplayer" FontSize="13.5"
                            Foreground="{DynamicResource AccentInkBrush}"
                            TextDecorations="Underline" Cursor="Hand"
                            MouseLeftButtonUp="OnProjectLinkClick"
                            ToolTip="在浏览器中打开项目主页" VerticalAlignment="Center" />
 
                 <!-- 更新：问 GitHub 最新 Release，和当前版本比 -->
-                <TextBlock Text="更新" Grid.Row="3" Margin="0,10,0,0" FontSize="13"
+                <TextBlock Text="更新" Grid.Row="3" Margin="0,10,0,0" FontSize="13.5"
                            Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                 <TextBlock x:Name="UpdateStatusText" Grid.Row="3" Grid.Column="1" Margin="0,10,0,0"
-                           Text="还没有检查过" FontSize="13" Foreground="{DynamicResource FaintBrush}"
+                           Text="还没有检查过" FontSize="13.5" Foreground="{DynamicResource FaintBrush}"
                            VerticalAlignment="Center" TextWrapping="Wrap" />
                 <Button x:Name="UpdateButton" Grid.Row="3" Grid.Column="2" Content="检查更新"
                         Style="{StaticResource GhostButton}" Padding="12,5"

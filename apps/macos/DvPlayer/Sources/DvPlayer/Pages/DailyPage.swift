@@ -159,7 +159,7 @@ struct DailyPage: View {
                             .foregroundStyle(activeTab == item ? Theme.accentInk : Theme.muted)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
-                            .background(RoundedRectangle(cornerRadius: 8)
+                            .background(RoundedRectangle(cornerRadius: 9)
                                 .fill(activeTab == item ? Theme.accentSoft : .clear))
                     }
                     .buttonStyle(.plain)
@@ -203,7 +203,7 @@ struct DailyPage: View {
 
     private func note(_ text: String, tint: Color) -> some View {
         Text(text)
-            .font(.system(size: 12))
+            .font(.system(size: 12.5))
             .foregroundStyle(tint)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -293,7 +293,7 @@ private struct DailyCard: View {
                     if hovering {
                         Image(systemName: item.matchedItemId != nil
                               ? "play.fill" : "info.circle.fill")
-                            .font(.system(size: 26, weight: .semibold))
+                            .font(.system(size: 24, weight: .semibold))
                             .foregroundStyle(.white)
                             .shadow(color: .black.opacity(0.5), radius: 6)
                     }
@@ -339,7 +339,7 @@ private struct DailyCard: View {
                 .contentShape(Rectangle())
 
                 Text(item.title)
-                    .font(.system(size: 13))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -348,18 +348,18 @@ private struct DailyCard: View {
                 HStack(spacing: 5) {
                     if subscribed {
                         Text("已订阅")
-                            .font(.system(size: 12))
+                            .font(.system(size: 12.5))
                             .foregroundStyle(Theme.accentInk)
                             .lineLimit(1)
                     }
                     if let year = item.year {
                         if subscribed {
                             Text("·")
-                                .font(.system(size: 12))
+                                .font(.system(size: 12.5))
                                 .foregroundStyle(Theme.faint.opacity(0.6))
                         }
                         Text(String(year))
-                            .font(.system(size: 12))
+                            .font(.system(size: 12.5))
                             .foregroundStyle(Theme.faint)
                     }
                 }

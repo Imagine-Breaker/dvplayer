@@ -161,7 +161,7 @@ private struct SidebarView: View {
                         .fill(Theme.accent)
                         .overlay(
                             Image(systemName: "play.rectangle.fill")
-                                .font(.system(size: 15))
+                                .font(.system(size: 18))
                                 .foregroundStyle(Theme.onAccent)
                         )
                 }
@@ -170,10 +170,10 @@ private struct SidebarView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("DV Player")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 Text("媒体库")
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(Theme.faint)
             }
         }
@@ -304,7 +304,7 @@ private struct SidebarItem: View {
                     .frame(width: 16)
             } else {
                 Image(systemName: icon)
-                    .font(.system(size: 13.5))
+                    .font(.system(size: 14))
                     .frame(width: 16)
             }
 

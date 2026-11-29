@@ -204,7 +204,11 @@ impl FnOsSource {
         page_size: i32,
         query: &ListQuery,
     ) -> Result<Paged<MediaItem>> {
-        self.list_items("guid", library_id, page, page_size, query)
+        // 实测 fnOS 0.9.8 / mediasrv 0.8.43、0.8.45 的 `/item/list` 不认 `guid`：
+        // 传库 guid、随机 guid、不带 guid 都返回同一个全站列表，多库时每张卡片
+        // 数据完全一样。认的是 `ancestor_guid`（库内全部子孙）。更老的固件可能
+        // 反过来只认 `guid`，两个都带上。
+        self.list_items("ancestor_guid", library_id, page, page_size, query)
     }
 
     pub fn children(
@@ -281,11 +285,18 @@ impl FnOsSource {
 
         let mut body = serde_json::Map::new();
         body.insert(key.into(), serde_json::Value::String(id.into()));
+        // `ancestor_guid` 会连子孙一起列出来（含季 / 集），必须按类型收窄；
+        // 旧版服务器不认 ancestor_guid，靠 guid 兜底。
+        let subtree = key == "ancestor_guid";
+        if subtree {
+            body.insert("guid".into(), serde_json::Value::String(id.into()));
+        }
         body.insert("page".into(), serde_json::Value::from(page));
         body.insert("page_size".into(), serde_json::Value::from(page_size));
 
-        // 类型过滤：界面的「剧集 / 电影 / 文件夹」。
-        let types: Vec<&str> = match query.kinds.as_slice() {
+        // 类型过滤：界面的「剧集 / 电影 / 文件夹」。库首页不选类型时只列顶层条目，
+        // 不加这一条会把每一集都铺进网格。
+        let mut types: Vec<&str> = match query.kinds.as_slice() {
             [] => Vec::new(),
             kinds => kinds
                 .iter()
@@ -297,6 +308,9 @@ impl FnOsSource {
                 })
                 .collect(),
         };
+        if subtree && types.is_empty() {
+            types = vec!["Movie", "TV", "Directory"];
+        }
 
         // 风格是 TMDB genre id，接口要数字，传不进去就不带这个条件。
         let genre = query.genre.as_deref().and_then(|g| g.parse::<i64>().ok());
