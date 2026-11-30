@@ -175,6 +175,11 @@
             </ContextMenu>
           </Border.ContextMenu>
           <Grid ClipToBounds="True">
+            <!-- v3 氛围卡两层：低清图 Stretch=Fill 线性放大 = 模糊铺底；
+                 原图 Stretch=Uniform 居中不裁切（同 mac AmbientArtwork）。 -->
+            <Image Source="{Binding AmbientTile}" Stretch="Fill"
+                   RenderOptions.BitmapScalingMode="Linear" IsHitTestVisible="False" />
+            <Image Source="{Binding AmbientFull}" Stretch="Uniform" IsHitTestVisible="False" />
             <TextBlock Text="{Binding Initial}" FontSize="42" FontWeight="SemiBold"
                        Foreground="#2AFFFFFF" HorizontalAlignment="Center"
                        VerticalAlignment="Center"

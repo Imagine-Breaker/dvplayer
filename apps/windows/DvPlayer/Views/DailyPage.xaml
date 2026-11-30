@@ -15,28 +15,39 @@
                 Tag="{Binding Id}" Cursor="Hand" SnapsToDevicePixels="True"
                 MouseLeftButtonUp="OnCardClick">
           <Grid>
+            <!-- v3 氛围卡两层：低清图 Stretch=Fill 线性放大 = 模糊铺底；
+                 原图 Stretch=Uniform 居中不裁切（同 mac AmbientArtwork）。 -->
+            <Image Source="{Binding AmbientTile}" Stretch="Fill"
+                   RenderOptions.BitmapScalingMode="Linear" IsHitTestVisible="False" />
+            <Image Source="{Binding AmbientFull}" Stretch="Uniform" IsHitTestVisible="False" />
+
             <TextBlock Text="{Binding Initial}" FontSize="38" FontWeight="SemiBold"
                        Foreground="#2AFFFFFF" HorizontalAlignment="Center"
                        VerticalAlignment="Center"
                        Visibility="{Binding PlaceholderVisibility}" />
 
-            <!-- 评分 -->
+            <!-- 评分：v3 图上玻璃白字 + 星标（撤品牌黄，同 mac） -->
             <Border VerticalAlignment="Top" HorizontalAlignment="Right" Margin="8"
-                    Background="{DynamicResource AccentBrush}" CornerRadius="5" Padding="6,2"
+                    Background="{DynamicResource OnImageBadgeBgBrush}" CornerRadius="5" Padding="7,3"
                     Visibility="{Binding RatingVisibility}">
-              <TextBlock Text="{Binding RatingText}" FontSize="11.5" FontWeight="SemiBold"
-                         Foreground="{DynamicResource OnAccentBrush}" />
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE735;" FontFamily="{StaticResource IconFont}" FontSize="8.5"
+                           Foreground="{DynamicResource OnImageTextBrush}" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding RatingText}" FontSize="11.5" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnImageTextBrush}" Margin="3,0,0,0" />
+              </StackPanel>
             </Border>
 
             <!-- 来源 -->
             <Border VerticalAlignment="Top" HorizontalAlignment="Left" Margin="8"
-                    Background="#73000000" CornerRadius="5" Padding="6,2">
-              <TextBlock Text="{Binding Trend}" FontSize="10.5" Foreground="#E6FFFFFF" />
+                    Background="{DynamicResource OnImagePillBrush}" CornerRadius="5" Padding="6,2">
+              <TextBlock Text="{Binding Trend}" FontSize="10.5"
+                         Foreground="{DynamicResource OnImageSecondaryBrush}" />
             </Border>
 
             <!-- 本地媒体源里已有 -->
             <Border VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="8"
-                    Background="#80000000" CornerRadius="5" Padding="6,2"
+                    Background="{DynamicResource OnImageBadgeBgBrush}" CornerRadius="5" Padding="7,3"
                     Visibility="{Binding MatchedVisibility}">
               <StackPanel Orientation="Horizontal">
                 <Ellipse Width="5" Height="5" Fill="{DynamicResource SuccessOnImageBrush}"
@@ -124,9 +135,10 @@
     <ScrollViewer x:Name="FeedScroll" Grid.Row="3" VerticalScrollBarVisibility="Hidden"
                   Margin="0,18,0,0" Visibility="Collapsed">
       <StackPanel Margin="0,0,0,28">
-        <controls:PosterGrid x:Name="MovieGrid"
+        <!-- v3：16:9 横图卡（横图优先 + 海报模糊铺底），最小卡宽放大到 240 -->
+        <controls:PosterGrid x:Name="MovieGrid" CardRatio="1.7778" MinCardWidth="240"
                             ItemTemplate="{StaticResource DailyCardTemplate}" />
-        <controls:PosterGrid x:Name="SeriesGrid" Visibility="Collapsed"
+        <controls:PosterGrid x:Name="SeriesGrid" Visibility="Collapsed" CardRatio="1.7778" MinCardWidth="240"
                             ItemTemplate="{StaticResource DailyCardTemplate}" />
 
         <TextBlock Text="推荐来自 TMDB / 豆瓣，每天打开应用时更新一次；媒体源里有的点开直接进详情页，没有的会打开豆瓣 / TMDB 的资料页，可以在里面「添加订阅」推到 MoviePilot。"
