@@ -234,6 +234,7 @@ DvPlayer.exe --screenshot D:\dvplayer\tmp\ui
 | `--favorites` | 媒体库页 / 记录页切到「收藏」分段再截，检查空态与海报网格 |
 | `--inline-search <关键词>` | 媒体库页切到页内搜索并填好关键词 |
 | `--edit-source` | 服务器页打开第一个源的编辑表单 |
+| `--switch-line <源 id>=<地址>` | 启动 2 秒后切一条线路（第一轮连接还在进行中就切），验证写回设置并重连、且上一轮的结果不会盖掉刚切的这条 |
 | `--series <id>[,<id>...]` | 额外截剧集详情页（`series.png` / `series-N.png`）；传 `first` 自动挑一个有集的条目。同一个 id 写两遍可以验证详情缓存（日志出现 `detail cache hit`，且不再有第二次 `episodes first`） |
 | `--series-season <n>` | 详情页默认展开第 n 季（验证季切换） |
 | `--series-scroll <像素>` | 详情页往下滚 N 像素（集行在首屏下沿之外时用） |

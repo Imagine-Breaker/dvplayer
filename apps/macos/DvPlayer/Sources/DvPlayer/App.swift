@@ -443,6 +443,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 可以走完「进详情 → 返回」这种两步路径再截图。
             if let spec = env["DVPLAYER_TAP"] {
                 for part in spec.split(separator: ";") {
+                    // 段也可以是 `scroll:<像素>`：很长的表单（编辑服务器）里
+                    // 保存按钮在窗口外，得先滚进视野才点得到。
+                    if part.hasPrefix("scroll:"),
+                       let dy = Double(part.dropFirst("scroll:".count)) {
+                        Self.scrollBy(CGFloat(dy))
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        continue
+                    }
                     await Self.tap(in: String(part))
                     let wait = Double(env["DVPLAYER_TAP_WAIT"] ?? "") ?? 1.8
                     try? await Task.sleep(nanoseconds: UInt64(max(0.05, wait) * 1_000_000_000))

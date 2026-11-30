@@ -60,6 +60,39 @@ pub struct SourceConfig {
     /// 这个源的接口、海报下载和播放请求都走它。
     #[serde(default)]
     pub proxy: String,
+    /// 网络服务器的备用线路。`base` 是当前使用的那条，这里按顺序放其它地址；
+    /// 连不上时自动往下试，老配置为空就只用 `base`。
+    #[serde(default)]
+    pub lines: Vec<String>,
+}
+
+impl SourceConfig {
+    /// 依次尝试的线路：`base` 在前，其余按配置顺序，去空去重。
+    ///
+    /// 只有走 HTTP 的服务器支持多线路；本地目录和 SMB / NFS / WebDAV 挂载
+    /// 永远只用 `base`，路径不能被当成线路去连。
+    pub fn line_candidates(&self) -> Vec<String> {
+        if !matches!(self.kind.as_str(), "fnos" | "feiniu" | "emby" | "jellyfin") {
+            return vec![self.base.clone()];
+        }
+
+        let mut out = Vec::new();
+        let base = self.base.trim();
+        if !base.is_empty() {
+            out.push(base.to_string());
+        }
+        for line in &self.lines {
+            let line = line.trim();
+            if !line.is_empty() && !out.iter().any(|seen| seen == line) {
+                out.push(line.to_string());
+            }
+        }
+        // 老配置地址为空时保持原样交给适配器报错，别悄悄变成「没有地址」。
+        if out.is_empty() {
+            out.push(self.base.clone());
+        }
+        out
+    }
 }
 
 /// 当前实现的适配器类型。界面的「添加源」下拉框直接用它。
@@ -215,8 +248,10 @@ pub fn create(config: &SourceConfig) -> Option<Box<dyn MediaSource>> {
 
 /// 统一构造 HTTP 客户端：设了代理的服务器，接口请求全走代理。
 pub(crate) fn http_client(proxy: &str) -> reqwest::blocking::Client {
-    let mut builder =
-        reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(30));
+    let mut builder = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        // 多线路自动切换时，对端不回包不能让每条线路各等满 30 秒。
+        .connect_timeout(std::time::Duration::from_secs(8));
     if let Some(proxy) = normalize_proxy(proxy) {
         match reqwest::Proxy::all(&proxy) {
             Ok(configured) => builder = builder.proxy(configured),
@@ -455,6 +490,48 @@ pub(crate) fn pick_bool(v: &serde_json::Value, keys: &[&str]) -> Option<bool> {
         },
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    fn config(kind: &str, base: &str, lines: &[&str]) -> SourceConfig {
+        SourceConfig {
+            id: "s1".into(),
+            name: "源".into(),
+            kind: kind.into(),
+            base: base.into(),
+            username: String::new(),
+            password: String::new(),
+            data_dir: String::new(),
+            paths: Vec::new(),
+            proxy: String::new(),
+            lines: lines.iter().map(|line| line.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn line_candidates_put_base_first_and_drop_duplicates() {
+        let cfg = config(
+            "fnos",
+            " http://a:1 ",
+            &["http://b:2", " http://a:1 ", "", " http://b:2 "],
+        );
+        assert_eq!(
+            cfg.line_candidates(),
+            vec![
+                "http://a:1".to_string(),
+                "http://b:2".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn line_candidates_are_ignored_for_non_http_sources() {
+        let cfg = config("local", "/media", &["/other"]);
+        assert_eq!(cfg.line_candidates(), vec!["/media".to_string()]);
+    }
 }
 
 #[cfg(test)]

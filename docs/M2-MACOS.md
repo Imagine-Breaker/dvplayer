@@ -261,6 +261,12 @@ core.playSource() ──► PlaySource(url, headers, position, duration, 轨道)
   `http_client`，海报走 `PosterStore` 里按代理缓存的 `URLSession`
   （`connectionProxyDictionary`），播放通过 mpv 的 `http-proxy` 属性设置。
   空代理 = 直连。
+- 网络服务器可以配多条线路：`SourceConfig.base` 是当前线路，`lines` 是备用地址。
+  连接失败时核心按「当前 → 备用」顺序自动重试，成功的那条写回设置，下次启动先试它；
+  服务器卡片上的线路按钮可以手动切换。只对飞牛 / Emby / Jellyfin 生效，
+  SMB / NFS / WebDAV 挂载和本地目录永远只用 `base`。建连超时 8 秒：
+  拒绝连接 / 不可达的线路很快失败，不会把整轮拖满 30 秒；能建连但服务端
+  不回包的线路仍按 30 秒总超时算。
 - `PlayerSession`：起播、切集、EOF 接下一集、进度回写（10 秒一次）、
   轨道解析与中文默认、规格 chips、截图、浮层自动隐藏。
 - `PlayerWindowController`：单窗口 + 假全屏 + 键盘 / 滚轮。
@@ -329,6 +335,7 @@ core.playSource() ──► PlaySource(url, headers, position, duration, 轨道)
 | `DVPLAYER_SEARCH_PICK=<词>` | 走「点最近搜索标签」同一条路径，验证重搜与历史排序 |
 | `DVPLAYER_SEARCH_CLEAR=1` | 走「清空搜索记录」同一条路径 |
 | `DVPLAYER_RECORD_TAB=favorites\|watch` | 记录页直接停在「收藏」/「观看」分段，截图回归用 |
+| `DVPLAYER_SWITCH_LINE=<源 id>=<地址>` | 启动 2 秒后走一遍手动切换线路（卡片线路菜单点的是同一条路径）：此时第一轮连接还在进行中，用来验证写回设置、重连，以及上一轮的结果不会盖掉刚切的这条 |
 | `DVPLAYER_PLAY=<itemId>` | 等核心连上后直接开播放窗 |
 | `DVPLAYER_PLAY_CONTAINER=<剧集 id>` | 先列这一季的集，再带 playlist 打开（模拟详情页） |
 | `DVPLAYER_PLAY_RECORD=1` | 从第一条观看记录续播（模拟「继续观看」，选集由 `PlaylistLoader` 补） |

@@ -193,6 +193,27 @@ public partial class MainWindow : FluentWindow
         UpdateService.AvailabilityChanged += OnUpdateAvailabilityChanged;
         _ = CheckUpdatesOnStartupAsync();
 
+        // --switch-line <源 id>=<地址>：启动后 2 秒切一条线路——这时第一轮连接
+        // 通常还没结束，正好覆盖「上一轮的写回不能盖掉用户刚切的线路」。
+        if (ArgumentAfter("--switch-line") is { Length: > 0 } earlySwitch &&
+            earlySwitch.Contains('='))
+        {
+            var spec = earlySwitch;
+            _ = Task.Delay(2000).ContinueWith(_ => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                var sep = spec.IndexOf('=');
+                if (sep <= 0)
+                {
+                    return;
+                }
+
+                if (AppServices.Instance.SwitchLine(spec[..sep], spec[(sep + 1)..]))
+                {
+                    _ = AppServices.Instance.ConnectAllAsync();
+                }
+            })));
+        }
+
         // 截图巡检时不受「启动时自动连接」开关影响，否则回归会拍到空页面。
         if (AppServices.Instance.Settings.AutoConnect || shotDir is not null)
         {

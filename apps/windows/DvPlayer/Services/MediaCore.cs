@@ -586,7 +586,45 @@ public sealed record SourceConfig(
     string Proxy = "",
     /// <summary>本地源的多个根目录；空时用 Base（老配置不用迁移）。</summary>
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    List<string>? Paths = null);
+    List<string>? Paths = null,
+    /// <summary>网络服务器的备用线路；Base 是当前使用的那条。</summary>
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    List<string>? Lines = null)
+{
+    /// <summary>所有线路：当前地址在前，其余按保存顺序，去空去重。</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> AllLines
+    {
+        get
+        {
+            var all = new List<string>();
+            void Add(string? line)
+            {
+                var text = line?.Trim() ?? "";
+                if (text.Length > 0 && !all.Contains(text))
+                {
+                    all.Add(text);
+                }
+            }
+
+            Add(Base);
+            foreach (var line in Lines ?? new List<string>())
+            {
+                Add(line);
+            }
+
+            return all;
+        }
+    }
+
+    /// <summary>换一条当前线路：选中的放进 Base，其余按原顺序留作备用。</summary>
+    public SourceConfig WithActiveLine(string line)
+    {
+        var active = line.Trim();
+        var rest = AllLines.Where(item => item != active).ToList();
+        return this with { Base = active, Lines = rest.Count > 0 ? rest : null };
+    }
+}
 
 public sealed record SourceInfoDto(string Id, string Name, string Kind);
 
@@ -598,7 +636,9 @@ public sealed record SourceConnectDto(
     bool Ok,
     string? Error,
     long Ms,
-    long? LatencyMs);
+    long? LatencyMs,
+    /// <summary>这次真正连上的线路（多线路源自动换过之后就是新线路）。</summary>
+    string? Base = null);
 
 public sealed record MediaLibraryDto(
     string Id,

@@ -24,10 +24,13 @@ public struct SourceConfig: Codable, Identifiable, Hashable, Sendable {
     /// 网络服务器的 HTTP 代理（如 `http://127.0.0.1:7890`）；空 = 直连。
     /// 可选同样是为了老配置能直接解出来。
     public var proxy: String?
+    /// 网络服务器的备用线路。`base` 是当前使用的那条，这里按顺序放其它地址。
+    public var lines: [String]?
 
     public init(id: String = UUID().uuidString, name: String, kind: String = "fnos",
                 base: String, username: String = "", password: String = "",
-                dataDir: String? = nil, paths: [String]? = nil, proxy: String? = nil) {
+                dataDir: String? = nil, paths: [String]? = nil, proxy: String? = nil,
+                lines: [String]? = nil) {
         self.id = id
         self.name = name
         self.kind = kind
@@ -37,6 +40,29 @@ public struct SourceConfig: Codable, Identifiable, Hashable, Sendable {
         self.dataDir = dataDir
         self.paths = paths
         self.proxy = proxy
+        self.lines = lines
+    }
+
+    /// 所有线路：当前地址在前，其余按保存顺序，去空去重。
+    public var allLines: [String] {
+        var out: [String] = []
+        for line in [base] + (lines ?? []) {
+            let line = line.trimmingCharacters(in: .whitespaces)
+            if !line.isEmpty, !out.contains(line) {
+                out.append(line)
+            }
+        }
+        return out
+    }
+
+    /// 换一条当前线路：选中的放进 `base`，其余按原顺序留作备用。
+    public func withActiveLine(_ line: String) -> SourceConfig {
+        var updated = self
+        let target = line.trimmingCharacters(in: .whitespaces)
+        updated.base = target
+        let rest = allLines.filter { $0 != target }
+        updated.lines = rest.isEmpty ? nil : rest
+        return updated
     }
 }
 
@@ -55,15 +81,18 @@ public struct SourceConnection: Identifiable, Codable, Hashable, Sendable {
     public let error: String?
     /// 网络往返延迟（毫秒）；本地源或探测失败为 nil。
     public let latencyMs: Int?
+    /// 这次实际连上的线路（多线路源自动换过之后就是新线路）。
+    public let base: String?
 
     public init(id: String, name: String, kind: String, ok: Bool, error: String?,
-                latencyMs: Int? = nil) {
+                latencyMs: Int? = nil, base: String? = nil) {
         self.id = id
         self.name = name
         self.kind = kind
         self.ok = ok
         self.error = error
         self.latencyMs = latencyMs
+        self.base = base
     }
 }
 

@@ -178,6 +178,19 @@ final class AppState: ObservableObject {
         // 还是源首页）。
         debugLibrary = env["DVPLAYER_LIBRARY"]
 
+        // 自检：`DVPLAYER_SWITCH_LINE=<源 id>=<地址>` 走一遍手动切换（菜单点的是同一条）。
+        // 放在连接之前：延迟两秒在第一轮连接还没结束时切，才能覆盖「旧轮次的
+        // 结果不能盖掉用户刚选的线路」这条路径。
+        if let spec = env["DVPLAYER_SWITCH_LINE"], let sep = spec.firstIndex(of: "=") {
+            let id = String(spec[..<sep])
+            let line = String(spec[spec.index(after: sep)...])
+                .trimmingCharacters(in: .whitespaces)
+            Task {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                await switchLine(id, to: line)
+            }
+        }
+
         if settings.autoConnect {
             await connectAll()
         }
@@ -318,6 +331,10 @@ final class AppState: ObservableObject {
         var connects: [String: SourceConnection] = [:]
         var batchError: String?
         let toConnect = prepared.compactMap { $0.effective }
+        // 本轮开始时每个源的主线路：写回前要确认用户没在这一轮里换过线路。
+        let attemptedBase = Dictionary(
+            toConnect.map { ($0.id, $0.base) },
+            uniquingKeysWith: { first, _ in first })
         if !toConnect.isEmpty {
             do {
                 // 每连完一个源就回调一次，卡片和侧栏立即更新。
@@ -325,6 +342,8 @@ final class AppState: ObservableObject {
                     Task { @MainActor in
                         guard let self, generation == self.connectGeneration else { return }
                         self.applyConnection(connection)
+                        // 多线路源谁先连上就先写回，不用等最慢的那个源。
+                        self.adoptActiveLines([connection], attemptedBase: attemptedBase)
                     }
                 }
                 for connect in streamed {
@@ -387,6 +406,48 @@ final class AppState: ObservableObject {
         // 启动后停在「服务器」页，菜单选中哪一项，右边就是哪一页。
         connecting = false
         await refresh()
+    }
+
+    /// 多线路源自动换过线路时，把真正连上的那条写回设置并保存。
+    /// 下次启动会先试它；用户手动切换时也走同一套 `withActiveLine`。
+    ///
+    /// `attemptedBase` 是这一轮开始时每个源的主线路：用户在这一轮进行中
+    /// 手动切了线路的话，`base` 已经变了，旧轮次的结果不能再改回去。
+    private func adoptActiveLines(_ connections: [SourceConnection],
+                                  attemptedBase: [String: String]) {
+        var changed = false
+        for connection in connections where connection.ok {
+            guard let active = connection.base, !active.isEmpty,
+                  let index = settings.sources.firstIndex(where: { $0.id == connection.id })
+            else { continue }
+            let config = settings.sources[index]
+            // 只有 HTTP 服务器源有线路：挂载类源的 `base` 在连接时已经被换成
+            // 本地挂载点，绝不能把那个路径写回设置。
+            guard ["fnos", "feiniu", "emby", "jellyfin"].contains(config.kind) else { continue }
+            guard attemptedBase[config.id] == config.base else { continue }
+            guard config.allLines.contains(active) else { continue }
+            guard config.base != active else { continue }
+            settings.sources[index] = config.withActiveLine(active)
+            NSLog("[Source] %@ 线路自动切到 %@", config.name, active)
+            changed = true
+        }
+        if changed {
+            settings.save()
+        }
+    }
+
+    /// 手动切换某个源的线路：写回设置后整轮重连（当前播放不受影响）。
+    func switchLine(_ id: String, to line: String) async {
+        let target = line.trimmingCharacters(in: .whitespaces)
+        guard let index = settings.sources.firstIndex(where: { $0.id == id }) else { return }
+        let config = settings.sources[index]
+        guard ["fnos", "feiniu", "emby", "jellyfin"].contains(config.kind),
+              config.allLines.contains(target), config.base != target
+        else { return }
+        settings.sources[index] = config.withActiveLine(target)
+        settings.save()
+        showToast("正在切换线路…")
+        await connectAll()
     }
 
     /// 单个源的连接结果到了：按 id 替换，清掉它的「连接中」标记。
@@ -499,7 +560,10 @@ final class AppState: ObservableObject {
 
         settings.lastSourceId = config.id
         settings.save()
-        await connectAll()
+
+        // 重连放后台：某个源登录特别慢（或干脆不返回）时，不能让
+        // 「保存」按钮一直卡在「保存中…」，也不能把表单关不上。
+        Task { await connectAll() }
     }
 
     func removeSource(_ id: String) async {
