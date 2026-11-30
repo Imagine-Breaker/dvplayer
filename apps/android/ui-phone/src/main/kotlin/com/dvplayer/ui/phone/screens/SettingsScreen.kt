@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,6 +53,7 @@ import com.dvplayer.core.SourceConfig
 import com.dvplayer.ui.phone.data.AppearanceMode
 import com.dvplayer.ui.phone.data.AppearancePrefs
 import com.dvplayer.ui.phone.data.PhoneRepository
+import com.dvplayer.ui.phone.data.PlaybackPrefs
 import com.dvplayer.ui.phone.data.sourceSubtitle
 import com.dvplayer.ui.phone.ui.SourceIcon
 import kotlin.math.roundToInt
@@ -60,6 +63,7 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     repo: PhoneRepository,
     appearance: AppearancePrefs,
+    playback: PlaybackPrefs,
     onAddSource: () -> Unit,
     onReconnect: (String) -> Unit,
     onRemoveSource: (SourceConfig) -> Unit,
@@ -139,6 +143,7 @@ fun SettingsScreen(
         item {
             CardBox {
                 SettingRow(DvGlyph.Media, "默认内核", "自动", showDivider = true)
+                BufferSizeRow(playback, showDivider = true)
                 SettingRow(DvGlyph.CheckCircle, "HDR10+ 切 Media3", null, showDivider = true) {
                     DvToggle(hdrSwitch) { hdrSwitch = it }
                 }
@@ -197,6 +202,79 @@ fun SettingsScreen(
         }
 
         item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+/**
+ * 播放缓冲：点开选 256 MB ～ 4 GB。
+ *
+ * 和桌面端同一套语义（mpv 的 `demuxer-max-bytes`）：网络源预读更多、拖回去
+ * 不用重新下载；本地文件给多了只是白占内存。改完下一次播放生效。
+ */
+@Composable
+private fun BufferSizeRow(prefs: PlaybackPrefs, showDivider: Boolean) {
+    val p = DvTheme.palette
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickableNoRipple { menu = true }
+                .padding(horizontal = 10.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconBox(DvGlyph.Refresh)
+            Spacer(Modifier.width(9.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "播放缓冲",
+                    style = DvType.Caption,
+                    fontSize = DvType.CardTitle.fontSize,
+                    color = p.text,
+                )
+                Text(
+                    "mpv 预读上限，原盘调大",
+                    style = DvType.Micro,
+                    color = p.faint,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                PlaybackPrefs.label(prefs.bufferSizeMb),
+                style = DvType.Caption,
+                color = p.accentInk,
+            )
+        }
+        DropdownMenu(
+            expanded = menu,
+            onDismissRequest = { menu = false },
+            containerColor = p.surface,
+        ) {
+            PlaybackPrefs.BufferOptions.forEach { mb ->
+                DropdownMenuItem(
+                    text = { Text(PlaybackPrefs.label(mb), fontSize = 13.sp, color = p.text) },
+                    trailingIcon = if (mb == prefs.bufferSizeMb) {
+                        { DvGlyph(DvGlyph.Check, tint = p.accentInk, sizeDp = 14) }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        prefs.chooseBuffer(mb)
+                        menu = false
+                    },
+                )
+            }
+        }
+    }
+    if (showDivider) {
+        Box(
+            Modifier
+                .padding(start = 41.dp)
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(p.divider),
+        )
     }
 }
 

@@ -1034,6 +1034,20 @@ adb shell am start -n com.dvplayer.app/.PlaybackActivity \
 | 抽屉高度 | ✓ 网络源 5 栏（含代理）一屏放得下、按钮贴底；本地目录 2 栏自动收短，不留空白；键盘弹起时抽屉整体上抬，代理栏与「保存」都在键盘之上 |
 | HTTP 代理 | ✓ 手机上直连 NAS 会被 reset，把源代理指向 Mac 上的调试 HTTP 代理后：登录、条目列表、详情、海报、`media/range` 拉流全部出现在代理日志里，mpv 正常出画；清空代理保存后立刻变成「连接被网络拦截」，证明三条路都真的走代理 |
 
+#### 7.9.7 播放缓冲（2026-11-30）
+
+- **播放缓冲**：设置 → 播放新增「播放缓冲」，256 MB / 512 MB / 1 GB / 2 GB /
+  4 GB，默认 512 MB，存 `dv_playback`（`PlaybackPrefs`）。mpv 侧在 `load` 之前写
+  `cache=yes`、`demuxer-max-bytes=<N>MiB`、`demuxer-max-back-bytes=<N/2>MiB`
+  （回看缓存给一半，拖回去不用重下）；Media3 侧用 `DefaultLoadControl` 的
+  `setTargetBufferBytes`，这个 API 收 Int 字节，平台上限约 2 GB。设置改动在下一次
+  新建会话生效（播放中进不了设置页）。
+- **缓冲位置 / 速度**：`PlaybackState` 新增 `bufferedMs`、`cacheSpeedBps`，
+  mpv 读 `demuxer-cache-time`、`demuxer-cache-duration`、`cache-speed`；Media3 用
+  `bufferedPosition`（没有字节速度，不显示）。真机 fnOS 4K 65 Mbps 实测
+  `cache-speed` 10.7 MB/s，缓存领先约 50 秒；46 秒短剧几秒内整段缓存完，
+  进度条整条亮起「已缓冲」。
+
 #### 7.9.6 播放失败提示与本地源多目录（2026-11-30）
 
 **播放失败不再黑屏。** 以前 mpv 打开失败只在 logcat 留一行（

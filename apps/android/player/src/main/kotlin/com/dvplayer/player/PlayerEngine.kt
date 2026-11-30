@@ -96,6 +96,10 @@ data class PlaybackState(
     val paused: Boolean = true,
     val speed: Float = 1f,
     val ended: Boolean = false,
+    /** demuxer 缓存到的位置（毫秒）；0 = 未知或本地文件已经没有缓冲。 */
+    val bufferedMs: Long = 0,
+    /** 网络缓存 / 下载速度（字节每秒）；0 = 没在缓冲（本地文件或已缓存完）。 */
+    val cacheSpeedBps: Long = 0,
 ) {
     val hasMedia: Boolean get() = durationMs > 0
 }

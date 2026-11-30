@@ -18,6 +18,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.datasource.DefaultDataSource
@@ -43,7 +44,11 @@ import java.io.File
  * 200ms 轮询行为一致。
  */
 @UnstableApi
-class Media3Player(context: Context) : PlayerEngine {
+class Media3Player(
+    context: Context,
+    /** 播放缓冲上限（MB），和 mpv 的「播放缓冲」设置共用同一个值。 */
+    bufferSizeMb: Int = 512,
+) : PlayerEngine {
 
     override val id: EngineId = EngineId.MEDIA3
 
@@ -65,6 +70,17 @@ class Media3Player(context: Context) : PlayerEngine {
         .setMediaSourceFactory(
             DefaultMediaSourceFactory(dataSourceFactory)
                 .setSubtitleParserFactory(DvSubtitleParserFactory()),
+        )
+        // 缓冲上限跟着设置走：默认 512 MB，原盘可以再放大。
+        // 这个 API 以字节为单位收 Int，最大只到 2 GB，超过的部分压回上限。
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setTargetBufferBytes(
+                    (bufferSizeMb.coerceIn(128, 8192).toLong() * 1024 * 1024)
+                        .coerceAtMost(Int.MAX_VALUE.toLong())
+                        .toInt(),
+                )
+                .build(),
         )
         .build()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -333,12 +349,15 @@ class Media3Player(context: Context) : PlayerEngine {
 
     override fun state(): PlaybackState {
         val duration = player.duration
+        val position = player.currentPosition.coerceAtLeast(0)
         return PlaybackState(
-            positionMs = player.currentPosition.coerceAtLeast(0),
+            positionMs = position,
             durationMs = if (duration == C.TIME_UNSET || duration < 0) 0 else duration,
             paused = !player.playWhenReady,
             speed = player.playbackParameters.speed,
             ended = player.playbackState == Player.STATE_ENDED,
+            // ExoPlayer 只给缓存到的位置，没有「字节 / 秒」；速度条留给 mpv 显示。
+            bufferedMs = player.bufferedPosition.coerceAtLeast(position),
         )
     }
 

@@ -37,6 +37,7 @@ import com.dvplayer.design.DvType
 import com.dvplayer.ui.phone.data.AppearanceMode
 import com.dvplayer.ui.phone.data.AppearancePrefs
 import com.dvplayer.ui.phone.data.LibraryPrefs
+import com.dvplayer.ui.phone.data.PlaybackPrefs
 import com.dvplayer.ui.phone.data.PhoneRepoHolder
 import com.dvplayer.ui.phone.data.PhoneRepository
 import com.dvplayer.ui.phone.screens.AddSourceSheet
@@ -85,6 +86,7 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
     val appearance = remember { AppearancePrefs(context) }
     // 媒体库页面的版式 / 排序 / 最近打开，和源配置分开存。
     val libraryPrefs = remember { LibraryPrefs(context) }
+    val playbackPrefs = remember { PlaybackPrefs(context) }
     val darkTheme = when (appearance.mode) {
         AppearanceMode.System -> isSystemInDarkTheme()
         AppearanceMode.Dark -> true
@@ -162,6 +164,7 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
                         else -> SettingsScreen(
                             repo = repo,
                             appearance = appearance,
+                            playback = playbackPrefs,
                             onAddSource = { addingSource = true },
                             onReconnect = { scope.launch { repo.reconnect(it) } },
                             // 设置页里那个旧列表的删除也走同一套二次确认。

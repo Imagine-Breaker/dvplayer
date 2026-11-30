@@ -58,6 +58,8 @@ data class PlayerPlaybackState(
     val speed: Float = 1f,
     val ended: Boolean = false,
     val bufferedMs: Long = 0,
+    /** 网络缓存 / 下载速度（字节每秒）；0 = 没在缓冲（本地文件或已缓存完）。 */
+    val bufferSpeedBps: Long = 0,
     /** 内核名（mpv / Media3），覆盖规格行第一个 chip。 */
     val engine: String? = null,
     /** 是不是硬解；内核还没报时为 null（规格行不显示 HW/SW）。 */
@@ -117,6 +119,8 @@ data class PlayerUiModel(
     val positionMs: Long,
     val durationMs: Long,
     val bufferedMs: Long = 0,
+    /** 网络缓存 / 下载速度（字节每秒）；0 = 不显示。 */
+    val bufferSpeedBps: Long = 0,
     val paused: Boolean = false,
     val speed: Float = 1f,
     val videoAspect: Float = 16f / 9f,

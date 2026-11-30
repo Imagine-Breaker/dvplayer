@@ -100,6 +100,7 @@ object PlaybackHolder {
             preferredAudioIndex = com.dvplayer.ui.phone.data.TrackPrefs.audioIndex(appContext),
             preferredSubtitleIndex = com.dvplayer.ui.phone.data.TrackPrefs.subtitleIndex(appContext),
             proxy = proxyValue,
+            bufferSizeMb = com.dvplayer.ui.phone.data.PlaybackPrefs(appContext).bufferSizeMb,
         )
         session = created
         currentUrl = source.url

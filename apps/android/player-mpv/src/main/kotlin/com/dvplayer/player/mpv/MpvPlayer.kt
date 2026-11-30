@@ -176,6 +176,19 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
         Log.i(TAG, "TLS 校验=${if (verify) "开" else "关"}${caFile?.let { " CA=$it" } ?: ""}")
     }
 
+    /**
+     * demuxer 缓存大小（MB），对应设置里的「播放缓冲」，和桌面端同一套参数。
+     *
+     * `cache` 让网络流走 packet cache，`demuxer-max-bytes` 是预读上限；
+     * 回看缓存给一半，拖动进度条回退时不用重新下载。必须在 [load] 之前设。
+     */
+    fun setCacheSizeMb(mb: Int) {
+        val size = mb.coerceIn(128, 8192)
+        setProperty("cache", "yes")
+        setProperty("demuxer-max-bytes", "${size}MiB")
+        setProperty("demuxer-max-back-bytes", "${maxOf(64, size / 2)}MiB")
+    }
+
     override fun load(url: String) {
         if (handle == 0L) return
         // 本地文件起播前就知道 profile：P5 直接软解，不用先闪一帧绿紫。
@@ -350,14 +363,23 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
     }
 
     override fun state(): PlaybackState {
-        val position = propSeconds("time-pos")
+        val positionMs = (propSeconds("time-pos") * 1000).toLong()
         val duration = propSeconds("duration")
+        // demuxer-cache-time 是缓存到的绝对位置（秒），demuxer-cache-duration 是
+        // 缓存领先播放的秒数。不同协议 / mpv 版本只保证其中一个有值，所以两个都用，
+        // 再和当前位置取大——「已缓冲」那一段永远不应该短于已播。
+        val cacheTimeMs = (propSeconds("demuxer-cache-time") * 1000).toLong()
+        val cacheAheadMs = (propSeconds("demuxer-cache-duration") * 1000).toLong()
+        val cacheSpeed = getProperty("cache-speed")?.toDoubleOrNull()
+            ?.takeIf { !it.isNaN() && it > 0 } ?: 0.0
         return PlaybackState(
-            positionMs = (position * 1000).toLong(),
+            positionMs = positionMs,
             durationMs = (duration * 1000).toLong(),
             paused = getProperty("pause") != "no",
             speed = getProperty("speed")?.toFloatOrNull()?.takeIf { it > 0f } ?: 1f,
             ended = getProperty("eof-reached") == "yes",
+            bufferedMs = maxOf(cacheTimeMs, positionMs + cacheAheadMs, positionMs),
+            cacheSpeedBps = cacheSpeed.toLong(),
         )
     }
 
@@ -436,7 +458,9 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
                 val decoded = getProperty("decoder-frame-drop-count")?.toLongOrNull() ?: 0L
                 Log.i(
                     TAG,
-                    "pos ${state.positionMs}ms · 渲染丢帧 ${drops - lastDrops} · 解码丢帧 $decoded" +
+                    "pos ${state.positionMs}ms · 缓冲 ${state.bufferedMs}ms" +
+                        " · 速度 ${state.cacheSpeedBps}B/s" +
+                        " · 渲染丢帧 ${drops - lastDrops} · 解码丢帧 $decoded" +
                         " · hwdec ${getProperty("hwdec-current") ?: "?"}" +
                         " · ${getProperty("video-params/w")}x${getProperty("video-params/h")}",
                 )

@@ -40,6 +40,8 @@ class PlaybackSession(
     private val preferredSubtitleIndex: Int = -1,
     /** 这个源的 HTTP 代理；空表示直连。网络源只有 mpv 一条路，所以只设给 mpv。 */
     private val proxy: String = "",
+    /** 播放缓冲上限（MB），跟设置里的「播放缓冲」一个值。 */
+    private val bufferSizeMb: Int = 512,
 ) : AutoCloseable {
 
     private companion object {
@@ -61,7 +63,7 @@ class PlaybackSession(
 
     /** 内核实例。`PlaybackHolder` 要把同一个实例交给通知栏控制。 */
     val engine: PlayerEngine = when (engineId) {
-        EngineId.MEDIA3 -> Media3Player(context.applicationContext)
+        EngineId.MEDIA3 -> Media3Player(context.applicationContext, bufferSizeMb)
         EngineId.MPV -> MpvPlayer()
     }
 
@@ -129,6 +131,8 @@ class PlaybackSession(
         if (engine is MpvPlayer) {
             // 播完停在最后一帧：否则 mpv 会 unload 文件，duration 归零、画面变黑。
             engine.setProperty("keep-open", "yes")
+            // 缓冲上限要在 load 之前设：mpv 打开流时才读 demuxer 缓存选项。
+            engine.setCacheSizeMb(bufferSizeMb)
             // DV：P5 软解（IPTPQc2 少了 RPU 发绿紫），P7 / P8 硬解，见 MpvPlayer。
             engine.setDolbyVisionProfile(dvProfile)
 
@@ -249,6 +253,8 @@ class PlaybackSession(
                     paused = s.paused,
                     speed = s.speed,
                     ended = s.ended,
+                    bufferedMs = maxOf(s.bufferedMs, position),
+                    bufferSpeedBps = s.cacheSpeedBps,
                 )
 
                 // 解码方式一般不中途变：还没报过就问一次，拿到就写进状态（规格行 HW/SW）。
