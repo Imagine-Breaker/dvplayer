@@ -74,28 +74,13 @@ struct PosterCard: View {
     var width: CGFloat
     var onTap: () -> Void
 
-    private var badge: String? {
-        guard state.settings.showResolution,
-              let resolution = item.resolution, !resolution.isEmpty else { return nil }
-        return resolution
-    }
+    // v3：分辨率角标撤了——海报墙的主角是画面，参数留给详情页。
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onTap) {
                 ZStack(alignment: .topTrailing) {
                     PosterImage(path: item.posterPath, title: item.title)
-
-                    if let badge {
-                        Text(badge)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Color.white.opacity(0.8))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.black.opacity(0.35),
-                                        in: RoundedRectangle(cornerRadius: 5))
-                            .padding(8)
-                    }
                 }
                 .frame(width: width, height: (width * 1.5).rounded())
                 .overlay(alignment: .bottom) {
@@ -175,9 +160,9 @@ struct ContinueCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .bottom) {
-                // 画面：点这里进详情。
-                PosterImage(path: record.posterPath,
-                            title: record.seriesTitle ?? record.title)
+                // 画面：点这里进详情。v3：海报居中 + 同源模糊铺底（消灭裁切和灰底）。
+                AmbientArtwork(url: record.posterPath,
+                               fallbackText: record.seriesTitle ?? record.title)
                     .frame(width: width, height: imageHeight)
                     .contentShape(Rectangle())
                     .onTapGesture { onOpenDetail() }

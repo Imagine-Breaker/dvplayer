@@ -371,10 +371,7 @@ struct SettingsPage: View {
                                 .toggleStyle(DvSwitchStyle())
                                 .help("本集快播完时提前取好下一集的地址并预热连接，连播时衔接更快")
 
-                            Toggle("卡片上显示分辨率角标", isOn: $state.settings.showResolution)
-                                .font(.system(size: 14))
-                                .foregroundStyle(Theme.text)
-                                .toggleStyle(DvSwitchStyle())
+                            // v3：分辨率角标全线撤掉，设置项一并移除（旧配置字段仍兼容读取）。
 
                             Toggle("启动时自动连接所有源", isOn: $state.settings.autoConnect)
                                 .font(.system(size: 14))

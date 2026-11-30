@@ -1,0 +1,192 @@
+import SwiftUI
+import AppKit
+import DvCore
+
+/// v3 氛围引擎（docs/UI-DESIGN.md §6.9，借鉴 Apple TV app / VidHub）：
+/// 从海报 / 横版图取主体色，驱动首页整页渐变底，颜色跟着画面走。
+///
+/// - 主色：32×32 重绘后的像素均值（提亮）；
+/// - 强调：取样点里最饱和的一个，均值发灰时借它撑住 tint；
+/// - 按路径缓存（含失败），先出缓存色、异步补真实色。
+@MainActor
+enum AmbientTint {
+    struct Colors: Equatable {
+        let primary: Color
+        let accent: Color
+    }
+
+    private static let cache = NSCache<NSString, NSArray>()
+
+    /// 整页氛围渐变（深色 16%/8% 压进黑、浅色 12%/7% 衬暖白）；没有 Hero 就不上色。
+    static func pageGradient(_ colors: Colors?) -> LinearGradient {
+        guard let colors else {
+            return LinearGradient(colors: [.clear, .clear], startPoint: .top, endPoint: .bottom)
+        }
+        let isLight = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .aqua
+        let high = isLight ? 0.12 : 0.16
+        let low = isLight ? 0.07 : 0.08
+        let rgb = rgba(colors.primary) ?? (r: 0.42, g: 0.40, b: 0.52)
+        return LinearGradient(
+            stops: [
+                .init(color: Color(.sRGB, red: rgb.r, green: rgb.g, blue: rgb.b, opacity: high),
+                      location: 0),
+                .init(color: Color(.sRGB, red: rgb.r, green: rgb.g, blue: rgb.b, opacity: low),
+                      location: 0.5),
+                .init(color: .clear, location: 1),
+            ],
+            startPoint: .top, endPoint: .bottom)
+    }
+
+    /// 有缓存立即回填，再异步算真实主色。url 变化时旧值等异步结果覆盖。
+    static func apply(_ url: String?, to binding: Binding<Colors?>) {
+        let key = url as NSString? ?? ""
+        if let hit = cache.object(forKey: key) as? [Double], hit.count >= 6 {
+            binding.wrappedValue = fromArray(hit)
+        } else {
+            binding.wrappedValue = nil
+        }
+        guard let url, !url.isEmpty else { return }
+        let core = AppState.shared.core
+        Task { @MainActor in
+            guard let colors = await compute(url, core: core) else { return }
+            if binding.wrappedValue == nil {
+                binding.wrappedValue = colors
+            } else {
+                withAnimation(.easeInOut(duration: 0.45)) { binding.wrappedValue = colors }
+            }
+        }
+    }
+
+    // MARK: - 计算
+
+    private static func compute(_ path: String, core: Core?) async -> Colors? {
+        let key = path as NSString
+        if let hit = cache.object(forKey: key) as? [Double] {
+            return hit.isEmpty ? nil : fromArray(hit)
+        }
+        guard let image = await PosterStore.shared.image(path: path, core: core),
+              let samples = sample(image) else {
+            cache.setObject(NSArray(), forKey: key, cost: 1)
+            return nil
+        }
+        let mean = samples.mean
+        // 主色：均值提亮 1.28 倍封顶 1；发灰时借最饱和的取样点。
+        var primary = (r: min(mean.r * 1.28, 1), g: min(mean.g * 1.28, 1),
+                       b: min(mean.b * 1.28, 1))
+        var bestDelta = (max(mean.r, mean.g, mean.b) - min(mean.r, mean.g, mean.b)) * 0.35
+        var accent = primary
+        for s in samples.swatches {
+            let delta = max(s.r, s.g, s.b) - min(s.r, s.g, s.b)
+            if delta > bestDelta {
+                bestDelta = delta
+                accent = (r: min(s.r * 1.05, 1), g: min(s.g * 1.05, 1), b: min(s.b * 1.05, 1))
+            }
+        }
+        if bestDelta > 0.10 {
+            primary = (r: primary.r * 0.55 + accent.r * 0.45,
+                       g: primary.g * 0.55 + accent.g * 0.45,
+                       b: primary.b * 0.55 + accent.b * 0.45)
+        }
+        let samples6 = [primary.r, primary.g, primary.b, accent.r, accent.g, accent.b]
+        cache.setObject(samples6 as NSArray, forKey: key, cost: 1)
+        return fromArray(samples6)
+    }
+
+    private static func fromArray(_ a: [Double]) -> Colors {
+        Colors(
+            primary: Color(.sRGB, red: a[0], green: a[1], blue: a[2], opacity: 1),
+            accent: Color(.sRGB, red: a[3], green: a[4], blue: a[5], opacity: 1))
+    }
+
+    private static func rgba(_ color: Color?) -> (r: Double, g: Double, b: Double)? {
+        guard let color, let ns = NSColor(color).usingColorSpace(.sRGB) else { return nil }
+        return (Double(ns.redComponent), Double(ns.greenComponent), Double(ns.blueComponent))
+    }
+
+    /// 32×32 重绘 + 像素均值 + 8×8 代表色。
+    private static func sample(_ image: NSImage)
+        -> (mean: (r: Double, g: Double, b: Double),
+            swatches: [(r: Double, g: Double, b: Double)])? {
+        var rect = NSRect(origin: .zero, size: image.size)
+        guard let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+        else { return nil }
+        let side = 32
+        let bytesPerRow = side * 4
+        var buffer = [UInt8](repeating: 0, count: side * side * 4)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let ctx = CGContext(data: &buffer, width: side, height: side,
+                                  bitsPerComponent: 8, bytesPerRow: bytesPerRow,
+                                  space: colorSpace,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: NSRect(x: 0, y: 0, width: side, height: side))
+
+        var sr: Double = 0, sg: Double = 0, sb: Double = 0
+        var swatches: [(r: Double, g: Double, b: Double)] = []
+        for y in stride(from: 0, to: side, by: 4) {
+            for x in stride(from: 0, to: side, by: 4) {
+                let o = y * bytesPerRow + x * 4
+                let r = Double(buffer[o]) / 255
+                let g = Double(buffer[o + 1]) / 255
+                let b = Double(buffer[o + 2]) / 255
+                sr += r; sg += g; sb += b
+                swatches.append((r: r, g: g, b: b))
+            }
+        }
+        let n = Double(swatches.count)
+        return ((sr / n, sg / n, sb / n), swatches)
+    }
+}
+
+/// v3 异型画面卡（§6.9）：有横版图完整居中、不裁切；只有海报时
+/// 海报居中 + 同源放大模糊铺满当环境底——消灭黑边和灰底。
+/// Up Next、每日推荐这类 16:9 卡都用它。
+///
+/// 用 GeometryReader 强制填满被提议的尺寸：resizable 图片直接铺在
+/// ZStack 里会被原图比例撑开布局（4K 横图 / 竖海报尤其明显），
+/// 把外层横幅顶得比 frame 还高、文案整块溢出被裁。
+struct AmbientArtwork: View {
+    @EnvironmentObject private var state: AppState
+
+    var url: String?
+    var corner: CGFloat = 10
+    /// 完全没图时的字母垫底（每日推荐可能连海报都没有）。
+    var fallbackText: String = ""
+    @State private var image: NSImage?
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                if let image {
+                    // 环境层：同源放大裁切 + 高斯模糊。
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .blur(radius: 48, opaque: true)
+                        .opacity(0.85)
+                    // 主体：完整图居中，不裁切。
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                } else {
+                    Palette.gradient(for: url ?? fallbackText)
+                    if !fallbackText.isEmpty {
+                        Text(Palette.initial(for: fallbackText))
+                            .font(.system(size: 40, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.18))
+                    }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: corner))
+        .task(id: url ?? "") {
+            let loaded = await PosterStore.shared.image(path: url, core: state.core)
+            withAnimation(.easeOut(duration: 0.15)) { image = loaded }
+        }
+    }
+}

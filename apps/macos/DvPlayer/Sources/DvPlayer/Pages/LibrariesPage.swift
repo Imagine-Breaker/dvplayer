@@ -118,9 +118,18 @@ struct LibrariesPage: View {
             await load()
         }
         .task(id: heroes.count) { await rotateHero() }
-        .onAppear { state.railArtwork = currentArt }
-        .onChange(of: currentArt) { art in state.railArtwork = art }
-        .onDisappear { state.railArtwork = nil }
+        .onAppear {
+            state.railArtwork = currentArt
+            AmbientTint.apply(currentArt, to: $state.heroTint)
+        }
+        .onChange(of: currentArt) { art in
+            state.railArtwork = art
+            AmbientTint.apply(art, to: $state.heroTint)
+        }
+        .onDisappear {
+            state.railArtwork = nil
+            AmbientTint.apply(nil, to: $state.heroTint)
+        }
     }
 
     // MARK: - 首页骨架
@@ -129,12 +138,12 @@ struct LibrariesPage: View {
         GeometryReader { geo in
             PageScroll {
                 LazyVStack(alignment: .leading, spacing: Theme.sectionGap) {
-                    if !continueRecords.isEmpty {
-                        continueBlock
-                    }
-
                     if !heroes.isEmpty, let hero = currentHero {
                         heroBanner(hero, height: heroHeight(geo.size.height))
+                    }
+
+                    if !continueRecords.isEmpty {
+                        continueBlock
                     }
 
                     ForEach(sections) { section in
@@ -360,17 +369,11 @@ struct LibrariesPage: View {
         .animation(.easeInOut(duration: 0.45), value: heroIndex)
     }
 
-    /// 横幅底图：横版图直接铺；没有横版图 = 海报放大模糊垫底（§6.4，不再糊原图）。
-    @ViewBuilder
+    /// v3（§6.9）：有横版图整图按宽适配、不左右裁；只有海报 = 海报居中 + 同源模糊铺底。
     private func bannerArt(_ item: HeroItem) -> some View {
-        if let backdrop = item.backdrop, !backdrop.isEmpty {
-            PosterImage(path: item.backdrop, title: item.title)
-        } else {
-            PosterImage(path: item.poster, title: item.title)
-                .scaleEffect(1.18)
-                .blur(radius: 26)
-                .overlay(Color(hex: 0x0A0A0E, alpha: 0.30))
-        }
+        AmbientArtwork(url: item.backdrop ?? item.poster,
+                       corner: 0,
+                       fallbackText: item.title)
     }
 
     private func bannerChip(_ text: String) -> some View {
@@ -399,10 +402,10 @@ struct LibrariesPage: View {
                 Text(heroPlayLabel(item))
                     .font(.system(size: 13.5, weight: .semibold))
             }
-            .foregroundStyle(Theme.onAccent)
+            .foregroundStyle(Theme.inkButtonFg)
             .padding(.horizontal, 18)
             .frame(height: 38)
-            .background(Theme.accent, in: Capsule())
+            .background(Theme.inkButton, in: Capsule())
         }
         .buttonStyle(.plain)
     }

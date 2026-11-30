@@ -31,7 +31,7 @@ struct DailyPage: View {
     }
 
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 16, alignment: .top)]
+        [GridItem(.adaptive(minimum: 200, maximum: 280), spacing: 18, alignment: .top)]
     }
 
     var body: some View {

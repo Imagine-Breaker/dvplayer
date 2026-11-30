@@ -17,6 +17,10 @@ struct ShellView: View {
         ZStack(alignment: .leading) {
             ZStack(alignment: .bottom) {
                 Theme.bg
+                // v3 整页氛围底：Hero 提取的主色从上往下渐隐，切帧时缓慢过渡。
+                AmbientTint.pageGradient(state.heroTint)
+                    .animation(.easeInOut(duration: 0.6), value: state.heroTint)
+                    .allowsHitTesting(false)
                 VStack(spacing: 0) {
                     // 顶栏是浮层：正文先让出它的高度（详情页没有顶栏，满高）。
                     if topBarVisible {

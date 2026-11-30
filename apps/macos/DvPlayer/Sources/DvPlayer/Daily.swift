@@ -14,6 +14,8 @@ struct DailyItem: Codable, Identifiable, Hashable, Sendable {
     var kind: String
     var rating: Double?
     var poster: String?
+    /// TMDB 横版图（w1280）。列表接口顺手带回来的，卡片优先用它做氛围卡；豆瓣源没有。
+    var backdrop: String? = nil
     var overview: String?
     /// 只有 TMDB 条目有，订阅时优先用它。
     var tmdbId: Int?
@@ -133,6 +135,9 @@ enum DailyAPI {
                 kind: mediaType,
                 rating: (result["vote_average"] as? NSNumber)?.doubleValue,
                 poster: posterPath.map { "https://image.tmdb.org/t/p/w500\($0)" },
+                backdrop: (result["backdrop_path"] as? String).flatMap {
+                    $0.isEmpty ? nil : "https://image.tmdb.org/t/p/w1280\($0)"
+                },
                 overview: result["overview"] as? String,
                 tmdbId: id,
                 trend: "TMDB",

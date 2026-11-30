@@ -50,6 +50,9 @@ final class AppState: ObservableObject {
     /// 首页当前聚焦横幅的图：导航栏玻璃「透出 Hero」用的同源镜像层读它。
     @Published var railArtwork: String?
 
+    /// 首页 Hero 提取出的氛围主色（v3 §6.9）：外壳整页渐变底读它。
+    @Published var heroTint: AmbientTint.Colors?
+
     /// 首页刷新按钮的计数：+1 让首页重排行（换随机盐）并重拉。
     @Published var homeRefreshSerial = 0
 

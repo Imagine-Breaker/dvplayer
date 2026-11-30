@@ -39,10 +39,10 @@ enum Theme {
         for sub in view.subviews { markDirty(sub) }
     }
 
-    static let bg = dyn(0x141419, 0xF4F5F7)
+    static let bg = dyn(0x0B0B0D, 0xF2F1EC)
     static let sidebar = dyn(0x17171D, 0xFBFBFD)
-    static let surface = dyn(0x1F1F27, 0xFFFFFF)
-    static let surfaceHover = dyn(0x2B2B35, 0xECEFF4)
+    static let surface = dyn(0x15151A, 0xFCFBF7)
+    static let surfaceHover = dyn(0x1F1F26, 0xEFEEE7)
     static let line = dyn(0x3B3B49, 0xD7DBE2)
     static let text = dyn(0xF5F5F8, 0x171A20)
     static let muted = dyn(0xBDBDCB, 0x4B5361)
@@ -53,6 +53,9 @@ enum Theme {
     static let accentInk = accentColor { fill, light in AccentPalette.ink(fill, light: light) }
     /// 强调色**填充上的文字**（按钮 / 徽章）：深字 / 白字取对比度更高的那个。
     static let onAccent = accentColor { fill, _ in AccentPalette.onFill(fill) }
+    /// v3 主按钮：深色外观白底黑字、浅色外观黑底白字（克制风，品牌黄只留进度/选中）。
+    static let inkButton = dyn(0xFFFFFF, 0x171A20)
+    static let inkButtonFg = dyn(0x171A20, 0xFAFAFC)
     static let danger = dyn(0xFF6B6B, 0xC8261B)
     static let success = dyn(0x4ADE80, 0x15803D)
     /// 压在图上用的绿（「在库」角标）：底是半透明黑，浅色的深绿读不清，
