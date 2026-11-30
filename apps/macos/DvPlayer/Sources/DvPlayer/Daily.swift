@@ -895,39 +895,3 @@ actor DailyImageCache {
         return image
     }
 }
-
-struct DailyPoster: View {
-    @EnvironmentObject private var state: AppState
-
-    let url: String?
-    let title: String
-    @State private var image: NSImage?
-
-    private var proxy: String { state.settings.tmdbProxy ?? "" }
-
-    var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                Palette.gradient(for: url ?? title)
-                Text(Palette.initial(for: title))
-                    .font(.system(size: max(18, min(geo.size.width, geo.size.height) * 0.3),
-                                  weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.18))
-
-                if let image {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                        .transition(.opacity)
-                }
-            }
-        }
-        .clipped()
-        .task(id: (url ?? "") + "|" + proxy) {
-            let loaded = await DailyImageCache.shared.image(url, proxy: proxy)
-            withAnimation(.easeOut(duration: 0.15)) { image = loaded }
-        }
-    }
-}

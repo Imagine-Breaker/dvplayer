@@ -47,8 +47,9 @@ enum AmbientTint {
         }
         guard let url, !url.isEmpty else { return }
         let core = AppState.shared.core
+        let tmdbProxy = AppState.shared.settings.tmdbProxy
         Task { @MainActor in
-            guard let colors = await compute(url, core: core) else { return }
+            guard let colors = await compute(url, core: core, proxy: tmdbProxy) else { return }
             if binding.wrappedValue == nil {
                 binding.wrappedValue = colors
             } else {
@@ -59,12 +60,12 @@ enum AmbientTint {
 
     // MARK: - 计算
 
-    private static func compute(_ path: String, core: Core?) async -> Colors? {
+    private static func compute(_ path: String, core: Core?, proxy: String?) async -> Colors? {
         let key = path as NSString
         if let hit = cache.object(forKey: key) as? [Double] {
             return hit.isEmpty ? nil : fromArray(hit)
         }
-        guard let image = await PosterStore.shared.image(path: path, core: core),
+        guard let image = await PosterStore.shared.image(path: path, core: core, proxy: proxy),
               let samples = sample(image) else {
             cache.setObject(NSArray(), forKey: key, cost: 1)
             return nil
@@ -185,7 +186,9 @@ struct AmbientArtwork: View {
         .clipped()
         .clipShape(RoundedRectangle(cornerRadius: corner))
         .task(id: url ?? "") {
-            let loaded = await PosterStore.shared.image(path: url, core: state.core)
+            // 外链（TMDB）走设置里的代理；媒体服务器路径由核心自带代理。
+            let loaded = await PosterStore.shared.image(path: url, core: state.core,
+                                                        proxy: state.settings.tmdbProxy)
             withAnimation(.easeOut(duration: 0.15)) { image = loaded }
         }
     }

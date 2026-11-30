@@ -284,7 +284,10 @@ private struct DailyCard: View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack {
-                    DailyPoster(url: item.poster, title: item.title)
+                    // v3：16:9 横图卡（§6.5），横图优先、没横图时海报由
+                    // AmbientArtwork 居中 + 同源模糊铺底，不再是竖版裁切。
+                    AmbientArtwork(url: item.backdrop ?? item.poster,
+                                   fallbackText: item.title)
 
                     // hover 时压暗，给中间的行动图标腾出对比。
                     Color.black.opacity(hovering ? 0.34 : 0).animation(.easeOut(duration: 0.12),
@@ -298,25 +301,31 @@ private struct DailyCard: View {
                             .shadow(color: .black.opacity(0.5), radius: 6)
                     }
                 }
-                .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .overlay(alignment: .topTrailing) {
+                    // 评分角标：v3 撤品牌黄，改图上玻璃白字 + 星标。
                     if let badge {
-                        Text(badge)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(Theme.onAccent)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 5))
+                        HStack(spacing: 3) {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 8.5))
+                            Text(badge)
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundStyle(Theme.onImageText)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Theme.onImageBadgeBg,
+                                    in: RoundedRectangle(cornerRadius: 5))
                             .padding(8)
                     }
                 }
                 .overlay(alignment: .topLeading) {
                     Text(item.trend)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(Color.white.opacity(0.85))
+                        .foregroundStyle(Theme.onImageSecondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.black.opacity(0.45),
+                        .background(Theme.onImagePillBg,
                                     in: RoundedRectangle(cornerRadius: 5))
                         .padding(8)
                 }
@@ -330,7 +339,7 @@ private struct DailyCard: View {
                         }
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Color.black.opacity(0.5),
+                        .background(Theme.onImageBadgeBg,
                                     in: RoundedRectangle(cornerRadius: 5))
                         .padding(8)
                     }
