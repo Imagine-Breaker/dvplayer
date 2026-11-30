@@ -924,6 +924,47 @@ adb shell am start -n com.dvplayer.app/.PlaybackActivity \
 | 抽屉高度 | ✓ 网络源 5 栏（含代理）一屏放得下、按钮贴底；本地目录 2 栏自动收短，不留空白；键盘弹起时抽屉整体上抬，代理栏与「保存」都在键盘之上 |
 | HTTP 代理 | ✓ 手机上直连 NAS 会被 reset，把源代理指向 Mac 上的调试 HTTP 代理后：登录、条目列表、详情、海报、`media/range` 拉流全部出现在代理日志里，mpv 正常出画；清空代理保存后立刻变成「连接被网络拦截」，证明三条路都真的走代理 |
 
+#### 7.9.6 播放失败提示与本地源多目录（2026-11-30）
+
+**播放失败不再黑屏。** 以前 mpv 打开失败只在 logcat 留一行（
+`播放结束: reason=4 error=unrecognized file format`），`PlaybackSession` 里的
+`is PlayerEvent.Error -> Unit` 又把它吞掉，界面停在黑屏、连「为什么」都没有。
+
+| 层 | 做法 |
+| --- | --- |
+| native（`mpv_gl.cpp`） | 事件线程把**错误级日志**和 `end-file` 的 `error` 存进 `last_error`；`MpvNative.takeLastError` 取走即清空；`MpvNative.fileIssued` 说明 loadfile 是否真的交给了 mpv（GL 就绪前 native 会暂存） |
+| mpv（`MpvPlayer`） | 起播看门狗：loadfile 已发出、却连续 3 次（约 600ms）看到 `idle-active=yes`，或 15 秒内没有时长 / 位置 / 轨道，就报一次 `PlayerEvent.Error`。成功起播（拿到时长 / 位置 / 轨道）后不再触发；`load()` 重置状态，重试不会带着旧错误 |
+| Media3 | 本来就有 `onPlayerError` → `PlayerEvent.Error(errorCodeName)`，这次把它翻成人话 |
+| `PlaybackSession` | 新增 `error: StateFlow<String?>`；错误翻成中文（`ERROR_CODE_*` 按 IO / HTTP / 解析 / 解码 / DRM 分类；mpv 的 `Failed to recognize file format.` → 「无法识别文件格式，文件可能损坏或不是视频」）。新增 `retry()`：清错误、按上次位置重新 load，并复位音轨 / 字幕偏好 |
+| `PlayerScreen` | 新增 `playbackError` / `onRetry`；盖一层 90% 黑（`PlayerPlaybackErrorOverlay`）：「播放失败」+ 原因 + 重试 / 返回。蒙层吃掉点击，手势不会漏到下面；PiP 里不显示 |
+| `PlaybackActivity` | 收集 `session.error` 传给播放页，重试直接调 `session.retry()`，不退出播放页 |
+
+看门狗只认「打开失败 / 起播超时」，不判断播到一半卡住：那种情况
+`idle-active` 不为 yes、时长也早已拿到，交给用户自己切内核 / 重试。
+
+**本地源多目录。** 核心 `SourceConfig.paths` 早就支持（`sources/mod.rs`：
+非空就用它当 roots，条目合并），Android 侧只是缺 UI 和字段：
+
+- `core.Models.SourceConfig` 补 `paths: List<String> = emptyList()`（序列化默认
+  空，老配置不用迁移）。
+- 添加 / 编辑抽屉：本地类型在「目录」下面可以「＋ 添加目录」，第二个起一行一个、
+  右侧「删除」（第一个目录是主目录，不能删）。保存时去空白、去重：
+  **单目录只写 `base`、`paths` 留空；多目录 `base = paths[0]`、`paths` 存全部**
+  —— 和桌面 `SourcesPage` 的 `cleanedFolderPaths` 同义。
+- 卡片副标题：多目录显示「本地文件夹 · N 个文件夹」。不拼第一个路径——手机一行
+  放不下，截断成「2 个文件…」反而像文件数；具体路径在编辑抽屉里逐行可见。
+
+**真机验证**（HBY 5502 / 720×1280 / density 260）
+
+| 项 | 结果 |
+| --- | --- |
+| 坏文件（`bad-play.mp4` 写 11 字节文本） | ✓ 约 1 秒后出「播放失败 · 无法识别文件格式，文件可能损坏或不是视频」，不再是黑屏 |
+| 重试 | ✓ 点「重试」重新 `loadfile`，仍坏就再报一次（logcat 两条 `播放失败`），界面不卡死 |
+| 返回 | ✓ 回详情页 / 媒体库，播放页正常关闭 |
+| 正常片（`test720.mkv`） | ✓ 起播 10 秒无错误提示，进度 00:00:05，看门狗不误报 |
+| 多目录 | ✓ 编辑本地源加第二个目录后 `dv_sources.xml` 里 `base` 是首目录、`paths` 两项；源首页 3 → 4 条（第二个目录的 `extra.mkv` 合并进来）；卡片副标题「2 个文件夹」 |
+| 编辑回填 / 删目录 | ✓ 再打开抽屉两个目录都在；删掉第二个保存后 `paths=[]`、条目数回到 3 |
+
 ### 7.10 工程化（单测 / CI / 凭据 / 控制器）
 
 **单测**（纯 JVM，不依赖设备与 native）：

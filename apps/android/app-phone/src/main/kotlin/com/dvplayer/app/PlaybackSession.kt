@@ -75,6 +75,16 @@ class PlaybackSession(
     )
     val state: StateFlow<PlayerPlaybackState> = _state
 
+    /**
+     * 播放失败的原因（已翻成中文）。null = 正常。
+     *
+     * 画面黑了但没有任何提示是最难排查的状态：mpv 打开失败时只会打日志，
+     * 界面停在黑屏。内核（mpv 的起播看门狗、Media3 的 onPlayerError）把原因
+     * 推上来，播放页盖一层「播放失败 + 原因 + 重试」。
+     */
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error
+
     /** Media3 报告的真实视频比例；mpv 在自己的 FBO 里做黑边，不需要。 */
     private val _videoAspect = MutableStateFlow<Float?>(null)
     val videoAspect: StateFlow<Float?> = _videoAspect
@@ -178,6 +188,23 @@ class PlaybackSession(
     fun pause() {
         engine.pause()
         audioControl.setWantsPlay(false)
+    }
+
+    /**
+     * 失败后重试：清掉错误，重新打开同一个地址，并从上次的位置续上。
+     *
+     * mpv 在打开失败后已经退回 idle，直接再 loadfile 即可；Media3 重新
+     * prepare 会重建轨道，所以 [appliedPreferredTracks] 也要复位，让详情页
+     * 选的音轨 / 字幕重新套一遍。
+     */
+    fun retry() {
+        if (_error.value == null) return
+        _error.value = null
+        appliedPreferredTracks = false
+        pendingSeekMs = lastPositionMs
+        _state.value = _state.value.copy(paused = false, ended = false)
+        engine.load(source.url)
+        engine.play()
     }
 
     fun setSpeed(speed: Float) = engine.setSpeed(speed)
@@ -288,8 +315,53 @@ class PlaybackSession(
                 )
             }
 
-            is PlayerEvent.Error -> Unit
+            is PlayerEvent.Error -> {
+                val reason = describePlaybackError(event.message)
+                Log.w(TAG, "播放失败：$reason")
+                // 只留第一条：重试过程中内核可能连报好几条。
+                if (_error.value == null) {
+                    _error.value = reason
+                    _state.value = _state.value.copy(paused = true)
+                }
+            }
             is PlayerEvent.Log -> Unit
+        }
+    }
+
+    /**
+     * 内核的错误翻成用户能看懂的一句话。
+     *
+     * mpv 侧已经是中文 / FFmpeg 原文（如 "Failed to recognize file format."）；
+     * Media3 侧是 `ERROR_CODE_*`，直接显示没意义，按大类翻译。
+     */
+    private fun describePlaybackError(raw: String): String {
+        val text = raw.trim()
+        if (text.isEmpty()) return "内核没有给出原因"
+        // mpv / FFmpeg 的原文（英文）也翻一下；认不出来的保留原文，
+        // 至少比一句「播放失败」能查。
+        when {
+            text.contains("recognize file format", ignoreCase = true) ->
+                return "无法识别文件格式，文件可能损坏或不是视频"
+            text.equals("loading failed", ignoreCase = true) ->
+                return "打不开这个文件或播放地址"
+            text.contains("Failed to open", ignoreCase = true) ->
+                return "打不开这个文件或播放地址：$text"
+            text.contains("HTTP error", ignoreCase = true) ->
+                return "服务器拒绝了播放请求：$text"
+        }
+        if (!text.startsWith("ERROR_CODE_")) return text
+        return when {
+            text.contains("FILE_NOT_FOUND") || text.contains("IO_FILE") ->
+                "文件不存在或已被移动"
+            text.contains("BAD_HTTP_STATUS") ->
+                "服务器返回错误（HTTP 状态异常），检查源地址或登录状态"
+            text.contains("NETWORK_CONNECTION") || text.contains("NETWORK") ->
+                "网络断开，检查网络或源的代理设置"
+            text.contains("PARSING_CONTAINER") || text.contains("PARSING_MANIFEST") ->
+                "无法识别文件格式，容器或编码不受支持"
+            text.contains("DECODING") -> "解码失败，这个片的编码可能不支持"
+            text.contains("DRM") -> "受 DRM 保护，无法播放"
+            else -> text
         }
     }
 

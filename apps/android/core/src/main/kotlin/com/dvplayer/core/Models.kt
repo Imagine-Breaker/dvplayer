@@ -27,6 +27,13 @@ data class SourceConfig(
     /** `fnos` / `emby` / `jellyfin` / `local`。 */
     val kind: String,
     val base: String,
+    /**
+     * 本地源的多个目录（含 [base] 那一项，与核心 `SourceConfig.paths` 同义）。
+     *
+     * 单目录时留空、只写 [base]；用户加了第二个目录才填全部。原生核心
+     * 见到非空列表就用它当 roots，条目合并成一个媒体库。
+     */
+    val paths: List<String> = emptyList(),
     val username: String = "",
     val password: String = "",
     /** 本地源的进度 / 缓存放这里。 */

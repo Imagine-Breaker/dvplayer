@@ -100,6 +100,9 @@ fun AddSourceSheet(
     var kind by remember { mutableStateOf(initialKind ?: "emby") }
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var base by remember { mutableStateOf(initial?.base.orEmpty()) }
+    // 本地源的多目录：第一行就是 `base`，第二个起放这里；保存时多目录再拼成
+    // `paths`（和桌面一致：单目录只写 base，paths 留空）。
+    var moreDirs by remember { mutableStateOf(initial?.paths?.drop(1).orEmpty()) }
     var userName by remember { mutableStateOf(initial?.username.orEmpty()) }
     var pass by remember { mutableStateOf("") }
     var proxy by remember { mutableStateOf(initial?.proxy.orEmpty()) }
@@ -134,12 +137,20 @@ fun AddSourceSheet(
 
     fun submit() {
         if (!canSubmit) return
+        // 本地源先把目录清单理干净：去空白、去重，第一个当 base。
+        val dirs = if (isLocal) {
+            (listOf(base) + moreDirs).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        } else {
+            emptyList()
+        }
         dismiss(
             SourceConfig(
                 id = initial?.id ?: "s-" + UUID.randomUUID().toString().take(8),
                 name = name.trim(),
                 kind = kind,
-                base = base.trim(),
+                base = dirs.firstOrNull() ?: base.trim(),
+                // 单目录只写 base（paths 为空），多目录才把全部路径存下来。
+                paths = if (dirs.size > 1) dirs else emptyList(),
                 username = userName.trim(),
                 // 编辑时留空 = 沿用旧密码，而不是把密码清空。
                 password = if (editing && pass.isEmpty()) initial!!.password else pass,
@@ -311,6 +322,52 @@ fun AddSourceSheet(
                         { base = it },
                         if (isLocal) "/sdcard/Movies" else "http://192.168.1.10:8096",
                     )
+                    if (isLocal) {
+                        // 第二个目录起：一行一个，右侧「删除」。第一个目录（上面
+                        // 那一栏）不能删，它是这个源的主目录。
+                        moreDirs.forEachIndexed { index, dir ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.weight(1f)) {
+                                    Field(
+                                        "目录 ${index + 2}",
+                                        dir,
+                                        { value ->
+                                            moreDirs = moreDirs.toMutableList().also {
+                                                it[index] = value
+                                            }
+                                        },
+                                        "/sdcard/TV Shows",
+                                    )
+                                }
+                                Text(
+                                    "删除",
+                                    style = DvType.Micro,
+                                    color = p.muted,
+                                    modifier = Modifier
+                                        .padding(start = 4.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickableNoRipple {
+                                            moreDirs = moreDirs.toMutableList().also {
+                                                it.removeAt(index)
+                                            }
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            "＋ 添加目录",
+                            style = DvType.Micro,
+                            color = p.accentInk,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .clickableNoRipple { moreDirs = moreDirs + "" }
+                                .padding(vertical = 6.dp, horizontal = 2.dp),
+                        )
+                    }
                     if (!isLocal) {
                         Field("用户名", userName, { userName = it }, "可留空")
                         Field(
@@ -330,7 +387,11 @@ fun AddSourceSheet(
 
                     Text(
                         addressError ?: when (kind) {
-                            "local" -> "本地目录直接读文件系统，不需要账号。"
+                            "local" -> if (moreDirs.any { it.isNotBlank() }) {
+                                "多个目录的内容会合并成一个媒体库，按路径区分条目。"
+                            } else {
+                                "本地目录直接读文件系统，不需要账号。"
+                            }
                             "fnos" -> "FnOS 影视接口一般走 http://主机:8005（也有 15666）。"
                             else -> "地址填服务器根地址，不要带 /web 后缀。"
                         },

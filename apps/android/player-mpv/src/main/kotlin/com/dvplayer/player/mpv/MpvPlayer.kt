@@ -1,5 +1,6 @@
 package com.dvplayer.player.mpv
 
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import com.dvplayer.player.ChapterInfo
@@ -25,9 +26,34 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
 
     private companion object {
         const val TAG = "DvMpv"
+
+        /**
+         * 起播宽限。网络源（尤其是加了代理的 NAS）打开流可能要几秒，
+         * 超过这个时间还没有时长 / 位置 / 轨道，就当打不开。
+         */
+        const val StartupTimeoutMs = 15_000L
+
+        /** 打开失败时 mpv 会退回 idle；刚提交 loadfile 的短暂 idle 不算。 */
+        const val IdleGraceMs = 1_500L
     }
 
     private var handle: Long = MpvNative.create(verbose)
+
+    /** [load] 的时间点（elapsedRealtime）；起播看门狗用。0 = 还没 load 过。 */
+    @Volatile
+    private var loadAtMs = 0L
+
+    /** 这一次 load 是否已经起播：读到时长 / 位置 / 轨道即算。 */
+    @Volatile
+    private var loadStarted = false
+
+    /** 错误只报一次，避免每 200ms 重复推给界面。 */
+    @Volatile
+    private var errorReported = false
+
+    /** 连续几次轮询都看到 idle-active=yes：一次可能是 loadfile 还没生效。 */
+    @Volatile
+    private var idlePolls = 0
 
     @Volatile
     private var listener: PlayerEngine.Listener? = null
@@ -111,8 +137,47 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
             val err = setProperty("hwdec", "no")
             Log.i(TAG, "DV P5：切软解（硬解丢 RPU）-> ${err ?: "ok"}")
         }
+        loadAtMs = SystemClock.elapsedRealtime()
+        loadStarted = false
+        errorReported = false
+        idlePolls = 0
         MpvNative.play(handle, url)
         startFrameRateProbe()
+    }
+
+    /**
+     * 起播看门狗。
+     *
+     * mpv 打开失败时不会给 Kotlin 任何事件（`end-file` 的 error 只在 native 侧
+     * 打日志），界面就永远停在黑屏。这里补两条判据：
+     * - loadfile 已经交给 mpv，却连续几次看到 `idle-active`——文件被退回，
+     *   说明打不开（格式不支持、路径失效、HTTP 失败）；
+     * - 超过 [StartupTimeoutMs] 还没有时长 / 位置 / 轨道——流卡住。
+     * 错误原因从 native 的最近一条错误日志拿（如 "Failed to recognize file format."）。
+     */
+    private fun checkStartup(state: PlaybackState, tracks: List<TrackInfo>) {
+        if (loadAtMs == 0L || loadStarted || errorReported) return
+        if (state.durationMs > 0 || state.positionMs > 0 || tracks.isNotEmpty()) {
+            loadStarted = true
+            return
+        }
+        val elapsed = SystemClock.elapsedRealtime() - loadAtMs
+        val idle = MpvNative.fileIssued(handle) && getProperty("idle-active") == "yes"
+        idlePolls = if (idle) idlePolls + 1 else 0
+        if (idlePolls >= 3 && elapsed >= IdleGraceMs) {
+            fail("源没有给出可播放的流（文件损坏、路径失效或格式不支持）")
+            return
+        }
+        if (elapsed >= StartupTimeoutMs) {
+            fail("起播超时：15 秒内没有画面，检查网络、代理或播放地址")
+        }
+    }
+
+    private fun fail(fallback: String) {
+        errorReported = true
+        val reason = MpvNative.takeLastError(handle)?.trim()?.takeIf { it.isNotEmpty() }
+        Log.w(TAG, "播放失败：${reason ?: fallback}")
+        listener?.onPlayerEvent(PlayerEvent.Error(reason ?: fallback))
     }
 
     private fun startFrameRateProbe() {
@@ -301,6 +366,7 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
                 lastTracks = tracks
                 listener?.onPlayerEvent(PlayerEvent.Tracks(tracks))
             }
+            checkStartup(state, tracks)
             try {
                 Thread.sleep(200)
             } catch (_: InterruptedException) {
@@ -327,6 +393,12 @@ internal object MpvNative {
 
     /** [verbose] 打开 libmpv 的 v 级日志（照进 logcat 的 `DvMpv`）。 */
     external fun create(verbose: Boolean): Long
+
+    /** loadfile 是否已经真正交给 mpv（GL 就绪前会暂存，此时是 false）。 */
+    external fun fileIssued(handle: Long): Boolean
+
+    /** 取走最近一次打开 / 播放失败的原因；没有就返回 null。 */
+    external fun takeLastError(handle: Long): String?
 
     external fun attach(handle: Long, surface: Surface, width: Int, height: Int)
 

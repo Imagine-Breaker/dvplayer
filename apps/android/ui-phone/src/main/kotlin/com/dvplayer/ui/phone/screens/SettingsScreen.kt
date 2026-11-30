@@ -100,7 +100,7 @@ fun SettingsScreen(
                     SourceRow(
                         kind = cfg.kind,
                         name = cfg.name,
-                        detail = sourceSubtitle(cfg.kind, cfg.base),
+                        detail = sourceSubtitle(cfg.kind, cfg.base, cfg.paths),
                         ok = conn?.ok == true,
                         failed = conn != null && !conn.ok,
                         connecting = repo.connecting && conn == null,

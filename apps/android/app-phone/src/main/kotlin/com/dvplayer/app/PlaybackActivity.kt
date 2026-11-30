@@ -400,6 +400,8 @@ class PlaybackActivity : ComponentActivity() {
 
         val playback by session.state.collectAsState()
         val reportedAspect by session.videoAspect.collectAsState()
+        // 内核打不开这个片时给一层提示，别让画面停在黑屏。
+        val playbackError by session.error.collectAsState()
         LaunchedEffect(playback.positionMs) {
             if (playback.positionMs > 0) lastKnownPositionMs = playback.positionMs
         }
@@ -477,6 +479,8 @@ class PlaybackActivity : ComponentActivity() {
             initialMenuOpen = menuOpen,
             autoHide = autoHide,
             playback = playback,
+            playbackError = playbackError,
+            onRetry = session::retry,
             onSeek = session::seekTo,
             onTogglePause = session::togglePause,
             onSetSpeed = session::setSpeed,

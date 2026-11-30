@@ -101,6 +101,14 @@ struct Player {
     bool has_pending = false;
     int pending_width = 0;
     int pending_height = 0;
+    // loadfile 是否真的交给 mpv 了（GL 就绪前会一直攒着）。Kotlin 侧的起播
+    // 看门狗靠它区分「还没开始打开」和「打开失败退回 idle」。
+    std::atomic<bool> file_issued{false};
+
+    // 最近一次打开 / 播放失败的原因：错误级日志，或 end-file 的 error。
+    // 事件线程写，JNI 读走即清空，给界面显示「为什么播不了」。
+    std::mutex err_mu;
+    std::string last_error;
 
     // 事件线程写、渲染线程读
     std::atomic<int32_t> desired_dataspace{kDataspaceSrgb};
@@ -194,13 +202,14 @@ bool init_egl(Player *p) {
     return true;
 }
 
-void load_file(mpv_handle *mpv, const std::string &url) {
+void load_file(Player *p, const std::string &url) {
     const char *args[] = {"loadfile", url.c_str(), nullptr};
-    int err = mpv_command(mpv, args);
+    int err = mpv_command(p->mpv, args);
     if (err < 0) {
         LOGE("loadfile 失败: %s", mpv_error_string(err));
     } else {
         LOGI("loadfile %s", url.c_str());
+        p->file_issued.store(true, std::memory_order_release);
     }
 }
 
@@ -549,7 +558,7 @@ void render_loop(Player *p) {
                 }
             }
             if (!pending.empty()) {
-                load_file(p->mpv, pending);
+                load_file(p, pending);
             }
         } else if (colorspace_change && p->window) {
             rebuild_surface(p, egl_colorspace_for(p, p->desired_dataspace.load()));
@@ -618,12 +627,30 @@ void event_loop(Player *p) {
             auto *msg = static_cast<mpv_event_log_message *>(ev->data);
             __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[%s] %s", msg->prefix,
                                 msg->text);
+            // 只留错误级：warn 里常有「找不到封面」这类不影响播放的噪音。
+            if (msg->log_level <= MPV_LOG_LEVEL_ERROR && msg->text && msg->text[0]) {
+                std::lock_guard<std::mutex> lock(p->err_mu);
+                p->last_error = msg->text;
+                // mpv 的日志自带换行。
+                while (!p->last_error.empty() &&
+                       (p->last_error.back() == '\n' || p->last_error.back() == '\r')) {
+                    p->last_error.pop_back();
+                }
+            }
             break;
         }
         case MPV_EVENT_END_FILE: {
             auto *end = static_cast<mpv_event_end_file *>(ev->data);
             LOGI("播放结束: reason=%d error=%s", end->reason,
                  end->error < 0 ? mpv_error_string(end->error) : "none");
+            if (end->reason == MPV_END_FILE_REASON_ERROR && end->error < 0) {
+                std::lock_guard<std::mutex> lock(p->err_mu);
+                // 日志里的 FFmpeg 原因（如 "Failed to recognize file format."）
+                // 比 loading failed 具体，别覆盖它。
+                if (p->last_error.empty()) {
+                    p->last_error = mpv_error_string(end->error);
+                }
+            }
             break;
         }
         case MPV_EVENT_FILE_LOADED: {
@@ -777,6 +804,12 @@ Java_com_dvplayer_player_mpv_MpvNative_play(JNIEnv *env, jobject, jlong handle, 
     std::string copy(url);
     env->ReleaseStringUTFChars(jurl, url);
 
+    // 新的一次打开：清掉上一次留下的原因，免得界面显示旧错误。
+    {
+        std::lock_guard<std::mutex> lock(p->err_mu);
+        p->last_error.clear();
+    }
+
     // GL 还没就绪就先攒着；install_window 建好 render context 后会加载。
     // 判断和暂存都放在 p->mu 里：否则可能出现「渲染线程刚建好 context、
     // 检查完 has_pending 之后，我们才写入 pending_file」的窗口，文件就不加载了。
@@ -789,7 +822,7 @@ Java_com_dvplayer_player_mpv_MpvNative_play(JNIEnv *env, jobject, jlong handle, 
             return;
         }
     }
-    load_file(p->mpv, copy);
+    load_file(p, copy);
 }
 
 JNIEXPORT jstring JNICALL
@@ -856,6 +889,33 @@ Java_com_dvplayer_player_mpv_MpvNative_getProperty(JNIEnv *env, jobject, jlong h
     }
     jstring result = env->NewStringUTF(value);
     mpv_free(value);
+    return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_dvplayer_player_mpv_MpvNative_fileIssued(JNIEnv *, jobject, jlong handle) {
+    auto *p = reinterpret_cast<Player *>(handle);
+    if (!p) {
+        return JNI_FALSE;
+    }
+    return p->file_issued.load(std::memory_order_acquire) ? JNI_TRUE : JNI_FALSE;
+}
+
+/**
+ * 取走「最近一次打开 / 播放失败的原因」。取走即清空，避免同一个错误反复弹出。
+ */
+JNIEXPORT jstring JNICALL
+Java_com_dvplayer_player_mpv_MpvNative_takeLastError(JNIEnv *env, jobject, jlong handle) {
+    auto *p = reinterpret_cast<Player *>(handle);
+    if (!p) {
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(p->err_mu);
+    if (p->last_error.empty()) {
+        return nullptr;
+    }
+    jstring result = env->NewStringUTF(p->last_error.c_str());
+    p->last_error.clear();
     return result;
 }
 

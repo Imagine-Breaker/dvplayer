@@ -73,6 +73,12 @@ fun PlayerScreen(
      * 传入后位置、时长、暂停、倍速、音轨都以它为准。
      */
     playback: PlayerPlaybackState? = null,
+    /**
+     * 播放失败的原因。非空时在画面上盖一层「播放失败 + 原因 + 重试 / 返回」，
+     * 而不是停在黑屏。PiP 里不显示（小窗点不到按钮）。
+     */
+    playbackError: String? = null,
+    onRetry: () -> Unit = {},
     onSeek: (Long) -> Unit = {},
     onTogglePause: () -> Unit = {},
     onSetSpeed: (Float) -> Unit = {},
@@ -688,6 +694,15 @@ fun PlayerScreen(
                 onPickAudio = { selectedAudio = it },
                 onPickSubtitle = { selectedSubtitle = it },
                 statusBarInset = !landscape,
+            )
+        }
+
+        // 失败提示放最后：盖住控制层和面板，重试 / 返回是唯一可点的两个。
+        if (playbackError != null && !inPip) {
+            PlayerPlaybackErrorOverlay(
+                message = playbackError,
+                onRetry = onRetry,
+                onBack = onBack,
             )
         }
     }

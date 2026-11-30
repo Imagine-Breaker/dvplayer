@@ -508,7 +508,7 @@ private fun SourceGridCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    sourceSubtitle(config.kind, config.base),
+                    sourceSubtitle(config.kind, config.base, config.paths),
                     fontSize = 9.5.sp,
                     color = p.faint,
                     maxLines = 1,
@@ -602,7 +602,7 @@ private fun SourceListRow(
             )
             Text(
                 buildString {
-                    append(sourceSubtitle(config.kind, config.base))
+                    append(sourceSubtitle(config.kind, config.base, config.paths))
                     val ago = relativeTime(lastOpened)
                     if (ago.isNotEmpty()) {
                         append(" · ")

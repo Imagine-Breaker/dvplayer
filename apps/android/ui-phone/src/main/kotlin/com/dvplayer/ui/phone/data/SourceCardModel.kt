@@ -62,9 +62,17 @@ fun sourceShortAddress(kind: String, base: String): String {
     return host.substringBefore('/').ifBlank { trimmed }
 }
 
-/** 「飞牛影视 · 192.168.0.15」；地址段为空时只留类型名，不出现「本地文件夹 · 本地目录」。 */
-fun sourceSubtitle(kind: String, base: String): String {
+/**
+ * 「飞牛影视 · 192.168.0.15」；地址段为空时只留类型名。
+ *
+ * 本地源有多个目录时，地址段换成「N 个文件夹」——只看首目录会让人以为
+ * 另一条路径丢了。手机上一行放不下完整路径，拼上去只会截成「2 个文件…」，
+ * 反而像文件数；要看具体路径去编辑抽屉（那里一条一行）。
+ */
+fun sourceSubtitle(kind: String, base: String, paths: List<String> = emptyList()): String {
     val label = sourceKindLabel(kind)
+    val dirs = paths.filter { it.isNotBlank() }
+    if (dirs.size > 1) return "$label · ${dirs.size} 个文件夹"
     val addr = sourceShortAddress(kind, base)
     return if (addr.isBlank() || addr == label) label else "$label · $addr"
 }
