@@ -3008,6 +3008,8 @@ public partial class MainWindow : FluentWindow
             if (_mirrorSource is not null)
             {
                 _mirrorSource.HeroBackdropChanged -= OnHeroBackdrop;
+                // v3 氛围底跟首页 Hero 走：离开首页就清掉（对齐 macOS）。
+                AmbientTint.Apply(null);
             }
 
             _mirrorSource = page;
@@ -3015,12 +3017,17 @@ public partial class MainWindow : FluentWindow
             {
                 page.HeroBackdropChanged += OnHeroBackdrop;
                 ApplyRailMirror(page.CurrentHeroBackdrop);
+                AmbientTint.Apply(page.CurrentHeroBackdrop);
             }
         }
     }
 
     private void OnHeroBackdrop(System.Windows.Media.Imaging.BitmapSource? bitmap) =>
-        Dispatcher.BeginInvoke(() => ApplyRailMirror(bitmap));
+        Dispatcher.BeginInvoke(() =>
+        {
+            ApplyRailMirror(bitmap);
+            AmbientTint.Apply(bitmap);
+        });
 
     /// <summary>rail 镜像玻璃换帧；图没下来（null）留着上一张。</summary>
     private void ApplyRailMirror(System.Windows.Media.Imaging.BitmapSource? bitmap)

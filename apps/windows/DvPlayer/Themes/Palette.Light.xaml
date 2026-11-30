@@ -7,17 +7,17 @@
     强调色拆成「填充」「文字 / 图标」「选中块底」「填充上的文字」四档；
     这里的琥珀只是默认值，换主题色后由 ThemeService 覆盖（见 AccentTheme.cs）。
 
-    对比度（相对页面 #F4F5F7 / 卡片 #FFFFFF）：
-      正文 171A20  ≈ 16.4 / 17.3
-      次级 4B5361  ≈  8.0 /  8.4
-      弱化 667080  ≈  4.6 /  5.0（12.5px 小字也过 AA）
-      强调文字 996300 ≈ 4.7 / 5.1
+    对比度（相对页面 #F2F1EC / 卡片 #FCFBF7）：
+      正文 171A20  ≈ 16.0 / 16.9
+      次级 4B5361  ≈  7.8 /  8.2
+      弱化 667080  ≈  4.5 /  4.9（12.5px 小字也过 AA）
+      强调文字 996300 ≈ 4.6 / 5.0
   -->
 
-  <Color x:Key="BgColor">#F4F5F7</Color>
+  <Color x:Key="BgColor">#F2F1EC</Color>
   <Color x:Key="SidebarColor">#FBFBFD</Color>
-  <Color x:Key="SurfaceColor">#FFFFFF</Color>
-  <Color x:Key="SurfaceHoverColor">#ECEFF4</Color>
+  <Color x:Key="SurfaceColor">#FCFBF7</Color>
+  <Color x:Key="SurfaceHoverColor">#EFEEE7</Color>
   <Color x:Key="LineColor">#D7DBE2</Color>
   <Color x:Key="TextColor">#171A20</Color>
   <Color x:Key="MutedColor">#4B5361</Color>
@@ -27,7 +27,7 @@
   <Color x:Key="AccentInkColor">#996300</Color>
   <Color x:Key="DangerColor">#C8261B</Color>
   <Color x:Key="SuccessColor">#15803D</Color>
-  <Color x:Key="HeroFadeColor">#F4F5F7</Color>
+  <Color x:Key="HeroFadeColor">#F2F1EC</Color>
 
   <SolidColorBrush x:Key="BgBrush" Color="{StaticResource BgColor}" />
   <SolidColorBrush x:Key="SidebarBrush" Color="{StaticResource SidebarColor}" />
@@ -46,6 +46,10 @@
   <!-- 压在图上用的绿：「在库」角标底是半透明黑，浅色的深绿读不清。 -->
   <SolidColorBrush x:Key="SuccessOnImageBrush" Color="#4ADE80" />
   <SolidColorBrush x:Key="NavHoverBrush" Color="#0E000000" />
+
+  <!-- v3 主按钮（克制风）：浅色外观黑底白字；品牌黄只留进度 / 选中。 -->
+  <SolidColorBrush x:Key="InkButtonBrush" Color="#171A20" />
+  <SolidColorBrush x:Key="InkButtonFgBrush" Color="#FAFAFC" />
 
   <SolidColorBrush x:Key="ChipBrush" Color="#14000000" />
   <SolidColorBrush x:Key="HairlineBrush" Color="#14000000" />
@@ -178,6 +182,13 @@
   <LinearGradientBrush x:Key="BannerBottomScrimBrush" StartPoint="0,0" EndPoint="0,1">
     <GradientStop Color="#000A0A0E" Offset="0.35" />
     <GradientStop Color="#8C0A0A0E" Offset="1" />
+  </LinearGradientBrush>
+
+  <!-- v3 氛围页底：默认全透明，运行时由 Services/AmbientTint.cs 写入 Hero 主色。 -->
+  <LinearGradientBrush x:Key="AmbientWashBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#00000000" Offset="0" />
+    <GradientStop Color="#00000000" Offset="0.5" />
+    <GradientStop Color="#00000000" Offset="1" />
   </LinearGradientBrush>
 
 </ResourceDictionary>

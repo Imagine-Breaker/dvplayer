@@ -1,0 +1,133 @@
+using System;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace DvPlayer.Services;
+
+/// <summary>
+/// v3 氛围引擎（docs/UI-DESIGN.md §6.9，和 macOS Ambient.swift 同一策略）：
+/// 从首页 Hero 的底图提主体色，驱动整页渐变底——颜色跟着画面走。
+///
+/// 32×32 重绘取样：均值提亮 1.28 倍为主色；发灰时借最饱和的取样点；
+/// 结果写进 App 级资源 AmbientWashBrush（各页 DynamicResource 自动跟）。
+/// 换外观 / 主题色后 ThemeService.Changed 回调重刷（调色板整本被换掉了）。
+/// </summary>
+public static class AmbientTint
+{
+    private static Color? _primary;
+
+    static AmbientTint()
+    {
+        ThemeService.Changed += () =>
+            Application.Current?.Dispatcher.BeginInvoke(Refresh);
+    }
+
+    /// <summary>Hero 底图换帧时调用；null 清空回纯色底。</summary>
+    public static void Apply(BitmapSource? bitmap)
+    {
+        _primary = bitmap is null ? null : Sample(bitmap);
+        Refresh();
+    }
+
+    /// <summary>用当前主色重贴 wash 画刷（换调色板后也要走这里）。</summary>
+    public static void Refresh()
+    {
+        if (Application.Current is not { } app) return;
+        app.Resources["AmbientWashBrush"] = Build(_primary);
+    }
+
+    private static Brush Build(Color? color)
+    {
+        if (color is not { } c)
+        {
+            var empty = new SolidColorBrush(Colors.Transparent);
+            empty.Freeze();
+            return empty;
+        }
+        // 深色 16%/8% 压进黑、浅色 12%/7% 衬暖白（对齐 macOS pageGradient）。
+        double high = ThemeService.IsLight ? 0.12 : 0.16;
+        double low = ThemeService.IsLight ? 0.07 : 0.08;
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(0, 1),
+        };
+        brush.GradientStops.Add(new GradientStop(WithAlpha(c, high), 0));
+        brush.GradientStops.Add(new GradientStop(WithAlpha(c, low), 0.5));
+        brush.GradientStops.Add(new GradientStop(Colors.Transparent, 1));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Color WithAlpha(Color c, double alpha) =>
+        Color.FromArgb((byte)(Math.Clamp(alpha, 0, 1) * 255), c.R, c.G, c.B);
+
+    /// <summary>
+    /// 32×32 重绘 + 像素均值 + 8×8 代表色。成本极低，直接在 UI 线程算。
+    /// </summary>
+    private static Color? Sample(BitmapSource source)
+    {
+        const int side = 32;
+        if (source.PixelWidth < 2 || source.PixelHeight < 2) return null;
+        TransformedBitmap scaled;
+        FormatConvertedBitmap converted;
+        try
+        {
+            scaled = new TransformedBitmap(source,
+                new ScaleTransform((double)side / source.PixelWidth,
+                                   (double)side / source.PixelHeight));
+            converted = new FormatConvertedBitmap(scaled, PixelFormats.Bgra32, null, 0);
+        }
+        catch (InvalidOperationException)
+        {
+            // 位图还没 EndInit 就会被取走：这一帧放弃，下一帧再取。
+            return null;
+        }
+
+        var px = new byte[side * side * 4];
+        converted.CopyPixels(px, side * 4, 0);
+
+        double sr = 0, sg = 0, sb = 0;
+        var swatches = new (double R, double G, double B)[64];
+        int n = 0;
+        for (int y = 0; y < side; y += 4)
+        {
+            for (int x = 0; x < side; x += 4)
+            {
+                int o = y * side * 4 + x * 4;
+                // Bgra32：B=0 G=1 R=2
+                double b = px[o] / 255.0, g = px[o + 1] / 255.0, r = px[o + 2] / 255.0;
+                sr += r; sg += g; sb += b;
+                swatches[n++] = (r, g, b);
+            }
+        }
+        double count = n;
+        var mean = (sr / count, sg / count, sb / count);
+
+        // 主色：均值提亮 1.28 倍封顶 1；发灰（max-min 小）时借最饱和的取样点。
+        var primary = (Math.Min(mean.Item1 * 1.28, 1), Math.Min(mean.Item2 * 1.28, 1),
+                       Math.Min(mean.Item3 * 1.28, 1));
+        double bestDelta = (Math.Max(mean.Item1, Math.Max(mean.Item2, mean.Item3))
+                            - Math.Min(mean.Item1, Math.Min(mean.Item2, mean.Item3))) * 0.35;
+        var accent = primary;
+        foreach (var s in swatches)
+        {
+            double delta = Math.Max(s.R, Math.Max(s.G, s.B)) - Math.Min(s.R, Math.Min(s.G, s.B));
+            if (delta > bestDelta)
+            {
+                bestDelta = delta;
+                accent = (Math.Min(s.R * 1.05, 1), Math.Min(s.G * 1.05, 1), Math.Min(s.B * 1.05, 1));
+            }
+        }
+        if (bestDelta > 0.10)
+        {
+            primary = (primary.Item1 * 0.55 + accent.Item1 * 0.45,
+                       primary.Item2 * 0.55 + accent.Item2 * 0.45,
+                       primary.Item3 * 0.55 + accent.Item3 * 0.45);
+        }
+        return Color.FromRgb((byte)(primary.Item1 * 255),
+                             (byte)(primary.Item2 * 255),
+                             (byte)(primary.Item3 * 255));
+    }
+}
