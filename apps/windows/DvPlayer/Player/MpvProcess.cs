@@ -273,6 +273,16 @@ public sealed class MpvProcess : IMpvEngine
         yield return "--no-config";
         yield return "--vo=gpu-next";                    // DV 整形只在这条路径上（ADR-0003）
         yield return "--hwdec=auto-safe";                // QSV/D3D11VA 可用就用，拿不到就软解
+
+        // 多显卡机器：用户指定了显卡就给 mpv 传 --d3d11-adapter。空 / 找不到
+        // （换机、拔了外接卡）都回退自动，不让选卡把播放搞坏。
+        var adapter = DvPlayer.Services.VideoAdapters.Match(
+            DvPlayer.Services.AppServices.Instance.Settings.VideoAdapter);
+        if (adapter is not null)
+        {
+            yield return "--d3d11-adapter=" + adapter;
+        }
+
         yield return $"--wid={wid.ToInt64()}";           // 挂进壳的 HWND
         yield return "--osc=no";                         // UI 由壳提供
         yield return "--keep-open=yes";                  // 播完留住最后一帧，别闪回桌面

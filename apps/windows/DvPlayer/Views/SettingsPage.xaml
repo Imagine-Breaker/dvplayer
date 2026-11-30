@@ -416,6 +416,23 @@
                 </ComboBox>
               </Grid>
 
+              <Grid Margin="0,20,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                  <TextBlock Text="硬件解码显卡" FontSize="14"
+                             Foreground="{DynamicResource TextBrush}" />
+                  <TextBlock Text="多显卡时指定用哪块显卡做硬解 / D3D11 渲染；默认自动。改完从下次起播生效。"
+                             FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
+                             Margin="0,4,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+                <ComboBox x:Name="VideoAdapterBox" Grid.Column="1" Width="240" Height="34"
+                          Style="{StaticResource Select}" VerticalAlignment="Center"
+                          SelectionChanged="OnSettingChanged" />
+              </Grid>
+
             </StackPanel>
           </Border>
 

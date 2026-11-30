@@ -145,6 +145,23 @@ public partial class MainWindow : FluentWindow
 
     private async Task OnLoadedCoreAsync()
     {
+        // --gpu-list：把 DXGI 枚举到的显卡写进 player.log，供远程核对选卡功能。
+        if (Environment.GetCommandLineArgs().Contains("--gpu-list"))
+        {
+            var adapters = VideoAdapters.All();
+            Trace.Write("gpu adapters: " +
+                        (adapters.Count == 0 ? "(none)" : string.Join(" | ", adapters)));
+
+            // 同一行命令里连「存的卡解析成哪块 / 是否回退自动」一起写出来，
+            // 换机、拔卡这种失配分支不用真的换硬件也能核对。
+            var stored = AppServices.Instance.Settings.VideoAdapter;
+            var resolved = VideoAdapters.Match(stored, adapters);
+            Trace.Write($"gpu selected=\"{stored ?? ""}\" resolved=\"{resolved ?? "(auto)"}\"");
+
+            Application.Current.Shutdown();
+            return;
+        }
+
         // --tray-test <目录>：验证关闭收进托盘、从托盘显示、从托盘退出。
         if (ArgumentAfter("--tray-test") is { Length: > 0 } trayDir)
         {

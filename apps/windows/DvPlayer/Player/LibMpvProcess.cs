@@ -171,6 +171,13 @@ public sealed class LibMpvProcess : IMpvEngine
         Opt("config", "no");                       // --no-config
         Opt("vo", "gpu-next");                     // DV 整形只在这条路径上（ADR-0003）
         Opt("hwdec", "auto-safe");
+        // 和子进程后端一致：多显卡时按用户选的卡做 D3D11 渲染 / 硬解。
+        var adapter = DvPlayer.Services.VideoAdapters.Match(
+            DvPlayer.Services.AppServices.Instance.Settings.VideoAdapter);
+        if (adapter is not null)
+        {
+            Opt("d3d11-adapter", adapter);
+        }
         Opt("wid", wid.ToInt64().ToString(CultureInfo.InvariantCulture));
         Opt("osc", "no");
         Opt("keep-open", "yes");

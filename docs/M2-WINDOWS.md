@@ -402,6 +402,14 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   默认 512，可选 256 / 512 / 1024 / 2048 / 4096；`MpvProcess` 映射成
   `--demuxer-max-bytes`（回看缓冲取一半），起播日志带 `buffer=<MB>MiB`。
   `DVPLAYER_BUFFER_MB` 可临时覆盖，自检时压到 8 才能看到「未缓冲」那一段。
+- **硬件解码显卡可选**：设置 → 播放 →「硬件解码显卡」，默认「自动」。多显卡
+  机器上从 DXGI 枚举出的适配器里选（`Services/VideoAdapters.cs`，
+  `IDXGIFactory1.EnumAdapters1` + `GetDesc1`，跳过 WARP 软件适配器）。选中的
+  描述写进 `AppSettings.VideoAdapter`，`MpvProcess` / `LibMpvProcess` 映射成
+  `--d3d11-adapter`（mpv 按前缀、忽略大小写匹配，同时作用于 D3D11 渲染和
+  D3D11VA 硬解）。`VideoAdapters.Match` 先找完全相等的描述，再容忍「驱动改名
+  加了后缀」的单向前缀；命中多块或找不到（换机 / 拔卡）就回退自动，不会静默
+  用错卡、也不会把播放搞坏；改完下次起播生效。
 - **没有独立的字幕搜索面板**：受控环境里不方便做 380 宽的右侧面板，
   「搜索字幕…」在「更多」里就地弹出结果菜单（语言 + 发行名 + 下载数），
   点一条即下载并选中。
@@ -433,6 +441,9 @@ DvPlayer.exe --play <itemId> --play-series <剧容器 id> \
   总数和条目必须不一样。
 - `DVPLAYER_PREFETCH_TEST=1`：把「预加载下一集」的阈值放大到起播就触发，验证
   `player.log` 里的 `[Prefetch] ready` 和切集时的 `[Prefetch] hit`。
+- `--gpu-list`：把 DXGI 枚举到的显卡写进 `player.log`（`gpu adapters: ...`），
+  下一行 `gpu selected="..." resolved="..."` 是设置里的卡和它解析到的适配器
+  （`(auto)` = 回退自动）；设置页的「硬件解码显卡」下拉读的就是同一份列表。
 - `mark:intro:<秒>` / `mark:outro:<秒>`：**开窗前**写进 `skip-markers.json`，
   这样起播才走得到片头跳过。
 - `--play-features` 的项：`aspect:<fit|fill|stretch|16:9|4:3>`、`sleep:<秒>`、
