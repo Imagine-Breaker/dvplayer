@@ -115,15 +115,32 @@ Windows 观察 mpv 的 `path` 属性）：`loadfile` 之后立即加会被静默
 ## 4. 进度和记录
 
 本地源没有服务器可回写，进度落
-`<dataDir>/local-library-progress.json`（Windows `%LOCALAPPDATA%\dvplayer`，
-macOS `~/Library/Application Support/DvPlayer`）。
+`<dataDir>/local-library-progress-<源 id>.json`（Windows `%LOCALAPPDATA%\dvplayer`，
+macOS `~/Library/Application Support/DvPlayer`；每个本地源一个文件，多目录源
+之间不会互相覆盖）。
 
 **注意文件名**：侧栏直接打开原盘的续播点用的是 `local-progress.json`
 （`LocalProgressStore` / `LocalProgress.cs`，结构是 `{ 条目 id: {...} }`），
-这里的文件多一层 `items` 且带标题、季集号，两者不能混用一个文件。
+这里的文件是 `local-library-progress-*.json`、多一层 `items` 且带标题、季集号，
+两者不能混用一个文件。
 
 有了进度文件，「记录 → 观看」里会自然出现本地条目（剧会显示
 「剧名 · 第 N 集」），点进去按条目 id 续播。
+
+### 4.1 扫描缓存
+
+整棵目录扫一遍在 NAS 上要好几秒，冷启动不该每次都等。扫描结果存
+`<dataDir>/local-library-index-<源 id>.json`，登录时先对每个根算一个**内容签名**：
+只 `readdir` + 取元数据，不读文件内容，BDMV 里几千个 m2ts 也不展开。
+
+- 签名一致：直接复用上次的索引，不重扫；
+- 增删 / 改名 / 同名替换文件和目录都会让签名变，自动重扫并写回；
+- `.nfo` 改了内容也会变（文件 mtime 进了签名）；只有「内容变了但 mtime
+  被刻意保留」这种极端情况认不出来，删掉上面那个索引缓存文件再进一次源即可；
+- 单文件根（路径直接填一个 ISO / 视频文件）**不缓存**：它的刮削信息在同目录
+  的 NFO / 海报里，只签这个文件覆盖不到，而它自己的扫描本来就很快；
+- 进度和缓存都写在数据目录里，写它们不算「目录变了」；
+- 缓存里带核心版本，升级核心后第一次登录会自动重扫一次。
 
 ## 5. 自检
 
