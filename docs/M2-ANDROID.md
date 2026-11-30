@@ -571,6 +571,26 @@ tests/android/verify-color.sh -s emulator-5554 --hwdec no  # 模拟器
 脚本自己生成片源、推设备、用 mpv 截图，按「白是否中性 / 主通道够不够亮 / 有没有
 串色 / 黑位」判，退出码非 0 即失败，最后打印本次的直出降级日志。
 
+### 7.4.2 SDR 片「整体抬亮」（2026-11-30 定案：SDR surface 多编码一次 sRGB）
+
+现象：手机（NE2210）SDR 画面整体抬亮（黑位 21→76、p50 108→171），同一份 APK 在
+5502 盒子上正常。
+
+**根因**：SDR 出画时给 EGLSurface 传了 `EGL_GL_COLORSPACE_SRGB_KHR`，驱动据此把
+默认 framebuffer 当 sRGB 目标，而 gpu-next 写进去的已是 sRGB 编码值，被硬件再编码
+一次。5502 没有 `EGL_KHR_gl_colorspace`，走无属性建面，所以一直是对的。
+
+**修复**：`egl_colorspace_for()` 在 SDR 时返回 0（无属性建面），只有真 HDR
+（BT2020 PQ / HLG）才带 colorspace 属性。
+
+旧结论「两个测量假象叠加、渲染链没有 bug」是错的，抬亮是真实 bug；当时只在一台
+设备上调参，把设备分支差异当成了片源问题。教训：跨端比色先找一台正常的设备做基线，
+再二分定位差异；抬亮签名接近 `OETF(in)` 时优先怀疑多编码一次。
+
+DV 校准表同理：单次截帧有 seek 抖动，同一续播位置两次抓到的是不同镜头，
+逐数字复现不了。回归时以同帧（position 触发）+ 色调/色度比例判断，不逐位比
+percentile。
+
 ### 7.5 Media3（A6）
 
 `Media3Player` 是 ExoPlayer 的最小封装（SurfaceView + 播放 + 格式回调）；

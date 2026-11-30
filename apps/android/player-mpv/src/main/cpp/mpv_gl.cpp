@@ -281,7 +281,15 @@ void force_sdr_output(Player *p, const char *why) {
     LOGW("%s：改由 mpv 做 HDR→SDR tone mapping（err=%d）", why, err);
 }
 
-/** dataspace → EGL surface 的 GL colorspace。设备不支持时回退 SRGB。 */
+/**
+ * dataspace → EGL surface 的 GL colorspace；0 表示不带 colorspace 属性建面。
+ *
+ * SDR 必须返回 0（无属性）。传 EGL_GL_COLORSPACE_SRGB_KHR 会让驱动把默认
+ * framebuffer 当 sRGB 目标，而 gpu-next 写进去的已经是 sRGB 编码值，硬件再
+ * 编码一次 —— 黑位被抬没、整幅发白（NE2210 实测 p1 21→76、p50 108→171，
+ * 正好等于把参考帧再编码一次 sRGB）。mpv 官方 Android 后端（context_android.c）
+ * 也是无属性建面；HBY 5502 没有这个扩展、走无属性，所以一直是对的。
+ */
 EGLint egl_colorspace_for(Player *p, int32_t dataspace) {
     if (dataspace == kDataspaceBt2020Pq && p->has_pq_colorspace) {
         return EGL_GL_COLORSPACE_BT2020_PQ_EXT;
@@ -289,7 +297,7 @@ EGLint egl_colorspace_for(Player *p, int32_t dataspace) {
     if (dataspace == kDataspaceBt2020Hlg && p->has_hlg_colorspace) {
         return EGL_GL_COLORSPACE_BT2020_HLG_EXT;
     }
-    return EGL_GL_COLORSPACE_SRGB_KHR;
+    return 0;
 }
 
 /** 用指定 colorspace 重建 EGLSurface（换窗口、切 HDR 都走这里）。 */
@@ -306,7 +314,7 @@ bool rebuild_surface(Player *p, EGLint colorspace) {
     // tone mapping，否则 PQ 数据被当成 sRGB 显示。
     if (!p->has_gl_colorspace) {
         force_sdr_output(p, "EGL 无 EGL_KHR_gl_colorspace");
-        colorspace = EGL_GL_COLORSPACE_SRGB_KHR;
+        colorspace = 0;
     }
 
     if (p->surface != EGL_NO_SURFACE) {
@@ -316,12 +324,15 @@ bool rebuild_surface(Player *p, EGLint colorspace) {
     }
 
     EGLint used_colorspace = colorspace;
+    // colorspace == 0 是 SDR 的常规路径：无属性建面，让默认 framebuffer 保持
+    // 线性 RGBA8。带 EGL_GL_COLORSPACE_SRGB_KHR 会被驱动当 sRGB 目标，导致
+    // gpu-next 已编码的像素被硬件再编码一次（见 egl_colorspace_for 的注释）。
     // 设备没有 EGL_KHR_gl_colorspace 时，EGL_GL_COLORSPACE_KHR 这个属性本身
-    // 就是非法的（EGL_BAD_ATTRIBUTE），必须一开始就无属性建面。早期版本这里
-    // 先试一次带属性的、再试一次带 SRGB 属性的，两次都失败后才无属性建面：
-    // MTK 等驱动在被拒绝两次后窗口会进入坏状态，最后连无属性创建都返回
-    // EGL_BAD_ALLOC，整条 HDR / SDR 出画路径直接断掉（HBY 5502 实测）。
-    if (!p->has_gl_colorspace) {
+    // 就是非法的（EGL_BAD_ATTRIBUTE），也必须无属性建面。早期版本这里先试一次
+    // 带属性的、再试一次带 SRGB 属性的，两次都失败后才无属性建面：MTK 等驱动
+    // 在被拒绝两次后窗口会进入坏状态，最后连无属性创建都返回 EGL_BAD_ALLOC，
+    // 整条 HDR / SDR 出画路径直接断掉（HBY 5502 实测）。
+    if (!p->has_gl_colorspace || colorspace == 0) {
         p->surface = eglCreateWindowSurface(p->display, p->config, p->window, nullptr);
         if (p->surface == EGL_NO_SURFACE) {
             LOGE("eglCreateWindowSurface(无属性) 失败: 0x%x", eglGetError());
@@ -333,22 +344,16 @@ bool rebuild_surface(Player *p, EGLint colorspace) {
         p->surface = eglCreateWindowSurface(p->display, p->config, p->window, attribs);
         if (p->surface == EGL_NO_SURFACE) {
             const EGLint first_err = eglGetError();
-            LOGE("eglCreateWindowSurface(colorspace 0x%x) 失败: 0x%x，回退 SRGB", colorspace,
-                 first_err);
-            used_colorspace = EGL_GL_COLORSPACE_SRGB_KHR;
-            const EGLint fallback[] = {EGL_GL_COLORSPACE_KHR, used_colorspace, EGL_NONE};
-            p->surface = eglCreateWindowSurface(p->display, p->config, p->window, fallback);
+            LOGE("eglCreateWindowSurface(colorspace 0x%x) 失败: 0x%x，改用无属性创建",
+                 colorspace, first_err);
+            // 无属性建面 = SDR：必须让 mpv 做 tone mapping，别把 PQ 塞进线性面。
+            p->surface = eglCreateWindowSurface(p->display, p->config, p->window, nullptr);
             if (p->surface == EGL_NO_SURFACE) {
-                // 扩展在、但驱动不认这个 colorspace（个别盒子 / 模拟器）。
-                // 无属性建面，颜色按 surface 默认来，至少有画面。
-                LOGE("回退 SRGB 也失败: 0x%x，改用无属性创建", eglGetError());
-                p->surface = eglCreateWindowSurface(p->display, p->config, p->window, nullptr);
-                if (p->surface == EGL_NO_SURFACE) {
-                    LOGE("无属性创建也失败: 0x%x", eglGetError());
-                    return false;
-                }
-                used_colorspace = 0;
+                LOGE("无属性创建也失败: 0x%x", eglGetError());
+                return false;
             }
+            used_colorspace = 0;
+            force_sdr_output(p, "HDR colorspace 创建失败，回退无属性 SDR surface");
         }
     }
 
@@ -359,10 +364,10 @@ bool rebuild_surface(Player *p, EGLint colorspace) {
     } else {
         p->surface_dataspace = kDataspaceSrgb;
     }
-    // 想要 HDR 却只拿到 sRGB（扩展在、但窗口/驱动不认这个 colorspace）：
+    // 想要 HDR 却只拿到无属性 / sRGB 面（扩展在、但窗口/驱动不认这个 colorspace）：
     // 同样不能让 mpv 继续按 PQ 直出，否则整屏偏色。
-    if (colorspace != EGL_GL_COLORSPACE_SRGB_KHR && p->surface_dataspace == kDataspaceSrgb) {
-        force_sdr_output(p, "HDR colorspace 创建失败，回退 sRGB surface");
+    if (colorspace != 0 && p->surface_dataspace == kDataspaceSrgb) {
+        force_sdr_output(p, "HDR colorspace 创建失败，回退无属性 SDR surface");
     }
     if (!eglMakeCurrent(p->display, p->surface, p->surface, p->context)) {
         LOGE("eglMakeCurrent 失败: 0x%x", eglGetError());
@@ -374,7 +379,8 @@ bool rebuild_surface(Player *p, EGLint colorspace) {
     p->force_render = true;
     p->gl_ready.store(create_render_context(p), std::memory_order_release);
     p->redraw.store(true, std::memory_order_release);
-    LOGI("EGLSurface 重建：colorspace 0x%x · %dx%d", colorspace, p->width, p->height);
+    LOGI("EGLSurface 重建：colorspace 0x%x（0=无属性）· %dx%d", used_colorspace, p->width,
+         p->height);
     return p->gl_ready.load(std::memory_order_acquire);
 }
 
