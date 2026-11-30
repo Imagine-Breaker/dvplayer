@@ -21,12 +21,17 @@
        透出来的是纯黑，由 TopStrip 铺页面底色盖住。 -->
   <Grid>
 
+    <!-- v3：页面底色整窗垫底。左边距露出的 Mica 条在关了壁纸 / 透明效果、
+         远程桌面的机器上是纯黑一条（浅色模式尤其刺眼），不再赌系统 backdrop。
+         导航面板自己的玻璃色不受影响（WindowGlassBrush 自带 tint）。 -->
+    <Border Background="{DynamicResource BgBrush}" />
+
     <Border x:Name="TopStrip" Height="52" VerticalAlignment="Top" Panel.ZIndex="19"
             Background="{DynamicResource BgBrush}" />
 
     <!-- 内容区 -->
     <Frame x:Name="ContentFrame" NavigationUIVisibility="Hidden"
-           Margin="56,52,0,0"
+           Margin="40,52,0,0"
            Background="{DynamicResource BgBrush}"
            Navigated="OnContentNavigated" />
 
