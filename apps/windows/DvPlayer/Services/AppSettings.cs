@@ -34,6 +34,12 @@ public sealed class AppSettings
     /// <summary>启动后先打开哪一页：sources / daily / records / search / settings。</summary>
     public string StartPage { get; set; } = "sources";
 
+    /// <summary>
+    /// 点关闭按钮时收进系统托盘，不退出程序（连接和播放不中断）。
+    /// 打开后任务栏托盘里常驻图标，右键菜单可以显示主界面或真正退出。
+    /// </summary>
+    public bool CloseToTray { get; set; }
+
     /// <summary>外观：system（跟随系统）/ dark / light。</summary>
     public string Appearance { get; set; } = "system";
 

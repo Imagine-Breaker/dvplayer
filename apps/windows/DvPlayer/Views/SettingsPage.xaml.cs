@@ -83,6 +83,7 @@ public partial class SettingsPage : Page
         _ready = false;
 
         AutoConnectSwitch.IsChecked = settings.AutoConnect;
+        TraySwitch.IsChecked = settings.CloseToTray;
         ResolutionSwitch.IsChecked = settings.ShowResolution;
         ResumeSwitch.IsChecked = settings.ResumePlayback;
         PrefetchSwitch.IsChecked = settings.PrefetchNextEpisode;
@@ -515,6 +516,7 @@ public partial class SettingsPage : Page
 
         var settings = AppServices.Instance.Settings;
         settings.AutoConnect = AutoConnectSwitch.IsChecked == true;
+        settings.CloseToTray = TraySwitch.IsChecked == true;
         settings.ShowResolution = ResolutionSwitch.IsChecked == true;
         settings.ResumePlayback = ResumeSwitch.IsChecked == true;
         settings.PrefetchNextEpisode = PrefetchSwitch.IsChecked == true;
@@ -541,6 +543,9 @@ public partial class SettingsPage : Page
 
         settings.Save();
         StatusText.Text = "已保存";
+
+        // 「关闭时最小化到托盘」开关：立刻让托盘图标跟着出现 / 消失。
+        (Window.GetWindow(this) as MainWindow)?.SyncTrayIcon();
 
         // 播放窗还开着的话，亮度参考立刻生效，不用等下一次播放。
         foreach (var window in Application.Current.Windows.OfType<PlayWindow>())

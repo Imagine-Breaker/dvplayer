@@ -235,6 +235,9 @@ DvPlayer.exe --screenshot D:\dvplayer\tmp\ui
 | `--inline-search <关键词>` | 媒体库页切到页内搜索并填好关键词 |
 | `--edit-source` | 服务器页打开第一个源的编辑表单 |
 | `--switch-line <源 id>=<地址>` | 启动 2 秒后切一条线路（第一轮连接还在进行中就切），验证写回设置并重连、且上一轮的结果不会盖掉刚切的这条 |
+| `--tray-test <目录>` | 验证「关闭时最小化到托盘」：真的关一次（窗口隐藏、进程还在）、托盘菜单项、从托盘显示和退出，日志写 `tray-test.log`；加 `--play <id>` 时先开播，验证关到托盘不影响正在播放的窗口（播放窗继续播、不用手动继续）；加 `--tray-hold <秒>` 会在退出前多等一会儿（方便截图核对托盘图标） |
+| `--play-fullscreen-shot <png>` | 出画后点右上角最大化，截全屏桌面 + `play-fullscreen.png`；再退回窗口态截 `play-windowed.png`，日志核对 `covered=True/False` |
+| `--play-narrow-shot <png>` | 出画后把播放窗收成 430×760 的竖屏窄窗截图，核对顶栏片名从左边开始、不被截断；同一目录还会存 `narrow-long.png`（塞一条超长片名），日志 `long title ... overflow=False` 核对没有压到右上角窗口按钮 |
 | `--series <id>[,<id>...]` | 额外截剧集详情页（`series.png` / `series-N.png`）；传 `first` 自动挑一个有集的条目。同一个 id 写两遍可以验证详情缓存（日志出现 `detail cache hit`，且不再有第二次 `episodes first`） |
 | `--series-season <n>` | 详情页默认展开第 n 季（验证季切换） |
 | `--series-scroll <像素>` | 详情页往下滚 N 像素（集行在首屏下沿之外时用） |
