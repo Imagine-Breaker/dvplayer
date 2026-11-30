@@ -8,7 +8,7 @@ final class AppState: ObservableObject {
     static let shared = AppState()
 
     enum Page: Hashable {
-        case home(String)      // 某个源的首屏（媒体库页）
+        case home            // 首页（媒体库），看哪个源由 `scope` 决定
         case sources
         case daily
         case records
@@ -16,9 +16,68 @@ final class AppState: ObservableObject {
         case settings
     }
 
-    @Published var settings = AppSettings.load()
+    /// 首页 / 源胶囊的「全部源」scope 值：跨源聚合，不对应任何一台服务器。
+    static let scopeAll = "all"
+
+    @Published var settings: AppSettings
     /// 启动时查到的新版本；侧栏左下角据此提示，nil = 已是最新 / 还没查。
     @Published var availableUpdate: AvailableUpdate?
+
+    /// 当前源范围（v2 顶栏源胶囊）：`scopeAll` 或某个源 id。
+    /// 持久化沿用 `lastSourceId`（"all" 也写进去，「上次打开的媒体库」就是全部源）。
+    @Published var scope: String {
+        didSet {
+            if scope != oldValue {
+                settings.lastSourceId = scope
+                settings.save()
+            }
+        }
+    }
+
+    /// 顶栏全局搜索的词。搜索页直接绑它；在别的页敲字会切到搜索页。
+    @Published var searchText: String
+
+    /// 图标导航栏钉住展开（v2）。悬停浮出不改这里，只影响视觉宽度。
+    @Published var railPinned: Bool {
+        didSet {
+            if railPinned != oldValue {
+                settings.railPinned = railPinned
+                settings.save()
+            }
+        }
+    }
+
+    /// 首页当前聚焦横幅的图：导航栏玻璃「透出 Hero」用的同源镜像层读它。
+    @Published var railArtwork: String?
+
+    /// 首页刷新按钮的计数：+1 让首页重排行（换随机盐）并重拉。
+    @Published var homeRefreshSerial = 0
+
+    /// 正文左内边距：钉住时躲开 216 展开栏，平时只躲 56 图标栏。
+    var contentLeading: CGFloat {
+        (railPinned ? Theme.railExpandedWidth : Theme.railWidth) + Theme.pageMargin
+    }
+
+    /// 首页是不是「全部源」跨源模式。
+    var isAllScope: Bool { scope == Self.scopeAll }
+
+    /// 当前 scope 的显示名（源胶囊）。
+    var scopeName: String {
+        isAllScope ? "全部源"
+            : (settings.sources.first { $0.id == scope }?.name
+               ?? connections.first { $0.id == scope }?.name ?? "媒体库")
+    }
+
+    /// scope 对应的连接状态：全部源 = 有一个连上就算绿。
+    var scopeConnected: Bool? {
+        if isAllScope {
+            guard !connections.isEmpty else { return nil }
+            return connections.contains(where: \.ok)
+        }
+        guard let connection = connections.first(where: { $0.id == scope }) else { return nil }
+        if pendingConnections.contains(scope) { return nil }
+        return connection.ok
+    }
 
     @Published var page: Page = AppState.initialPage() {
         // 侧栏换页时收起详情，避免「搜索 → 详情 → 点记录」还停在详情上。
@@ -27,6 +86,18 @@ final class AppState: ObservableObject {
                 detailItemId = nil
             }
         }
+    }
+
+    init() {
+        let loaded = AppSettings.load()
+        settings = loaded
+        var scope = loaded.lastSourceId ?? Self.scopeAll
+        if scope != Self.scopeAll, !loaded.sources.contains(where: { $0.id == scope }) {
+            scope = Self.scopeAll
+        }
+        self.scope = scope
+        searchText = loaded.searchKeyword ?? ""
+        railPinned = loaded.railPinned
     }
 
     /// 截图巡检：`DVPLAYER_PAGE=search` 直接落在某一页，省得用合成点击切页。
@@ -87,28 +158,21 @@ final class AppState: ObservableObject {
         libraries(of: sourceId).count
     }
 
+    /// 切到某个 scope 的首页：源胶囊、导航栏服务器列表、菜单都走这一条。
+    /// 「全部源」(scopeAll) 也算——它就是跨源首页。
     func openSource(_ id: String) {
-        page = .home(id)
-        if settings.lastSourceId != id {
-            settings.lastSourceId = id
-            settings.save()
-        }
+        scope = id
+        page = .home
     }
 
     /// 启动时的「打开时显示」：设置页选的页面；「上次打开的媒体库」就是
-    /// `lastSourceId` 的源首页。自检的 `DVPLAYER_PAGE` 会在后面覆盖它。
+    /// `scope`（源首页或全部源）。自检的 `DVPLAYER_PAGE` 会在后面覆盖它。
     private func applyStartPage() {
         switch settings.startPage {
         case "daily": page = .daily
         case "records": page = .records
         case "search": page = .search
-        case "lastLibrary":
-            if let last = settings.lastSourceId,
-               settings.sources.contains(where: { $0.id == last }) {
-                page = .home(last)
-            } else {
-                page = .sources
-            }
+        case "lastLibrary": page = .home
         default: page = .sources
         }
     }
@@ -144,7 +208,8 @@ final class AppState: ObservableObject {
         if let wanted = ProcessInfo.processInfo.environment["DVPLAYER_SOURCE"],
            !wanted.isEmpty,
            let match = settings.sources.first(where: { $0.id == wanted || $0.name == wanted }) {
-            page = .home(match.id)
+            scope = match.id
+            page = .home
         }
 
         // 自检：把第一个源拖到最后一个位置，验证排序真的写回设置。
@@ -164,7 +229,8 @@ final class AppState: ObservableObject {
         // 自检页在连接之前就切好：慢源连 4–5 秒，截图别等它。
         switch env["DVPLAYER_PAGE"] {
         case "home":
-            if let last = settings.lastSourceId { page = .home(last) }
+            if let last = settings.lastSourceId { scope = last }
+            page = .home
         case "daily": page = .daily
         case "records": page = .records
         case "search": page = .search

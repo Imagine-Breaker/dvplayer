@@ -144,16 +144,28 @@ struct PosterCard: View {
 /// 命中区分两段：
 /// - 底部一条（进度条 + 时间角标，含时间左边的空白）→ 继续播放；
 /// - 其余画面 → 进详情页。
+///
+/// v2：首页跨源聚合，卡片左上标源名；悬停右上出 ✕ 清除记录。
 struct ContinueCard: View {
     let record: PlayRecord
+    /// 左上源名 chip（跨源聚合时标注这条来自哪台服务器）。
+    var sourceName: String?
+    /// 卡片宽（16:9）。首页大卡 300，记录页保持默认 248。
+    var width: CGFloat = 248
     /// 点底部那条：继续播放。
     var onPlay: () -> Void
     /// 点画面其它地方：进详情页。
     var onOpenDetail: () -> Void
+    /// 右上角 ✕：清除这条观看记录（nil 就不画按钮）。
+    var onClear: (() -> Void)?
 
     /// 底部播放命中区的高度。进度条只有 3pt、时间角标 ~22pt，
     /// 单点它们太难，整条 40pt 都算，点时间左边也能起播。
     private let playZoneHeight: CGFloat = 40
+
+    private var imageHeight: CGFloat { (width * 9 / 16).rounded() }
+
+    @State private var hovering = false
 
     /// 右下角角标：总时长（和 Windows 的 ▶ 时长一致）。
     private var total: String {
@@ -166,7 +178,7 @@ struct ContinueCard: View {
                 // 画面：点这里进详情。
                 PosterImage(path: record.posterPath,
                             title: record.seriesTitle ?? record.title)
-                    .frame(width: 248, height: 140)
+                    .frame(width: width, height: imageHeight)
                     .contentShape(Rectangle())
                     .onTapGesture { onOpenDetail() }
 
@@ -186,21 +198,52 @@ struct ContinueCard: View {
                         Text(total)
                             .font(.system(size: 11.5))
                     }
-                    .foregroundStyle(Color.white.opacity(0.9))
+                    .foregroundStyle(Theme.onImageText)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Color.black.opacity(0.55),
-                                in: RoundedRectangle(cornerRadius: 6))
+                    .background(Theme.onImageBadgeBg,
+                                in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.horizontal, 10)
                     .padding(.bottom, 10)
 
-                    ProgressBar(value: record.progress, height: 3)
+                    ProgressBar(value: record.progress, height: 3,
+                                tint: Theme.accent, track: Theme.onImageTrack)
                 }
                 .allowsHitTesting(false)
             }
-            .frame(width: 248, height: 140)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .frame(width: width, height: imageHeight)
+            .overlay(alignment: .topLeading) {
+                if let sourceName, !sourceName.isEmpty {
+                    Text(sourceName)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Theme.onImageSecondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Theme.onImagePillBg,
+                                    in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
+                        .padding(8)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                // ✕ 清除记录：平时不占注意力，悬停才出。
+                if let onClear, hovering {
+                    Button(action: onClear) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Theme.onImageSecondary)
+                            .frame(width: 22, height: 22)
+                            .background(Theme.onImagePillBg, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(8)
+                    .help("清除这条观看记录")
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radiusPoster))
+            .onHover { hovering = $0 }
 
             // 标题 / 副标题也算「画面以外」，点它们同样进详情。
             VStack(alignment: .leading, spacing: 0) {
@@ -216,11 +259,11 @@ struct ContinueCard: View {
                     .lineLimit(1)
                     .padding(.top, 3)
             }
-            .frame(width: 248, alignment: .leading)
+            .frame(width: width, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { onOpenDetail() }
         }
-        .frame(width: 248, alignment: .leading)
+        .frame(width: width, alignment: .leading)
     }
 
     /// 标题规则和 Windows 的 `MediaText.RecordTitle` 一致：

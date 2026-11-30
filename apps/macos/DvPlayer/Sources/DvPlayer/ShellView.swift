@@ -3,11 +3,13 @@ import Combine
 import SwiftUI
 import DvCore
 
-/// 侧栏 + 内容区。侧栏结构和 Windows 一致：品牌、导航、服务器列表、连接状态；
-/// 「媒体库」不单独做菜单——点某个服务器就是它的首页。
+/// v2 外壳（docs/UI-DESIGN.md §6）：56px 图标导航栏 + 顶栏（源胶囊 / 全局搜索）。
 ///
-/// 布局：内容（Hero 大图）铺满整个窗口一直延伸到最左边，
-/// 侧栏是浮在它上面的毛玻璃，颜色会跟着下面的画面变化。
+/// 布局：内容（首页聚焦横幅、详情页大图）铺满整个窗口一直延伸到最左边；
+/// 导航栏是浮在它上面的玻璃层——悬停浮出 216px 面板（不占位），
+/// 钉住（图钉 / ⌘.）后常驻展开并把正文左缘推到 216 + 40。
+/// 导航栏「透出 Hero」靠首页写进 `AppState.railArtwork` 的同源镜像层 +
+/// 窗口内模糊（`VisualEffectBackdrop`），颜色跟着画面走。
 struct ShellView: View {
     @EnvironmentObject private var state: AppState
 
@@ -15,26 +17,29 @@ struct ShellView: View {
         ZStack(alignment: .leading) {
             ZStack(alignment: .bottom) {
                 Theme.bg
-                content
+                VStack(spacing: 0) {
+                    // 顶栏是浮层：正文先让出它的高度（详情页没有顶栏，满高）。
+                    if topBarVisible {
+                        Spacer(minLength: Theme.topBarHeight)
+                            .frame(height: Theme.topBarHeight)
+                    }
+                    content
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.bg)
 
-            // 侧栏浮在内容之上，半透明 + 背后模糊。
-            ZStack {
-                // 模糊窗口内、侧栏背后的内容（不是桌面壁纸）。
-                VisualEffectBackdrop()
-                // 再压一层深色：亮画面上白字也要够对比。
-                // 关键是「暗但不闷」：详情页背后是亮画面时，
-                // 侧栏是偏暖的深棕而不是灰白 —— 颜色要透，明度要低。
-                Theme.sidebarVeil
-                SidebarView()
-            }
-            .frame(width: Theme.sidebarWidth)
-            .overlay(alignment: .trailing) {
-                Rectangle()
-                    .fill(Theme.hairline)
-                    .frame(width: 1)
+            RailView()
+
+            if topBarVisible {
+                // 外层撑满整窗、只负责贴顶；内层定高 52 收命中。
+                // 直接 `frame(maxWidth:.infinity, alignment:.topLeading)` 不给纵向，
+                // 会被 ZStack(.leading) 垂直居中——顶栏浮到窗口中间。
+                VStack {
+                    TopBar()
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
         .background(Theme.bg)
@@ -67,6 +72,9 @@ struct ShellView: View {
         .animation(.easeOut(duration: 0.16), value: state.confirm?.id)
     }
 
+    /// 详情页自带全套浮层控制（返回 / 片名），不再压一条全局顶栏。
+    private var topBarVisible: Bool { state.detailItemId == nil }
+
     @ViewBuilder
     private var content: some View {
         // 详情页盖在页面上，而不是替换它：以前 `if detail { … } else { pageContent }`
@@ -89,8 +97,8 @@ struct ShellView: View {
     @ViewBuilder
     private var pageContent: some View {
         switch state.page {
-        case .home(let sourceId):
-            LibrariesPage(sourceId: sourceId)
+        case .home:
+            LibrariesPage()
         case .sources:
             SourcesPage()
         case .daily:
@@ -105,34 +113,39 @@ struct ShellView: View {
     }
 }
 
-private struct SidebarView: View {
+// MARK: - 图标导航栏
+
+/// 56px 图标栏；悬停浮出 216px 玻璃面板（不占位），钉住后常驻展开。
+private struct RailView: View {
     @EnvironmentObject private var state: AppState
-    /// 拖动时鼠标下的服务器，用来画落点高亮。
-    @State private var dropTargetId: String?
-    /// 正在拖的服务器；经过别的项时实时让位。
-    @State private var draggingId: String?
+
+    /// 悬停浮出状态；钉住时恒为展开，不走这里。
+    @State private var hovering = false
+    /// 移出后延时收回，别斜着划过两道缝就塌。
+    @State private var collapseTask: Task<Void, Never>?
+
+    private var expanded: Bool { state.railPinned || hovering }
+    private var width: CGFloat { expanded ? Theme.railExpandedWidth : Theme.railWidth }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // 没有标题栏，三个窗口按钮自己画（系统红绿灯在这种窗型下会淡掉）。
+            // 紧凑态贴着 56px 摆正；展开态挪回常规边距，宽度动画里跟着滑。
             WindowControls()
-                .padding(.leading, 18)
-                .padding(.top, 16)
-                .padding(.bottom, 14)
-
-            brand
-                .padding(.horizontal, 18)
-                .padding(.bottom, 16)
+                .padding(.leading, expanded ? 18 : 2)
+                .padding(.top, 18)
+                .animation(.easeInOut(duration: 0.18), value: expanded)
 
             nav
-                .padding(.horizontal, 10)
+                .padding(.horizontal, expanded ? 10 : 8)
+                .padding(.top, 18)
 
-            if !state.connections.isEmpty {
+            if expanded && !state.connections.isEmpty {
                 Text("服务器")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Theme.faint)
                     .padding(.leading, 22)
-                    .padding(.top, 20)
+                    .padding(.top, 18)
                     .padding(.bottom, 6)
 
                 serverNav
@@ -141,80 +154,105 @@ private struct SidebarView: View {
 
             Spacer(minLength: 12)
 
-            status
-                .padding(.horizontal, 20)
-                .padding(.bottom, 18)
-        }
-    }
+            if expanded {
+                status
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 6)
+            }
 
-    private var brand: some View {
-        HStack(spacing: 11) {
-            // 和 Windows / exe 图标同一份位图（scripts/make-icon.py 生成）。
-            Group {
-                if let icon = BrandAssets.icon {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .interpolation(.high)
+            pinButton
+                .padding(.horizontal, expanded ? 10 : 8)
+                .padding(.bottom, 14)
+        }
+        .frame(width: width)
+        .frame(maxHeight: .infinity)
+        .background {
+            // 玻璃三层：同源镜像副本（首页 Hero 图）→ 窗口内模糊 → tint。
+            // 系统关透明效果时 NSVisualEffectView 自己不糊，tint 也换成实色侧栏。
+            // 必须 clip 到栏宽：镜像副本比栏宽（+120 给模糊采样留余量），而
+            // background 闭包默认不裁剪，溢出段会把**没模糊的原图**直接盖在
+            // 正文上——区块标题左半被压暗，看着像一层的半透明双影。
+            ZStack {
+                if let art = state.railArtwork {
+                    PosterImage(path: art, title: "")
+                        .frame(width: width + 120)
+                        .offset(x: -40)
+                        .transition(.opacity)
+                }
+                VisualEffectBackdrop()
+                if reduceTransparency {
+                    Theme.sidebar
                 } else {
-                    // 直接跑 Swift 可执行文件（没有 .app 资源）时的兜底。
-                    RoundedRectangle(cornerRadius: 9)
-                        .fill(Theme.accent)
-                        .overlay(
-                            Image(systemName: "play.rectangle.fill")
-                                .font(.system(size: 18))
-                                .foregroundStyle(Theme.onAccent)
-                        )
+                    Theme.glass
                 }
             }
-            .frame(width: 32, height: 32)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("DV Player")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.text)
-                Text("媒体库")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Theme.faint)
+            .frame(width: width)
+            .clipped()
+        }
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(Theme.glassStroke)
+                .frame(width: 1)
+        }
+        .animation(.easeInOut(duration: 0.22), value: expanded)
+        .animation(.easeInOut(duration: 0.6), value: state.railArtwork)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            guard !state.railPinned else { return }
+            collapseTask?.cancel()
+            if inside {
+                hovering = true
+            } else {
+                collapseTask = Task {
+                    try? await Task.sleep(nanoseconds: 320_000_000)
+                    if !Task.isCancelled { hovering = false }
+                }
             }
         }
     }
 
+    private var reduceTransparency: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    }
+
+    /// 导航项。紧凑态只有图标；展开态图标 + 文字（和旧侧栏同规格）。
     private var nav: some View {
         VStack(spacing: 2) {
-            SidebarItem(icon: "server.rack", title: "服务器",
-                        selected: state.page == .sources) {
-                state.page = .sources
-            }
-
-            SidebarItem(icon: "sparkles", title: "每日推荐",
-                        selected: state.page == .daily) {
-                state.page = .daily
-            }
-
-            SidebarItem(icon: "clock.arrow.circlepath", title: "记录",
-                        selected: state.page == .records) {
-                state.page = .records
-            }
-
-            SidebarItem(icon: "magnifyingglass", title: "搜索",
-                        selected: state.page == .search) {
-                state.page = .search
-            }
-
-            SidebarItem(icon: "gearshape", title: "设置",
-                        selected: state.page == .settings) {
-                state.page = .settings
-            }
+            railItem(icon: "house", title: "首页",
+                     selected: state.page == .home) { state.page = .home }
+            railItem(icon: "sparkles", title: "每日推荐",
+                     selected: state.page == .daily) { state.page = .daily }
+            railItem(icon: "clock.arrow.circlepath", title: "记录",
+                     selected: state.page == .records) { state.page = .records }
+            railItem(icon: "magnifyingglass", title: "搜索",
+                     selected: state.page == .search) { state.page = .search }
+            railItem(icon: "server.rack", title: "服务器",
+                     selected: state.page == .sources) { state.page = .sources }
+            railItem(icon: "gearshape", title: "设置",
+                     selected: state.page == .settings,
+                     badge: state.availableUpdate != nil) { state.page = .settings }
         }
     }
 
+    @ViewBuilder
+    private func railItem(icon: String, title: String, selected: Bool,
+                          badge: Bool = false, action: @escaping () -> Void) -> some View {
+        if expanded {
+            SidebarItem(icon: icon, title: title, selected: selected, action: action)
+        } else {
+            RailIconButton(icon: icon, title: title, selected: selected,
+                          badge: badge, action: action)
+        }
+    }
+
+    /// 展开面板里的服务器列表：和顶栏源胶囊共用 `state.scope`，点某台 = 它的首页。
     private var serverNav: some View {
         VStack(spacing: 2) {
             ForEach(state.connections) { connection in
                 SidebarItem(
                     icon: "rectangle.stack",
                     title: connection.name,
-                    selected: state.page == .home(connection.id),
+                    selected: state.page == .home && state.scope == connection.id,
                     dot: state.pendingConnections.contains(connection.id)
                         ? Theme.faint
                         : (connection.ok ? Theme.success : Theme.danger),
@@ -242,7 +280,7 @@ private struct SidebarView: View {
         }
     }
 
-    /// 左下角只留版本；连没连上看服务器列表前面的状态点。
+    /// 左下角只留版本；连没连上看服务器行的状态点。
     /// 启动时查到新版本就在版本号下面加一行，点开「设置 → 关于」看详情。
     private var status: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -265,8 +303,90 @@ private struct SidebarView: View {
             }
         }
     }
+
+    /// 图钉：钉住 / 收回常驻展开，`⌘.` 同效，状态写本地下次启动生效。
+    private var pinButton: some View {
+        Button {
+            state.railPinned.toggle()
+        } label: {
+            HStack(spacing: expanded ? 12 : 0) {
+                Image(systemName: state.railPinned ? "pin.fill" : "pin")
+                    .font(.system(size: 13))
+                    .frame(width: 16)
+                if expanded {
+                    Text("保持展开")
+                        .font(.system(size: 13.5))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            }
+            .foregroundStyle(state.railPinned ? Theme.accentInk : Theme.muted)
+            .padding(.horizontal, expanded ? 10 : 0)
+            .padding(.vertical, 8)
+            .frame(maxWidth: expanded ? .infinity : nil)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.radiusControl)
+                    .fill(state.railPinned ? Theme.accentSoft : .clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("钉住导航栏（⌘.）")
+        .keyboardShortcut(".", modifiers: .command)
+    }
+
+    // 拖动排序的临时状态（和展开面板里的服务器行共用）。
+    @State private var dropTargetId: String?
+    @State private var draggingId: String?
 }
 
+/// 紧凑态的 40×40 图标按钮；选中 = 主色图标 + 左侧 3px 指示条。
+private struct RailIconButton: View {
+    let icon: String
+    let title: String
+    let selected: Bool
+    var badge: Bool = false
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                RoundedRectangle(cornerRadius: Theme.radiusControl)
+                    .fill(selected ? Theme.accentSoft
+                                   : (hovering ? Theme.navHover : .clear))
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Theme.accentInk : Theme.muted)
+            }
+            .frame(width: 40, height: 40)
+            .overlay(alignment: .topTrailing) {
+                if badge {
+                    Circle()
+                        .fill(Theme.danger)
+                        .frame(width: 7, height: 7)
+                        .padding(6)
+                }
+            }
+            .overlay(alignment: .leading) {
+                // 选中指示条：贴着导航栏左缘，不跟按钮圆角混在一起。
+                if selected {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Theme.accent)
+                        .frame(width: 3, height: 18)
+                        .offset(x: -8)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// 展开面板里的文字行（旧侧栏同款，服务器行带状态点 / 源图标）。
 private struct SidebarItem: View {
     let icon: String
     let title: String
@@ -334,6 +454,225 @@ private struct SidebarItem: View {
     }
 }
 
+// MARK: - 顶栏（源胶囊 + 全局搜索）
+
+/// 浮在内容顶上的 52px 顶栏：左 = 源胶囊，右 = 全局搜索。
+/// 不做实底（§3 顶栏规则）：只有一条可淡入的顶部渐变。
+private struct TopBar: View {
+    @EnvironmentObject private var state: AppState
+    @State private var showSources = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            sourcePill
+
+            // 刷新：只重拉首页（今日主推换盐重排），不是重新连接。
+            if state.page == .home {
+                Button {
+                    state.homeRefreshSerial += 1
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                        .frame(width: 32, height: 32)
+                        .background(Theme.glassPanel, in: Circle())
+                        .overlay(Circle().stroke(Theme.hairline, lineWidth: 1))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("刷新首页 / 换一批今日主推")
+            }
+
+            Spacer()
+
+            GlobalSearchField()
+        }
+        .padding(.leading, state.contentLeading)
+        .padding(.trailing, 28)
+        .frame(height: Theme.topBarHeight)
+        // 顶栏浮层自己垫一条顶部渐变，滚动内容从下面穿过时字还读得清。
+        .background(alignment: .top) {
+            LinearGradient(colors: [Theme.scrimTop.opacity(0.72), .clear],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: Theme.topBarHeight + 24)
+                .allowsHitTesting(false)
+        }
+        .overlay(alignment: .topLeading) {
+            if showSources {
+                sourcePanel
+                    .padding(.leading, state.contentLeading)
+                    .padding(.top, Theme.topBarHeight - 4)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        // 面板打开时，点哪儿都要先关它。
+        .background {
+            if showSources {
+                Color.black.opacity(0.001)
+                    .contentShape(Rectangle())
+                    .onTapGesture { showSources = false }
+            }
+        }
+        .animation(.easeOut(duration: 0.16), value: showSources)
+    }
+
+    /// 源胶囊：状态点 + 当前源名 + ▾。切源主入口（和导航栏展开面板共用 scope）。
+    private var sourcePill: some View {
+        Button {
+            showSources.toggle()
+        } label: {
+            HStack(spacing: 7) {
+                if let ok = state.scopeConnected {
+                    Circle()
+                        .fill(ok ? Theme.success : Theme.danger)
+                        .frame(width: 6, height: 6)
+                }
+                Text(state.scopeName)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.faint)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(Theme.glassPanel, in: Capsule())
+            .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("切换媒体源")
+    }
+
+    /// 源切换弹层：全部源 + 各服务器（状态点 / 勾）+ 管理入口。
+    private var sourcePanel: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            scopeRow(id: AppState.scopeAll, name: "全部源", kind: nil, ok: nil)
+
+            ForEach(state.connections) { connection in
+                scopeRow(id: connection.id, name: connection.name,
+                         kind: connection.kind,
+                         ok: state.pendingConnections.contains(connection.id)
+                             ? nil : connection.ok)
+            }
+
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 1)
+                .padding(.vertical, 5)
+
+            Button {
+                showSources = false
+                state.page = .sources
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "gear")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                        .frame(width: 18)
+                    Text("管理服务器…")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.text)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(6)
+        .frame(width: 248, alignment: .leading)
+        .background(Theme.onImagePanelBg, in: RoundedRectangle(cornerRadius: Theme.radiusControl))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.radiusControl)
+                .stroke(Theme.hairline, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.35), radius: 18, y: 6)
+    }
+
+    private func scopeRow(id: String, name: String, kind: String?, ok: Bool?) -> some View {
+        Button {
+            showSources = false
+            state.openSource(id)
+        } label: {
+            HStack(spacing: 10) {
+                if let kind {
+                    SourceIcon(kind: kind, size: 16)
+                        .frame(width: 18)
+                } else {
+                    Image(systemName: "square.stack.3d.up")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                        .frame(width: 18)
+                }
+                Text(name)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if let ok {
+                    Circle()
+                        .fill(ok ? Theme.success : Theme.danger)
+                        .frame(width: 6, height: 6)
+                }
+                if state.scope == id {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.accentInk)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 顶栏全局搜索：敲字即切到搜索页；词存 `AppState.searchText`，两端口径一致。
+private struct GlobalSearchField: View {
+    @EnvironmentObject private var state: AppState
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.faint)
+
+            TextField("搜索片名、剧名或关键词", text: $state.searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused($focused)
+                .frame(width: 200)
+                .onSubmit { state.page = .search }
+
+            if !state.searchText.isEmpty {
+                Button {
+                    state.searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.faint)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 32)
+        .background(Theme.glassPanel, in: Capsule())
+        .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
+        // 一边打字一边落到搜索页：别让人敲完还得点一下。
+        .onChange(of: state.searchText) { text in
+            if !text.trimmingCharacters(in: .whitespaces).isEmpty, state.page != .search {
+                state.page = .search
+            }
+        }
+    }
+}
+
 /// 侧栏左上角的三个窗口按钮（关闭 / 最小化 / 最大化）。
 ///
 /// macOS 26 里 `.hiddenTitleBar` + 内容满窗的系统红绿灯在窗口不在前台时
@@ -384,7 +723,6 @@ struct WindowControls: View {
         .help(glyph == "xmark" ? "关闭" : (glyph == "minus" ? "最小化" : "缩放"))
     }
 }
-
 
 /// 侧栏的毛玻璃底。
 ///

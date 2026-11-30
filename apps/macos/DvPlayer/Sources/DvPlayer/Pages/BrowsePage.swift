@@ -62,12 +62,12 @@ struct BrowseView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.leading, Theme.contentLeading)
+                .padding(.leading, state.contentLeading)
                 .padding(.trailing, 32)
                 .padding(.top, 40)
 
             controls
-                .padding(.leading, Theme.contentLeading)
+                .padding(.leading, state.contentLeading)
                 .padding(.trailing, 32)
                 .padding(.top, 14)
 
@@ -79,7 +79,7 @@ struct BrowseView: View {
                             .onAppear { autoLoadMore(after: item) }
                     }
                 }
-                .padding(.leading, Theme.contentLeading)
+                .padding(.leading, state.contentLeading)
                 .padding(.trailing, 32)
                 .padding(.top, 18)
                 .padding(.bottom, 20)

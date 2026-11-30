@@ -92,7 +92,7 @@ enum Theme {
     /// 副本上的色调。深色 58% / 浅色 78%，对应 Windows `GlassBrush`。
     /// 透出内容靠背景延展层（等价 macOS 26 的镜像模糊）；
     /// 系统关闭透明效果时回退 `sidebar` 实色。
-    static let glass = dyn(0x17171D, 0xFBFBFD, darkAlpha: 0.58, lightAlpha: 0.78)
+    static let glass = dyn(0x17171D, 0xFBFBFD, darkAlpha: 0.58, lightAlpha: 0.86)
     /// 玻璃层的 1px 发丝亮边（深色白 10% / 浅色黑 7%）。
     static let glassStroke = dyn(0xFFFFFF, 0x000000, darkAlpha: 0.10, lightAlpha: 0.07)
 
@@ -132,12 +132,8 @@ enum Theme {
     static let sectionGap: CGFloat = 32
     /// 顶栏高度（源胶囊 + 全局搜索所在的一行）。
     static let topBarHeight: CGFloat = 52
-
-    static let sidebarWidth: CGFloat = 216
-
-    /// 侧栏是浮在内容上的毛玻璃层（Hero 大图从窗口最左边铺到底），
-    /// 正文要躲开它：左内边距 = 侧栏宽 + 常规留白。
-    static let contentLeading: CGFloat = sidebarWidth + 32
+    // 正文左内边距不再是常量：钉住 / 收回两种导航栏状态不一样，
+    // 走 `AppState.contentLeading`（= 当前栏宽 + pageMargin）。
 }
 
 extension NSColor {

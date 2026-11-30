@@ -74,7 +74,7 @@ struct DailyPage: View {
                         footer
                     }
                 }
-                .padding(.leading, Theme.contentLeading)
+                .padding(.leading, state.contentLeading)
                 .padding(.trailing, 32)
                 .padding(.top, 18)
                 .padding(.bottom, 32)
@@ -131,7 +131,7 @@ struct DailyPage: View {
             .buttonStyle(SecondaryButtonStyle())
             .disabled(store.loading)
         }
-        .padding(.leading, Theme.contentLeading)
+        .padding(.leading, state.contentLeading)
         .padding(.trailing, 32)
         .padding(.top, 18)
     }
@@ -167,7 +167,7 @@ struct DailyPage: View {
             }
             .padding(2)
             .background(Theme.surfaceHover, in: RoundedRectangle(cornerRadius: 9))
-            .padding(.leading, Theme.contentLeading)
+            .padding(.leading, state.contentLeading)
             .padding(.top, 14)
         }
     }
