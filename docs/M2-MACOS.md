@@ -45,9 +45,12 @@
   （`create_time DESC` / Emby `DateCreated`），和点进库里的默认排序一致，
   不依赖各家服务器的默认顺序。
 - 网格：类别（全部 / 剧集 / 电影 / 风格 / 文件夹）、排序 + 升降序、风格标签、
-  页内搜索、分页；右侧常显一条自绘滚动条（可点可拖，见下面的坑）。点卡片进详情
+  页内搜索、分页；右侧常显一条自绘滚动条（可点可拖，见下面的坑）。滚到已加载的
+  最后一页末尾会自动续下一页（和 Windows 的 `OnBrowseScroll` 同一思路）；页内搜索
+  只过滤已加载的条目，过滤时自动续页不触发，用底部按钮继续取页。手动「加载更多」
+  同时也是自动续页失败时的兜底。点卡片进详情
   时列表**叠在详情下面**而不是被替换，返回后类别 / 排序 / 分页和滚动位置都还在；
-  只用 `browseRefresh` 重拉已加载的页（观看进度、收藏会变），不重置筛选
+  只用 `browseRefresh` 重拉已经加载过的页（观看进度、收藏会变），不重置筛选
 - 卡片副标题的片长用中文可读格式：「电影 · 2 小时 12 分钟」/「45 分钟」，
   和 Windows 的 `MediaText.Runtime` 一致；播放页进度 / 剩余时间仍然用时间码
 
@@ -318,8 +321,9 @@ core.playSource() ──► PlaySource(url, headers, position, duration, 轨道)
 | `DVPLAYER_APPEARANCE_SWITCH=light@8` | 启动 8 秒后切到指定外观，验证运行中换色板整窗即时重绘 |
 | `DVPLAYER_ACCENT=blue\|3B82F6` | 这次运行强制用某个主题色（预设 id 或 hex，不写回设置） |
 | `DVPLAYER_ACCENT_SWITCH=blue@8` | 启动 8 秒后换主题色，验证运行中换色整窗即时重绘（会写回 UserDefaults） |
-| `DVPLAYER_LIBRARY=<库 id>` | 直接打开某个库的网格（配合 `DVPLAYER_CAT` 截图） |
+| `DVPLAYER_LIBRARY=<库 id>` | 直接打开某个库的网格（配合 `DVPLAYER_CAT` 截图）；库 id 是应用里的 `<源 id>:<核心库 id>`，日志 `[DebugLibrary]` 会打印对不上的 id |
 | `DVPLAYER_CAT=全部\|剧集\|电影\|风格\|文件夹` | 网格页直接落到某个类别 |
+| `DVPLAYER_SHOT_WAIT=<秒>` | 滚动 / 点击后、截图前再多等一会儿（远程源续页比 900ms 慢时用） |
 | `DVPLAYER_PAGE=sources\|daily\|records\|search\|settings` | 启动直接落在某一页（截图巡检不用合成点击切页） |
 | `DVPLAYER_SEARCH=<关键词>` | 搜索页预置一个查询（配 `DVPLAYER_PAGE=search` 截图） |
 | `DVPLAYER_SEARCH_PICK=<词>` | 走「点最近搜索标签」同一条路径，验证重搜与历史排序 |

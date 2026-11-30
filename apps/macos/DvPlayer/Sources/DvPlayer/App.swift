@@ -481,6 +481,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
             }
 
+            // `DVPLAYER_SHOT_WAIT=<秒>`：滚动 / 点击之后再多等一会儿再截。
+            // 远程源的分页请求比 900ms 慢时，用它截「续页已经回来」的样子。
+            if let extra = Double(env["DVPLAYER_SHOT_WAIT"] ?? ""), extra > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(extra * 1_000_000_000))
+            }
+
             Self.capture(to: shot)
 
             // 截图巡检：`DVPLAYER_SHOT_SHEET=1` 再截一张附着的 sheet

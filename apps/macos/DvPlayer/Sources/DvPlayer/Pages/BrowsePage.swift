@@ -76,6 +76,7 @@ struct BrowseView: View {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
                     ForEach(visible) { item in
                         PosterCard(item: item, width: 168) { onOpen(item.id) }
+                            .onAppear { autoLoadMore(after: item) }
                     }
                 }
                 .padding(.leading, Theme.contentLeading)
@@ -244,8 +245,20 @@ struct BrowseView: View {
         page = pages + 1
     }
 
+    /// 滚到已加载的最后一页末尾就自动续页，不用再点「加载更多」。
+    ///
+    /// 只认 `items` 的最后一条：本地搜索只过滤已加载的条目，拿 `visible` 的
+    /// 最后一张当触发点会在过滤结果末尾继续拉页，窄过滤词下容易连续请求。
+    /// 代价是过滤状态下不自动续页，用底部按钮继续取页。
+    private func autoLoadMore(after item: MediaItem) {
+        guard item.id == items.last?.id, !loading, items.count < total else { return }
+        Task { await load(reset: false) }
+    }
+
     private func load(reset: Bool) async {
         guard let core = state.core else { return }
+        // 自动续页和「加载更多」按钮可能同时触发：已经在加载就不再拉一页。
+        if !reset && loading { return }
 
         // 切排序 / 切分类时 .task(id:) 会重跑，但旧请求还不能取消；
         // 用世代号保证只有最后一次的结果能落到界面上。

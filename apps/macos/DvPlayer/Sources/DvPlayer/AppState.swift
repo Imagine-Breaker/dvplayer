@@ -173,6 +173,11 @@ final class AppState: ObservableObject {
         default: break
         }
 
+        // 自检：库入口要在连接之前放好——源首页的 `.task` 会跟着连接状态
+        // 重跑，等 `connectAll()` 之后才赋值就赶不上那一次重跑了（截出来
+        // 还是源首页）。
+        debugLibrary = env["DVPLAYER_LIBRARY"]
+
         if settings.autoConnect {
             await connectAll()
         }
@@ -180,7 +185,6 @@ final class AppState: ObservableObject {
         DailyStore.shared.refreshIfNeeded(core: core, settings: settings)
 
         debugDetail = env["DVPLAYER_DETAIL"]
-        debugLibrary = env["DVPLAYER_LIBRARY"]
 
         // 自检：直接从全局详情路由打开（搜索 / 记录页点卡片走的就是这一条）。
         // 放在切页之后——切页会把详情收起来。
