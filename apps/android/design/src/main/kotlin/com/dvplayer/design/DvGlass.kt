@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
@@ -401,12 +400,12 @@ fun DvScaffold(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val p = DvTheme.palette
-    val density = LocalDensity.current
-    // 全屏时状态栏 inset 是 0，标题会直接贴到屏幕最上沿；留一点固定呼吸。
-    val statusTop = WindowInsets.statusBars.getTop(density)
+    // 全屏时状态栏 inset 是 0，标题会直接贴到屏幕最上沿；这时用刘海 / 挖孔的
+    // 安全边，否则标题正好落在镜头下面。没有刘海才退回 12dp 的固定呼吸。
+    val safeTop = DvSafeTop
     val topPad = when {
         !topInset -> 0.dp
-        statusTop > 0 -> with(density) { statusTop.toDp() }
+        safeTop > 0.dp -> safeTop
         else -> 12.dp
     }
     val contentLayer = rememberGraphicsLayer()

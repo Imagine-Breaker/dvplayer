@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.dvplayer.design.DvColors
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
+import com.dvplayer.design.dvSafeTopPadding
 
 enum class PlayerPanel { None, Audio, Subtitle, Episodes, Info }
 
@@ -278,7 +278,7 @@ fun PlayerInfoPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (statusBarInset) Modifier.statusBarsPadding() else Modifier)
+                .then(if (statusBarInset) Modifier.dvSafeTopPadding() else Modifier)
                 .height(40.dp)
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,

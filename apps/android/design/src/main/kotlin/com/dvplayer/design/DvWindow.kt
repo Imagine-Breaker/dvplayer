@@ -1,8 +1,15 @@
 package com.dvplayer.design
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -69,3 +76,47 @@ val DvPageInset: Dp
             DvSpace.Gutter
         }
     }
+
+/**
+ * 顶部安全边。
+ *
+ * App 是沉浸式全屏（系统栏隐藏），`statusBars` 的 inset 会是 0；但刘海 / 挖孔
+ * 还在，标题和返回键直接贴到屏幕最上沿就会被镜头挡住。取状态栏和
+ * `displayCutout` 的最大值：系统栏临时唤出时两者差不多，隐藏时靠刘海这一份。
+ */
+val DvSafeTop: Dp
+    @Composable get() {
+        val density = LocalDensity.current
+        return with(density) {
+            maxOf(
+                WindowInsets.statusBars.getTop(density),
+                WindowInsets.displayCutout.getTop(density),
+            ).toDp()
+        }
+    }
+
+/** 页面顶部让出状态栏 / 刘海；普通内容页用 [DvScaffold] 就够了。 */
+@Composable
+fun Modifier.dvSafeTopPadding(): Modifier = padding(top = DvSafeTop)
+
+/**
+ * 播放页顶栏用：竖着让出状态栏 / 刘海，横着让出左右两侧的挖孔
+ * （横屏时刘海跑到左边，返回键不能再贴在 x=0 上）。
+ */
+@Composable
+fun Modifier.dvSafeEdgesPadding(): Modifier {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val cutout = WindowInsets.displayCutout
+    val top = maxOf(
+        WindowInsets.statusBars.getTop(density),
+        cutout.getTop(density),
+    )
+    return with(density) {
+        padding(
+            start = cutout.getLeft(density, layoutDirection).toDp(),
+            top = top.toDp(),
+            end = cutout.getRight(density, layoutDirection).toDp(),
+        )
+    }
+}

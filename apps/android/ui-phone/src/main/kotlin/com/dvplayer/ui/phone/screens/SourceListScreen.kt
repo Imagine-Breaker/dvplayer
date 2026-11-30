@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.sp
 import com.dvplayer.core.MediaLibrary
 import com.dvplayer.core.SourceConfig
 import com.dvplayer.core.SourceConnection
-import com.dvplayer.design.DvFonts
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvPageInset
 import com.dvplayer.design.DvSpace
@@ -183,18 +182,31 @@ private fun LibraryHeader(
             .fillMaxWidth()
             .padding(start = DvPageInset, end = DvPageInset, top = 10.dp),
     ) {
-        // 标题和工具条同一行：标题居左、胶囊居右。竖着排会让右上角空出
-        // 一大块，标题反而被挤到工具条下面，看起来像两组不相干的东西。
+        // 标题 + 数量在左，工具条在右，同一行。标题不再垂直居中于胶囊——
+        // 那样它的顶边会被压低 6dp，和设置 / 观看页的标题对不齐。用 Top 对齐，
+        // 左列自己排「标题 + 数量」，下面的正文从行底（胶囊高度）开始。
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
         ) {
-            Text(
-                "媒体库",
-                style = DvType.PageTitle,
-                color = p.text,
-                modifier = Modifier.weight(1f),
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "媒体库",
+                    style = DvType.PageTitle,
+                    color = p.text,
+                )
+                Text(
+                    text = buildString {
+                        append("$total 个源")
+                        if (total > 0) append(" · $connected 个已连接")
+                        if (connecting) append(" · 正在连接")
+                        else if (trouble > 0) append(" · $trouble 个需要处理")
+                    },
+                    style = DvType.Micro,
+                    color = if (trouble > 0 && !connecting) p.warning else p.faint,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+            }
             LibraryToolbar(
                 view = view,
                 sort = sort,
@@ -205,17 +217,8 @@ private fun LibraryHeader(
                 onSort = onSort,
             )
         }
-        Text(
-            text = buildString {
-                append("$total 个源")
-                if (total > 0) append(" · $connected 个已连接")
-                if (connecting) append(" · 正在连接")
-                else if (trouble > 0) append(" · $trouble 个需要处理")
-            },
-            style = DvType.Micro,
-            color = if (trouble > 0 && !connecting) p.warning else p.faint,
-            modifier = Modifier.padding(top = 3.dp, bottom = 12.dp),
-        )
+        // 胶囊底部到正文之间的呼吸；比原来的 12dp 少一点，因为数量行已经在线内。
+        Box(Modifier.height(10.dp))
     }
 }
 
@@ -775,7 +778,6 @@ private fun MetricsLine(
                 SpanStyle(
                     color = p.muted,
                     fontWeight = FontWeight.SemiBold,
-                    fontFamily = DvFonts.Latin,
                 ),
             ) {
                 append(metric.count?.toString() ?: "—")

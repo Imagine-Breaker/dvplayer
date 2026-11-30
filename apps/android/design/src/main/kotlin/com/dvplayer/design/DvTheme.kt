@@ -245,7 +245,6 @@ object DvType {
     )
     /** 缩略图角标（1080p / 播放中 / 时长）：唯一允许小于 10.5sp 的地方。 */
     val Badge = TextStyle(
-        fontFamily = DvFonts.Latin,
         fontSize = 9.sp,
         lineHeight = 11.sp,
         fontWeight = FontWeight.Bold,
@@ -253,7 +252,6 @@ object DvType {
     )
     /** 大号数字（集数、时长、码率）：表格数字，滚动时不跳。 */
     val Numeral = TextStyle(
-        fontFamily = DvFonts.Latin,
         fontSize = 17.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.Bold,

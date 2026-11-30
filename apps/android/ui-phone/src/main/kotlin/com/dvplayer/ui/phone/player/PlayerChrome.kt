@@ -48,7 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dvplayer.design.DvFonts
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.DvOnImage
@@ -93,6 +92,37 @@ fun IconAction(
     }
 }
 
+/**
+ * 控制层的「底气」：顶上 / 底下的半透明压暗层。
+ *
+ * 视频是 SurfaceView，Compose 拿不到它背后的像素，做不了逐帧的背景模糊；
+ * 这里用两端深、中间渐隐的黑色渐变代替——亮画面（雪景 / 天空）上白字和
+ * 白色图标才有对比，也不会像整块灰板那样把画面盖住。
+ */
+@Composable
+fun PlayerScrim(top: Boolean, modifier: Modifier = Modifier) {
+    val brush = if (top) {
+        Brush.verticalGradient(
+            0f to Color.Black.copy(alpha = 0.70f),
+            0.45f to Color.Black.copy(alpha = 0.34f),
+            1f to Color.Transparent,
+        )
+    } else {
+        Brush.verticalGradient(
+            0f to Color.Transparent,
+            0.30f to Color.Black.copy(alpha = 0.22f),
+            0.62f to Color.Black.copy(alpha = 0.58f),
+            1f to Color.Black.copy(alpha = 0.86f),
+        )
+    }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(if (top) 112.dp else 190.dp)
+            .background(brush),
+    )
+}
+
 /** 顶栏：关闭 / 片名 / PiP / 全屏 / 设置。 */
 @Composable
 fun PlayerTopBar(
@@ -101,6 +131,8 @@ fun PlayerTopBar(
     onPip: () -> Unit,
     onFullscreen: () -> Unit,
     onSettings: () -> Unit,
+    /** 网络缓冲 / 下载速度（字节每秒）；0 或低于 0.05 MB/s 不显示。 */
+    bufferSpeedBps: Long = 0,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -111,7 +143,7 @@ fun PlayerTopBar(
             .padding(start = 6.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconAction(DvIcon.Close, 20, onBack, contentDescription = "关闭")
+        IconAction(DvIcon.Close, 22, onBack, contentDescription = "关闭")
         Spacer(Modifier.width(4.dp))
         Text(
             text = title,
@@ -122,11 +154,23 @@ fun PlayerTopBar(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        IconAction(DvIcon.Pip, 20, onPip, contentDescription = "画中画")
+        // 缓冲 / 下载速度放在顶栏右侧（和桌面端一致），不和底部的规格 chip 抢位置：
+        // 竖屏短剧的规格行本来就排满了。
+        bufferSpeedLabel(bufferSpeedBps)?.let { speed ->
+            Text(
+                text = speed,
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                modifier = Modifier.padding(end = 6.dp),
+            )
+        }
+        IconAction(DvIcon.Pip, 22, onPip, contentDescription = "画中画")
         Spacer(Modifier.width(2.dp))
-        IconAction(DvIcon.Fullscreen, 18, onFullscreen, contentDescription = "全屏")
+        IconAction(DvIcon.Fullscreen, 20, onFullscreen, contentDescription = "全屏")
         Spacer(Modifier.width(2.dp))
-        IconAction(DvIcon.Gear, 20, onSettings, contentDescription = "设置")
+        IconAction(DvIcon.Gear, 22, onSettings, contentDescription = "设置")
     }
 }
 
@@ -152,16 +196,16 @@ fun PlayerBottomBar(
             .padding(start = 8.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconAction(DvIcon.Rewind, 24, onRewind, contentDescription = "快退 10 秒")
+        IconAction(DvIcon.Rewind, 26, onRewind, contentDescription = "快退 10 秒")
         Spacer(Modifier.width(8.dp))
         IconAction(
             if (paused) DvIcon.Play else DvIcon.Pause,
-            if (paused) 26 else 24,
+            if (paused) 28 else 26,
             onToggle,
             contentDescription = if (paused) "播放" else "暂停",
         )
         Spacer(Modifier.width(8.dp))
-        IconAction(DvIcon.Forward, 24, onForward, contentDescription = "快进 10 秒")
+        IconAction(DvIcon.Forward, 26, onForward, contentDescription = "快进 10 秒")
 
         Spacer(Modifier.weight(1f))
 
@@ -184,11 +228,11 @@ private fun PlayerToolActions(
     onSubtitle: () -> Unit,
 ) {
     if (hasEpisodes) {
-        IconAction(DvIcon.Episodes, 20, onEpisodes, contentDescription = "选集")
+        IconAction(DvIcon.Episodes, 22, onEpisodes, contentDescription = "选集")
     }
     SpeedAction(speed, onSpeed)
-    IconAction(DvIcon.Audio, 20, onAudio, contentDescription = "音轨")
-    IconAction(DvIcon.Subtitle, 22, onSubtitle, contentDescription = "字幕")
+    IconAction(DvIcon.Audio, 22, onAudio, contentDescription = "音轨")
+    IconAction(DvIcon.Subtitle, 24, onSubtitle, contentDescription = "字幕")
 }
 
 /** 倍速用「1.0×」而不是时钟图标：一眼能看出当前是不是非 1 倍。 */
@@ -217,13 +261,26 @@ private fun SpeedAction(speed: Float, onClick: () -> Unit) {
     }
 }
 
-/** 规格行的一格。 */
+/** 缓冲 / 下载速度：0.05 MB/s 以下当没有（和桌面端一致）。 */
+private fun bufferSpeedLabel(bytesPerSecond: Long): String? {
+    val mb = bytesPerSecond / 1024.0 / 1024.0
+    return if (mb >= 0.05) "↓ %.1f MB/s".format(mb) else null
+}
+
+/**
+ * 规格行的一格。
+ *
+ * 字号必须显式给：不写就继承 Material 的 16sp，比下面的时间码（10–11sp）
+ * 还大，HEVC / 1080p 这行会喧宾夺主。这里固定 10sp，只比角标略大。
+ */
 @Composable
 fun SpecChip(text: String, accent: Boolean = false) {
     Text(
         text = text,
         color = Color.White,
-        fontFamily = DvFonts.Latin,
+        fontSize = 10.sp,
+        lineHeight = 12.sp,
+        fontWeight = FontWeight.Medium,
         modifier = Modifier
             .background(
                 if (accent) DvTheme.palette.accent.copy(alpha = 0.24f) else Color(0x66000000),
@@ -277,15 +334,20 @@ fun PlayerProgress(
         // 命中区留高，线画在靠下：视觉上贴近按钮，手指也好点。
         val cy = size.height * 0.7f
         val line = 2.dp.toPx()
+        // 三段要一眼分得开：已播 = 强调色，已缓冲 = 亮白，未缓冲 = 中性深灰。
+        // 用不透明色而不是白色半透：半透会和底下的画面混色，亮画面上「已缓冲」
+        // 和「未缓冲」会挤成同一个灰度。压在底部渐变压暗层上时，固定色反而更稳。
+        val trackColor = Color(0xFF4A4B50)
+        val bufferColor = Color(0xFFDADBE1)
         val radius = CornerRadius(line / 2f)
         drawRoundRect(
-            color = white22,
+            color = trackColor,
             topLeft = Offset(0f, cy - line / 2f),
             size = Size(size.width, line),
             cornerRadius = radius,
         )
         drawRoundRect(
-            color = white55,
+            color = bufferColor,
             topLeft = Offset(0f, cy - line / 2f),
             size = Size(size.width * buffered, line),
             cornerRadius = radius,
@@ -363,7 +425,6 @@ fun PlayerBottomChrome(
             Text(
                 text = formatTime(positionMs),
                 color = Color.White,
-                fontFamily = DvFonts.Latin,
                 fontSize = timeSize,
                 fontWeight = FontWeight.Medium,
             )
@@ -379,7 +440,6 @@ fun PlayerBottomChrome(
             Text(
                 text = formatTime(model.durationMs),
                 color = Color.White,
-                fontFamily = DvFonts.Latin,
                 fontSize = timeSize,
             )
         }
@@ -392,16 +452,16 @@ fun PlayerBottomChrome(
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconAction(DvIcon.Rewind, 24, onRewind, contentDescription = "快退 10 秒")
+                IconAction(DvIcon.Rewind, 26, onRewind, contentDescription = "快退 10 秒")
                 Spacer(Modifier.width(8.dp))
                 IconAction(
                     if (paused) DvIcon.Play else DvIcon.Pause,
-                    if (paused) 26 else 24,
+                    if (paused) 28 else 26,
                     onToggle,
                     contentDescription = if (paused) "播放" else "暂停",
                 )
                 Spacer(Modifier.width(8.dp))
-                IconAction(DvIcon.Forward, 24, onForward, contentDescription = "快进 10 秒")
+                IconAction(DvIcon.Forward, 26, onForward, contentDescription = "快进 10 秒")
                 Spacer(Modifier.weight(1f))
                 PlayerToolActions(
                     speed = model.speed,

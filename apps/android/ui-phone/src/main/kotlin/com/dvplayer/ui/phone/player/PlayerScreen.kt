@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +39,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.dvplayer.design.dvSafeEdgesPadding
+import com.dvplayer.design.dvSafeTopPadding
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -310,6 +311,7 @@ fun PlayerScreen(
     val shownModel = model.copy(
         durationMs = durationMs,
         bufferedMs = playback?.bufferedMs ?: model.bufferedMs,
+        bufferSpeedBps = playback?.bufferSpeedBps ?: model.bufferSpeedBps,
         speed = playback?.speed ?: model.speed,
         chips = liveChips,
     )
@@ -461,15 +463,20 @@ fun PlayerScreen(
         Box(modifier = Modifier.fillMaxSize().then(gestures))
 
         if (!locked && chromeVisible && !inPip) {
+            // 上下各压一层渐变：亮画面上顶栏图标和底部时间码才不会糊成一片。
+            PlayerScrim(top = true, modifier = Modifier.align(Alignment.TopCenter))
+            PlayerScrim(top = false, modifier = Modifier.align(Alignment.BottomCenter))
             PlayerTopBar(
                 title = model.title,
                 onBack = onBack,
                 onPip = onPip,
                 onFullscreen = onToggleFullscreen,
                 onSettings = { menuOpen = true },
+                bufferSpeedBps = shownModel.bufferSpeedBps,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .statusBarsPadding(),
+                    // 沉浸式下要让出刘海：竖屏在顶上，横屏跑到左边。
+                    .dvSafeEdgesPadding(),
             )
             PlayerSideActions(
                 locked = locked,
@@ -528,7 +535,7 @@ fun PlayerScreen(
                 PlayerHintBubble(
                     text = "${formatTime(seekPreviewMs)} / ${formatTime(durationMs)}",
                     modifier = Modifier
-                        .statusBarsPadding()
+                        .dvSafeTopPadding()
                         .padding(top = 48.dp),
                 )
             }

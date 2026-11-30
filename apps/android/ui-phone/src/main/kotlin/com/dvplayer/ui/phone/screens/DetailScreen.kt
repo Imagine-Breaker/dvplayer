@@ -66,9 +66,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
-import com.dvplayer.design.DvFonts
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvOnImage
+import com.dvplayer.design.DvSafeTop
 import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
@@ -716,11 +716,11 @@ private fun DetailBody(
             )
         }
 
-        // 返回：黑底半透明圆，压在图上。
+        // 返回：黑底半透明圆，压在图上。顶部让出刘海，别被镜头挡住。
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 16.dp, top = 10.dp)
+                .padding(start = 16.dp, top = 10.dp + DvSafeTop)
                 .size(36.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.40f))
@@ -898,7 +898,6 @@ private fun EpisodeCard(ep: MediaItem, active: Boolean = false, onClick: () -> U
             if (number != null) {
                 Text(
                     "E%02d".format(number),
-                    fontFamily = DvFonts.Latin,
                     fontSize = DvType.Badge.fontSize,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -1043,7 +1042,6 @@ private fun Chip(text: String) {
     Text(
         text = text,
         // 规格全是拉丁（720p / SDR / 1080×1920）；「26 集」的汉字会自然回落系统字体。
-        fontFamily = DvFonts.Latin,
         fontSize = DvType.Caption.fontSize,
         color = if (onImage) DvOnImage.Primary else p.subtle,
         modifier = Modifier

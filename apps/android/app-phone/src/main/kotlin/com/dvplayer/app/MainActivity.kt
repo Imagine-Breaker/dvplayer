@@ -27,7 +27,7 @@ class MainActivity : ComponentActivity() {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-        enterFullscreen()
+        applySystemBars()
         setContent {
             PhoneApp(
                 onPlay = { itemId, seriesId ->
@@ -42,10 +42,11 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 每次回到前台都重新隐藏一次。
+     * 每次回到前台都重新摆一次系统栏。
      *
-     * 从播放页返回、弹过输入法、插拔耳机都可能让系统栏自己冒出来；只在 onCreate
-     * 里隐藏一次会漏这些场景，页面就变回「有状态栏」的样子了。
+     * 状态栏留着（时间 / 电量 / 通知），内容页靠 `DvScaffold` 让出它的高度；
+     * 导航条收起来，把底部空间还给浮空 tab。从播放页返回、弹过输入法、插拔耳机
+     * 都可能让系统栏状态变化，只在 onCreate 里设一次会漏这些场景。
      */
     override fun onResume() {
         super.onResume()
@@ -55,14 +56,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) enterFullscreen()
+        if (hasFocus) applySystemBars()
     }
 
-    private fun enterFullscreen() {
+    private fun applySystemBars() {
         val controller = WindowInsetsControllerCompat(window, window.decorView)
-        // 从边缘上滑可以临时唤出系统栏，几秒后自己缩回去，不至于把人困在全屏里。
+        // 从边缘上滑可以临时唤出导航条，几秒后自己缩回去，不至于把人困在全屏里。
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        // 状态栏保留：刘海屏把它藏掉以后，顶部会空出一条和镜头一样高的白带。
+        controller.show(WindowInsetsCompat.Type.statusBars())
+        controller.hide(WindowInsetsCompat.Type.navigationBars())
     }
 }

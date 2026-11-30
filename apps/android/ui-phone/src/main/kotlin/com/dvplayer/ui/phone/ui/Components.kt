@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dvplayer.core.MediaItem
 import com.dvplayer.core.PlayRecord
-import com.dvplayer.design.DvFonts
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
@@ -132,7 +131,8 @@ fun RoundIconButton(
     glyph: DvGlyph,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 32.dp,
+    /** 二级页返回键统一 36dp（大图页和 ScreenHeader 一样大），别一页一个尺寸。 */
+    size: Dp = 36.dp,
     tint: Color? = null,
     onImage: Boolean = false,
 ) {
@@ -152,7 +152,8 @@ fun RoundIconButton(
             .clickableNoRipple(onClick),
         contentAlignment = Alignment.Center,
     ) {
-        DvGlyph(glyph, tint = fg, sizeDp = (size.value * 0.45f).toInt())
+        // 36dp 圆配 15dp 箭头，和大图页上的返回键同一个比例。
+        DvGlyph(glyph, tint = fg, sizeDp = (size.value * 0.42f).toInt())
     }
 }
 
@@ -172,7 +173,7 @@ fun ScreenHeader(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (onBack != null) {
-            RoundIconButton(DvGlyph.Back, onBack, size = 32.dp)
+            RoundIconButton(DvGlyph.Back, onBack)
         } else {
             Spacer(Modifier.width(8.dp))
         }
@@ -401,7 +402,6 @@ fun PosterCard(
             Text(
                 subtitle,
                 style = DvType.Micro,
-                fontFamily = DvFonts.Latin,
                 fontSize = DvType.Micro.fontSize,
                 color = p.faint,
                 maxLines = 1,
@@ -589,7 +589,6 @@ fun WideCard(
             Text(
                 subtitle,
                 style = DvType.Micro,
-                fontFamily = DvFonts.Latin,
                 fontSize = DvType.Micro.fontSize,
                 color = p.faint,
                 maxLines = 1,

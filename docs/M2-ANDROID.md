@@ -742,6 +742,14 @@ JVM 上用门控测试 `NfsLiveTest`（`NFS_LIVE=1 NFS_URL=...`）校准协议�
   专属目录部分 ROM 上 adb / 播放器读不到），先写 `.part`，用
   `Range: bytes=<已下载>-` 续传，服务器不回 206 就从头下，完成后改名。实测 11.9MB
   全新下载、5MB 断点续传后 `md5sum` 一致、离线播放正常。
+- **状态栏 / 刘海 / 挖孔**：内容页（`MainActivity`）改为**显示状态栏、只隐藏
+  导航栏**——整页沉浸时 `statusBars` 的 inset 是 0，刘海屏顶部会空出一条和镜头
+  一样高的白带，比遮住更难解释。顶部安全边取 `statusBars` 与 `displayCutout` 的
+  较大值（`DvSafeTop`）：普通页由 `DvScaffold` 留白，大图页（源首页 / 详情）
+  整页不缩、只把返回键压到刘海下面（`10.dp + DvSafeTop`）。播放页仍是全屏沉浸，
+  顶栏用 `dvSafeEdgesPadding()`，横屏时连左右挖孔一起让开。真机 OnePlus NE2210
+  （挖孔 128px / 42.7dp）验过：状态栏完整显示，媒体库标题与设置 / 观看页标题
+  齐平（y=181px），源首页 / 详情返回键、播放页关闭键都在镜头下方。
 - **边界**：无音轨的片源按 Home 后 Surface 被销毁，mpv 以显示为时钟不再推进，
   position 停住（带音轨不受影响）。播放器还没搬进服务——正式页要把
   MediaSession 与引擎一起搬进去，否则 Activity 被回收时播放会停。
@@ -759,7 +767,7 @@ JVM 上用门控测试 `NfsLiveTest`（`NFS_LIVE=1 NFS_URL=...`）校准协议�
 | --- | --- | --- |
 | 顶栏 | 40dp，半透明渐变压在画面上 | 同左，保留状态栏 |
 | 视频 | 铺满全屏（接内核后换成 `SurfaceView`） | 宽度 × 16:9，在顶栏下 |
-| 底部控制层 | 片名 + 规格 + 时间进度 + 44dp 按钮行合成一个 `PlayerBottomChrome`，背景全透明 | 同一个控件，竖屏只留进度 + 按钮，悬浮在画面内底部 |
+| 底部控制层 | 片名 + 规格 + 时间进度 + 44dp 按钮行合成一个 `PlayerBottomChrome`，背后压一层底部渐变 | 同一个控件，竖屏只留进度 + 按钮，悬浮在画面内底部 |
 | 视频下方 | — | 简介 + 选集横滑 |
 
 `PlayerBottomChrome` 把「片名 / 规格 / 时间进度 / 按钮」放在同一个 Column、
@@ -822,7 +830,7 @@ adb shell am start -n com.dvplayer.app/.PlaybackActivity \
 | --- | --- |
 | `PlaybackSession`（app-phone） | 建内核、把 `PlayerEvent` 翻成 `PlayerPlaybackState`、退出写回进度 |
 | `PlayerScreen`（ui-phone） | 受控：`playback` 为 null 时用 `PlayerUiModel` 的静态值（截图 / 预览），传入后位置 / 时长 / 暂停 / 倍速 / 轨道全听内核 |
-| `PlaybackActivity` | `Load.Ready` 带上 `PlaySource` + `EngineId` + DV profile；`SurfaceView` + `AndroidView` 出画 |
+| `PlaybackActivity` | `Load.Ready` 带上 `PlaySource` + `EngineId` + DV profile / `dvDetected`；`SurfaceView` + `AndroidView` 出画 |
 
 - 窗口 `ColorDrawable(BLACK)` + Compose 根节点 `Color.Transparent`，SurfaceView
   才能透出来；视频按 `videoAspect` 居中，横屏片上下留黑。
@@ -955,9 +963,10 @@ adb shell am start -n com.dvplayer.app/.PlaybackActivity \
 - hero 不再做模糊：底边压暗就能收干净，多一层模糊反而多出一条「模糊带」。
 - 详情页的播放键是强调色渐变胶囊（顶部提亮 18%、底部压深 20%）+ 1dp 白色
   描边；规格 chip 是「一档浅底 + 1dp 发丝边」的玻璃片，不再用白 0.22 的灰块。
-- 拉丁字体 Space Grotesk（可变字重，137KB）只给数字与英文用：时间码、规格
-  chip、集数角标、年份；汉字回落系统字体。海报卡改 12dp 圆角 + 发丝边 +
-  按压 0.97 回弹；首页 hero 文字按主题取白 / 深色，轮播指示改成拉长胶囊。
+- 字体回到系统 `sans-serif`：之前只给数字与英文打包的 Space Grotesk 与中文
+  混排时落差太明显，已连字体文件与 OFL 许可一起删掉；数字保留 `tnum`。海报卡改
+  12dp 圆角 + 发丝边 + 按压 0.97 回弹；首页 hero 文字按主题取白 / 深色，轮播
+  指示改成拉长胶囊。
 
 **真机验证**（HBY 5502 / 720×1280 / density 260）
 
@@ -1034,7 +1043,7 @@ adb shell am start -n com.dvplayer.app/.PlaybackActivity \
 | 抽屉高度 | ✓ 网络源 5 栏（含代理）一屏放得下、按钮贴底；本地目录 2 栏自动收短，不留空白；键盘弹起时抽屉整体上抬，代理栏与「保存」都在键盘之上 |
 | HTTP 代理 | ✓ 手机上直连 NAS 会被 reset，把源代理指向 Mac 上的调试 HTTP 代理后：登录、条目列表、详情、海报、`media/range` 拉流全部出现在代理日志里，mpv 正常出画；清空代理保存后立刻变成「连接被网络拦截」，证明三条路都真的走代理 |
 
-#### 7.9.7 播放缓冲（2026-11-30）
+#### 7.9.7 播放缓冲设置与播放层对比度（2026-11-30）
 
 - **播放缓冲**：设置 → 播放新增「播放缓冲」，256 MB / 512 MB / 1 GB / 2 GB /
   4 GB，默认 512 MB，存 `dv_playback`（`PlaybackPrefs`）。mpv 侧在 `load` 之前写
@@ -1047,6 +1056,16 @@ adb shell am start -n com.dvplayer.app/.PlaybackActivity \
   `bufferedPosition`（没有字节速度，不显示）。真机 fnOS 4K 65 Mbps 实测
   `cache-speed` 10.7 MB/s，缓存领先约 50 秒；46 秒短剧几秒内整段缓存完，
   进度条整条亮起「已缓冲」。
+- **控制层对比度**：亮画面上原来的「全透明」控制层白字不可读，现在上下各叠一层
+  渐变（顶 0.70、底 0.86）。视频是 SurfaceView，Compose 拿不到背后的像素，
+  `Modifier.blur` 只能糊自己的内容，做不到背景模糊，所以用渐变；视觉上等效，
+  也不额外耗 GPU。
+- **进度条**：已播 = 强调色、已缓冲 = `#DADBE1`、未缓冲 = `#4A4B50`，三段一眼
+  分得开；之前的两段白色半透在亮画面上几乎一样，还跟着底下的画面变色。
+- **无海报的源首页**：本地目录这类 hero 为空的源，顶部窄栏改用页面底色 +
+  深色返回键 / 源名（源首页原来恒用白字压在图上，浅色主题下几乎看不见）。
+  真机 OnePlus NE2210 验证：本地源首页返回键和源名清晰，4K / 短剧两种网络源的
+  速度行、三层进度条、上下渐变都正常。
 
 #### 7.9.6 播放失败提示与本地源多目录（2026-11-30）
 

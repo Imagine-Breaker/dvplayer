@@ -54,9 +54,9 @@ import com.dvplayer.core.MediaDetail
 import com.dvplayer.core.MediaItem
 import com.dvplayer.core.MediaLibrary
 import com.dvplayer.core.PlayRecord
-import com.dvplayer.design.DvFonts
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvSkeleton
+import com.dvplayer.design.DvSafeTop
 import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
@@ -257,7 +257,6 @@ fun SourceHomeScreen(
                                     Text(
                                         text,
                                         fontSize = DvType.Caption.fontSize,
-                                        fontFamily = DvFonts.Latin,
                                         color = onHero,
                                         modifier = Modifier
                                             .clip(chipShape)
@@ -322,28 +321,44 @@ fun SourceHomeScreen(
                     }
                 }
 
+                // 没有带图条目时 hero 只剩一条 96dp 的窄栏（本地目录常见）。
+                // 此时底下不是剧照，而是页面底色：返回键和白字都要换成普通页
+                // 的样式，否则白字压在浅色底上几乎看不见。
+                val onImage = hero != null
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 16.dp, top = 10.dp),
+                        // 沉浸式下状态栏 inset 是 0，靠刘海安全边把返回键压到镜头下面。
+                        .padding(start = 16.dp, top = 10.dp + DvSafeTop),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(RoundedCornerShape(percent = 50))
-                            .background(Color.Black.copy(alpha = 0.40f))
+                            .background(
+                                if (onImage) Color.Black.copy(alpha = 0.40f) else p.surface,
+                            )
+                            .border(
+                                1.dp,
+                                if (onImage) Color.White.copy(alpha = 0.18f) else p.divider,
+                                RoundedCornerShape(percent = 50),
+                            )
                             .clickableNoRipple(onBack)
                             .minimumInteractiveComponentSize(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        DvGlyph(glyph = DvGlyph.Back, tint = DvOnImage.Icon, sizeDp = 15)
+                        DvGlyph(
+                            glyph = DvGlyph.Back,
+                            tint = if (onImage) DvOnImage.Icon else p.text,
+                            sizeDp = 15,
+                        )
                     }
                     Text(
                         config?.name ?: sourceId,
                         fontSize = DvType.SectionTitle.fontSize,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = if (onImage) Color.White else p.text,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 11.dp),
