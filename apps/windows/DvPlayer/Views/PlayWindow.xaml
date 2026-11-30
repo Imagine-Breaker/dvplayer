@@ -173,7 +173,7 @@
       <!-- 选集面板（右侧中部弹出） -->
       <Border x:Name="EpisodePanel" HorizontalAlignment="Right" VerticalAlignment="Center"
               Width="380" MaxHeight="580" Margin="0,0,74,0" Visibility="Collapsed"
-              Background="#F2141419" BorderBrush="#26FFFFFF" BorderThickness="1"
+              Background="{DynamicResource OnImagePanelBrush}" BorderBrush="#26FFFFFF" BorderThickness="1"
               CornerRadius="14" Padding="8">
         <Grid>
           <Grid.RowDefinitions>
@@ -241,7 +241,7 @@
       <!-- 媒体信息（「更多」里打开） -->
       <Border x:Name="MediaInfoPanel" HorizontalAlignment="Right" VerticalAlignment="Center"
               Width="380" MaxHeight="520" Margin="0,0,74,0" Visibility="Collapsed"
-              Background="#F2141419" BorderBrush="#26FFFFFF" BorderThickness="1"
+              Background="{DynamicResource OnImagePanelBrush}" BorderBrush="#26FFFFFF" BorderThickness="1"
               CornerRadius="14" Padding="18,14">
         <StackPanel>
           <Grid Margin="0,0,0,10">

@@ -874,7 +874,7 @@ struct PlayerView: View {
         }
         .frame(width: panelWidth)
         .frame(maxHeight: panelMaxHeight)
-        .background(Color(hex: 0x141419).opacity(0.96),
+        .background(Theme.onImagePanelBg,
                     in: RoundedRectangle(cornerRadius: Theme.radiusCard))
         .overlay {
             RoundedRectangle(cornerRadius: Theme.radiusCard)
@@ -930,7 +930,7 @@ struct PlayerView: View {
         }
         .frame(width: panelWidth)
         .frame(maxHeight: panelMaxHeight)
-        .background(Color(hex: 0x141419).opacity(0.96),
+        .background(Theme.onImagePanelBg,
                     in: RoundedRectangle(cornerRadius: Theme.radiusCard))
         .overlay {
             RoundedRectangle(cornerRadius: Theme.radiusCard)
@@ -1018,7 +1018,7 @@ struct PlayerView: View {
         }
         .frame(width: panelWidth)
         .frame(maxHeight: min(panelMaxHeight, 520))
-        .background(Color(hex: 0x141419).opacity(0.96),
+        .background(Theme.onImagePanelBg,
                     in: RoundedRectangle(cornerRadius: Theme.radiusCard))
         .overlay {
             RoundedRectangle(cornerRadius: Theme.radiusCard)
