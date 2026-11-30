@@ -114,6 +114,47 @@ exe 的图标来自 `Assets/DvPlayer.ico`（`ApplicationIcon`），侧栏左上�
 琥珀圆角块 + 摄像机，16–32 px 用简化成三角形的版本。换配色只需改脚本里的
 `AMBER_*` / `INK` 再跑一次（会同时更新 `assets/branding/` 下给 macOS 用的那份）。
 
+## mpv（自建共享链接）
+
+发布包里的 `mpv\` 不是上游的静态构建，而是本仓库自己编的共享链接版本：
+
+```bash
+# 在 MSYS2 MINGW64 里跑（脚本自己把 /mingw64/bin 放到 PATH 最前面）
+/d/msys64/usr/bin/bash -lc "/d/dvplayer/scripts/windows/build-mpv-shared.sh"
+```
+
+| 环境变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `ROOT` | 脚本往上两级的仓库根 | 源码 / 产物都相对它 |
+| `PREFIX` | `$ROOT/prefix-win` | 依赖装这里（CI 缓存这个目录） |
+| `SRC` | `$ROOT/build/src-win` | 源码树；放一份 `src-win.tar.gz` 会自动解开 |
+| `DL` | `$ROOT/build/dl` | 源码包缓存 |
+| `OUT` | `$ROOT/out/mpv-shared` | 最终 `mpv.exe` + DLL，打包脚本直接用它 |
+| `JOBS` | `nproc` | 并行数 |
+
+版本组（FFmpeg n9.0.2 / libplacebo v7.387.0 / libass 0.17.4 / libbluray 1.5.0 /
+libdvdread+libdvdnav 7.0.0 / Lua 5.2.4 / mpv `1eb941f`）写在脚本开头，和
+`scripts/build-deps-macos.sh` 对齐。改任何一个版本都要在真机上重跑 DV P7 FEL
+和盘内菜单。
+
+几个容易踩的点：
+
+- **libplacebo 必须 `-Dshaderc=enabled`**。关掉时能编过，但 gpu-next 起 D3D11
+  上下文会报 `Failed initializing any SPIR-V compiler`，播放直接失败。
+- **libass 用 DirectWrite**（`-Dfontconfig=disabled -Ddirectwrite=enabled`），
+  否则要额外带 glib / pcre / iconv 一串 DLL。
+- **libdvdread / libdvdnav 7.0.0 已经是 meson**，不是 `./configure`。
+- **Lua 要编 `linit.c`**（`luaL_openlibs` 在里面），漏了 mpv 链接失败。
+- **GPL 要开**（`-Dgpl=true`）：DVD 盘内菜单走 `dvdnav://`，只有 GPL 构建有。
+- 产物里 `mpv.com`（控制台包装）也要带，盘内标题探测靠它读 stdout。
+
+打包机 4 核冷缓存一轮 30-35 分钟；依赖编完后重编 mpv 只要几分钟。脚本用
+`$SRC/.mpv-shared.lock` 防止两个构建同时写同一个 prefix。
+
+体积基线：`mpv.exe` 3.3 MB，`mpv\` 40 个文件 65.8 MB（官方静态版单文件
+116.2 MB）。打出来的 portable zip 89.9 MB、setup 64.5 MB。详见
+[ADR-0012](adr/0012-windows-libmpv-backend.md)。
+
 ## 发布打包
 
 `apps/windows/packaging/build-release.ps1` 用**同一份自包含 win-x64 发布目录**
@@ -132,7 +173,8 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\build-core.ps1
 powershell -ExecutionPolicy Bypass -File apps\windows\packaging\build-release.ps1
 ```
 
-常用参数：`-Version 0.1.1`、`-MpvDir <目录>`（默认 `D:\dvplayer\mpv`）、
+常用参数：`-Version 0.1.1`、`-MpvDir <目录>`（默认仓库里的 `out\mpv-shared`，
+即上面自建出来的那份）、
 `-SkipPublish`（复用 `out\release\payload`）、`-SkipPortable` / `-SkipInstaller`。
 第一次出安装版时如果找不到 `ISCC.exe`，脚本会下载 Inno Setup 静默装到
 `tools\innosetup`（需要联网；本机若已装 `C:\Program Files (x86)\Inno Setup 6`
@@ -257,7 +299,7 @@ DvPlayer.exe --screenshot D:\dvplayer\tmp\ui
 | | 打包机 | CI |
 | --- | --- | --- |
 | Rust 目标 | `x86_64-pc-windows-gnu`（`scripts\windows\build-core.ps1`） | `x86_64-pc-windows-msvc`（runner 自带） |
-| mpv | `D:\dvplayer\mpv` | 下载钉死的 shinchiro 构建（`MPV_RELEASE_TAG` / `MPV_ASSET`） |
+| mpv | 只用打包机上的 `out\mpv-shared` | 同一支 `build-mpv-shared.sh` 现编（缓存 `prefix-win`，key 是脚本哈希） |
 | Inno Setup | `tools\innosetup` 或系统安装 | 脚本自己下载（`DVPLAYER_GH_PROXY=''` 直连） |
 
 `build-release.ps1` 的 `-CoreDll <路径>` 或 `DVPLAYER_CORE_DLL` 环境变量可以

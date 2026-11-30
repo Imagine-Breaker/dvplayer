@@ -41,17 +41,20 @@ Windows 壳是 WPF（`apps/windows/DvPlayer`），视频交给官方 mpv 子进�
   资源区只有一个来源时也显示那一行，箭头隐藏。
 - 自检：`--appearance light|dark|system`、`--accent blue|7C3AED|custom:3B82F6`，都不写回设置。
 
-## 2. 播放后端：子进程（默认）/ 进程内 libmpv
+## 2. 播放后端：自建共享链接 mpv（子进程默认）
+
+`mpv\` 里是 `scripts/windows/build-mpv-shared.sh` 从源码编出来的**共享链接**
+mpv：`mpv.exe` 3.3 MB，旁边 37 个 DLL（FFmpeg / libplacebo / libass /
+libbluray / libdvdnav / shaderc / dav1d…），整个目录 65.8 MB。官方 shinchiro
+构建是单文件静态 116 MB，换成自建后 portable zip 从 115.0 MB 降到 89.9 MB、
+setup 从 83.5 MB 降到 64.5 MB。版本组、编译选项和实测数据见
+[ADR-0012](adr/0012-windows-libmpv-backend.md)。
 
 默认是子进程：`mpv\mpv.exe --wid` + 命名管道 IPC。打包时用
-`-Backend libmpv -MpvDir <shinchiro dev 包解压目录>` 可以换成进程内的
-`libmpv-2.dll`（C API，仍然是 `wid`，不是 render API），运行时再设
-`DVPLAYER_MPV_BACKEND=libmpv` 才会走这条路。
-
-体积上**两者几乎一样**：官方 dev 包的 `libmpv-2.dll` 也是静态链接（116 MB，
-和 `mpv.exe` 相同），实测 zip 只差 2.9 MB。默认保持子进程（崩溃隔离）。DV P7
-FEL 在进程内后端已真机验证通过，细节和实测数据见
-[ADR-0012](adr/0012-windows-libmpv-backend.md)。
+`-Backend libmpv` 可以换成进程内的 `libmpv-2.dll`（C API，仍然是 `wid`，不是
+render API），运行时再设 `DVPLAYER_MPV_BACKEND=libmpv` 才会走这条路。自建
+构建里 `libmpv-2.dll` 也是共享链接的（3.3 MB），依赖同一批 DLL。默认仍保持
+子进程（崩溃隔离），DV P7 FEL 两个后端都真机验证过。
 
 日志：mpv 自己的日志两个后端都写到 `%LOCALAPPDATA%\dvplayer\mpv.log`
 （进程内后端靠 `log-file`，子进程靠重定向 stderr）；进程内后端还有
