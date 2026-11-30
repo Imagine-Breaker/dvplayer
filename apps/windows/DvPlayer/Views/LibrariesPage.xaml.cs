@@ -41,7 +41,13 @@ public partial class LibrariesPage : Page
     private string? _shownHeroId;
     private string? _shownHeroPath;
 
-    private readonly DispatcherTimer _heroTimer = new() { Interval = TimeSpan.FromSeconds(7) };
+    private readonly DispatcherTimer _heroTimer = new() { Interval = TimeSpan.FromSeconds(8) };
+
+    /// <summary>聚焦横幅换帧：MainWindow 拿它把同一张图映到 rail 玻璃底。</summary>
+    public event Action<System.Windows.Media.Imaging.BitmapSource?>? HeroBackdropChanged;
+
+    /// <summary>当前落在背景上的那一帧（新打开页面时补发给 rail 镜像）。</summary>
+    public System.Windows.Media.Imaging.BitmapSource? CurrentHeroBackdrop { get; private set; }
 
     // —— 启动计时（--timing 时写日志，定位首页为什么慢）——
     private static readonly System.Diagnostics.Stopwatch StartupClock =
@@ -370,7 +376,8 @@ public partial class LibrariesPage : Page
 
         var sourceName = services.Connections.FirstOrDefault(c => c.Id == sourceId)?.Name
                          ?? services.Settings.Sources.FirstOrDefault(s => s.Id == sourceId)?.Name;
-        _sourceTitle = sourceName
+        _sourceTitle = sourceId == MainWindow.ScopeAll ? "全部源"
+                       : sourceName
                        ?? services.Connections.FirstOrDefault(c => c.Ok)?.Name
                        ?? "媒体库";
         StatusText.Text = "正在读取…";
@@ -619,8 +626,12 @@ public partial class LibrariesPage : Page
                             !string.IsNullOrWhiteSpace(d.PosterPath))
                 // 有横版图的排前面：竖版海报裁成横幅会放大、也不好看。
                 .OrderBy(d => string.IsNullOrWhiteSpace(d.BackdropPath) ? 1 : 0)
+                .ThenByDescending(d => HeroQuality(d.Title))
                 .ThenBy(d => string.IsNullOrWhiteSpace(d.Overview) ? 1 : 0)
                 .ThenByDescending(d => d.Rating ?? 0)
+                // 同标题跨源去重：排序已把高清顶在前面，留第一条。
+                .GroupBy(d => HeroTitleKey(d.Title))
+                .Select(g => g.First())
                 .Take(8)
                 .Select(ToHero));
             return;
@@ -629,8 +640,26 @@ public partial class LibrariesPage : Page
         _heroPool.AddRange(pages
             .SelectMany(p => p.Items)
             .Where(item => !string.IsNullOrWhiteSpace(item.PosterPath))
+            .GroupBy(item => HeroTitleKey(item.Title))
+            .Select(g => g.First())
             .Take(8)
             .Select(ToHeroFromItem));
+    }
+
+    /// <summary>标题归一化键：跨源的同名条目（空格/大小写/标点差异）算一个。</summary>
+    private static string HeroTitleKey(string? title) =>
+        new string((title ?? "").Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+
+    /// <summary>清晰度档位：4K > 1080 > 未知。同标题跨源去重时优先高清。</summary>
+    private static int HeroQuality(string? title)
+    {
+        var t = (title ?? "").ToLowerInvariant();
+        if (t.Contains("4k") || t.Contains("2160"))
+        {
+            return 2;
+        }
+
+        return t.Contains("1080") ? 1 : 0;
     }
 
     private void ApplyRecords(IReadOnlyList<PlayRecordDto> records, string? sourceId, bool sourceOk)
@@ -1030,7 +1059,8 @@ public partial class LibrariesPage : Page
 
         var hero = _heroPool[_heroIndex];
         HeroTitle.Text = hero.Title;
-        HeroMeta.Text = hero.Meta;
+        // 跨源轮播：kicker 标注这一帧来自哪台服务器（单源不标）。
+        HeroMeta.Text = HeroKicker(hero.Id) + hero.Meta;
         HeroOverview.Text = hero.Overview;
         HeroChips.ItemsSource = hero.Chips;
         HeroChips.Visibility = hero.Chips.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1080,6 +1110,30 @@ public partial class LibrariesPage : Page
         _shownHeroPath = hero.BackdropPath;
         HeroFade.BeginAnimation(OpacityProperty, null);
         HeroFade.Opacity = 0;
+
+        // rail 镜像玻璃跟同一帧。
+        CurrentHeroBackdrop = bitmap;
+        HeroBackdropChanged?.Invoke(bitmap);
+    }
+
+    /// <summary>「源名 · 」前缀：只在「全部源」范围里出现。hub 条目 id 带「源id:」前缀。</summary>
+    private static string HeroKicker(string heroId)
+    {
+        if (AppServices.Instance.Settings.LastSourceId != MainWindow.ScopeAll)
+        {
+            return "";
+        }
+
+        var colon = heroId.IndexOf(':');
+        if (colon <= 0)
+        {
+            return "";
+        }
+
+        var sourceId = heroId[..colon];
+        var name = AppServices.Instance.Connections.FirstOrDefault(c => c.Id == sourceId)?.Name
+                   ?? AppServices.Instance.Settings.Sources.FirstOrDefault(s => s.Id == sourceId)?.Name;
+        return string.IsNullOrEmpty(name) ? "" : name + " · ";
     }
 
     private void UpdateDots()

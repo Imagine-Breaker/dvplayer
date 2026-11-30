@@ -56,6 +56,9 @@ public partial class MainWindow : FluentWindow
         _globalSearchTimer.Tick += OnGlobalSearchDebounceTick;
         RailPinButton.IsChecked = RailPinned;
         ApplyShellLayout();
+        ThemeService.Changed += () => Dispatcher.BeginInvoke(() =>
+            RailMirror.Opacity = ThemeService.IsLight ? 0.14 : 0.22);
+        RailMirror.Opacity = ThemeService.IsLight ? 0.14 : 0.22;
 
         Loaded += OnLoaded;
 
@@ -2137,6 +2140,12 @@ public partial class MainWindow : FluentWindow
         {
             var settings = AppServices.Instance.Settings;
             var last = settings.LastSourceId;
+            if (last == ScopeAll)
+            {
+                OpenSource(ScopeAll);
+                return;
+            }
+
             if (!string.IsNullOrEmpty(last) &&
                 settings.Sources.Any(source => source.Id == last))
             {
@@ -2262,7 +2271,7 @@ public partial class MainWindow : FluentWindow
             .ToList();
 
         var selected = selectId ?? settings.LastSourceId;
-        if (items.All(i => i.Id != selected))
+        if (selected != ScopeAll && items.All(i => i.Id != selected))
         {
             // 记的源被删了或从没选过：退到第一个连上的。
             selected = (items.FirstOrDefault(i => i.Ok) ?? items.FirstOrDefault())?.Id;
@@ -2697,6 +2706,26 @@ public partial class MainWindow : FluentWindow
     {
         var settings = AppServices.Instance.Settings;
 
+        // 「全部源」：LastSourceId 写 "all"，首页认它就不做单源过滤，
+        // 库/海报/Hero 直接聚合所有已连接的源（核心本来就是跨源的）。
+        if (id == ScopeAll)
+        {
+            if (settings.LastSourceId == ScopeAll && ContentFrame.Content is LibrariesPage allPage)
+            {
+                allPage.SelectMediaTab();
+                RefreshSourceNav(null);
+                return;
+            }
+
+            settings.LastSourceId = ScopeAll;
+            settings.Save();
+            Trace.Write("open source id=all");
+            Nav.SelectedItem = null;
+            ContentFrame.Navigate(new LibrariesPage());
+            RefreshSourceNav(null);
+            return;
+        }
+
         // 已经在看这个源了：也许停在「收藏」或库内网格，回到媒体首页就行。
         if (settings.LastSourceId == id && ContentFrame.Content is LibrariesPage page)
         {
@@ -2826,6 +2855,12 @@ public partial class MainWindow : FluentWindow
 
     /// <summary>全局搜索逐字防抖：输入即搜，但别每个字符打一遍源。</summary>
     private readonly DispatcherTimer _globalSearchTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
+
+    /// <summary>顶栏源胶囊的跨源范围：正文不传源，核心聚合所有已连接源。</summary>
+    public const string ScopeAll = "all";
+
+    /// <summary>镜像跟片的首页：Hero 换帧时把新图映到 rail 玻璃底。</summary>
+    private LibrariesPage? _mirrorSource;
 
     /// <summary>导航栏是否常驻展开（Settings.RailPinned，快捷键 Ctrl+.）。</summary>
     private static bool RailPinned
@@ -2965,6 +3000,36 @@ public partial class MainWindow : FluentWindow
             _ => null,
         });
         ApplyShellLayout();
+
+        // rail 镜像只跟当前首页实例要帧；离开首页保留最后一帧。
+        var page = e.Content as LibrariesPage;
+        if (!ReferenceEquals(_mirrorSource, page))
+        {
+            if (_mirrorSource is not null)
+            {
+                _mirrorSource.HeroBackdropChanged -= OnHeroBackdrop;
+            }
+
+            _mirrorSource = page;
+            if (page is not null)
+            {
+                page.HeroBackdropChanged += OnHeroBackdrop;
+                ApplyRailMirror(page.CurrentHeroBackdrop);
+            }
+        }
+    }
+
+    private void OnHeroBackdrop(System.Windows.Media.Imaging.BitmapSource? bitmap) =>
+        Dispatcher.BeginInvoke(() => ApplyRailMirror(bitmap));
+
+    /// <summary>rail 镜像玻璃换帧；图没下来（null）留着上一张。</summary>
+    private void ApplyRailMirror(System.Windows.Media.Imaging.BitmapSource? bitmap)
+    {
+        if (bitmap is not null)
+        {
+            RailMirror.Source = bitmap;
+            RailMirrorHost.Visibility = Visibility.Visible;
+        }
     }
 
     // —— 顶栏：源胶囊 / 刷新 / 全局搜索 ——
@@ -2997,6 +3062,15 @@ public partial class MainWindow : FluentWindow
 
         var services = AppServices.Instance;
         var source = services.Settings.Sources.FirstOrDefault(s => s.Id == services.Settings.LastSourceId);
+        if (services.Settings.LastSourceId == ScopeAll)
+        {
+            SourcePillText.Text = "全部源";
+            SourcePillDot.Fill = services.Connections.Any(c => c.Ok)
+                ? FindBrush("SuccessBrush")
+                : FindBrush("FaintBrush");
+            return;
+        }
+
         if (source is null)
         {
             SourcePillText.Text = services.Settings.Sources.Count > 0 ? "媒体源" : "未添加源";

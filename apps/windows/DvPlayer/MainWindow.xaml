@@ -78,6 +78,18 @@
       </Border>
     </Grid>
 
+    <!-- rail 镜像玻璃：把首页聚焦横幅的当前帧映到图标栏底（对齐 macOS P3c）。
+         高斯模糊 + 低透明度（深色 0.22 / 浅色 0.14，代码里跟外观调）；
+         离开首页保留最后一帧，玻璃颜色不突断。 -->
+    <Border x:Name="RailMirrorHost" Width="56" HorizontalAlignment="Left"
+            Panel.ZIndex="30" Visibility="Collapsed" ClipToBounds="True">
+      <Image x:Name="RailMirror" Stretch="UniformToFill">
+        <Image.Effect>
+          <BlurEffect Radius="32" />
+        </Image.Effect>
+      </Image>
+    </Border>
+
     <!-- 图标导航栏 56：logo=首页 + 五个入口 + 底部说明没有；钉住在浮出面板底部。
          底色 GlassBrush 半透明，Win11 上让 Mica 的壁纸色透出来。 -->
     <Border x:Name="RailBorder" Width="56" HorizontalAlignment="Left"
@@ -285,6 +297,18 @@
           <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.35" Color="#000000" />
         </Border.Effect>
         <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto">
+          <StackPanel>
+            <!-- 跨源首页：正文不传源，核心把已连接源的库聚合成一份 -->
+            <Border CornerRadius="8" Padding="10,7" Cursor="Hand"
+                    MouseLeftButtonUp="OnSourcePopupItemClick" Tag="all">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="14"
+                           Width="18" TextAlignment="Center" VerticalAlignment="Center"
+                           Foreground="{DynamicResource MutedBrush}" />
+                <TextBlock Text="全部源" FontSize="13.5" Margin="10,0,0,0"
+                           VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" />
+              </StackPanel>
+            </Border>
           <ItemsControl x:Name="SourcePopupList">
             <ItemsControl.ItemTemplate>
               <DataTemplate>
@@ -316,6 +340,7 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+          </StackPanel>
         </ScrollViewer>
       </Border>
     </Popup>
