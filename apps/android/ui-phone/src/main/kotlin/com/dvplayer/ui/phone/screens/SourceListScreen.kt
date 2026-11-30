@@ -183,8 +183,18 @@ private fun LibraryHeader(
             .fillMaxWidth()
             .padding(start = DvPageInset, end = DvPageInset, top = 10.dp),
     ) {
-        // 工具条先出来（右上角），标题在它下面——和桌面端的服务器页一个次序。
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        // 标题和工具条同一行：标题居左、胶囊居右。竖着排会让右上角空出
+        // 一大块，标题反而被挤到工具条下面，看起来像两组不相干的东西。
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "媒体库",
+                style = DvType.PageTitle,
+                color = p.text,
+                modifier = Modifier.weight(1f),
+            )
             LibraryToolbar(
                 view = view,
                 sort = sort,
@@ -195,12 +205,6 @@ private fun LibraryHeader(
                 onSort = onSort,
             )
         }
-        Text(
-            "媒体库",
-            style = DvType.PageTitle,
-            color = p.text,
-            modifier = Modifier.padding(top = 8.dp),
-        )
         Text(
             text = buildString {
                 append("$total 个源")
