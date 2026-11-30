@@ -141,33 +141,41 @@ private struct RailView: View {
                 // 收起 = 整块面板滑进左缘裁剪窗口外（不是裁剩一条）。
                 .offset(x: open ? 0 : -Theme.railExpandedWidth)
                 .animation(Theme.navSpring, value: open)
+                .onHover(perform: hoverChanged)
             // 展开时胶囊淡掉：面板头部自带窗口按钮，别出现两套红绿灯。
             pill
                 .opacity(open ? 0 : 1)
                 .animation(.easeInOut(duration: 0.18), value: open)
+                .onHover(perform: hoverChanged)
+            // 悬停触发条：收起只有贴边 24px——整列 136 宽的透明层会把
+            // Hero 左半的播放 / 详情按钮的点击一起吞掉。展开后盖住整面板。
+            Color.clear
+                .frame(width: open ? Theme.railExpandedWidth : Theme.hoverEdgeWidth)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .contentShape(Rectangle())
+                .onHover(perform: hoverChanged)
         }
-        .frame(width: open ? Theme.railExpandedWidth : Theme.navPillWidth,
-               alignment: .leading)
+        .frame(width: Theme.railExpandedWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .clipped()
-        // 正文推挤走 ShellView 上的 navSpring，面板自己这条也要走同一条，
-        // 否则宽度和内容各滑各的。
-        .animation(Theme.navSpring, value: open)
-        .contentShape(Rectangle())
-        .onHover { inside in
-            hoverTask?.cancel()
-            guard !state.railPinned else { return }
-            if inside {
-                // 驻留 400ms 才预览展开：斜着路过一眼不该惊动正文。
-                hoverTask = Task {
-                    try? await Task.sleep(nanoseconds: 400_000_000)
-                    if !Task.isCancelled { state.railPreview = true }
-                }
-            } else {
-                hoverTask = Task {
-                    try? await Task.sleep(nanoseconds: 320_000_000)
-                    if !Task.isCancelled { state.railPreview = false }
-                }
+    }
+
+    /// 悬停状态机（三个区共用）：进 = 撤掉收回计时并驻留 400ms 预览展开；
+    /// 出 = 320ms 宽限后收回。区与区之间挪动时 leave 先于 enter 触发，
+    /// 宽限足够接上，不会出现「脚下换面板 → hover 丢 → 收回」的竞态。
+    private func hoverChanged(_ inside: Bool) {
+        hoverTask?.cancel()
+        guard !state.railPinned else { return }
+        if inside {
+            // 驻留 400ms 才预览展开：斜着路过一眼不该惊动正文。
+            hoverTask = Task {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                if !Task.isCancelled { state.railPreview = true }
+            }
+        } else {
+            hoverTask = Task {
+                try? await Task.sleep(nanoseconds: 320_000_000)
+                if !Task.isCancelled { state.railPreview = false }
             }
         }
     }
