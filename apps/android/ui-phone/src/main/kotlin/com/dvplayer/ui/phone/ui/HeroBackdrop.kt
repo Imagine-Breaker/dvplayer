@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,9 +88,15 @@ fun HeroBackdrop(
     imageOnly: Boolean = false,
     /** [imageOnly] 模式下图的实际高度，正文靠它决定从哪里开始。 */
     onImageHeight: (Dp) -> Unit = {},
+    /**
+     * [imageOnly] 模式下，图的下面再接一条**糊到看不出细节的延续**（高度见
+     * [GlassTail]）。详情页的信息板是一层半透明渐变压在这条带上，于是颜色从
+     * 图里一路流到页面底色，看起来是玻璃，不是一刀切。
+     */
+    glassTail: Boolean = false,
 ) {
     if (imageOnly) {
-        ImageOnlyBackdrop(path, modifier, onImageHeight)
+        ImageOnlyBackdrop(path, modifier, onImageHeight, glassTail)
         return
     }
 
@@ -230,21 +237,40 @@ fun HeroBackdrop(
 }
 
 /**
- * 图占顶部、下沿淡出到页面底色。
+ * 手机详情页图高上限（占屏高的比例）。
  *
- * 和上面那套「整页铺图 + 模糊 + 延伸」完全不同：这里不做任何模糊，
- * 图片按宽度铺满（保留原图比例，两边不裁），高度就是它的自然高度；
- * 下沿 50dp 渐变到页面底色，再往下全是底色。
+ * 横图按宽度铺满是 30% 上下，竖版剧照会到整屏；统一压到 30%，一屏里图、
+ * 标题、播放键、收藏都能露出来。
+ */
+private const val ImageMaxFraction = 0.30f
+
+/**
+ * 图下方的「玻璃尾带」高度（dp）。
+ *
+ * 把图下沿那一条裁出来重度模糊后接在图的下面：清晰图到它这里失去细节，
+ * 只剩颜色。详情页的信息板顶部的半透明渐变正好压在这条带上，所以过渡是
+ * 「图 → 糊掉的图 → 页面底色」，中间没有第二块颜色。
+ */
+internal val GlassTail = 150.dp
+
+/**
+ * 图占顶部，下沿接一条糊掉的延续（[GlassTail]），再往下是页面底色。
+ *
+ * 图按宽度铺满、高度不超过屏高 [ImageMaxFraction]（超出上下居中裁）；图本身
+ * 保持清晰，**不在自己身上淡出**——「图 → 页面底色」的过渡交给信息板的
+ * 半透明渐变，它压在尾带上，颜色就一路流下去了。
  */
 @Composable
 private fun ImageOnlyBackdrop(
     path: String?,
     modifier: Modifier,
     onImageHeight: (Dp) -> Unit,
+    glassTail: Boolean,
 ) {
     val repo = LocalRepo.current
     val p = DvTheme.palette
     var image by remember(path) { mutableStateOf<ImageBitmap?>(null) }
+    var tail by remember(path) { mutableStateOf<ImageBitmap?>(null) }
     var aspect by remember(path) { mutableStateOf(0f) }
     val density = LocalDensity.current
     // 这个 Composable 在详情页里位于可滚动容器内，constraints.maxHeight 是
@@ -260,17 +286,27 @@ private fun ImageOnlyBackdrop(
         // 横图在竖屏里就是这个高度，没法再高——再高就必须裁左右或拉变形。
         val fitH = if (aspect > 0f) widthDp * aspect else 0.dp
         // 竖版剧照按宽度铺满会有整屏高（常见 2:3 / 9:16 的剧照），第一屏全被图
-        // 占掉、信息层要滑一下才露出来。所以给图上沿高度设一个上限（屏高 54%），
-        // 超出的部分上下裁掉——剧照主体一般在中间，裁完仍然完整。
-        val maxH = screenH * 0.54f
+        // 占掉、信息层要滑一下才露出来；横图也常常铺到三分之一屏。所以给图高
+        // 设一个统一上限（屏高 30%）：超出的上下居中裁，主体一般都在中间。
+        val maxH = screenH * ImageMaxFraction
         val drawnH = if (fitH > maxH) maxH else fitH
 
-        LaunchedEffect(path, widthPx) {
+        LaunchedEffect(path, widthPx, widthDp, screenH, glassTail) {
             image = null
+            tail = null
             aspect = 0f
             val raw = path?.let { repo.bitmap(it) } ?: return@LaunchedEffect
-            aspect = raw.height.toFloat() / raw.width
+            val ratio = raw.height.toFloat() / raw.width
+            aspect = ratio
             image = withContext(Dispatchers.Default) { raw.asImageBitmap() }
+            if (glassTail && widthPx > 0) {
+                val tailPx = with(density) { GlassTail.toPx() }.roundToInt()
+                val fit = widthDp * ratio
+                val visible = if (fit > maxH && fit > 0.dp) (maxH / fit).coerceIn(0.05f, 1f) else 1f
+                tail = withContext(Dispatchers.Default) {
+                    glassTailBand(raw, visible, widthPx, tailPx).asImageBitmap()
+                }
+            }
         }
         LaunchedEffect(drawnH) { onImageHeight(drawnH) }
 
@@ -283,30 +319,24 @@ private fun ImageOnlyBackdrop(
                     .fillMaxWidth()
                     .height(drawnH)
                     .clipToBounds(),
-                contentScale = ContentScale.FillWidth,
+                // Crop 而不是 FillWidth：限高之后上下居中裁，主体不偏向顶部。
+                contentScale = ContentScale.Crop,
             )
 
-            // 图上沿完全清晰；从图内 88dp 处（离顶部够远）开始，
-            // 用一段渐变从 0 透明收到纯色（浅色白 / 深色黑），
-            // 并且正好在图的下沿收到纯色，之后一直是纯色。
-            // 终点必须落在图的下沿：若拖到图外，图的下边缘还留着一点图像、
-            // 紧接着就是纯底色，会看见「渐变没走完被纯色盖住」的那道边。
-            // 渐变要铺整个页面高度（图下面是页面底色），同样不能拿 constraints。
-            val containerPx = with(density) { (drawnH.coerceAtLeast(screenH)).toPx() }
-            fun at(dp: Dp) = (with(density) { dp.toPx() } / containerPx).coerceIn(0f, 1f)
-            val fadeBand = 88.dp
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to p.background.copy(alpha = 0f),
-                            at(drawnH - fadeBand) to p.background.copy(alpha = 0f),
-                            at(drawnH) to p.background,
-                            1f to p.background,
-                        ),
-                    ),
-            )
+            // 图不自己淡出：下沿接一条糊掉的延续（玻璃尾带），信息板的半透明
+            // 渐变压在这条带上，颜色从图里一路流到页面底色。
+            tail?.let {
+                Image(
+                    bitmap = it,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(GlassTail)
+                        .offset(y = drawnH)
+                        .clipToBounds(),
+                    contentScale = ContentScale.FillWidth,
+                )
+            }
 
             // 顶部只压一点点暗，给返回按钮（白箭头）留对比，图的整体亮度不动。
             Box(
@@ -608,6 +638,26 @@ private fun blurAxis(
     }
 }
 
+
+/**
+ * 图下沿那一条的「糊版」：只留颜色，没有细节。
+ *
+ * [visible] 是竖直方向露出来的比例（1 = 整张图都露着）；[ContentScale.Crop] 是
+ * 上下居中裁，所以下沿在源图的 `(1 + visible) / 2` 处，不是底边。取可见部分
+ * 的下半段（最多半张图）压扁到 [h] 像素，再走一次重度模糊。
+ */
+private fun glassTailBand(src: Bitmap, visible: Float, w: Int, h: Int): Bitmap {
+    val bottom = (((1f + visible) / 2f) * src.height).roundToInt().coerceIn(1, src.height)
+    val visibleH = (src.height * visible).roundToInt().coerceIn(1, src.height)
+    val bandH = (visibleH * 0.55f).roundToInt().coerceIn(1, visibleH)
+    val top = (bottom - bandH).coerceAtLeast(0)
+    val band = Bitmap.createBitmap(src, 0, top, src.width, bottom - top)
+    val scaled = Bitmap.createScaledBitmap(band, w, h, true)
+    if (band !== src) band.recycle()
+    val blurred = blur(scaled, w, h)
+    scaled.recycle()
+    return blurred
+}
 
 /** 逐行平均色：缩到 8 x 16 再按行取平均，够用且很快。 */
 private fun rowProfile(src: Bitmap, rows: Int = 16): List<Color> {

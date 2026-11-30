@@ -78,6 +78,7 @@ import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.design.pressScale
 import com.dvplayer.ui.phone.data.PhoneRepository
 import com.dvplayer.ui.phone.data.TrackPrefs
+import com.dvplayer.ui.phone.ui.GlassTail
 import com.dvplayer.ui.phone.ui.HeroBackdrop
 import com.dvplayer.ui.phone.ui.runtimeLabel
 import com.dvplayer.ui.phone.ui.cleanTitle
@@ -197,12 +198,17 @@ private fun DetailBody(
     // 背景图实际占的高度（由 HeroBackdrop 量出来）：手机的文字从图下沿往下排，
     // 首帧还没量到时先按 240dp 兜底。
     var backdropImageHeight by remember(itemId) { mutableStateOf(0.dp) }
-    val textTopPadding = if (twoColumn) {
-        0.dp
-    } else if (backdropImageHeight > 0.dp) {
-        backdropImageHeight + 30.dp
-    } else {
-        240.dp
+    // 没有剧照 / 海报的条目（本地文件、源没刮到图）不要留那 240dp 的空位：
+    // 图高量到 0 就说明确实没图，正文直接从顶上排。详情还没回来时先按有图算，
+    // 免得首帧先塌下去再撑开。
+    val hasHero = detail?.let {
+        !(it.backdropPath ?: it.posterPath).isNullOrBlank()
+    } ?: true
+    val textTopPadding = when {
+        twoColumn -> 0.dp
+        backdropImageHeight > 0.dp -> backdropImageHeight + 30.dp
+        hasHero -> 240.dp
+        else -> 30.dp
     }
     // 手机：信息层是一张压在图上沿的板子——从图下沿往上盖 56dp、顶角 22dp，
     // 图的下边缘收在板子后面，不再是一条「渐变刚好走完」的直线。
@@ -245,47 +251,59 @@ private fun DetailBody(
                         imageOnly = true,
                         // 手机的文字从图下沿往下排；图高由背景量出来回调上来。
                         onImageHeight = { backdropImageHeight = it },
+                        // 图下面接一条糊掉的延续，板子的半透明渐变压在它上面。
+                        glassTail = true,
                     )
                 }
                 // 内容整块往上提 sheetOverlap，顶角切圆并铺页面底色 = 一张压在
                 // 图上的板子；圆角外侧露出一点图，边缘才有厚度。
                 //
-                // 板子不是一块纯色：顶部 1dp 高光 + 一层同色光晕（surface 从上往下
-                // 淡掉）+ 一小段强调色冷光。少了这三样，深色下标题区就是一片死黑，
-                // 和上下两块割裂；有了它们才像一块压在剧照上的玻璃，而不是抠出来的洞。
+                // 板子不是一块纯色：顶部 1dp 高光 + 一层半透明渐变（从「几乎全透」
+                // 压到页面底色）+ 一小段强调色冷光。渐变的头 56dp 压在剧照上
+                // （图被压暗但还看得见），后面压的是 HeroBackdrop 接在图下面的
+                // 模糊尾带，所以颜色从图里一路流进页面底色——这才是「玻璃」，
+                // 而不是一条把图切开的实心板。
                 val sheetShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = sheetTop)
                         .then(
-                            if (twoColumn) {
+                            if (twoColumn || !hasHero) {
+                                // 双栏不套板子；没有图时也没东西可压，画出来只是
+                                // 凭空多一道高光线。
                                 Modifier
                             } else {
                                 Modifier
                                     .clip(sheetShape)
                                     .drawBehind {
-                                        drawRect(p.background)
-                                        // 顶部同色光晕：固定 360dp 收干净，不跟内容高度拉伸。
-                                        val glowH = 360.dp.toPx().coerceAtMost(size.height)
-                                        if (glowH > 0f) {
+                                        // 半透明玻璃：0 → 56dp（板子压在图上那一段）
+                                        // → 尾带结束，一路压到页面底色。
+                                        val scrimH = (sheetOverlap + GlassTail).toPx()
+                                            .coerceAtMost(size.height)
+                                        if (scrimH > 0f) {
+                                            val overlapPx = sheetOverlap.toPx() / scrimH
+                                            val tailPx = (sheetOverlap + GlassTail * 0.42f).toPx() / scrimH
                                             drawRect(
                                                 brush = Brush.verticalGradient(
-                                                    0f to p.surface,
-                                                    0.42f to p.surface.copy(alpha = 0.46f),
-                                                    1f to Color.Transparent,
+                                                    0f to p.background.copy(alpha = 0.04f),
+                                                    overlapPx to p.background.copy(alpha = 0.62f),
+                                                    tailPx to p.background.copy(alpha = 0.93f),
+                                                    1f to p.background,
                                                     startY = 0f,
-                                                    endY = glowH,
+                                                    endY = scrimH,
                                                 ),
-                                                size = Size(size.width, glowH),
+                                                size = Size(size.width, scrimH),
                                             )
                                         }
-                                        // 强调色冷光：只铺 240dp，很淡，玻璃被上方画面照亮的感觉。
+                                        // 强调色冷光：只铺 240dp。从 0 渐入，不然板子上沿
+                                        // 会多出一道蓝边（等于把图又切了一刀）。
                                         val tintH = 240.dp.toPx().coerceAtMost(size.height)
                                         if (tintH > 0f) {
                                             drawRect(
                                                 brush = Brush.verticalGradient(
-                                                    0f to p.accent.copy(alpha = if (p.isDark) 0.10f else 0.05f),
+                                                    0f to Color.Transparent,
+                                                    0.18f to p.accent.copy(alpha = if (p.isDark) 0.10f else 0.05f),
                                                     1f to Color.Transparent,
                                                     startY = 0f,
                                                     endY = tintH,
@@ -298,8 +316,8 @@ private fun DetailBody(
                                             brush = Brush.horizontalGradient(
                                                 listOf(
                                                     Color.Transparent,
-                                                    if (p.isDark) Color.White.copy(alpha = 0.20f)
-                                                    else Color.Black.copy(alpha = 0.07f),
+                                                    if (p.isDark) Color.White.copy(alpha = 0.16f)
+                                                    else Color.Black.copy(alpha = 0.06f),
                                                     Color.Transparent,
                                                 ),
                                             ),
