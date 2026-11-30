@@ -235,6 +235,9 @@ public partial class LibrariesPage : Page
     /// <summary>上次首页的数据。启动先把它画出来，实时数据回来再替换。</summary>
     private HomeSnapshot? _snapshot;
 
+    /// <summary>顶栏刷新按钮：整页重拉（Hero 候选、继续观看、媒体行都重跑一遍）。</summary>
+    public void RefreshHome() => _ = LoadOverviewAsync();
+
     /// <summary>
     /// 首页一次性要拉库列表、每库一页、播放记录、Hero 详情和一堆海报。
     /// 分两段跑：先把手上的东西画出来，Hero 详情和海报在后台补。

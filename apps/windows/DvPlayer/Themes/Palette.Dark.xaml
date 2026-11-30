@@ -56,6 +56,8 @@
   <!-- 选中块（分段 / 下拉项）、发丝描边 -->
   <SolidColorBrush x:Key="ChipBrush" Color="#2EFFFFFF" />
   <SolidColorBrush x:Key="HairlineBrush" Color="#0FFFFFFF" />
+  <!-- hover 提亮描边（顶栏胶囊 / 圆钮）：比 Hairline 更亮一档 -->
+  <SolidColorBrush x:Key="HairlineStrongBrush" Color="#33FFFFFF" />
 
   <!--
     玻璃分层。Win11 的 Mica 画在窗口背景下面，只有半透明的地方才透得出来，

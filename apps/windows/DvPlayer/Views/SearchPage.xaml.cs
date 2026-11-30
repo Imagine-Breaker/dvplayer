@@ -214,6 +214,14 @@ public partial class SearchPage : Page
         _ = RunSearchAsync(word);
     }
 
+    /// <summary>顶栏全局搜索在本页已打开时转来的词：填进页内输入框并直接搜（空词也要清结果）。</summary>
+    public void ApplyExternalQuery(string query)
+    {
+        SearchBox.Text = query ?? "";
+        _debounce.Stop();
+        _ = RunSearchAsync(query ?? "");
+    }
+
     private void OnClearHistory(object sender, MouseButtonEventArgs e) => ClearHistory();
 
     /// <summary>「清空」与 `--search-history-clear` 共用的一条路径。</summary>

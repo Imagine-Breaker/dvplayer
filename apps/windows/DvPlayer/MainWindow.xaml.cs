@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Navigation;
 using System.Windows.Shell;
 using System.Windows.Threading;
 using DvPlayer.Controls;
@@ -44,6 +45,17 @@ public partial class MainWindow : FluentWindow
         // 工作区只有 1000×600 多 DIP，窗口按原尺寸居中就会顶出屏幕上方，
         // 标题区和右上角的窗口按钮都点不到。启动时先收一次。
         FitToWorkArea();
+
+        // v2 外壳：钉住状态恢复（Ctrl+. 切换），悬停浮出面板的延迟收起计时，
+        // 顶栏全局搜索的输入防抖。
+        _railCollapseTimer.Tick += (_, _) =>
+        {
+            _railCollapseTimer.Stop();
+            SetRailExpanded(RailPinned);
+        };
+        _globalSearchTimer.Tick += OnGlobalSearchDebounceTick;
+        RailPinButton.IsChecked = RailPinned;
+        ApplyShellLayout();
 
         Loaded += OnLoaded;
 
@@ -2270,6 +2282,8 @@ public partial class MainWindow : FluentWindow
             ? items.FirstOrDefault(i => i.Id == selected)
             : null;
         _syncingSources = false;
+
+        UpdateSourcePill();
     }
 
     /// <summary>
@@ -2302,6 +2316,8 @@ public partial class MainWindow : FluentWindow
 
         Trace.Write("nav status " + string.Join("; ", items.Select(i =>
             i.Name + "=" + (i.Pending ? "connecting" : i.Ok ? "ok" : "fail"))));
+
+        UpdateSourcePill();
     }
 
     /// <summary>清掉服务器列表的选中，不触发切换源。</summary>
@@ -2799,6 +2815,237 @@ public partial class MainWindow : FluentWindow
         };
 
         ContentFrame.Navigate(page);
+    }
+
+    // ── v2 外壳：图标导航栏 / 顶栏 ──────────────────────────────────────────
+    // 正文躲 56 图标栏，钉住展开时躲 216；悬停浮出的面板盖在图标栏上面，
+    // 不挤压正文（布局只认钉住态）。详情页隐藏顶栏浮层，正文顶到窗口最上。
+
+    /// <summary>离开导航栏后的停留缓冲：给「图标栏 → 浮出面板」的斜向移动留时间。</summary>
+    private readonly DispatcherTimer _railCollapseTimer = new() { Interval = TimeSpan.FromMilliseconds(320) };
+
+    /// <summary>全局搜索逐字防抖：输入即搜，但别每个字符打一遍源。</summary>
+    private readonly DispatcherTimer _globalSearchTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
+
+    /// <summary>导航栏是否常驻展开（Settings.RailPinned，快捷键 Ctrl+.）。</summary>
+    private static bool RailPinned
+    {
+        get => AppServices.Instance.Settings.RailPinned;
+        set
+        {
+            var settings = AppServices.Instance.Settings;
+            if (settings.RailPinned == value)
+            {
+                return;
+            }
+
+            settings.RailPinned = value;
+            settings.Save();
+        }
+    }
+
+    /// <summary>按钉住态和当前页调正文 / 顶栏的边距。悬停展开是浮层，不改布局。</summary>
+    private void ApplyShellLayout()
+    {
+        if (ContentFrame is null || TopBar is null)
+        {
+            return;
+        }
+
+        // 详情页族自己铺到顶：顶栏让位，正文上边距归零。
+        var detail = ContentFrame.Content is SeriesPage or PersonPage or DailyDetailPage;
+        TopBar.Visibility = detail ? Visibility.Collapsed : Visibility.Visible;
+        TopStrip.Visibility = TopBar.Visibility;
+        var left = RailPinned ? 216 : 56;
+        ContentFrame.Margin = new Thickness(left, detail ? 0 : 52, 0, 0);
+        TopBar.Margin = new Thickness(left + 16, 0, 150, 0);
+        RefreshTopButton.Visibility = ContentFrame.Content is LibrariesPage
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private bool _railExpanded;
+
+    private void SetRailExpanded(bool expanded)
+    {
+        expanded |= RailPinned;
+        if (RailPanel is null || expanded == _railExpanded)
+        {
+            return;
+        }
+
+        _railExpanded = expanded;
+        if (!expanded)
+        {
+            RailPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        RailPanel.Visibility = Visibility.Visible;
+        RailPanelShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-216, 0,
+            TimeSpan.FromMilliseconds(180))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        });
+    }
+
+    private void OnRailMouseEnter(object sender, MouseEventArgs e)
+    {
+        _railCollapseTimer.Stop();
+        SetRailExpanded(true);
+    }
+
+    /// <summary>鼠标滑进浮出面板：只是取消收起，移开由面板自己的 MouseLeave 管。</summary>
+    private void OnRailPanelMouseEnter(object sender, MouseEventArgs e) => _railCollapseTimer.Stop();
+
+    private void OnRailMouseLeave(object sender, MouseEventArgs e)
+    {
+        _railCollapseTimer.Stop();
+        _railCollapseTimer.Start();
+    }
+
+    private void OnRailIconClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleButton { Tag: string tag })
+        {
+            return;
+        }
+
+        // 先点亮再导航：导航可能不落地（已经在该页），高亮不能跟着抖。
+        SyncRailButtons(tag);
+        SelectNav(tag == "home" ? "last" : tag);
+    }
+
+    /// <summary>图标栏高亮：和浮出面板的菜单同一事实来源，按落地的页面点亮。</summary>
+    private void SyncRailButtons(string? tag)
+    {
+        if (tag is null || RailBorder.Child is not StackPanel icons)
+        {
+            return;
+        }
+
+        foreach (var button in icons.Children.OfType<ToggleButton>())
+        {
+            button.IsChecked = (button.Tag as string) == tag;
+        }
+    }
+
+    private void OnRailPinChanged(object sender, RoutedEventArgs e)
+    {
+        if (RailPanel is null)
+        {
+            return;
+        }
+
+        RailPinned = RailPinButton.IsChecked == true;
+        SetRailExpanded(RailPinned);
+        ApplyShellLayout();
+    }
+
+    private void OnShellPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.OemPeriod && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        {
+            RailPinButton.IsChecked = RailPinButton.IsChecked != true;
+            e.Handled = true;
+        }
+    }
+
+    private void OnContentNavigated(object sender, NavigationEventArgs e)
+    {
+        // 详情页族（相关 / 人物 / 今日详情）不改图标栏高亮：保持「是谁打开的我」。
+        SyncRailButtons(e.Content switch
+        {
+            LibrariesPage => "home",
+            SourcesPage => "sources",
+            DailyPage => "daily",
+            RecordsPage => "records",
+            SearchPage => "search",
+            SettingsPage => "settings",
+            _ => null,
+        });
+        ApplyShellLayout();
+    }
+
+    // —— 顶栏：源胶囊 / 刷新 / 全局搜索 ——
+
+    private void OnSourcePillClick(object sender, RoutedEventArgs e)
+    {
+        // 弹层和浮出面板的服务器列表用同一份数据（含状态点）。
+        SourcePopupList.ItemsSource = SourceNav.ItemsSource;
+        SourcePopup.IsOpen = true;
+    }
+
+    private void OnSourcePopupItemClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string id })
+        {
+            return;
+        }
+
+        SourcePopup.IsOpen = false;
+        OpenSource(id);
+    }
+
+    /// <summary>顶栏胶囊的文字和状态点：跟着 LastSourceId 走，与服务器列表同源。</summary>
+    private void UpdateSourcePill()
+    {
+        if (SourcePillText is null)
+        {
+            return;
+        }
+
+        var services = AppServices.Instance;
+        var source = services.Settings.Sources.FirstOrDefault(s => s.Id == services.Settings.LastSourceId);
+        if (source is null)
+        {
+            SourcePillText.Text = services.Settings.Sources.Count > 0 ? "媒体源" : "未添加源";
+            SourcePillDot.Fill = FindBrush("FaintBrush");
+            return;
+        }
+
+        SourcePillText.Text = source.Name;
+        var connection = services.Connections.FirstOrDefault(c => c.Id == source.Id);
+        SourcePillDot.Fill = connection switch
+        {
+            { Ok: true } => FindBrush("SuccessBrush"),
+            { Connecting: true } => FindBrush("FaintBrush"),
+            null => FindBrush("FaintBrush"),
+            _ => FindBrush("DangerBrush"),
+        };
+    }
+
+    private static Brush FindBrush(string key) =>
+        Application.Current.TryFindResource(key) as Brush ?? Brushes.Gray;
+
+    private void OnTopRefreshClick(object sender, RoutedEventArgs e)
+    {
+        if (ContentFrame.Content is LibrariesPage page)
+        {
+            page.RefreshHome();
+        }
+    }
+
+    private void OnGlobalSearchChanged(object sender, TextChangedEventArgs e)
+    {
+        // 和搜索页页内输入框共用 SearchKeyword：词先进设置对象，页面落地时自己读。
+        AppServices.Instance.Settings.SearchKeyword = GlobalSearchBox.Text.Trim();
+        _globalSearchTimer.Stop();
+        _globalSearchTimer.Start();
+    }
+
+    private void OnGlobalSearchDebounceTick(object? sender, EventArgs e)
+    {
+        _globalSearchTimer.Stop();
+        var query = GlobalSearchBox.Text;
+        if (ContentFrame.Content is SearchPage page)
+        {
+            page.ApplyExternalQuery(query);
+        }
+        else if (!string.IsNullOrWhiteSpace(query))
+        {
+            SelectNav("search");
+        }
     }
 
     // ── 无标题栏窗口 ────────────────────────────────────────────────────────

@@ -49,6 +49,8 @@
 
   <SolidColorBrush x:Key="ChipBrush" Color="#14000000" />
   <SolidColorBrush x:Key="HairlineBrush" Color="#14000000" />
+  <!-- hover 提亮描边（顶栏胶囊 / 圆钮）：比 Hairline 更亮一档 -->
+  <SolidColorBrush x:Key="HairlineStrongBrush" Color="#26000000" />
 
   <!--
     玻璃分层（key 和深色色板一致）。浅色下「半透明白」在浅底上几乎看不见，
