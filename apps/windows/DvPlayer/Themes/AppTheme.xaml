@@ -358,6 +358,59 @@
     <Setter Property="Padding" Value="20,10" />
   </Style>
 
+  <!--
+    v3 Hero 动作按钮（§6.4，对齐 macOS heroPrimaryButton）：主按钮是墨色胶囊
+    （深色外观白底黑字 / 浅色反相，InkButtonBrush 跟外观），副按钮是压在图上
+    的玻璃胶囊（固定深色，OnImage 一族）。
+  -->
+  <Style x:Key="HeroInkPill" TargetType="Button">
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Height" Value="38" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Background" Value="{DynamicResource InkButtonBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource InkButtonFgBrush}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Bd" CornerRadius="19" Background="{TemplateBinding Background}">
+            <ContentPresenter Margin="18,0" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter Property="Opacity" Value="0.88" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="HeroGlassPill" TargetType="Button">
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Height" Value="38" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Foreground" Value="{DynamicResource OnImageTextBrush}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Bd" CornerRadius="19" Background="{DynamicResource OnImagePillBrush}"
+                  BorderBrush="{DynamicResource OnImageStrokeBrush}" BorderThickness="1">
+            <Grid>
+              <Border x:Name="Glow" Background="{DynamicResource OnImageHoverBrush}"
+                      CornerRadius="19" Opacity="0" />
+              <ContentPresenter Margin="16,0" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Glow" Property="Opacity" Value="1" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <!-- 横向行两端的翻页箭头：平时藏起来，鼠标移到这一行才浮出来 -->
   <Style x:Key="RowArrowButton" TargetType="Button">
     <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />

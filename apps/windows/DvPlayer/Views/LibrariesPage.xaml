@@ -277,72 +277,119 @@
                     ScrollChanged="OnOverviewScroll">
         <StackPanel>
 
-          <!-- Hero 轮播 -->
-          <Grid x:Name="HeroCard" Height="560" Cursor="Hand"
-                MouseLeftButtonUp="OnHeroClick"
-                MouseEnter="OnHeroEnter" MouseLeave="OnHeroLeave">
-            <Border x:Name="HeroBackdrop" Background="{DynamicResource SurfaceBrush}"
-                    RenderOptions.BitmapScalingMode="HighQuality" />
-            <Border x:Name="HeroFade" Opacity="0"
-                    RenderOptions.BitmapScalingMode="HighQuality" />
+          <!--
+            Hero 轮播（v3 §6.4，对齐 macOS）：悬浮圆角卡 + 左下文案，不再
+            贴边铺满。高度 ≈ 视口 52% 夹在 320–520（代码随窗口调），圆角靠
+            SizeChanged 同步 RectangleGeometry 裁剪。
+          -->
+          <Border x:Name="HeroShell" Height="480" Margin="32,12,32,0" CornerRadius="14"
+                  Cursor="Hand" MouseLeftButtonUp="OnHeroClick"
+                  MouseEnter="OnHeroEnter" MouseLeave="OnHeroLeave"
+                  SizeChanged="OnHeroShellSize">
+            <Grid>
+              <Grid.Clip>
+                <RectangleGeometry x:Name="HeroClipRect" Rect="0,0,1376,480" RadiusX="14" RadiusY="14" />
+              </Grid.Clip>
 
-            <!--
-              渐变直接淡到页面底色，别用纯黑收尾：纯黑会在横幅下沿
-              切出一条比页面更黑的带子。
-            -->
-            <Border VerticalAlignment="Bottom" Height="340"
-                    Background="{DynamicResource OverviewFadeBrush}" />
+              <Border x:Name="HeroBackdrop" Background="{DynamicResource SurfaceBrush}"
+                      RenderOptions.BitmapScalingMode="HighQuality" />
+              <Border x:Name="HeroFade" Opacity="0"
+                      RenderOptions.BitmapScalingMode="HighQuality" />
 
-            <StackPanel VerticalAlignment="Bottom" Margin="24,0,24,56"
-                        HorizontalAlignment="Center" Width="800">
-              <TextBlock x:Name="HeroTitle" Text="正在读取…" FontSize="36"
-                         FontFamily="{StaticResource DisplayFont}" FontWeight="SemiBold"
-                         Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis"
-                         HorizontalAlignment="Center" TextAlignment="Center" />
-              <TextBlock x:Name="HeroMeta" FontSize="13.5" Foreground="{DynamicResource MutedBrush}"
-                         Margin="0,11,0,0" HorizontalAlignment="Center" />
-              <ItemsControl x:Name="HeroChips" Margin="0,12,0,0" HorizontalAlignment="Center"
-                            Visibility="Collapsed">
+              <!-- 两层压暗（§1.3，同 mac BannerScrim）：横向左深右透 + 底部收底。
+                   固定 0A0A0E 不跟外观——图上白字底下必垫这层深色。 -->
+              <Border IsHitTestVisible="False">
+                <Border.Background>
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                    <GradientStop Color="#B30A0A0E" Offset="0" />
+                    <GradientStop Color="#590A0A0E" Offset="0.45" />
+                    <GradientStop Color="#00000000" Offset="0.78" />
+                  </LinearGradientBrush>
+                </Border.Background>
+              </Border>
+              <Border IsHitTestVisible="False">
+                <Border.Background>
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#00000000" Offset="0" />
+                    <GradientStop Color="#8C0A0A0E" Offset="1" />
+                  </LinearGradientBrush>
+                </Border.Background>
+              </Border>
+
+              <!-- 左下文案：kicker / 标题 / meta / chips / 简介 / 动作按钮 -->
+              <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Left"
+                          Margin="28,0,88,28">
+                <TextBlock x:Name="HeroKicker" FontSize="11.5" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnImageFaintBrush}"
+                           Visibility="Collapsed" />
+                <TextBlock x:Name="HeroTitle" Text="正在读取…" FontSize="30" Margin="0,6,0,0"
+                           FontFamily="{StaticResource DisplayFont}" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnImageTextBrush}"
+                           TextTrimming="CharacterEllipsis" MaxWidth="760" />
+                <TextBlock x:Name="HeroMeta" FontSize="13" Foreground="{DynamicResource OnImageSecondaryBrush}"
+                           Margin="0,8,0,0" />
+                <ItemsControl x:Name="HeroChips" Margin="0,10,0,0" HorizontalAlignment="Left"
+                              Visibility="Collapsed">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel HorizontalAlignment="Left" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border Background="{DynamicResource OnImagePillBrush}"
+                              BorderBrush="{DynamicResource OnImageStrokeBrush}" BorderThickness="1"
+                              CornerRadius="6" Padding="8,3" Margin="0,0,8,0">
+                        <TextBlock Text="{Binding}" FontSize="11.5"
+                                   Foreground="{DynamicResource OnImageSecondaryBrush}" />
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock x:Name="HeroOverview" FontSize="13.5"
+                           Foreground="{DynamicResource OnImageSecondaryBrush}"
+                           Margin="0,10,0,0" MaxWidth="620" MaxHeight="46"
+                           TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
+
+                <!-- 动作按钮：主 = 播放 / 继续观看（墨色胶囊），副 = 详情（玻璃胶囊） -->
+                <StackPanel x:Name="HeroActions" Orientation="Horizontal" Margin="0,14,0,0">
+                  <Button x:Name="HeroPlayBtn" Style="{StaticResource HeroInkPill}"
+                          Click="OnHeroPlayClick">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock x:Name="HeroPlayIcon" Text="&#xE768;" FontFamily="{StaticResource IconFont}"
+                                 FontSize="13" VerticalAlignment="Center" Margin="0,1,8,0" />
+                      <TextBlock x:Name="HeroPlayLabel" Text="播放" FontSize="13.5" FontWeight="SemiBold"
+                                 VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                  <Button x:Name="HeroDetailBtn" Style="{StaticResource HeroGlassPill}"
+                          Margin="10,0,0,0" Click="OnHeroDetailClick" Content="详情" FontSize="13.5" />
+                </StackPanel>
+              </StackPanel>
+
+              <Button x:Name="HeroPrev" Style="{StaticResource HeroArrow}" Content="&#xE76B;"
+                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0,0,0"
+                      Click="OnHeroPrev" />
+              <Button x:Name="HeroNext" Style="{StaticResource HeroArrow}" Content="&#xE76C;"
+                      HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,16,0"
+                      Click="OnHeroNext" />
+
+              <!-- 轮播圆点：右下（mac 同款），让开左下文案 -->
+              <ItemsControl x:Name="HeroDots" HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom" Margin="0,0,22,14">
                 <ItemsControl.ItemsPanel>
                   <ItemsPanelTemplate>
-                    <WrapPanel HorizontalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" />
                   </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
-                    <Border Background="{DynamicResource ChipBrush}" CornerRadius="5" Padding="8,3" Margin="4,0">
-                      <TextBlock Text="{Binding}" FontSize="12.5" Foreground="{DynamicResource MutedBrush}" />
-                    </Border>
+                    <Ellipse Width="6" Height="6" Margin="3,0" Fill="{Binding Fill}" />
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
-
-              <TextBlock x:Name="HeroOverview" FontSize="14" Foreground="{DynamicResource MutedBrush}"
-                         Margin="0,13,0,0" MaxHeight="66" TextTrimming="CharacterEllipsis"
-                         TextWrapping="Wrap" LineHeight="22" TextAlignment="Center" />
-            </StackPanel>
-
-            <Button x:Name="HeroPrev" Style="{StaticResource HeroArrow}" Content="&#xE76B;"
-                    HorizontalAlignment="Left" VerticalAlignment="Center" Margin="28,0,0,0"
-                    Click="OnHeroPrev" />
-            <Button x:Name="HeroNext" Style="{StaticResource HeroArrow}" Content="&#xE76C;"
-                    HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,28,0"
-                    Click="OnHeroNext" />
-
-            <ItemsControl x:Name="HeroDots" HorizontalAlignment="Center"
-                          VerticalAlignment="Bottom" Margin="0,0,0,20">
-              <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                  <StackPanel Orientation="Horizontal" />
-                </ItemsPanelTemplate>
-              </ItemsControl.ItemsPanel>
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                  <Ellipse Width="6" Height="6" Margin="3,0" Fill="{Binding Fill}" />
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </Grid>
+            </Grid>
+          </Border>
 
           <!-- 内容区 -->
           <StackPanel Margin="32,26,32,44">

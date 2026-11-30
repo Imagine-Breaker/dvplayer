@@ -125,6 +125,10 @@ public partial class LibrariesPage : Page
         SortBox.SelectedIndex = 0;
         UpdateSortIcon();
         _heroTimer.Tick += (_, _) => _ = ShowHeroAsync(_heroIndex + 1);
+        // Hero 高度 ≈ 视口 52%，夹在 320–520（§6.4，同 mac heroHeight）。
+        SizeChanged += (_, _) => HeroShell.Height = Math.Clamp(ActualHeight * 0.52, 320, 520);
+        // 首帧还没数据时别露动作按钮（各空态分支同样会收掉）。
+        HeroActions.Visibility = Visibility.Collapsed;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -363,6 +367,8 @@ public partial class LibrariesPage : Page
                 HeroDots.Visibility = Visibility.Collapsed;
                 HeroPrev.Visibility = Visibility.Collapsed;
                 HeroNext.Visibility = Visibility.Collapsed;
+                HeroKicker.Visibility = Visibility.Collapsed;
+                HeroActions.Visibility = Visibility.Collapsed;
                 _heroTimer.Stop();
             }
 
@@ -401,6 +407,8 @@ public partial class LibrariesPage : Page
                 HeroDots.Visibility = Visibility.Collapsed;
                 HeroPrev.Visibility = Visibility.Collapsed;
                 HeroNext.Visibility = Visibility.Collapsed;
+                HeroKicker.Visibility = Visibility.Collapsed;
+                HeroActions.Visibility = Visibility.Collapsed;
                 Services.Trace.Write($"home source connecting v={version} source={sourceName}");
                 return;
             }
@@ -419,6 +427,8 @@ public partial class LibrariesPage : Page
             HeroDots.Visibility = Visibility.Collapsed;
             HeroPrev.Visibility = Visibility.Collapsed;
             HeroNext.Visibility = Visibility.Collapsed;
+            HeroKicker.Visibility = Visibility.Collapsed;
+            HeroActions.Visibility = Visibility.Collapsed;
             Services.Trace.Write($"home core offline v={version} source={sourceName}");
             return;
         }
@@ -530,6 +540,8 @@ public partial class LibrariesPage : Page
             HeroTitle.Text = _libraries[0].Title;
             HeroMeta.Text = "";
             HeroOverview.Text = "这个库里还没有条目。";
+            HeroKicker.Visibility = Visibility.Collapsed;
+            HeroActions.Visibility = Visibility.Collapsed;
         }
 
         // 详情补齐横版图和简介，不挡首屏。
@@ -682,6 +694,12 @@ public partial class LibrariesPage : Page
         foreach (var record in continuing)
         {
             _continueRecords[record.ItemId] = record;
+        }
+
+        // Hero 主按钮可能比 records 先到：进度落定后刷一次「继续观看」文案。
+        if (_heroPool.Count > 0)
+        {
+            UpdateHeroActions(_heroPool[_heroIndex]);
         }
 
         ContinueEmpty.Visibility = cards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1059,11 +1077,15 @@ public partial class LibrariesPage : Page
 
         var hero = _heroPool[_heroIndex];
         HeroTitle.Text = hero.Title;
-        // 跨源轮播：kicker 标注这一帧来自哪台服务器（单源不标）。
-        HeroMeta.Text = HeroKicker(hero.Id) + hero.Meta;
+        // 跨源轮播：kicker 标注这一帧来自哪台服务器（单源不标，同 mac）。
+        var sourceName = HeroSourceName(hero.Id);
+        HeroKicker.Text = sourceName is null ? "" : sourceName + " · 今日主推";
+        HeroKicker.Visibility = sourceName is null ? Visibility.Collapsed : Visibility.Visible;
+        HeroMeta.Text = hero.Meta;
         HeroOverview.Text = hero.Overview;
         HeroChips.ItemsSource = hero.Chips;
         HeroChips.Visibility = hero.Chips.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateHeroActions(hero);
         UpdateDots();
 
         HeroPrev.IsEnabled = count > 1;
@@ -1116,24 +1138,39 @@ public partial class LibrariesPage : Page
         HeroBackdropChanged?.Invoke(bitmap);
     }
 
-    /// <summary>「源名 · 」前缀：只在「全部源」范围里出现。hub 条目 id 带「源id:」前缀。</summary>
-    private static string HeroKicker(string heroId)
+    /// <summary>「源名 · 今日主推」kicker 的源名：只在「全部源」范围里出现。hub 条目 id 带「源id:」前缀。</summary>
+    private static string? HeroSourceName(string heroId)
     {
         if (AppServices.Instance.Settings.LastSourceId != MainWindow.ScopeAll)
         {
-            return "";
+            return null;
         }
 
         var colon = heroId.IndexOf(':');
         if (colon <= 0)
         {
-            return "";
+            return null;
         }
 
         var sourceId = heroId[..colon];
         var name = AppServices.Instance.Connections.FirstOrDefault(c => c.Id == sourceId)?.Name
                    ?? AppServices.Instance.Settings.Sources.FirstOrDefault(s => s.Id == sourceId)?.Name;
-        return string.IsNullOrEmpty(name) ? "" : name + " · ";
+        return string.IsNullOrEmpty(name) ? null : name;
+    }
+
+    /// <summary>Hero 主按钮：有观看进度就「继续观看 · 第 N 集」，否则「播放」（同 mac）。</summary>
+    private void UpdateHeroActions(HeroItem hero)
+    {
+        if (_continueRecords.TryGetValue(hero.Id, out var resume) && resume.EpisodeNumber > 0)
+        {
+            HeroPlayLabel.Text = $"继续观看 · 第 {resume.EpisodeNumber} 集";
+        }
+        else
+        {
+            HeroPlayLabel.Text = resume is null ? "播放" : "继续观看";
+        }
+
+        HeroActions.Visibility = Visibility.Visible;
     }
 
     private void UpdateDots()
@@ -1293,7 +1330,11 @@ public partial class LibrariesPage : Page
     private string _sourceTitle = "媒体库";
 
     /// <summary>点 Hero 进影片详情，不直接播放——详情页再决定从哪一集开始。</summary>
-    private void OnHeroClick(object sender, MouseButtonEventArgs e)
+    private void OnHeroClick(object sender, MouseButtonEventArgs e) => OpenHero();
+
+    private void OnHeroDetailClick(object sender, RoutedEventArgs e) => OpenHero();
+
+    private void OpenHero()
     {
         if (_heroPool.Count == 0)
         {
@@ -1302,6 +1343,37 @@ public partial class LibrariesPage : Page
 
         NavigationService?.Navigate(new SeriesPage(_heroPool[_heroIndex].Id));
     }
+
+    /// <summary>
+    /// Hero 主按钮（同 mac heroPlay）：有进度直接续播；剧集没有进度时
+    /// 落详情让人选集；电影 / 单文件直接起播。
+    /// </summary>
+    private async void OnHeroPlayClick(object sender, RoutedEventArgs e)
+    {
+        if (_heroPool.Count == 0)
+        {
+            return;
+        }
+
+        var hero = _heroPool[_heroIndex];
+        if (_continueRecords.TryGetValue(hero.Id, out var record))
+        {
+            await Playlists.PlayRecordAsync(Window.GetWindow(this), record);
+            return;
+        }
+
+        if (hero.Kind == "tv")
+        {
+            OpenHero();
+            return;
+        }
+
+        await PlayWindow.OpenAsync(Window.GetWindow(this), hero.Id);
+    }
+
+    /// <summary>圆角裁剪跟着卡片实际尺寸走（Grid.Clip 不认 CornerRadius）。</summary>
+    private void OnHeroShellSize(object sender, SizeChangedEventArgs e) =>
+        HeroClipRect.Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height);
 
     /// <summary>
     /// 顶栏一直浮在内容上：Hero 页顶部不铺蒙层，滚动后渐变才淡入并加深，但不做实底。

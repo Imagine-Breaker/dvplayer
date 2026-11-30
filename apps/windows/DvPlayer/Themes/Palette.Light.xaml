@@ -131,14 +131,7 @@
     <GradientStop Color="#00000000" Offset="0.70" />
   </LinearGradientBrush>
 
-  <LinearGradientBrush x:Key="OverviewFadeBrush" StartPoint="0,0" EndPoint="0,1">
-    <GradientStop Color="#00F4F5F7" Offset="0" />
-    <GradientStop Color="#3DF4F5F7" Offset="0.3" />
-    <GradientStop Color="#8CF4F5F7" Offset="0.55" />
-    <GradientStop Color="#C7F4F5F7" Offset="0.75" />
-    <GradientStop Color="#EBF4F5F7" Offset="0.88" />
-    <GradientStop Color="#FFF4F5F7" Offset="1" />
-  </LinearGradientBrush>
+  <!-- v3：OverviewFadeBrush 已删（见 Palette.Dark 同位置说明）。 -->
 
   <LinearGradientBrush x:Key="TopBarScrimBrush" StartPoint="0,0" EndPoint="0,1">
     <GradientStop Color="#B8F4F5F7" Offset="0" />

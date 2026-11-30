@@ -145,15 +145,8 @@
     <GradientStop Color="#00141419" Offset="0.68" />
   </LinearGradientBrush>
 
-  <!-- 媒体库首页的 Hero 轮播：下沿 340px 淡到页面底色 -->
-  <LinearGradientBrush x:Key="OverviewFadeBrush" StartPoint="0,0" EndPoint="0,1">
-    <GradientStop Color="#00141419" Offset="0" />
-    <GradientStop Color="#3D141419" Offset="0.3" />
-    <GradientStop Color="#8C141419" Offset="0.55" />
-    <GradientStop Color="#C7141419" Offset="0.75" />
-    <GradientStop Color="#EB141419" Offset="0.88" />
-    <GradientStop Color="#FF141419" Offset="1" />
-  </LinearGradientBrush>
+  <!-- v3：Hero 改悬浮圆角卡后，「淡到页面底色」的 OverviewFadeBrush 已删
+       （压暗改用固定色 BannerScrim 两层，写在 LibrariesPage Hero 里）。 -->
 
   <!-- 顶栏浮在大图上时压暗，滚动后叠一层更浓的 -->
   <LinearGradientBrush x:Key="TopBarScrimBrush" StartPoint="0,0" EndPoint="0,1">
