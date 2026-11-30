@@ -87,6 +87,9 @@ class Media3Player(
 
     private var listener: PlayerEngine.Listener? = null
     private var surfaceView: SurfaceView? = null
+
+    /** 画面裁切模式；[attachView] 之后要重新套一次（换 Surface 会丢）。 */
+    private var resizeMode: Int = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
     private var currentUrl: String? = null
     private val subtitles = mutableListOf<MediaItem.SubtitleConfiguration>()
     private var lastState: PlaybackState? = null
@@ -110,8 +113,8 @@ class Media3Player(
     var onCues: ((CueGroup) -> Unit)? = null
 
     /**
-     * 视频尺寸（像素）。ExoPlayer 把解码帧铺满整个 Surface，壳层要按这个比例
-     * 收窄 SurfaceView，否则非 16:9 的片会被拉伸。
+     * 视频尺寸（像素）。解码输出交给 Surface，由 `setVideoScalingMode` 决定
+     * 等比自适应还是裁切，壳层不再按这个比例收窄 View。这里只用于横竖屏判断。
      */
     var onVideoSize: ((Int, Int) -> Unit)? = null
 
@@ -249,6 +252,22 @@ class Media3Player(
     fun attachView(view: SurfaceView) {
         surfaceView = view
         player.setVideoSurfaceView(view)
+        player.setVideoScalingMode(resizeMode)
+    }
+
+    /**
+     * 画面比例。Media3 的缩放模式只有「保持比例」和「保持比例 + 裁切」两种，
+     * 没有拉伸，也没有强制比例：这两种模式在 Media3 上退化为适应。
+     * DV 走 mpv，HDR10+ 片源和手动切内核会走这里。
+     */
+    override fun setAspect(keepAspect: Boolean, panscan: Float, aspectOverride: String) {
+        val mode = if (panscan > 0f && keepAspect) {
+            C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+        } else {
+            C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+        }
+        resizeMode = mode
+        surfaceView?.let { player.setVideoScalingMode(mode) }
     }
 
     override fun detach() {

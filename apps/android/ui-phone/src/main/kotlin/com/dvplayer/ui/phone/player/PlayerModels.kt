@@ -33,6 +33,29 @@ enum class PlayerAspect(val label: String) {
             Ratio4x3 -> 4f / 3f
         }
 
+    /**
+     * 交给内核的画面比例参数，含义同 mpv 的 `keepaspect` / `panscan` /
+     * `video-aspect-override`。
+     *
+     * 播放页的视频区始终是整屏，由内核按内容比例居中：这样无论屏幕多宽，
+     * 至少有一边贴满，黑边只来自内容本身。只改 Compose 容器的尺寸不够 ——
+     * 容器收窄后内核还会再留一圈边，手机这类超宽屏就成了四周黑边。
+     */
+    val keepAspect: Boolean
+        get() = this != Stretch
+
+    /** 裁切量（0..1）：填充模式把画面放大到填满一个方向。 */
+    val panscan: Float
+        get() = if (this == Fill) 1f else 0f
+
+    /** 强制比例；空串表示不覆盖，按片源自身比例。 */
+    val aspectOverride: String
+        get() = when (this) {
+            Ratio16x9 -> "16:9"
+            Ratio4x3 -> "4:3"
+            else -> ""
+        }
+
     fun next(): PlayerAspect = entries[(ordinal + 1) % entries.size]
 }
 

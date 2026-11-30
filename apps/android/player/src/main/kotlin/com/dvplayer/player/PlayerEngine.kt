@@ -51,10 +51,23 @@ interface PlayerEngine : AutoCloseable {
     fun chapters(): List<ChapterInfo>
 
     /**
-     * 内核报的视频尺寸（宽 x 高）；还没解出来时返回 null。
+     * 内核报的视频尺寸（宽 x 高，解码帧尺寸）；还没解出来时返回 null。
      * 播放页拿它决定横屏 / 竖屏，Media3 自己会报，mpv 读容器属性。
      */
     fun videoSize(): Pair<Int, Int>? = null
+
+    /**
+     * 画面比例交给内核处理，和 Mac 端一致：
+     *
+     * - [keepAspect]：保持宽高比。false 时拉伸铺满（会变形）。
+     * - [panscan]：0..1，裁切量。1 是把画面放大到填满一个方向、裁掉黑边。
+     * - [aspectOverride]：强制比例（"16:9" / "4:3"）；空串表示不覆盖。
+     *
+     * 播放页的视频区始终是整屏，由内核按内容比例居中 —— 这样无论屏幕多宽，
+     * 至少有一边贴满，黑边只来自内容本身。若播放页自己按帧比例收窄容器，
+     * 手机这类超宽屏会先留一圈左右黑边，内核再留上下黑边，就成了四周黑。
+     */
+    fun setAspect(keepAspect: Boolean, panscan: Float, aspectOverride: String) {}
 
     /**
      * 当前是不是硬件解码（规格行的 HW / SW）。

@@ -16,6 +16,7 @@ import com.dvplayer.player.TrackKind
 import com.dvplayer.player.media3.Media3Player
 import com.dvplayer.player.mpv.MpvPlayer
 import com.dvplayer.ui.phone.data.TrackPrefs
+import com.dvplayer.ui.phone.player.PlayerAspect
 import com.dvplayer.ui.phone.player.PlayerPlaybackState
 import com.dvplayer.ui.phone.player.PlayerTrack
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,6 +91,17 @@ class PlaybackSession(
     /** Media3 报告的真实视频比例；mpv 在自己的 FBO 里做黑边，不需要。 */
     private val _videoAspect = MutableStateFlow<Float?>(null)
     val videoAspect: StateFlow<Float?> = _videoAspect
+
+    /**
+     * 用户选的画面比例。内核属性才是真正生效的那个，这里留一份让播放页在
+     * Activity 重建后能恢复，并在换集 / 重试后重套。
+     *
+     * `@Volatile`：主线程写，mpv 的轮询线程在 `Tracks` 事件里读，避免读到
+     * 旧值把刚选的模式盖回去。
+     */
+    @Volatile
+    var aspect: PlayerAspect = PlayerAspect.Fit
+        private set
 
     /**
      * 起播位置。mpv 在文件打开前 seek 会被丢掉，所以等第一次拿到时长再 seek。
@@ -170,6 +182,24 @@ class PlaybackSession(
     }
 
     fun detach() = engine.detach()
+
+    /**
+     * 画面比例：交给内核真正裁切 / 拉伸 / 强制比例。
+     *
+     * 播放页的视频区是整屏，内核按内容比例居中，至少有一边贴满；
+     * 只改 Compose 容器尺寸不够 —— 那样超宽屏会多留一圈边框。
+     *
+     * 这里留一份当前值：`video-aspect-override` 是逐文件属性，换集 / 重试后
+     * mpv 会重置，拿到新的轨道列表时按这个值重套一次。
+     */
+    fun setAspect(aspect: PlayerAspect) {
+        this.aspect = aspect
+        applyAspect()
+    }
+
+    private fun applyAspect() {
+        engine.setAspect(aspect.keepAspect, aspect.panscan, aspect.aspectOverride)
+    }
 
     fun seekTo(positionMs: Long) {
         // keep-open 播完后再 seek 回来，mpv 会重新进入播放；但要显式取消暂停，
@@ -320,6 +350,10 @@ class PlaybackSession(
                     subtitles = subtitles.map { it.toUi("字幕 ${it.id}") },
                     videoCodec = video?.codec ?: _state.value.videoCodec,
                 )
+                // 新文件已打开（起播 / 换集 / 重试都会重新报一次轨道）。
+                // `video-aspect-override` 是逐文件属性，mpv 打开新文件时会重置，
+                // 这里把用户选的比例重套一次，避免画面回到默认而菜单还显示旧值。
+                applyAspect()
             }
 
             is PlayerEvent.Error -> {

@@ -388,6 +388,12 @@ class PlaybackActivity : ComponentActivity() {
             onDispose { PlaybackHolder.detachSurface() }
         }
 
+        // 画面比例的真身在内核里。这里留一份供菜单显示，并保证：
+        // - 切内核后新引擎重套一次（新实例默认是「适应」）；
+        // - Activity 重建后从会话恢复（会话在 PlaybackHolder 上还在）。
+        var aspectMode by remember(play.url) { mutableStateOf(session.aspect) }
+        LaunchedEffect(session) { session.setAspect(aspectMode) }
+
         // 进后台写回进度；进程被回收也有记录。
         val activity = context as? ComponentActivity
         DisposableEffect(activity) {
@@ -468,7 +474,9 @@ class PlaybackActivity : ComponentActivity() {
         }
 
         PlayerScreen(
-            // 内核报出真实画面比例后用它收窄视频区，非 16:9 的片不会被拉伸。
+            // 内核报出的真实比例仍交给 model：横竖屏判断和 Demo 预览要用。
+            // 真内核路径下视频区是整屏，画面形状由内核按内容比例居中决定，
+            // 这里不再用它收窄容器（那样超宽屏会多留一圈黑边）。
             model = model.copy(videoAspect = reportedAspect ?: model.videoAspect),
             onBack = onBack,
             onRotate = onRotate,
@@ -493,6 +501,11 @@ class PlaybackActivity : ComponentActivity() {
                     EngineId.MPV
                 }
             },
+            onAspectChanged = { mode ->
+                aspectMode = mode
+                session.setAspect(mode)
+            },
+            initialAspect = aspectMode,
             onSleepTimerFired = onBack,
             // 根节点透明，黑底由窗口提供：SurfaceView 的视频才透得出来。
             background = androidx.compose.ui.graphics.Color.Transparent,

@@ -341,9 +341,28 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
     }
 
     override fun videoSize(): Pair<Int, Int>? {
+        // 解码帧尺寸，播放页拿它决定横竖屏。注意它不是画面内容的显示比例：
+        // 3840×2160 的容器里可能是 2.39:1 的宽银幕内容，上下带着片源黑边。
+        // 容器形状由 [setAspect] 交给 mpv 自己按内容比例居中处理。
         val w = getProperty("width")?.trim()?.toIntOrNull() ?: return null
         val h = getProperty("height")?.trim()?.toIntOrNull() ?: return null
         return if (w > 0 && h > 0) w to h else null
+    }
+
+    /**
+     * 画面比例：和 Mac 端 `MpvEngine.setAspect` 同一套属性。
+     *
+     * `keepaspect=no` 是拉伸铺满；`panscan=1` 是裁边铺满；`video-aspect-override`
+     * 强制一个比例。三者都只影响 VO 的缩放，不碰解码。
+     *
+     * 注意 `panscan` 只对「视频矩形超出窗口」的裁切有效，认不出片源自带的
+     * 上下黑边（2.39:1 内容装在 16:9 帧里时高度方向的留边裁不掉）；要裁那部分
+     * 得用 `video-crop` 或 `video-zoom`，本播放器不追求彻底去黑边。
+     */
+    override fun setAspect(keepAspect: Boolean, panscan: Float, aspectOverride: String) {
+        setProperty("keepaspect", if (keepAspect) "yes" else "no")
+        setProperty("panscan", panscan.coerceIn(0f, 1f).toString())
+        setProperty("video-aspect-override", aspectOverride.ifEmpty { "no" })
     }
 
     /** `hwdec-current` 是 mpv 当前真正在用的解码方式；"no" 就是软解。 */

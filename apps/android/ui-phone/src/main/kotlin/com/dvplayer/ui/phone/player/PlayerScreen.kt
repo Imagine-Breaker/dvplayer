@@ -89,6 +89,17 @@ fun PlayerScreen(
     onPlayEpisode: ((String) -> Unit)? = null,
     /** 换内核（重建 session）。为 null 表示只改本地状态（Demo）。 */
     onSwitchEngine: ((String) -> Unit)? = null,
+    /**
+     * 画面比例变了（适应 / 填充 / 拉伸 / 16:9 / 4:3）。
+     * 接到内核后由它真正裁切或拉伸画面，光改 Compose 容器的尺寸不够——
+     * mpv / Media3 会按自己的比例在 Surface 里留黑边。
+     */
+    onAspectChanged: ((PlayerAspect) -> Unit)? = null,
+    /**
+     * 进入播放页时的画面比例。比例的真身在内核里：Activity 重建后由外部
+     * 从会话恢复，避免菜单显示「适应」而画面还停在上次裁切的状态。
+     */
+    initialAspect: PlayerAspect = PlayerAspect.Fit,
     /** 定时关闭到点：暂停并退出播放页。 */
     onSleepTimerFired: () -> Unit = {},
     /**
@@ -119,7 +130,15 @@ fun PlayerScreen(
     // 重启计时会让气泡在手势中途提前消失；用计数器单独触发。
     var levelOsdTick by remember { mutableIntStateOf(0) }
     // 画面比例：适应 / 填充 / 拉伸 / 16:9 / 4:3。
-    var aspectMode by remember { mutableStateOf(PlayerAspect.Fit) }
+    var aspectMode by remember { mutableStateOf(initialAspect) }
+    // 外部恢复的比例（Activity 重建 / 换内核后）同步回来：内核属性是真身，
+    // 本地状态只是菜单上显示的那个值，两者不能分叉。
+    LaunchedEffect(initialAspect) {
+        if (aspectMode != initialAspect) {
+            aspectMode = initialAspect
+            onAspectChanged?.invoke(initialAspect)
+        }
+    }
     // 定时关闭：分钟数，0 = 关。
     var sleepMinutes by remember { mutableIntStateOf(0) }
     var sleepLeftSeconds by remember { mutableIntStateOf(0) }
@@ -428,22 +447,24 @@ fun PlayerScreen(
         val containerAspect = maxWidth / maxHeight
         val videoWidth: Dp
         val videoHeight: Dp
-        when (aspectMode) {
-            // 填充 / 拉伸：视频区就是整屏，超出部分由 Surface 自己裁或拉伸。
-            PlayerAspect.Fill, PlayerAspect.Stretch -> {
-                videoWidth = maxWidth
-                videoHeight = maxHeight
-            }
-
-            else -> {
-                if (targetAspect > containerAspect) {
-                    videoWidth = maxWidth
-                    videoHeight = maxWidth / targetAspect
-                } else {
-                    videoHeight = maxHeight
-                    videoWidth = maxHeight * targetAspect
-                }
-            }
+        // 接了内核就让视频区整屏：内核按内容比例在其中居中，至少有一边贴满，
+        // 黑边只来自片源本身。若这里再按帧比例收窄容器，手机这类超宽屏会先
+        // 留一圈左右黑边，内核又留上下黑边 —— 看起来就是四周都是黑边。
+        // Demo（没有内核）才自己按比例算容器。
+        val engineControlsAspect = playback != null
+        if (engineControlsAspect ||
+            aspectMode == PlayerAspect.Fill ||
+            aspectMode == PlayerAspect.Stretch
+        ) {
+            // 填充 / 拉伸 / 接了内核：视频区就是整屏，由 Surface 自己裁或拉伸。
+            videoWidth = maxWidth
+            videoHeight = maxHeight
+        } else if (targetAspect > containerAspect) {
+            videoWidth = maxWidth
+            videoHeight = maxWidth / targetAspect
+        } else {
+            videoHeight = maxHeight
+            videoWidth = maxHeight * targetAspect
         }
         // 填充模式裁掉溢出部分；拉伸模式让内容变形铺满。
         val videoModifier = when (aspectMode) {
@@ -633,6 +654,7 @@ fun PlayerScreen(
                     aspectMode = aspectMode.next()
                     menuOpen = false
                     toast = "画面比例：${aspectMode.label}"
+                    onAspectChanged?.invoke(aspectMode)
                 },
                 ratioLabel = aspectMode.label,
                 sleepLeftSeconds = sleepLeftSeconds,
