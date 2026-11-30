@@ -193,6 +193,12 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   `127.0.0.1:7890`）。这个源的接口请求（核心 `http_client`）、海报下载
   （`PosterLoader` 按代理缓存 `HttpClient`）和播放（mpv `--http-proxy`）全走它；
   已配置过的老源会原样带过来。
+- **详情 / 海报缓存都有上限**：`DetailCache` 每个快照含详情 + 演职 + 季集，
+  120 秒 TTL 之外再加 24 条上限，按最近最少使用淘汰（`Put` 时顺手清过期）。
+  `PosterLoader` 的内存缓存留 240 张；磁盘缓存
+  （`%LOCALAPPDATA%\dvplayer\cache`）在启动后第一次取图时后台清一次，超过 30 天
+  或总量超过 256 MB 就从最旧的开始删，顺带清掉停了一小时以上的 `.part`。
+  回归日志：`poster cache 255MB`。
 - **源首页每行默认「添加时间」倒序**：首页每个库的预览显式传
   `sort=added&descending=true`（飞牛 → `create_time DESC`，Emby →
   `DateCreated` 降序），和点进库里的默认排序一致。以前不传排序，各家服务器用
