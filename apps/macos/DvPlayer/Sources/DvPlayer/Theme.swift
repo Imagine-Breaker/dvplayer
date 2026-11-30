@@ -124,19 +124,23 @@ enum Theme {
     /// 小角标（时长、在库、4K）。v2 从 5 提到 6。
     static let radiusBadge: CGFloat = 6
 
-    // 结构与间距（B 方案：图标导航栏 + 顶栏）。
-    /// 图标导航栏宽度（默认紧凑态）。
-    static let railWidth: CGFloat = 56
-    /// 悬停浮出 / 钉住展开面板宽度。
-    static let railExpandedWidth: CGFloat = 216
+    // 结构与间距（v3：默认收起的导航 + ☰ 胶囊）。
+    /// 展开面板宽度（v3：216 → 224，8pt 网格）。
+    static let railExpandedWidth: CGFloat = 224
+    /// 收起态左上角导航胶囊（窗口按钮 + ☰）的悬停区宽度。
+    static let navPillWidth: CGFloat = 136
+    /// 顶栏 / 沉浸页第一行在收起态给导航胶囊让出的左边距。
+    static let pillReservedLeading: CGFloat = 144
+    /// 导航展开 / 收起的 spring（1.28 轻微过冲，推挤有弹性）。
+    static let navSpring: Animation = .timingCurve(0.34, 1.28, 0.5, 1, duration: 0.42)
     /// 页面左右边距（v2：32 → 40，8pt 网格）。
     static let pageMargin: CGFloat = 40
     /// 区块之间距离（v2：24 → 32）。
     static let sectionGap: CGFloat = 32
     /// 顶栏高度（源胶囊 + 全局搜索所在的一行）。
     static let topBarHeight: CGFloat = 52
-    // 正文左内边距不再是常量：钉住 / 收回两种导航栏状态不一样，
-    // 走 `AppState.contentLeading`（= 当前栏宽 + pageMargin）。
+    // 正文左内边距不再是常量：展开 / 收起两种状态不一样，
+    // 走 `AppState.contentLeading`（展开 = 224 + pageMargin，收起 = pageMargin）。
 }
 
 extension NSColor {

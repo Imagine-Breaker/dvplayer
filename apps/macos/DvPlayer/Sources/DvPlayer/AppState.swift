@@ -37,7 +37,7 @@ final class AppState: ObservableObject {
     /// 顶栏全局搜索的词。搜索页直接绑它；在别的页敲字会切到搜索页。
     @Published var searchText: String
 
-    /// 图标导航栏钉住展开（v2）。悬停浮出不改这里，只影响视觉宽度。
+    /// 导航栏常驻展开（v3 默认收起；⌘. / 面板图钉切换，写本地下次启动生效）。
     @Published var railPinned: Bool {
         didSet {
             if railPinned != oldValue {
@@ -46,6 +46,12 @@ final class AppState: ObservableObject {
             }
         }
     }
+
+    /// 悬停预览展开（400ms 驻留触发，不持久化）。
+    @Published var railPreview = false
+
+    /// 面板现在是否占位：常驻或悬停预览都算。
+    var railOpen: Bool { railPinned || railPreview }
 
     /// 首页当前聚焦横幅的图：导航栏玻璃「透出 Hero」用的同源镜像层读它。
     @Published var railArtwork: String?
@@ -56,9 +62,14 @@ final class AppState: ObservableObject {
     /// 首页刷新按钮的计数：+1 让首页重排行（换随机盐）并重拉。
     @Published var homeRefreshSerial = 0
 
-    /// 正文左内边距：钉住时躲开 216 展开栏，平时只躲 56 图标栏。
+    /// 正文左内边距：展开时躲 224 面板，收起时只剩页边距（正文全幅）。
     var contentLeading: CGFloat {
-        (railPinned ? Theme.railExpandedWidth : Theme.railWidth) + Theme.pageMargin
+        (railOpen ? Theme.railExpandedWidth : 0) + Theme.pageMargin
+    }
+
+    /// 顶栏和沉浸页第一行还要躲左上角的导航胶囊（v3 收起态）。
+    var contentLeadingTop: CGFloat {
+        railOpen ? contentLeading : Theme.pillReservedLeading
     }
 
     /// 首页是不是「全部源」跨源模式。

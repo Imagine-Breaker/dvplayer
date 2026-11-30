@@ -44,7 +44,7 @@ struct DailyDetailPage: View {
                             peopleBlock
                             subscribeBlock
                         }
-                        .padding(.leading, state.contentLeading)
+                        .padding(.leading, state.contentLeadingTop)
                         .padding(.trailing, 32)
                         .padding(.bottom, 40)
                     }
@@ -102,7 +102,7 @@ struct DailyDetailPage: View {
         }
         .buttonStyle(.plain)
         .help("返回每日推荐")
-        .padding(.leading, state.contentLeading)
+        .padding(.leading, state.contentLeadingTop)
         .padding(.top, 20)
     }
 

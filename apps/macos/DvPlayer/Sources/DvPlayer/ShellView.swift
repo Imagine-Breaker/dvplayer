@@ -3,11 +3,11 @@ import Combine
 import SwiftUI
 import DvCore
 
-/// v2 外壳（docs/UI-DESIGN.md §6）：56px 图标导航栏 + 顶栏（源胶囊 / 全局搜索）。
+/// v3 外壳（docs/UI-DESIGN.md §6）：默认收起的导航 + 顶栏（源胶囊 / 全局搜索）。
 ///
 /// 布局：内容（首页聚焦横幅、详情页大图）铺满整个窗口一直延伸到最左边；
-/// 导航栏是浮在它上面的玻璃层——悬停浮出 216px 面板（不占位），
-/// 钉住（图钉 / ⌘.）后常驻展开并把正文左缘推到 216 + 40。
+/// 导航收起时左上角只剩一颗玻璃胶囊（窗口按钮 + ☰），悬停 400ms 预览展开、
+/// ⌘. / ☰ 常驻展开——展开是**推挤**：正文左缘被 224px 面板推开（navSpring）。
 /// 导航栏「透出 Hero」靠首页写进 `AppState.railArtwork` 的同源镜像层 +
 /// 窗口内模糊（`VisualEffectBackdrop`），颜色跟着画面走。
 struct ShellView: View {
@@ -48,6 +48,8 @@ struct ShellView: View {
         }
         .background(Theme.bg)
         .ignoresSafeArea(.container, edges: .top)
+        // 导航展开 / 收起时，正文左缘、顶栏都走同一条 spring 推挤（§6.10）。
+        .animation(Theme.navSpring, value: state.railOpen)
         // 确认卡片盖住整窗（含侧栏），和 Windows 的模态确认框一致。
         .overlay {
             if let request = state.confirm {
@@ -117,34 +119,72 @@ struct ShellView: View {
     }
 }
 
-// MARK: - 图标导航栏
+// MARK: - 导航栏（v3：收起成 ☰ 胶囊 + 224px 推挤面板）
 
-/// 56px 图标栏；悬停浮出 216px 玻璃面板（不占位），钉住后常驻展开。
+/// v3 导航外壳（docs/UI-DESIGN.md §6.10）：默认收起，左上角只剩一颗玻璃胶囊
+/// （窗口按钮 + ☰），正文全幅；悬停左缘区 400ms 临时预览展开，点 ☰ / ⌘.
+/// 常驻展开（记忆）。展开是**推挤**不是浮出：面板占 224px，正文左缘跟着
+/// Theme.navSpring 被推开。鼠标离开整个区域 320ms 宽限后收回预览。
 private struct RailView: View {
     @EnvironmentObject private var state: AppState
 
-    /// 悬停浮出状态；钉住时恒为展开，不走这里。
-    @State private var hovering = false
-    /// 移出后延时收回，别斜着划过两道缝就塌。
-    @State private var collapseTask: Task<Void, Never>?
+    /// 悬停状态机：胶囊和面板包在同一层裁剪命中区里，区宽随展开涨落，
+    /// 动画全程鼠标都留在同一个区，不存在「脚下换了块新面板、hover
+    /// 丢了又收回」的竞态。
+    @State private var hoverTask: Task<Void, Never>?
 
-    private var expanded: Bool { state.railPinned || hovering }
-    private var width: CGFloat { expanded ? Theme.railExpandedWidth : Theme.railWidth }
+    private var open: Bool { state.railOpen }
 
     var body: some View {
+        ZStack(alignment: .topLeading) {
+            panel
+                // 收起 = 整块面板滑进左缘裁剪窗口外（不是裁剩一条）。
+                .offset(x: open ? 0 : -Theme.railExpandedWidth)
+                .animation(Theme.navSpring, value: open)
+            // 展开时胶囊淡掉：面板头部自带窗口按钮，别出现两套红绿灯。
+            pill
+                .opacity(open ? 0 : 1)
+                .animation(.easeInOut(duration: 0.18), value: open)
+        }
+        .frame(width: open ? Theme.railExpandedWidth : Theme.navPillWidth,
+               alignment: .leading)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .clipped()
+        // 正文推挤走 ShellView 上的 navSpring，面板自己这条也要走同一条，
+        // 否则宽度和内容各滑各的。
+        .animation(Theme.navSpring, value: open)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            hoverTask?.cancel()
+            guard !state.railPinned else { return }
+            if inside {
+                // 驻留 400ms 才预览展开：斜着路过一眼不该惊动正文。
+                hoverTask = Task {
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    if !Task.isCancelled { state.railPreview = true }
+                }
+            } else {
+                hoverTask = Task {
+                    try? await Task.sleep(nanoseconds: 320_000_000)
+                    if !Task.isCancelled { state.railPreview = false }
+                }
+            }
+        }
+    }
+
+    /// 展开面板：固定 224 宽，外层窗口级裁剪把它横向推入 / 抽出。
+    private var panel: some View {
         VStack(alignment: .leading, spacing: 0) {
             // 没有标题栏，三个窗口按钮自己画（系统红绿灯在这种窗型下会淡掉）。
-            // 紧凑态贴着 56px 摆正；展开态挪回常规边距，宽度动画里跟着滑。
             WindowControls()
-                .padding(.leading, expanded ? 18 : 2)
+                .padding(.leading, 18)
                 .padding(.top, 18)
-                .animation(.easeInOut(duration: 0.18), value: expanded)
 
             nav
-                .padding(.horizontal, expanded ? 10 : 8)
+                .padding(.horizontal, 10)
                 .padding(.top, 18)
 
-            if expanded && !state.connections.isEmpty {
+            if !state.connections.isEmpty {
                 Text("服务器")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Theme.faint)
@@ -158,28 +198,26 @@ private struct RailView: View {
 
             Spacer(minLength: 12)
 
-            if expanded {
-                status
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 6)
-            }
+            status
+                .padding(.horizontal, 20)
+                .padding(.bottom, 6)
 
             pinButton
-                .padding(.horizontal, expanded ? 10 : 8)
+                .padding(.horizontal, 10)
                 .padding(.bottom, 14)
         }
-        .frame(width: width)
+        .frame(width: Theme.railExpandedWidth)
         .frame(maxHeight: .infinity)
         .background {
             // 玻璃三层：同源镜像副本（首页 Hero 图）→ 窗口内模糊 → tint。
             // 系统关透明效果时 NSVisualEffectView 自己不糊，tint 也换成实色侧栏。
-            // 必须 clip 到栏宽：镜像副本比栏宽（+120 给模糊采样留余量），而
+            // 必须 clip 到面板宽：镜像副本比面板宽（+120 给模糊采样留余量），而
             // background 闭包默认不裁剪，溢出段会把**没模糊的原图**直接盖在
             // 正文上——区块标题左半被压暗，看着像一层的半透明双影。
             ZStack {
                 if let art = state.railArtwork {
                     PosterImage(path: art, title: "")
-                        .frame(width: width + 120)
+                        .frame(width: Theme.railExpandedWidth + 120)
                         .offset(x: -40)
                         .transition(.opacity)
                 }
@@ -190,7 +228,7 @@ private struct RailView: View {
                     Theme.glass
                 }
             }
-            .frame(width: width)
+            .frame(width: Theme.railExpandedWidth)
             .clipped()
         }
         .overlay(alignment: .trailing) {
@@ -198,28 +236,60 @@ private struct RailView: View {
                 .fill(Theme.glassStroke)
                 .frame(width: 1)
         }
-        .animation(.easeInOut(duration: 0.22), value: expanded)
         .animation(.easeInOut(duration: 0.6), value: state.railArtwork)
-        .contentShape(Rectangle())
-        .onHover { inside in
-            guard !state.railPinned else { return }
-            collapseTask?.cancel()
-            if inside {
-                hovering = true
-            } else {
-                collapseTask = Task {
-                    try? await Task.sleep(nanoseconds: 320_000_000)
-                    if !Task.isCancelled { hovering = false }
+    }
+
+    /// 收起态左上角：一颗玻璃胶囊 = 三个窗口按钮 + ☰。收起不是留一条
+    /// 突兀的细边，而是收成一簇完整的按钮；点 ☰ = 常驻展开。
+    private var pill: some View {
+        HStack(spacing: 10) {
+            WindowControls()
+
+            Button {
+                // 先清悬停预览，展开与否完全交给 railPinned，避免残留预览
+                // 让「解除钉住」之后面板收不回去。
+                state.railPreview = false
+                state.railPinned.toggle()
+            } label: {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .frame(width: 30, height: 30)
+                    .background(Theme.glassPanel,
+                                in: RoundedRectangle(cornerRadius: Theme.radiusControl))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusControl)
+                        .stroke(Theme.hairline, lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: Theme.radiusControl))
+            }
+            .buttonStyle(.plain)
+            .help("展开导航栏（⌘.）")
+            // ⌘. 挂在胶囊上：面板可能被裁剪到 0 宽，裁剪掉的按钮抢不到键。
+            .keyboardShortcut(".", modifiers: .command)
+        }
+        .padding(.horizontal, 13)
+        .frame(height: 36)
+        .background {
+            ZStack {
+                VisualEffectBackdrop()
+                if reduceTransparency {
+                    Theme.sidebar
+                } else {
+                    Theme.glass
                 }
             }
         }
+        .clipShape(Capsule())
+        .padding(.leading, 14)
+        .padding(.top, 14)
+        // 展开后胶囊的活干完了：别让一颗隐形的按钮挡在面板头部前面。
+        .allowsHitTesting(!open)
     }
 
     private var reduceTransparency: Bool {
         NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     }
 
-    /// 导航项。紧凑态只有图标；展开态图标 + 文字（和旧侧栏同规格）。
+    /// 导航项（面板恒为 224 展开样式）。
     private var nav: some View {
         VStack(spacing: 2) {
             railItem(icon: "house", title: "首页",
@@ -241,12 +311,8 @@ private struct RailView: View {
     @ViewBuilder
     private func railItem(icon: String, title: String, selected: Bool,
                           badge: Bool = false, action: @escaping () -> Void) -> some View {
-        if expanded {
-            SidebarItem(icon: icon, title: title, selected: selected, action: action)
-        } else {
-            RailIconButton(icon: icon, title: title, selected: selected,
-                          badge: badge, action: action)
-        }
+        SidebarItem(icon: icon, title: title, selected: selected,
+                    badge: badge, action: action)
     }
 
     /// 展开面板里的服务器列表：和顶栏源胶囊共用 `state.scope`，点某台 = 它的首页。
@@ -308,26 +374,27 @@ private struct RailView: View {
         }
     }
 
-    /// 图钉：钉住 / 收回常驻展开，`⌘.` 同效，状态写本地下次启动生效。
+    /// 图钉：常驻开合，`⌘.` 同效（快捷键挂在收起胶囊上），状态写本地下次启动生效。
     private var pinButton: some View {
         Button {
-            state.railPinned.toggle()
+            let pinning = !state.railPinned
+            state.railPinned = pinning
+            // 解钉时鼠标就悬在面板里：转成预览继续开着，鼠标移出再收。
+            state.railPreview = !pinning
         } label: {
-            HStack(spacing: expanded ? 12 : 0) {
+            HStack(spacing: 12) {
                 Image(systemName: state.railPinned ? "pin.fill" : "pin")
                     .font(.system(size: 13))
                     .frame(width: 16)
-                if expanded {
-                    Text("保持展开")
-                        .font(.system(size: 13.5))
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
+                Text("保持展开")
+                    .font(.system(size: 13.5))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
             }
             .foregroundStyle(state.railPinned ? Theme.accentInk : Theme.muted)
-            .padding(.horizontal, expanded ? 10 : 0)
+            .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .frame(maxWidth: expanded ? .infinity : nil)
+            .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: Theme.radiusControl)
                     .fill(state.railPinned ? Theme.accentSoft : .clear)
@@ -336,58 +403,11 @@ private struct RailView: View {
         }
         .buttonStyle(.plain)
         .help("钉住导航栏（⌘.）")
-        .keyboardShortcut(".", modifiers: .command)
     }
 
     // 拖动排序的临时状态（和展开面板里的服务器行共用）。
     @State private var dropTargetId: String?
     @State private var draggingId: String?
-}
-
-/// 紧凑态的 40×40 图标按钮；选中 = 主色图标 + 左侧 3px 指示条。
-private struct RailIconButton: View {
-    let icon: String
-    let title: String
-    let selected: Bool
-    var badge: Bool = false
-    let action: () -> Void
-
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                RoundedRectangle(cornerRadius: Theme.radiusControl)
-                    .fill(selected ? Theme.accentSoft
-                                   : (hovering ? Theme.navHover : .clear))
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Theme.accentInk : Theme.muted)
-            }
-            .frame(width: 40, height: 40)
-            .overlay(alignment: .topTrailing) {
-                if badge {
-                    Circle()
-                        .fill(Theme.danger)
-                        .frame(width: 7, height: 7)
-                        .padding(6)
-                }
-            }
-            .overlay(alignment: .leading) {
-                // 选中指示条：贴着导航栏左缘，不跟按钮圆角混在一起。
-                if selected {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Theme.accent)
-                        .frame(width: 3, height: 18)
-                        .offset(x: -8)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(title)
-        .onHover { hovering = $0 }
-    }
 }
 
 /// 展开面板里的文字行（旧侧栏同款，服务器行带状态点 / 源图标）。
@@ -396,6 +416,8 @@ private struct SidebarItem: View {
     let title: String
     let selected: Bool
     var dot: Color?
+    /// 右上角小红点（「设置」有新版本时）。
+    var badge: Bool = false
     /// 服务器项：名字左边放这个源自己的图标，连接状态点叠在图标右下角。
     var sourceKind: String?
     var size: CGFloat = 14
@@ -452,6 +474,15 @@ private struct SidebarItem: View {
             RoundedRectangle(cornerRadius: Theme.radiusControl)
                 .stroke(Theme.accent, lineWidth: highlighted ? 1 : 0)
         }
+        .overlay(alignment: .topTrailing) {
+            // 小红点（发现新版本）。
+            if badge {
+                Circle()
+                    .fill(Theme.danger)
+                    .frame(width: 7, height: 7)
+                    .padding(7)
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture { action() }
         .onHover { hovering = $0 }
@@ -491,7 +522,7 @@ private struct TopBar: View {
 
             GlobalSearchField()
         }
-        .padding(.leading, state.contentLeading)
+        .padding(.leading, state.contentLeadingTop)
         .padding(.trailing, 28)
         .frame(height: Theme.topBarHeight)
         // 顶栏浮层自己垫一条顶部渐变，滚动内容从下面穿过时字还读得清。
@@ -504,7 +535,7 @@ private struct TopBar: View {
         .overlay(alignment: .topLeading) {
             if showSources {
                 sourcePanel
-                    .padding(.leading, state.contentLeading)
+                    .padding(.leading, state.contentLeadingTop)
                     .padding(.top, Theme.topBarHeight - 4)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }

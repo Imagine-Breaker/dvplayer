@@ -290,7 +290,7 @@ struct DetailPage: View {
                                     }
                                 }
                             }
-                            .padding(.leading, state.contentLeading)
+                            .padding(.leading, state.contentLeadingTop)
                             .padding(.trailing, 32)
                             .padding(.top, 26)
                             .padding(.bottom, 40)
@@ -309,7 +309,7 @@ struct DetailPage: View {
                     .background(Color.black.opacity(0.4), in: Circle())
             }
             .buttonStyle(.plain)
-            .padding(.leading, state.contentLeading)
+            .padding(.leading, state.contentLeadingTop)
             .padding(.top, 20)
         }
         .task(id: itemId) { await load() }
@@ -390,7 +390,7 @@ struct DetailPage: View {
                 actions
                     .padding(.top, 4)
             }
-            .padding(.leading, state.contentLeading)
+            .padding(.leading, state.contentLeadingTop)
             .padding(.trailing, 32)
             .padding(.bottom, 26)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .bottomLeading)
@@ -1797,7 +1797,7 @@ private struct PersonWorksPanel: View {
 
                         Caption(text: "\(works.items.count) 部作品", size: 12)
                     }
-                    .padding(.leading, state.contentLeading)
+                    .padding(.leading, state.contentLeadingTop)
                     .padding(.trailing, 32)
                     .padding(.top, 40)
 
@@ -1808,7 +1808,7 @@ private struct PersonWorksPanel: View {
                             }
                         }
                     }
-                    .padding(.leading, state.contentLeading)
+                    .padding(.leading, state.contentLeadingTop)
                     .padding(.trailing, 32)
                     .padding(.top, 22)
                     .padding(.bottom, 40)
