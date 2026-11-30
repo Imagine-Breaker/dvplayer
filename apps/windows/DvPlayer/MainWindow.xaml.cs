@@ -46,15 +46,29 @@ public partial class MainWindow : FluentWindow
         // 标题区和右上角的窗口按钮都点不到。启动时先收一次。
         FitToWorkArea();
 
-        // v2 外壳：钉住状态恢复（Ctrl+. 切换），悬停浮出面板的延迟收起计时，
-        // 顶栏全局搜索的输入防抖。
+        // v3 外壳：钉住状态恢复（Ctrl+. / ☰ 胶囊），贴边悬停 400ms 预览、
+        // 移出 320ms 宽限收回，顶栏全局搜索的输入防抖。
         _railCollapseTimer.Tick += (_, _) =>
         {
             _railCollapseTimer.Stop();
             SetRailExpanded(RailPinned);
         };
+        _railPreviewTimer.Tick += (_, _) =>
+        {
+            _railPreviewTimer.Stop();
+            SetRailExpanded(true);
+        };
         _globalSearchTimer.Tick += OnGlobalSearchDebounceTick;
         RailPinButton.IsChecked = RailPinned;
+        // 上次退出是钉住的：首帧直接摆成展开态，不放滑入动画。
+        if (RailPinned)
+        {
+            _railExpanded = true;
+            RailPanelShift.X = 0;
+            RailPanel.Visibility = Visibility.Visible;
+            NavPillButton.Opacity = 0;
+            NavPillButton.IsHitTestVisible = false;
+        }
         ApplyShellLayout();
         ThemeService.Changed += () => Dispatcher.BeginInvoke(() =>
             RailMirror.Opacity = ThemeService.IsLight ? 0.14 : 0.22);
@@ -2853,6 +2867,9 @@ public partial class MainWindow : FluentWindow
     /// <summary>离开导航栏后的停留缓冲：给「图标栏 → 浮出面板」的斜向移动留时间。</summary>
     private readonly DispatcherTimer _railCollapseTimer = new() { Interval = TimeSpan.FromMilliseconds(320) };
 
+    /// <summary>v3：鼠标在贴边条 / 胶囊上驻留 400ms 才预览展开导航。</summary>
+    private readonly DispatcherTimer _railPreviewTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
+
     /// <summary>全局搜索逐字防抖：输入即搜，但别每个字符打一遍源。</summary>
     private readonly DispatcherTimer _globalSearchTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
 
@@ -2879,7 +2896,7 @@ public partial class MainWindow : FluentWindow
         }
     }
 
-    /// <summary>按钉住态和当前页调正文 / 顶栏的边距。悬停展开是浮层，不改布局。</summary>
+    /// <summary>按展开态和当前页摆正文 / 顶栏边距（展开推挤 224，收起只剩页边距）。</summary>
     private void ApplyShellLayout()
     {
         if (ContentFrame is null || TopBar is null)
@@ -2891,15 +2908,27 @@ public partial class MainWindow : FluentWindow
         var detail = ContentFrame.Content is SeriesPage or PersonPage or DailyDetailPage;
         TopBar.Visibility = detail ? Visibility.Collapsed : Visibility.Visible;
         TopStrip.Visibility = TopBar.Visibility;
-        var left = RailPinned ? 216 : 56;
-        ContentFrame.Margin = new Thickness(left, detail ? 0 : 52, 0, 0);
-        TopBar.Margin = new Thickness(left + 16, 0, 150, 0);
+        // 切页直接摆值（导航时可能正停在预览展开上，按当前态对齐）；
+        // 先把推挤动画的 hold 释放掉，不然 SetValue 会被动画值盖住。
+        ReleaseInsetAnimations();
+        ContentFrame.Margin = new Thickness(_railExpanded ? 224 : 40, detail ? 0 : 52, 0, 0);
+        TopBar.Margin = new Thickness(_railExpanded ? 240 : 68, 0, 150, 0);
         RefreshTopButton.Visibility = ContentFrame.Content is LibrariesPage
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
 
+    private void ReleaseInsetAnimations()
+    {
+        ContentFrame.BeginAnimation(FrameworkElement.MarginProperty, null);
+        TopBar.BeginAnimation(FrameworkElement.MarginProperty, null);
+    }
+
     private bool _railExpanded;
+
+    /// <summary>展开 / 收起动画：面板滑入 + 正文推挤走同一条三点曲线
+    /// （72% 处过冲、回稳，近似 mac 的 cubic-bezier(.34,1.28,.5,1)）。</summary>
+    private static readonly Duration RailAnim = new(TimeSpan.FromMilliseconds(420));
 
     private void SetRailExpanded(bool expanded)
     {
@@ -2910,59 +2939,85 @@ public partial class MainWindow : FluentWindow
         }
 
         _railExpanded = expanded;
+
+        // 展开时胶囊淡掉（面板头部自带品牌区）；收起淡回。
+        NavPillButton.BeginAnimation(UIElement.OpacityProperty,
+            new DoubleAnimation(expanded ? 0 : 1, TimeSpan.FromMilliseconds(180)));
+        NavPillButton.IsHitTestVisible = !expanded;
+
+        if (ContentFrame is not null && TopBar is not null)
+        {
+            AnimateLeftPush(ContentFrame, expanded ? 224 : 40);
+            AnimateLeftPush(TopBar, expanded ? 240 : 68);
+        }
+
         if (!expanded)
         {
-            RailPanel.Visibility = Visibility.Collapsed;
+            // 收回：滑出后再藏（收起也要有动画，不是瞬间消失）。
+            var outAnim = new DoubleAnimationUsingKeyFrames();
+            outAnim.KeyFrames.Add(new LinearDoubleKeyFrame(RailPanelShift.X, KeyTime.FromPercent(0)));
+            outAnim.KeyFrames.Add(new LinearDoubleKeyFrame(-224, KeyTime.FromPercent(1)));
+            outAnim.Duration = new Duration(TimeSpan.FromMilliseconds(220));
+            outAnim.Completed += (_, _) => RailPanel.Visibility = Visibility.Collapsed;
+            RailPanelShift.BeginAnimation(TranslateTransform.XProperty, outAnim);
             return;
         }
 
         RailPanel.Visibility = Visibility.Visible;
-        RailPanelShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-216, 0,
-            TimeSpan.FromMilliseconds(180))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-        });
+        var inAnim = new DoubleAnimationUsingKeyFrames { Duration = RailAnim };
+        inAnim.KeyFrames.Add(new LinearDoubleKeyFrame(-224, KeyTime.FromPercent(0)));
+        inAnim.KeyFrames.Add(new LinearDoubleKeyFrame(8, KeyTime.FromPercent(0.72)));
+        inAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+        RailPanelShift.BeginAnimation(TranslateTransform.XProperty, inAnim);
     }
 
-    private void OnRailMouseEnter(object sender, MouseEventArgs e)
+    /// <summary>推挤正文 / 顶栏左边距：和面板同一条三点曲线（过冲 8px 回稳）。</summary>
+    private static void AnimateLeftPush(FrameworkElement el, double to)
+    {
+        var cur = el.Margin;
+        var mid = to + (to >= cur.Left ? 8 : -8);
+        var anim = new ThicknessAnimationUsingKeyFrames { Duration = RailAnim };
+        anim.KeyFrames.Add(new LinearThicknessKeyFrame(cur, KeyTime.FromPercent(0)));
+        anim.KeyFrames.Add(new LinearThicknessKeyFrame(
+            new Thickness(mid, cur.Top, cur.Right, cur.Bottom), KeyTime.FromPercent(0.72)));
+        anim.KeyFrames.Add(new LinearThicknessKeyFrame(
+            new Thickness(to, cur.Top, cur.Right, cur.Bottom), KeyTime.FromPercent(1)));
+        el.BeginAnimation(FrameworkElement.MarginProperty, anim);
+    }
+
+    /// <summary>贴边条 / 胶囊悬停：撤收回计时，驻留 400ms 预览展开。</summary>
+    private void OnRailEdgeMouseEnter(object sender, MouseEventArgs e)
     {
         _railCollapseTimer.Stop();
-        SetRailExpanded(true);
+        if (!RailPinned && !_railExpanded)
+        {
+            _railPreviewTimer.Start();
+        }
     }
 
-    /// <summary>鼠标滑进浮出面板：只是取消收起，移开由面板自己的 MouseLeave 管。</summary>
-    private void OnRailPanelMouseEnter(object sender, MouseEventArgs e) => _railCollapseTimer.Stop();
+    /// <summary>鼠标滑进面板：只是取消预览 / 收起计时，移开由面板 MouseLeave 管。</summary>
+    private void OnRailPanelMouseEnter(object sender, MouseEventArgs e)
+    {
+        _railPreviewTimer.Stop();
+        _railCollapseTimer.Stop();
+    }
 
+    /// <summary>☰ 胶囊：常驻开合（收起态唯一的导航入口），写回设置。</summary>
+    private void OnNavPillClick(object sender, RoutedEventArgs e)
+    {
+        _railPreviewTimer.Stop();
+        _railCollapseTimer.Stop();
+        RailPinned = RailPinned != true;
+        RailPinButton.IsChecked = RailPinned;
+        SetRailExpanded(RailPinned);
+    }
+
+    /// <summary>移出任一导航区：320ms 宽限后收回（挪进相邻区会被取消）。</summary>
     private void OnRailMouseLeave(object sender, MouseEventArgs e)
     {
+        _railPreviewTimer.Stop();
         _railCollapseTimer.Stop();
         _railCollapseTimer.Start();
-    }
-
-    private void OnRailIconClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not ToggleButton { Tag: string tag })
-        {
-            return;
-        }
-
-        // 先点亮再导航：导航可能不落地（已经在该页），高亮不能跟着抖。
-        SyncRailButtons(tag);
-        SelectNav(tag == "home" ? "last" : tag);
-    }
-
-    /// <summary>图标栏高亮：和浮出面板的菜单同一事实来源，按落地的页面点亮。</summary>
-    private void SyncRailButtons(string? tag)
-    {
-        if (tag is null || RailBorder.Child is not StackPanel icons)
-        {
-            return;
-        }
-
-        foreach (var button in icons.Children.OfType<ToggleButton>())
-        {
-            button.IsChecked = (button.Tag as string) == tag;
-        }
     }
 
     private void OnRailPinChanged(object sender, RoutedEventArgs e)
@@ -2973,7 +3028,19 @@ public partial class MainWindow : FluentWindow
         }
 
         RailPinned = RailPinButton.IsChecked == true;
-        SetRailExpanded(RailPinned);
+        if (RailPinned)
+        {
+            _railPreviewTimer.Stop();
+            _railCollapseTimer.Stop();
+            SetRailExpanded(true);
+        }
+        else
+        {
+            // 解钉的鼠标就悬在面板里：转成预览继续开着，鼠标移出再收回。
+            _railPreviewTimer.Stop();
+            _railCollapseTimer.Stop();
+            _railCollapseTimer.Start();
+        }
         ApplyShellLayout();
     }
 
@@ -2988,17 +3055,6 @@ public partial class MainWindow : FluentWindow
 
     private void OnContentNavigated(object sender, NavigationEventArgs e)
     {
-        // 详情页族（相关 / 人物 / 今日详情）不改图标栏高亮：保持「是谁打开的我」。
-        SyncRailButtons(e.Content switch
-        {
-            LibrariesPage => "home",
-            SourcesPage => "sources",
-            DailyPage => "daily",
-            RecordsPage => "records",
-            SearchPage => "search",
-            SettingsPage => "settings",
-            _ => null,
-        });
         ApplyShellLayout();
 
         // rail 镜像只跟当前首页实例要帧；离开首页保留最后一帧。

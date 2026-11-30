@@ -78,66 +78,62 @@
       </Border>
     </Grid>
 
-    <!-- rail 镜像玻璃：把首页聚焦横幅的当前帧映到图标栏底（对齐 macOS P3c）。
-         高斯模糊 + 低透明度（深色 0.22 / 浅色 0.14，代码里跟外观调）；
-         离开首页保留最后一帧，玻璃颜色不突断。 -->
-    <Border x:Name="RailMirrorHost" Width="56" HorizontalAlignment="Left"
-            Panel.ZIndex="30" Visibility="Collapsed" ClipToBounds="True">
-      <Image x:Name="RailMirror" Stretch="UniformToFill">
-        <Image.Effect>
-          <BlurEffect Radius="32" />
-        </Image.Effect>
-      </Image>
-    </Border>
+    <!-- v3：收起态贴左缘的悬停触发条（24px）。整列 136 宽的命中区会把
+         Hero 左半的按钮点击吞掉，所以只留贴边一条；胶囊和面板各自 hover。 -->
+    <Border x:Name="RailHoverZone" Width="24" HorizontalAlignment="Left"
+            Panel.ZIndex="29" Background="Transparent"
+            MouseEnter="OnRailEdgeMouseEnter" MouseLeave="OnRailMouseLeave" />
 
-    <!-- 图标导航栏 56：logo=首页 + 五个入口 + 底部说明没有；钉住在浮出面板底部。
-         底色 GlassBrush 半透明，Win11 上让 Mica 的壁纸色透出来。 -->
-    <Border x:Name="RailBorder" Width="56" HorizontalAlignment="Left"
-            Panel.ZIndex="31"
-            Background="{DynamicResource GlassBrush}"
-            BorderBrush="{DynamicResource GlassStrokeBrush}" BorderThickness="0,0,1,0"
-            MouseEnter="OnRailMouseEnter" MouseLeave="OnRailMouseLeave">
-      <StackPanel HorizontalAlignment="Center" Margin="0,12,0,0">
-        <ToggleButton x:Name="RailHomeButton" Style="{StaticResource RailIconButton}"
-                      Tag="home" Click="OnRailIconClick" ToolTip="首页">
-          <!-- 品牌图和 exe 图标是同一份位图（scripts/make-icon.py 生成） -->
-          <Image Source="Assets/DvPlayer-256.png" Width="24" Height="24"
-                 RenderOptions.BitmapScalingMode="HighQuality" />
-        </ToggleButton>
+    <!-- v3 收起态：左上角只剩一颗 ☰ 玻璃胶囊（窗口按钮在右上角，不并进来）。
+         点 = 常驻展开（Ctrl+. 同效），悬停驻留同样触发预览。 -->
+    <Button x:Name="NavPillButton" Width="44" Height="36"
+            HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,10,0,0"
+            Panel.ZIndex="33" Click="OnNavPillClick"
+            MouseEnter="OnRailEdgeMouseEnter" MouseLeave="OnRailMouseLeave"
+            ToolTip="展开导航栏（Ctrl+.）"
+            AutomationProperties.Name="展开导航栏">
+      <Button.Template>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Bd" CornerRadius="18"
+                  Background="{DynamicResource GlassPanelBrush}"
+                  BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1">
+            <TextBlock Text="&#xE700;" FontFamily="{StaticResource IconFont}" FontSize="15"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{DynamicResource MutedBrush}" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Bd" Property="Background"
+                      Value="{DynamicResource NavHoverBrush}" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Button.Template>
+    </Button>
 
-        <ToggleButton Style="{StaticResource RailIconButton}" Tag="sources"
-                      Click="OnRailIconClick" ToolTip="服务器">
-          <TextBlock Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="17" />
-        </ToggleButton>
-        <ToggleButton Style="{StaticResource RailIconButton}" Tag="daily"
-                      Click="OnRailIconClick" ToolTip="每日推荐">
-          <TextBlock Text="&#xE734;" FontFamily="{StaticResource IconFont}" FontSize="17" />
-        </ToggleButton>
-        <ToggleButton Style="{StaticResource RailIconButton}" Tag="records"
-                      Click="OnRailIconClick" ToolTip="记录">
-          <TextBlock Text="&#xE81C;" FontFamily="{StaticResource IconFont}" FontSize="17" />
-        </ToggleButton>
-        <ToggleButton Style="{StaticResource RailIconButton}" Tag="search"
-                      Click="OnRailIconClick" ToolTip="搜索">
-          <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="17" />
-        </ToggleButton>
-        <ToggleButton Style="{StaticResource RailIconButton}" Tag="settings"
-                      Click="OnRailIconClick" ToolTip="设置">
-          <TextBlock Text="&#xE713;" FontFamily="{StaticResource IconFont}" FontSize="17" />
-        </ToggleButton>
-      </StackPanel>
-    </Border>
-
-    <!-- 浮出面板 216：悬停导航栏时盖在图标栏上（不挤压正文），钉住时常驻。
-         内容就是旧侧栏：品牌 / 导航 / 服务器列表 / 版本。 -->
-    <Border x:Name="RailPanel" Width="216" HorizontalAlignment="Left"
-            Panel.ZIndex="32" Visibility="Collapsed"
-            Background="{DynamicResource WindowGlassBrush}"
-            BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0"
+    <!-- v3 导航面板 224：展开是推挤（正文左缘同曲线让位），收起整块滑进
+         左缘外面（ClipToBounds 裁掉，不留细条）。玻璃三层：Hero 镜像 →
+         窗口玻璃 → tint；镜像跟首页换帧（ApplyRailMirror）。 -->
+    <Border x:Name="RailPanel" Width="224" HorizontalAlignment="Left"
+            Panel.ZIndex="32" Visibility="Collapsed" ClipToBounds="True"
             MouseEnter="OnRailPanelMouseEnter" MouseLeave="OnRailMouseLeave">
       <Border.RenderTransform>
-        <TranslateTransform x:Name="RailPanelShift" X="-216" />
+        <TranslateTransform x:Name="RailPanelShift" X="-224" />
       </Border.RenderTransform>
+      <Grid>
+        <!-- rail 镜像玻璃：把首页聚焦横幅的当前帧映到面板底（对齐 macOS）。
+             高斯模糊 + 低透明度（深色 0.22 / 浅色 0.14，代码里跟外观调）；
+             离开首页保留最后一帧，玻璃颜色不突断。 -->
+        <Border x:Name="RailMirrorHost" Visibility="Collapsed" IsHitTestVisible="False">
+          <Image x:Name="RailMirror" Stretch="UniformToFill">
+            <Image.Effect>
+              <BlurEffect Radius="32" />
+            </Image.Effect>
+          </Image>
+        </Border>
+
+        <Border Background="{DynamicResource WindowGlassBrush}"
+                BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0">
       <Grid>
         <!-- 侧栏底部的强调色光晕：换主题色时跟着变，给玻璃一点景深 -->
         <Border Height="220" VerticalAlignment="Bottom" IsHitTestVisible="False"
@@ -282,6 +278,8 @@
             </StackPanel>
           </ScrollViewer>
         </DockPanel>
+      </Grid>
+        </Border>
       </Grid>
     </Border>
 

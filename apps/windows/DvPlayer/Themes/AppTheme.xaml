@@ -1198,40 +1198,7 @@
     <Setter Property="TextWrapping" Value="Wrap" />
   </Style>
 
-  <!-- ══ v2 外壳（docs/UI-DESIGN.md §6）：图标导航栏 / 顶栏源胶囊 ══ -->
-
-  <!-- 图标导航栏的 40×40 图标按钮：选中 = 强调色软底 + 强调色图标。
-       和展开面板里的 NavItem 是两套控件，选中态由代码同步（只有一个真相源）。 -->
-  <Style x:Key="RailIconButton" TargetType="ToggleButton">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-    <Setter Property="Width" Value="40" />
-    <Setter Property="Height" Value="40" />
-    <Setter Property="Margin" Value="0,3" />
-    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="ToggleButton">
-          <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                  CornerRadius="9"
-                  ToolTipService.ToolTip="{TemplateBinding ToolTip}">
-            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavHoverBrush}" />
-              <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-            </Trigger>
-            <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-              <Setter Property="Foreground" Value="{DynamicResource AccentInkBrush}" />
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
+  <!-- ══ v3 外壳（docs/UI-DESIGN.md §6.10）：顶栏源胶囊 ══ -->
 
   <!-- 顶栏源胶囊：状态点 + 源名 + ⌄。点它弹层切源（和展开栏的服务器列表同源）。 -->
   <Style x:Key="SourcePillButton" TargetType="Button">

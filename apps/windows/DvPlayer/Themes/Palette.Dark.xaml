@@ -169,20 +169,15 @@
   </LinearGradientBrush>
 
   <!--
-    ===== v2（2026-11-30 UI 重设计）：玻璃功能层 + OnImage 一族 =====
+    ===== v2（2026-11-30 UI 重设计）：OnImage 一族 =====
 
-    GlassBrush / GlassStrokeBrush 只给「悬浮功能层」（图标导航栏、钉住展开
-    面板、源切换弹层）。Mica / Acrylic 只能模糊窗口背后的内容，导航栏要
-    「透出 Hero」得靠同源镜像降采样副本（见 MainWindow 的 RailBackdrop），
-    这里只是副本上面压的那层色调。系统关闭透明效果时回退 SidebarBrush。
+    v3 起图标导航栏已删（导航 = ☰ 胶囊 + 224 推挤面板，玻璃走 WindowGlassBrush），
+    旧的 GlassBrush / GlassStrokeBrush 随之移除。
 
     OnImage* 一族两端同值、不跟外观走：压在海报 / 大图 / 播放器上的文字、
     角标、遮罩、进度轨道（规范 §1「压在图上的东西固定白色」）。
     页面里再出现 #XXFFFFFF / #XX000000 这类内联叠层都算失守。
   -->
-  <SolidColorBrush x:Key="GlassBrush" Color="#9417171D" />
-  <SolidColorBrush x:Key="GlassStrokeBrush" Color="#1AFFFFFF" />
-
   <SolidColorBrush x:Key="OnImageTextBrush" Color="#F2FFFFFF" />
   <SolidColorBrush x:Key="OnImageSecondaryBrush" Color="#CCFFFFFF" />
   <SolidColorBrush x:Key="OnImageFaintBrush" Color="#9EFFFFFF" />
