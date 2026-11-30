@@ -120,7 +120,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $log = Join-Path $env:RUNNER_TEMP 'mpv-build.log'
-          & C:\msys64\usr\bin\bash.exe -lc 'bash scripts/windows/build-mpv-shared.sh' 2>&1 |
+          # bash -l 会走 MSYS2 的 /etc/profile，那里会 cd "$HOME"；
+          # 必须先把工作目录显式设回仓库根，否则相对路径找不到脚本。
+          $root = $PWD.Path -replace '\\', '/'
+          & C:\msys64\usr\bin\bash.exe -lc "cd '$root' && bash scripts/windows/build-mpv-shared.sh" 2>&1 |
             Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) {
             Get-Content $log -Tail 60
