@@ -12,9 +12,14 @@
 > - 新增令牌族：`glass` / `glassStroke`（悬浮功能层）、`OnImage*`（压在图上的
 >   东西，两端同值不跟外观走）、`BannerScrim`（聚焦横幅压暗）——§1.3；
 > - 圆角收敛四档 **14 / 12 / 9 / 6**（§3「圆角」），8pt 网格：页边距 40、区块距 32；
-> - Windows 毛玻璃分三个场景写明做什么、不做什么（§6.6）。
+> - Windows 毛玻璃分三个场景写明做什么、不做什么（§6.5）。
 >
 > 色板、主题色派生、字号、播放浮层的既有规则全部保留。
+>
+> 2026-12-01 **v3**（氛围感重设计，详见 §8）：外壳的 56px 图标导航栏被
+> **☰ 胶囊 + 224px 推挤面板**取代（§8.2），横幅改**悬浮圆角卡**（§8.3），
+> 横卡改**图居中 + 同源模糊铺底**（§8.4）；§6.1 / §6.2 与 v3 冲突处
+> 以 §8 为准，其余（首页顺序、横幅取数、毛玻璃三场景）仍然有效。
 
 ## 1. 色板
 
@@ -534,3 +539,96 @@ macOS 对应物：导航栏透出用同一「镜像副本 + blur」思路（`Vis
   语义色」，两端一致，保留内联不再清。
 - 待人工手感验证（截图覆盖不到）：导航栏 hover 展开 / 320ms 收起节奏、
   源胶囊弹层点击、`Ctrl+.`（macOS `⌘.`）按键。
+
+## 8. 结构 v3（2026-12-01 氛围感重设计）
+
+v2 把信息架构摆正了，但整页还是「灰底 + 卡片矩阵」，跟谁都比不出氛围。
+v3 对标 **Plex 2025 / Infuse 8 / Apple TV app**：让画面自己铺满页面，
+界面退到画面后面。两端同一套结构，实现各走各的。
+
+### 8.1 氛围引擎（整页环境色）
+
+- 页面背景不再是纯色：Hero / 当前主推的横版图取色 → **整页渐变环境色**
+  （macOS `Ambient.swift` 的 `AmbientTint`；Windows 根层 `AmbientTint`，
+  随首页 Hero 换帧联动）；
+- 深色下环境色压得很低（页面仍读作深色），浅色下是一层极淡的彩色雾，
+  **浅色模式是一等公民**，所有叠加元素必须在两套色板下都验证过。
+
+### 8.2 导航外壳 v3：☰ 胶囊 + 224px 推挤面板
+
+v2 的 56px 常驻图标栏撤了，内容区拿到整宽：
+
+- **收起态** = 左上角一颗 44×36 的 ☰ 玻璃胶囊；正文左内边距仍是
+  **40**（macOS `Theme.pageMargin`，Windows `ContentFrame` margin 对齐），
+  顶栏第一行让位胶囊（macOS `pillReservedLeading`=144）；
+- **展开** = 224px 面板，**推挤**正文（margin 40↔224 动画，不再是 v2
+  的「不占位浮出」）；点胶囊 / `⌘.` / `Ctrl+.` = 常驻展开（钉住状态
+  存储沿用 v2）；
+- **悬停预览**：鼠标贴左缘 24px 条或悬停胶囊，驻留 400ms 面板临时滑出，
+  移出收回。命中区只留贴边一条——整列都吃 hover 会把 Hero 左半的
+  按钮点击吞掉（4c38633 的教训）；
+- Windows 面板毛玻璃 = **Hero 同源镜像 + BlurEffect 32 + 半透明 tint**
+  （`RailMirror`，思路承 v2 §6.5-2）。WPF-UI 4.3 没有窗口内 Acrylic
+  画刷（只有窗口 backdrop），这已经是 WPF 的上限，不要再找。
+
+### 8.3 Hero：悬浮圆角卡
+
+- 横幅不再是出血大图，而是**悬浮圆角卡**（四周留边、圆角 14、投影），
+  压在环境色上；文案压左下角、白胶囊主按钮（Infuse 式），品牌黄撤出
+  Hero，只留进度条 / 选中态；
+- Windows 同构（b5491ee），两端 Hero 取数与轮播逻辑沿用 v2 §6.4。
+
+### 8.4 氛围卡：16:9 横图 + 两层伪模糊
+
+继续观看 / 每日推荐这类横卡：**图居中不裁切 + 同源模糊铺底**——
+海报比例不一，裁成 16:9 会把人脸切掉，Apple TV 的做法就是保完整图。
+
+- **macOS**（`AmbientArtwork`）：低清缩略 + 高斯模糊铺底 + 原图居中；
+- **Windows**（P4，25af3e1）：模板里叠**两层 Image**——32px 低清图
+  `Stretch=Fill` 线性放大（`RenderOptions.BitmapScalingMode=Linear`）
+  当模糊底 + 原图 `Stretch=Uniform` 居中。低清图由 `AmbientCard.Tile()`
+  生成，走 `CardVisual.AmbientTile / AmbientFull` 两个绑定属性；
+- **坑（写死）**：WPF 的 `RenderTargetBitmap` 管线里
+  `DrawingContext.DrawImage(BitmapSource)` 画不出主体层（黑底），
+  位图预合成方案已毙，两层 Image 是定稿，不要有人再来试；
+- 豆瓣 feed 封面是 `s_ratio_poster`（~270px 宽），16:9 卡上主体糊：
+  集中升级同路径 `/view/photo/l/`（~1080px），失败回退原地址
+  （Win `DailyService.UpgradeDouban`、mac `PosterStore`）；Win 解码
+  限宽 `DecodePixelWidth=480` 控内存。
+
+### 8.5 克制配色与 OnImage 角标族
+
+- **品牌黄只留两处**：播放进度条、导航选中态。Hero 主按钮 = 白胶囊黑字
+  （深浅两套都是），评分角标 = 图上玻璃底白字 + 星标（`OnImageBadgeBg`
+  / `OnImageText`），来源 = 半透明胶囊，在库 = 绿点徽标；
+- 分辨率 / 码率这类技术角标从卡片上**撤掉**——氛围页不显示工程参数。
+
+### 8.6 窗口垫底（Mica 露黑条坑）
+
+- 正文左边距（40）露出的窗口层原本赌 Mica backdrop：测试机 / 远程桌面
+  没壁纸或关了透明效果时透出**纯黑一条**，浅色模式整页左缘黑边
+  （179fb11 的教训，六页浅色截图 + PIL 逐列检测确认）；
+- 定稿：Windows 根 Grid 加 `BgBrush` **整窗垫底**，不再依赖系统 backdrop
+  兜底；导航面板的 `WindowGlassBrush`（#B317171D / #B3FBFBFD）自带
+  tint，垫底后观感不变。macOS 无此问题（窗口不透明）。
+
+## 9. v3 落地状态（2026-12-01）
+
+| 阶段 | 内容 | 端 | 提交 |
+|---|---|---|---|
+| P0 | 氛围引擎（AmbientTint / AmbientArtwork）+ Hero 提到首行 | macOS | `afd26ff` |
+| P0/P1 | 氛围引擎 + v3 双调色板（WindowGlass / OnImage 族） | Windows | `a9b7a22` |
+| P2 | 导航外壳 v3（☰ 胶囊 + 224 推挤 + 400ms 悬停预览） | macOS | `c04195b` + `4c38633` |
+| P2 | 同上（RailMirror 镜像玻璃 + AnimateLeftPush） | Windows | `f77c794` |
+| P3 | Hero 悬浮圆角卡 + 左下文案 + 白胶囊主按钮 | Windows | `b5491ee` |
+| P4 | 每日推荐 16:9 横图卡 + PosterStore 外链直连（UA+豆瓣 Referer） | macOS | `ffe0d64` |
+| P4 | 每日推荐 16:9 + 氛围卡两层 Image + 豆瓣 l 升级 | Windows | `25af3e1` |
+| P4+ | 豆瓣封面升级 l 大图 | macOS | `86d8947` |
+| P5 | 浅色巡检六页 + 左缘黑条修正（整窗垫底） | Windows | `179fb11` |
+| P5 | 浅色巡检（home / sources / records / search / settings） | macOS | — |
+
+- v3 全部改动在 `feat/ui-redesign` 分支，未推送；
+- 已验证：两端 daily / home（16:9 两层效果、白胶囊、OnImage 角标）、
+  Windows 六页浅色黑条全消 + 深色回归、mac 浅色五页；
+- 待人工手感验证（截图覆盖不到）：悬停 400ms 预览节奏、面板推挤动画
+  跟手度、Hero 轮播与环境色联动的观感。
