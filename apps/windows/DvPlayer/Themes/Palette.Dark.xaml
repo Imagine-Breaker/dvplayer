@@ -162,4 +162,41 @@
     <GradientStop Color="#00000000" Offset="1" />
   </LinearGradientBrush>
 
+  <!--
+    ===== v2（2026-11-30 UI 重设计）：玻璃功能层 + OnImage 一族 =====
+
+    GlassBrush / GlassStrokeBrush 只给「悬浮功能层」（图标导航栏、钉住展开
+    面板、源切换弹层）。Mica / Acrylic 只能模糊窗口背后的内容，导航栏要
+    「透出 Hero」得靠同源镜像降采样副本（见 MainWindow 的 RailBackdrop），
+    这里只是副本上面压的那层色调。系统关闭透明效果时回退 SidebarBrush。
+
+    OnImage* 一族两端同值、不跟外观走：压在海报 / 大图 / 播放器上的文字、
+    角标、遮罩、进度轨道（规范 §1「压在图上的东西固定白色」）。
+    页面里再出现 #XXFFFFFF / #XX000000 这类内联叠层都算失守。
+  -->
+  <SolidColorBrush x:Key="GlassBrush" Color="#9417171D" />
+  <SolidColorBrush x:Key="GlassStrokeBrush" Color="#1AFFFFFF" />
+
+  <SolidColorBrush x:Key="OnImageTextBrush" Color="#F2FFFFFF" />
+  <SolidColorBrush x:Key="OnImageSecondaryBrush" Color="#CCFFFFFF" />
+  <SolidColorBrush x:Key="OnImageFaintBrush" Color="#9EFFFFFF" />
+  <SolidColorBrush x:Key="OnImageBadgeBgBrush" Color="#A8000000" />
+  <SolidColorBrush x:Key="OnImagePillBrush" Color="#66000000" />
+  <SolidColorBrush x:Key="OnImagePanelBrush" Color="#F5141419" />
+  <SolidColorBrush x:Key="OnImageHoverBrush" Color="#24FFFFFF" />
+  <SolidColorBrush x:Key="OnImageStrokeBrush" Color="#2EFFFFFF" />
+  <SolidColorBrush x:Key="OnImageTrackBrush" Color="#3DFFFFFF" />
+  <SolidColorBrush x:Key="OnImageBufferBrush" Color="#A6FFFFFF" />
+
+  <!-- 聚焦横幅（首页圆角 Hero）左下文案的压暗：横向为主 + 底部收底 -->
+  <LinearGradientBrush x:Key="BannerScrimBrush" StartPoint="0,0" EndPoint="1,0">
+    <GradientStop Color="#B30A0A0E" Offset="0" />
+    <GradientStop Color="#590A0A0E" Offset="0.45" />
+    <GradientStop Color="#000A0A0E" Offset="0.78" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="BannerBottomScrimBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#000A0A0E" Offset="0.35" />
+    <GradientStop Color="#8C0A0A0E" Offset="1" />
+  </LinearGradientBrush>
+
 </ResourceDictionary>

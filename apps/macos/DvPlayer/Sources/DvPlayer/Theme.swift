@@ -86,8 +86,53 @@ enum Theme {
     /// 顶栏 / 侧栏上的图标默认色（比 faint 再低一档）。
     static let iconIdle = dyn(0x4A4A52, 0xB3B8C2)
 
-    static let radiusCard: CGFloat = 12
+    // MARK: - v2 令牌（2026-11-30 UI 重设计，见 docs/UI-DESIGN.md v2）
+
+    /// 「悬浮功能层」（图标导航栏、钉住展开面板、源切换弹层）压在同源镜像
+    /// 副本上的色调。深色 58% / 浅色 78%，对应 Windows `GlassBrush`。
+    /// 透出内容靠背景延展层（等价 macOS 26 的镜像模糊）；
+    /// 系统关闭透明效果时回退 `sidebar` 实色。
+    static let glass = dyn(0x17171D, 0xFBFBFD, darkAlpha: 0.58, lightAlpha: 0.78)
+    /// 玻璃层的 1px 发丝亮边（深色白 10% / 浅色黑 7%）。
+    static let glassStroke = dyn(0xFFFFFF, 0x000000, darkAlpha: 0.10, lightAlpha: 0.07)
+
+    /// 压在海报 / 大图 / 播放器上的文字、角标、遮罩、轨道：双外观同值，
+    /// 不跟主题走（规范 §1「压在图上的东西固定白色」）。对应 Windows `OnImage*Brush`。
+    static let onImageText = Color(hex: 0xFFFFFF, alpha: 0.95)
+    static let onImageSecondary = Color(hex: 0xFFFFFF, alpha: 0.80)
+    static let onImageFaint = Color(hex: 0xFFFFFF, alpha: 0.62)
+    static let onImageBadgeBg = Color(hex: 0x000000, alpha: 0.66)
+    static let onImagePillBg = Color(hex: 0x000000, alpha: 0.40)
+    /// 播放器右侧面板底（原先三处硬编码 0x141419@0.96 收进这里）。
+    static let onImagePanelBg = Color(hex: 0x141419, alpha: 0.96)
+    static let onImageHover = Color(hex: 0xFFFFFF, alpha: 0.14)
+    static let onImageStroke = Color(hex: 0xFFFFFF, alpha: 0.18)
+    /// 进度条三层：未观看轨道 / 已缓冲（65% 是两端统一值）。
+    static let onImageTrack = Color(hex: 0xFFFFFF, alpha: 0.24)
+    static let onImageBuffer = Color(hex: 0xFFFFFF, alpha: 0.65)
+
+    // 圆角四档（清缴目标：代码里不再出现 7 / 8 / 4 / 2 / 1.5）。
+    /// 大卡片：设置面板、服务器卡、聚焦横幅。v2 从 12 提到 14。
+    static let radiusCard: CGFloat = 14
+    /// 海报 / 封面缩略图。v2 从 10 提到 12。
+    static let radiusPoster: CGFloat = 12
+    /// 按钮 / 输入框 / 下拉 / 分段。
     static let radiusControl: CGFloat = 9
+    /// 小角标（时长、在库、4K）。v2 从 5 提到 6。
+    static let radiusBadge: CGFloat = 6
+
+    // 结构与间距（B 方案：图标导航栏 + 顶栏）。
+    /// 图标导航栏宽度（默认紧凑态）。
+    static let railWidth: CGFloat = 56
+    /// 悬停浮出 / 钉住展开面板宽度。
+    static let railExpandedWidth: CGFloat = 216
+    /// 页面左右边距（v2：32 → 40，8pt 网格）。
+    static let pageMargin: CGFloat = 40
+    /// 区块之间距离（v2：24 → 32）。
+    static let sectionGap: CGFloat = 32
+    /// 顶栏高度（源胶囊 + 全局搜索所在的一行）。
+    static let topBarHeight: CGFloat = 52
+
     static let sidebarWidth: CGFloat = 216
 
     /// 侧栏是浮在内容上的毛玻璃层（Hero 大图从窗口最左边铺到底），

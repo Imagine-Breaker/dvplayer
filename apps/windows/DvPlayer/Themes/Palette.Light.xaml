@@ -146,4 +146,36 @@
     <GradientStop Color="#00F4F5F7" Offset="1" />
   </LinearGradientBrush>
 
+  <!--
+    ===== v2：玻璃功能层 + OnImage 一族（key 与深色一致，整本替换） =====
+
+    浅色导航栏玻璃：近白 78% tint + 暗发丝边，「灰蒙」的根因是旧值透明度过低
+    透出壁纸暗色，这里提亮度；OnImage* 一族浅色下与深色同值（图上恒白字，
+    底下必垫深色 scrim，规范 §1）。
+  -->
+  <SolidColorBrush x:Key="GlassBrush" Color="#C7FBFBFD" />
+  <SolidColorBrush x:Key="GlassStrokeBrush" Color="#12000000" />
+
+  <SolidColorBrush x:Key="OnImageTextBrush" Color="#F2FFFFFF" />
+  <SolidColorBrush x:Key="OnImageSecondaryBrush" Color="#CCFFFFFF" />
+  <SolidColorBrush x:Key="OnImageFaintBrush" Color="#9EFFFFFF" />
+  <SolidColorBrush x:Key="OnImageBadgeBgBrush" Color="#A8000000" />
+  <SolidColorBrush x:Key="OnImagePillBrush" Color="#66000000" />
+  <SolidColorBrush x:Key="OnImagePanelBrush" Color="#F5141419" />
+  <SolidColorBrush x:Key="OnImageHoverBrush" Color="#24FFFFFF" />
+  <SolidColorBrush x:Key="OnImageStrokeBrush" Color="#2EFFFFFF" />
+  <SolidColorBrush x:Key="OnImageTrackBrush" Color="#3DFFFFFF" />
+  <SolidColorBrush x:Key="OnImageBufferBrush" Color="#A6FFFFFF" />
+
+  <!-- 聚焦横幅压暗：浅色同深色（图上白字靠它撑对比度，不能换成洗白渐变） -->
+  <LinearGradientBrush x:Key="BannerScrimBrush" StartPoint="0,0" EndPoint="1,0">
+    <GradientStop Color="#B30A0A0E" Offset="0" />
+    <GradientStop Color="#590A0A0E" Offset="0.45" />
+    <GradientStop Color="#000A0A0E" Offset="0.78" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="BannerBottomScrimBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#000A0A0E" Offset="0.35" />
+    <GradientStop Color="#8C0A0A0E" Offset="1" />
+  </LinearGradientBrush>
+
 </ResourceDictionary>
