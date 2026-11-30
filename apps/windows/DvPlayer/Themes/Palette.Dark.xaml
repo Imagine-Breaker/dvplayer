@@ -57,6 +57,30 @@
   <SolidColorBrush x:Key="ChipBrush" Color="#2EFFFFFF" />
   <SolidColorBrush x:Key="HairlineBrush" Color="#0FFFFFFF" />
 
+  <!--
+    玻璃分层。Win11 的 Mica 画在窗口背景下面，只有半透明的地方才透得出来，
+    所以侧栏用 WindowGlassBrush（吃 Mica），卡片用 CardGlassBrush（叠在页面上）。
+    页面底色 BgBrush 保持不透明：详情 / 每日推荐那几条 hero 渐变的收尾是写死的
+    页面底色，底色一旦半透明，渐变底边就会露出一条 Mica 带。
+    CardRimBrush 是卡片顶部那道高光，玻璃感主要靠它和 1px 描边，不是靠透明度。
+  -->
+  <SolidColorBrush x:Key="WindowGlassBrush" Color="#B317171D" />
+  <SolidColorBrush x:Key="CardGlassBrush" Color="#E61F1F27" />
+  <SolidColorBrush x:Key="CardGlassHoverBrush" Color="#F22B2B35" />
+
+  <LinearGradientBrush x:Key="CardRimBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#1FFFFFFF" Offset="0" />
+    <GradientStop Color="#0AFFFFFF" Offset="0.5" />
+    <GradientStop Color="#00FFFFFF" Offset="1" />
+  </LinearGradientBrush>
+
+  <!-- 侧栏底部的强调色光晕，换主题色时跟着变 -->
+  <RadialGradientBrush x:Key="AccentGlowBrush" GradientOrigin="0.5,1" Center="0.5,1"
+                       RadiusX="0.9" RadiusY="0.7">
+    <GradientStop Color="#26FFB020" Offset="0" />
+    <GradientStop Color="#00FFB020" Offset="1" />
+  </RadialGradientBrush>
+
   <!-- 开关 -->
   <SolidColorBrush x:Key="SwitchTrackBrush" Color="#3A3A46" />
   <SolidColorBrush x:Key="SwitchKnobBrush" Color="#FFFFFF" />

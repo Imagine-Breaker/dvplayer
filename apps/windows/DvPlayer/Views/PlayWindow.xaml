@@ -289,7 +289,19 @@
           </Border.Background>
         </Border>
 
-        <StackPanel x:Name="ChromeStack" Margin="24,0,24,18" VerticalAlignment="Bottom">
+        <!-- 控制条玻璃胶囊：半透明深底 + 顶部高光边，压在视频上既有层次，
+             又不会像一块死黑板。底层那条渐变保留，亮画面上靠它压住对比度。 -->
+        <Border x:Name="ChromeGlass" Margin="24,0,24,18" VerticalAlignment="Bottom" CornerRadius="18"
+                Background="#B3101014" BorderThickness="1">
+          <Border.BorderBrush>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+              <GradientStop Color="#38FFFFFF" Offset="0" />
+              <GradientStop Color="#0FFFFFFF" Offset="0.45" />
+              <GradientStop Color="#00FFFFFF" Offset="1" />
+            </LinearGradientBrush>
+          </Border.BorderBrush>
+
+        <StackPanel x:Name="ChromeStack" Margin="12,8" VerticalAlignment="Bottom">
 
           <!-- 规格标签：HW / HEVC / HDR / 2160p / 23FPS / 70mbps -->
           <WrapPanel x:Name="ChipsRow" Margin="0,0,0,10" />
@@ -418,6 +430,7 @@
             </Button>
           </Grid>
         </StackPanel>
+        </Border>
       </Grid>
     </Grid>
 

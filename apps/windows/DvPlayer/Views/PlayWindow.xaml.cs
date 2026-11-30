@@ -1120,7 +1120,8 @@ public partial class PlayWindow : Window
         FullscreenButton.Visibility = tools;
 
         // 窄窗左右各收一点边，给进度条多留几十像素。
-        ChromeStack.Margin = compact
+        // 现在控制条外面套了一层玻璃胶囊，边距要设在胶囊上（ChromeStack 只留固定内边距）。
+        ChromeGlass.Margin = compact
             ? new Thickness(16, 0, 16, 14)
             : new Thickness(24, 0, 24, 18);
         PositionText.Width = compact ? 46 : 58;

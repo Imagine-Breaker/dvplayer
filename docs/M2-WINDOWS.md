@@ -41,6 +41,31 @@ Windows 壳是 WPF（`apps/windows/DvPlayer`），视频交给官方 mpv 子进�
   资源区只有一个来源时也显示那一行，箭头隐藏。
 - 自检：`--appearance light|dark|system`、`--accent blue|7C3AED|custom:3B82F6`，都不写回设置。
 
+### 1.2 毛玻璃分层
+
+参考 glass-player 的视觉语言做了一层「玻璃」，但**没有**抄它的抓屏折射
+（`WDA_EXCLUDEFROMCAPTURE` + CPU 折射会让窗口从截图 / 录屏里消失，正好废掉
+`--screenshot` / `--play-shot` 的回归）。用的是 Win11 原生 Mica + 手绘高光边。
+
+- 主窗 `WindowBackdropType="Mica"`、窗口 `Background="Transparent"`：Mica 画在
+  窗口背景下面，只有半透明的地方才透得出来。内容区 `Frame` 仍是不透明 `BgBrush`
+  （详情 / 每日推荐那几条 hero 渐变的收尾就是页面底色，不能半透明），所以只让
+  侧栏吃 Mica。
+- 色板新增 5 个 key：`WindowGlassBrush`（侧栏半透明底）、`CardGlassBrush` /
+  `CardGlassHoverBrush`（卡片玻璃面）、`CardRimBrush`（顶部高光边——玻璃感主要靠
+  它和 1px 描边，不是靠透明度）、`AccentGlowBrush`（侧栏底部强调色光晕，换色时由
+  `ThemeService` 重算）。
+- 不支持 Mica 的机器（Win10）由 `ThemeService.ApplyGlassFallback` 把
+  `WindowGlassBrush` 换成实色 `SidebarBrush`，避免半透明底下露出一片发灰的桌面。
+- 卡片样式 `MediaCard` / `PanelCard` 换成玻璃面 + `CardRimBrush` 描边。面板**不加**
+  `DropShadowEffect`——那会让整块子树的文字失去 ClearType、正文字发虚。
+- 导航选中：强调色淡底胶囊 + 左侧 3px 强调色竖条（「一处最响」）。
+- 播放窗控制条外面套圆角玻璃胶囊（`ChromeGlass`，`#B3101014` + 顶部高光边），
+  底层那条 230 高的黑渐变保留、负责在亮画面上压对比度；窄窗把边距设在胶囊上
+  （`ChromeGlass.Margin`），`ChromeStack` 只留固定内边距。
+- 自检：`--appearance dark|light` 起窗后读 DWM `SystemBackdropType` 应为 `2`（Mica），
+  真机截图里侧栏能透出壁纸色即为生效。
+
 ## 2. 播放后端：自建共享链接 mpv（子进程默认）
 
 `mpv\` 里是 `scripts/windows/build-mpv-shared.sh` 从源码编出来的**共享链接**
