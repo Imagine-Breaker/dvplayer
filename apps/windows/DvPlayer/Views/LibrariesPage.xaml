@@ -273,10 +273,8 @@
 
   <Grid x:Name="PageRoot">
 
-    <!-- v3 氛围页底：Hero 提取的主色自上而下渐隐；钉在视口不随正文滚。 -->
-    <Border Background="{DynamicResource AmbientWashBrush}" IsHitTestVisible="False" />
-
     <!-- 源首页：Hero 贴边铺满，顶栏浮在它上面 -->
+    <!-- v3 氛围页底挪到了窗口根层（MainWindow.xaml），边距条也能吃到色。 -->
     <Grid x:Name="OverviewPanel">
       <ScrollViewer x:Name="OverviewRoot" VerticalScrollBarVisibility="Hidden"
                     ScrollChanged="OnOverviewScroll">

@@ -13,12 +13,11 @@
                  PreviewKeyDown="OnShellPreviewKeyDown"
                  PreviewMouseLeftButtonDown="OnWindowMouseDown">
 
-  <!-- v2 外壳（docs/UI-DESIGN.md §6）：全部浮层叠在一个 Grid 上，
-       正文（ContentFrame）用代码调左边距：平时躲 56 图标栏，钉住展开躲 216。
-       层级：TopStrip(19) → 顶栏(20) → 图标栏(31) → 浮出面板(32) → 窗口按钮(60)。
-       根 Grid 保持透明：导航栏的半透明玻璃让 Mica 的壁纸色透出来。
-       顶栏预留的 52 条是 Frame 边距外的暴露区，远程桌面没有壁纸时 Mica
-       透出来的是纯黑，由 TopStrip 铺页面底色盖住。 -->
+  <!-- v3 外壳（docs/UI-DESIGN.md §8）：全部浮层叠在一个 Grid 上，
+       正文（ContentFrame）用代码调左边距：收起 40，展开推挤到 224。
+       层级：底色(垫底) → 氛围 wash → 正文 → 顶栏(20) → 导航胶囊/面板(31/32)
+       → 窗口按钮(60)。整窗 BgBrush 垫底 + AmbientWashBrush 全窗铺：
+       正文边距露出的条必须吃到氛围色，不然页边一圈像空白（mac 同款结构）。 -->
   <Grid>
 
     <!-- v3：页面底色整窗垫底。左边距露出的 Mica 条在关了壁纸 / 透明效果、
@@ -26,13 +25,14 @@
          导航面板自己的玻璃色不受影响（WindowGlassBrush 自带 tint）。 -->
     <Border Background="{DynamicResource BgBrush}" />
 
-    <Border x:Name="TopStrip" Height="52" VerticalAlignment="Top" Panel.ZIndex="19"
-            Background="{DynamicResource BgBrush}" />
+    <!-- v3 氛围页底：Hero 主色自上而下渐隐，整窗铺（含顶栏条和页边距条）。
+         由 Services/AmbientTint.cs 运行时写入，离开首页自动清空。 -->
+    <Border Background="{DynamicResource AmbientWashBrush}" IsHitTestVisible="False" />
 
-    <!-- 内容区 -->
+    <!-- 内容区：底色透明让根层氛围透过来（页面自己不再铺底）。 -->
     <Frame x:Name="ContentFrame" NavigationUIVisibility="Hidden"
            Margin="40,52,0,0"
-           Background="{DynamicResource BgBrush}"
+           Background="Transparent"
            Navigated="OnContentNavigated" />
 
     <!-- 顶栏 52 浮层：源胶囊 + 刷新，右对齐全局搜索。
@@ -348,7 +348,8 @@
       </Border>
     </Popup>
 
-    <!-- 窗口按钮：无标题栏时自己画，46×32 和系统字幕按钮同尺寸 -->
+    <!-- 窗口按钮：无标题栏时自己画。行高 52 = 顶栏行高（docs §8），
+         字形垂直居中后和 ☰ 胶囊 / 源胶囊同一中线，悬停亮满整条。 -->
     <StackPanel x:Name="CaptionButtons"
                 Orientation="Horizontal"
                 HorizontalAlignment="Right" VerticalAlignment="Top"

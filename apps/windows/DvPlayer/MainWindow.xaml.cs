@@ -2907,7 +2907,6 @@ public partial class MainWindow : FluentWindow
         // 详情页族自己铺到顶：顶栏让位，正文上边距归零。
         var detail = ContentFrame.Content is SeriesPage or PersonPage or DailyDetailPage;
         TopBar.Visibility = detail ? Visibility.Collapsed : Visibility.Visible;
-        TopStrip.Visibility = TopBar.Visibility;
         // 切页直接摆值（导航时可能正停在预览展开上，按当前态对齐）；
         // 先把推挤动画的 hold 释放掉，不然 SetValue 会被动画值盖住。
         ReleaseInsetAnimations();
@@ -3187,10 +3186,10 @@ public partial class MainWindow : FluentWindow
 
     // ── 无标题栏窗口 ────────────────────────────────────────────────────────
     // 没有标题栏：内容从窗口最顶上开始，右上角只浮三个
-    // 自绘按钮（最小化 / 最大化 / 关闭）。拖动和双击缩放落在最上面一条上，
-    // 和系统标题栏的手感一致。
+    // 自绘按钮（最小化 / 最大化 / 关闭）。拖动和双击缩放落在顶栏 52 整条上，
+    // 和源胶囊 / ☰ 胶囊同一行高，跟系统标题栏的手感一致。
 
-    private const double CaptionDragHeight = 36;
+    private const double CaptionDragHeight = 52;
 
     /// <summary>
     /// 无标题栏靠 WindowChrome：把整块客户区铺满窗口，系统只留 4px 的缩放边。
