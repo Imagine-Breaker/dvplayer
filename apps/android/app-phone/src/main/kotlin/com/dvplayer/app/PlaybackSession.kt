@@ -129,8 +129,9 @@ class PlaybackSession(
         if (engine is MpvPlayer) {
             // 播完停在最后一帧：否则 mpv 会 unload 文件，duration 归零、画面变黑。
             engine.setProperty("keep-open", "yes")
-            // P5 的硬解会丢 RPU（画面发绿），交给内核切软解。
+            // DV：P5 软解（IPTPQc2 少了 RPU 发绿紫），P7 / P8 硬解，见 MpvPlayer。
             engine.setDolbyVisionProfile(dvProfile)
+
             if (source.headers.isNotEmpty()) {
                 val fields = source.headers.joinToString(",") { "${it.name}: ${it.value}" }
                 engine.setProperty("http-header-fields", fields)

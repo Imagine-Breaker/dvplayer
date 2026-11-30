@@ -105,17 +105,62 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
     }
 
     /** GL 就绪前的调用会被 native 侧暂存，等 render context 建好再真正加载。 */
-    /** DV 配置（A7 路由探出来的）。P5 必须软解，见 [load]。 */
+    /** 起播前就知道的 DV profile（本地文件的 `dvcC` / `dvvC`）。 */
     private var dvProfile: Int? = null
 
+    /** 打开文件后只查一次 mpv 报的 DV profile。 */
+    private var dvChecked = false
+
+    /** P5 切了软解：本轮轮询结束后重建视频链（`vid` 关掉再打开）。 */
+    private var rebuildVideoPending = false
+
     /**
-     * A5：P5 的像素是 IPTPQc2，要靠 RPU 才能还原颜色；mediacodec 硬解不吐
-     * `AV_FRAME_DATA_DOVI_METADATA`，libplacebo 拿不到 RPU 就会把画面渲染成绿紫。
-     * 所以 P5 强制软解。P8/P7 的 BL 本身就是 HDR10，硬解只是少一层动态元数据，
-     * 颜色不受影响。
+     * A7：DV 的 profile 决定走硬解还是软解。
+     *
+     * **P5 必须软解**：像素是 IPTPQc2，没有 RPU 直接渲染成绿紫；mediacodec 不吐
+     * `AV_FRAME_DATA_DOVI_METADATA`。
+     *
+     * **P7 / P8 走硬解**（2026-11-30 修正）：BL 本身就是 HDR10，硬解丢的是增强层
+     * 和 RPU，颜色不会错——之前「硬解偏色」的真正原因是 `apply_static_hdr()` 把
+     * libplacebo 给缺失元数据填的 10000 尼特当成真峰值写给显示端，整幅画面被
+     * 按 10000 尼特压缩（实测平均亮度只有软解的 40%）。现在没有 MaxCLL / MaxFALL
+     * 的「推断值」不再写 EGL 元数据，交给显示端按默认约 1000 尼特处理。
+     *
+     * 网络源起播前不读码流，profile 由 [load] 之后 mpv 从容器里报的
+     * `current-tracks/video/dolby-vision-profile` 补判。
      */
     fun setDolbyVisionProfile(profile: Int?) {
         dvProfile = profile
+        if (profile != null) applyDolbyVisionRendering(profile)
+    }
+
+    /** DV 的 SDR 呈现只配一次，起播前和运行时补判都可能走到。 */
+    private var dvRenderingApplied = false
+
+    /**
+     * 手机上 DV 片的呈现：一律交给 libplacebo 做 HDR→SDR，算子跟 Mac 产品播放器
+     * 一致（`tone-mapping=mobius`）。
+     *
+     * 为什么不做 HDR 直出：
+     * - 硬解（P7 / P8）只给 BL 的 10bit PQ，RPU 和增强层都丢了，显示端没有 DV 的
+     *   映射曲线，按名义 PQ 压缩会把整片压暗、过饱和（同一帧平均亮度实测只有软解的
+     *   40%，用户一眼看出「颜色不对」）。
+     * - 软解（P5）有 RPU，手机屏也不是 DV 屏，最终仍要 tone map 到 SDR。
+     *
+     * 曲线、白点和 BL-only 补偿都放在 native 的 `setHdrPassthrough(false)` 里设，
+     * 不在这里再设：网络源的 profile 是**起播后**才判出来的，本函数会被调第二次，
+     * 一旦在这里又写一遍 `target-peak`，就会把 native 的值覆盖掉（踩过这个坑）。
+     *
+     * 补偿从哪来：macOS 的 VideoToolbox 连 DV 的 RPU / EL 一起交给 libplacebo
+     *（`Decoder format` 是 `dolbyvision`），Android 的 MediaCodec 只给 BL
+     *（`nv12`、没有 DOVI 元数据）。同一套 mobius 下裸 PQ 的 BL 色度只有一半、
+     * 暗部整体抬起，native 里按 Mac 参考帧的直方图做了固定补偿。
+     */
+    private fun applyDolbyVisionRendering(profile: Int) {
+        if (dvRenderingApplied) return
+        dvRenderingApplied = true
+        setHdrPassthrough(false)
+        Log.i(TAG, "DV P$profile：SDR 呈现（曲线/白点见 native setHdrPassthrough）")
     }
 
     /**
@@ -133,10 +178,14 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
 
     override fun load(url: String) {
         if (handle == 0L) return
+        // 本地文件起播前就知道 profile：P5 直接软解，不用先闪一帧绿紫。
+        // P7 / P8 保持硬解，颜色由静态元数据的修正保证（见 apply_static_hdr）。
         if (dvProfile == 5 && getProperty("hwdec") != "no") {
             val err = setProperty("hwdec", "no")
-            Log.i(TAG, "DV P5：切软解（硬解丢 RPU）-> ${err ?: "ok"}")
+            Log.i(TAG, "DV P5：切软解（IPTPQc2 少了 RPU 会发绿紫） -> ${err ?: "ok"}")
         }
+        dvChecked = false
+        rebuildVideoPending = false
         loadAtMs = SystemClock.elapsedRealtime()
         loadStarted = false
         errorReported = false
@@ -171,6 +220,44 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
         if (elapsed >= StartupTimeoutMs) {
             fail("起播超时：15 秒内没有画面，检查网络、代理或播放地址")
         }
+    }
+
+    /**
+     * 文件打开后补判 DV profile。
+     *
+     * 网络源起播前不读码流，profile 靠 mpv 从容器头里报的
+     * `current-tracks/video/dolby-vision-profile`（MKV 的 `dvcC` / `dvvC`，
+     * MP4 由 ffmpeg 解析）。只有 P5 需要退回软解——它是 IPTPQc2，硬解少了
+     * RPU 会发绿紫；P7 / P8 的 BL 是 HDR10 兼容层，硬解颜色正确。
+     *
+     * 运行时改 `hwdec` 时 mpv 会原地 reinit 解码器，但 filter / VO 还是硬解
+     * 那套，实测整屏发绿；所以要连视频链一起重建（见下面 `vid` 关掉再打开）。
+     */
+    private fun checkDolbyVisionProfile() {
+        if (dvChecked) return
+        val profile = getProperty("current-tracks/video/dolby-vision-profile")?.toIntOrNull()
+        if (profile == null) {
+            // 容器没给 / 还没解析出来：5 秒后放弃，免得一直读属性。
+            if (SystemClock.elapsedRealtime() - loadAtMs > 5_000) dvChecked = true
+            return
+        }
+        dvChecked = true
+        applyDolbyVisionRendering(profile)
+        if (profile != 5 || getProperty("hwdec") == "no") {
+            Log.i(
+                TAG,
+                "DV P$profile：保持硬解（BL 是 HDR10 兼容层；没有 MaxCLL 的静态元数据不写）" +
+                    " · hwdec ${getProperty("hwdec") ?: "?"}",
+            )
+            return
+        }
+        // P5 是 IPTPQc2，硬解少了 RPU 会发绿紫。只改 hwdec 不够：实测整屏发绿
+        // （解码格式变成 dolbyvision，但 filter / VO 还是硬解那套）。把视频轨
+        // 关掉再打开，等于重建整条链，与「起播前就设软解」等价。
+        val err = setProperty("hwdec", "no")
+        setProperty("vid", "no")
+        rebuildVideoPending = true
+        Log.i(TAG, "DV P5：切软解 + 重建视频链 -> ${err ?: "ok"}")
     }
 
     private fun fail(fallback: String) {
@@ -337,6 +424,10 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
         var lastLogAt = 0L
         var lastDrops = 0L
         while (running && handle != 0L) {
+            if (rebuildVideoPending) {
+                rebuildVideoPending = false
+                setProperty("vid", "auto")
+            }
             val state = state()
             val now = System.currentTimeMillis()
             if (now - lastLogAt >= 5_000) {

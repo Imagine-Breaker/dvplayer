@@ -560,7 +560,9 @@ class PlaybackActivity : ComponentActivity() {
                         EngineRouter(this@PlaybackActivity).choose(play.url).engine
                     }.getOrDefault(EngineId.MPV)
                 }
-                // P5 硬解会丢 RPU：本地文件探一次 profile 交给内核切软解。
+                // DV 的 profile 决定解码方式：P5（IPTPQc2）必须软解，P7 / P8 走硬解。
+                // 本地文件起播前探一次；网络源不额外读码流（会拖慢起播），profile 由
+                // mpv 打开文件后从容器头里报（`current-tracks/video/dolby-vision-profile`）。
                 val dvProfile = if (play.url.contains("://")) {
                     null
                 } else {

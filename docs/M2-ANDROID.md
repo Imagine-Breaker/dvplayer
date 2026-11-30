@@ -16,9 +16,9 @@
 
 | 项 | 边界 |
 | --- | --- |
-| 解码 | 平台 `MediaCodec`；只有 DV P5 必须软解 |
+| 解码 | 平台 `MediaCodec`；DV（P5 / P7 / P8）一律软解 |
 | DV P7 | 公共 API 拿不到增强层，只播 BL |
-| DV P5 | libplacebo + libdovi 把 IPTPQc2 还原成 HDR10，必须软解 |
+| DV | libplacebo + libdovi 做 DV 整形（P5 IPTPQc2、P7 FEL 的 EL、P8 的 RPU），必须软解 |
 | DV P8 | BL 本身就是 HDR10，硬解即可 |
 | 原盘 | 只支持未加密 ISO / BDMV；AACS / AACS2 明确拒绝 |
 | 直通 | 按 `AudioDeviceInfo.getEncodings()`，手机基本没有 |
@@ -94,7 +94,7 @@ interface PlaybackEngine {
 | --- | --- | --- | --- |
 | 1 | 非本地（含 `://`） | mpv | 跳过探测；桥接 / HTTP 都能喂 |
 | 2 | 原盘（ISO / BDMV） | mpv | 只有它链了 libbluray，Media3 不认识盘结构 |
-| 3 | DV（P5 / P7 / P8） | mpv | 平台解码器丢 DV 元数据；P5 靠 libplacebo 整形 |
+| 3 | DV（P5 / P7 / P8） | mpv | 平台解码器丢 DV 元数据；libplacebo 整形，一律软解 |
 | 4 | 设备不支持 HDR10+ | mpv | 不必解 SEI |
 | 5 | 片源带 ST2094-40（HDR10+） | Media3 | 只有平台 MediaCodec 能把动态元数据交给显示端 |
 | 6 | 其余 | mpv | 默认内核，负责 ASS / 原盘 / 软解 |
@@ -130,7 +130,7 @@ DV 必须排在 HDR10+ 之前：P7 的 SEI 会被 HDR10+ 探针误认成 ST2094-
 
 逐格结果在 [DECODE.md](DECODE.md) §8。摘要：
 
-- **mpv**：原盘、ASS（libass，含内嵌字体）、DV P5 整形、DTS / TrueHD 软解、
+- **mpv**：原盘、ASS（libass，含内嵌字体）、DV 整形（P5/P7/P8，软解）、DTS / TrueHD 软解、
   HDR10 / HLG 直出（已验）。
 - **Media3**：HDR10 / HDR10+ 直通（含动态元数据）、tunneling（设备支持时）、
   平台直通；ASS 只有基础文本。
@@ -411,17 +411,96 @@ VFS 拿不到路径，所以有随机读版本 `probe(readAt, size)`，先用 `V
 `yuv420p10 dolbyvision/bt.2020/pq/...` 才对；出现 `auto/auto/auto` 就是 RPU 没
 进渲染器，比看截图快。
 
-**P5 必须软解**：`mediacodec-copy` 的帧没有 `AV_FRAME_DATA_DOVI_METADATA`
-（实测 `pixfmt=nv12`、`trc bt.1886`、`sig-peak 0`）。`MpvPlayer.setDolbyVisionProfile()`
-记住探到的 profile，`load()` 前把 `hwdec` 设 `no`，libplacebo 自己从码流取 RPU。
-P7 / P8 不切软解：BL 本身就是 HDR10，硬解只少一层动态元数据，颜色不受影响。
+**硬解偏色的真凶是静态元数据，不是解码器**（2026-11-30 定位）：`mediacodec-copy`
+的帧确实没有 `AV_FRAME_DATA_DOVI_METADATA`（实测 `pixfmt=nv12`、`CL=unknown`），
+但这只丢增强层，不会让颜色错。真正的问题在 `apply_static_hdr()`：容器没给
+MaxCLL / MaxFALL 时，libplacebo 会把 `hdr.max_luma` 填成 PQ 的名义峰值 **10000**，
+我们把这个「推断值」原样写进 `EGL_SMPTE2086_MAX_LUMINANCE_EXT`，显示端就按
+10000 尼特做 tone mapping，整幅画面被压暗发灰。同一部片同一位置实测：
+
+| 路径 | `hwdec` | 写的静态元数据 | 画面中心平均亮度 |
+| --- | --- | --- | --- |
+| 硬解 + 旧代码 | `mediacodec-copy` | `max=10000` | (5, 50, 82)，总和 137 |
+| 软解 | `no` | `max=1001`（RPU） | (25, 135, 174)，总和 334 |
+| 硬解 + 不写推断值 | `mediacodec-copy` | 不写 | 与软解同一个画面（青色天空、饱和沙尘） |
+
+修法：`max_luma >= 9999 && max_cll == 0 && max_fall == 0` 视为「元数据缺失」，
+不写 EGL 元数据，交给显示端按默认约 1000 尼特处理（等同没有 MDCV 的 HDR10）。
+这也顺带修好了所有「容器没写静态元数据」的 HDR10 硬解片。
+
+**解码策略：P5 软解，P7 / P8 硬解**。P5 的像素是 IPTPQc2，没有 RPU 直接渲染成
+绿紫，必须软解；P7 / P8 的 BL 本身就是 HDR10 兼容层，硬解丢的是 EL 和 RPU，
+色相不会错（见上表），4K24 硬解还有余量。但要**按 SDR 呈现**才不会暗、艳，
+见下面的 `tone-mapping=mobius`。
+
+**profile 从哪来**：本地文件起播前用 `DolbyVisionProbe` 探 `dvcC` / `dvvC`（P5
+就直接软解，不用先闪一帧绿紫）；网络源起播前不读码流（8 MB 前缀会拖慢起播），
+由 mpv 打开文件后报的 `current-tracks/video/dolby-vision-profile` 补判——MKV 的
+`dvcC` 在文件头，demux 阶段就解析好了，`FFmpeg` 侧 MP4 同名 side data 也一样。
+
+**运行时切软解必须重建视频链**：只 `set hwdec=no` 会让视频链停在半新半旧的状态
+（解码格式变成 `dolbyvision`，filter / VO 还是硬解那套），实测**整屏发绿**。
+正确做法是 `hwdec=no` 后把视频轨关掉再打开（`vid=no` → `vid=auto`），等于重建
+整条链，画面与「起播前就设软解」一致。P5 的 `vid` 重建放在下一轮状态轮询里做，
+不阻塞。
+
+**软解兜底性能**（P5 走这条路，OnePlus NE2210 4K24 P7 FEL 实测）：`mpv_render_context_render + swap`
+稳定 23 ms/帧（24p 的预算是 41.6 ms），`estimated-vf-fps` 23.976，
+`decoder-frame-drop-count` 恒 0。
+
+**修完元数据还不够：Android 拿不到 DV 的 RPU，只能按裸 HDR10 映射**（2026-11-30 定案）。
+同一部片、同一个 libmpv 版本（0.42.0 / libplacebo 7.387.0），Mac 产品播放器的画面
+明显更浓、更透，Android 发灰。逐项排除后根因只有一条——**解码器给不给 DV 元数据**：
+
+| 端 | 解码 | `[vd] Decoder format` |
+| --- | --- | --- |
+| macOS（VideoToolbox） | `hwdec=auto-safe` | `3840x2160 p010 dolbyvision/bt.2020/pq/...` |
+| Android 硬解（MediaCodec） | `mediacodec-copy` | `3840x2160 nv12 bt.2020-ncl/.../pq/...` |
+| Android 软解 | `hwdec no` | `yuv420p10 dolbyvision/...`，但 P7 的 BL 会被当成 IPT 整形 → 整屏发绿，不可用 |
+
+VideoToolbox 把 RPU / EL 一起交给 libplacebo（`pl_shader_dovi_reshape` 生效），
+`mediacodec-copy` 只给 BL。所以同一套 `tone-mapping=mobius`，Mac 是 DV 母版的颜色，
+Android 是裸 PQ 的 BL：中位亮度能对上，色度只有一半、暗部整体抬起。这也解释了为什么
+反复调曲线都「灰」——缺的不是参数，是元数据。
+
+**最终参数**（`mpv_gl.cpp` 的 `force_sdr_output()` 与 `setHdrPassthrough(false)` 的 SDR
+分支，只在这条 DV→SDR 路径生效）：
+
+- `tone-mapping=mobius`、`target-prim` / `target-trc` / `hdr-compute-peak` 全 `auto`：
+  与 Mac 同一条链路（SDR surface 是 sRGB，gpu-next 自己推）。
+- `target-peak=300`：不照抄 Mac 的 100——同一个值在 Android 上实测偏亮（中位 190 vs
+  Mac 141），按 Mac 参考帧校准到 300（中位 140.5）。
+- BL-only 补偿 `contrast=20 / saturation=45 / gamma=-13`：把缺 RPU 造成的「色度减半 +
+  暗部抬起」按 Mac 参考帧的直方图补回来。普通 SDR 片不经过这条路径；HDR 直出时会
+  复位成 0，不会串到别的片。
+- 落地位置仍是 `MpvPlayer.setDolbyVisionProfile()`（本地预探）与
+  `checkDolbyVisionProfile()`（网络源运行时补判）命中 DV 后统一调
+  `setHdrPassthrough(false)`；**非 DV 片仍走 HDR 直出**，解码策略不变（P7/P8 硬解、P5 软解）。
+
+实测（fnOS `歪心狼对阵 ACME` P7 FEL 4K24，暂停在 05:05 / 305.013s；画面区 2560×1072，
+`lum=0.2126R+0.7152G+0.0722B`；Mac 截图已按 ICC 转到 sRGB）：
+
+| 配置 | p1 | p25 | p50 | p75 | p95 | 平均色度 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Mac 产品播放器（参考） | 17.1 | 96.2 | 141.6 | 172.3 | 195.2 | 41.6 |
+| mobius + peak 100（照抄 Mac） | 79.7 | 158.4 | 190.4 | 211.0 | 222.2 | 27.6 |
+| mobius + peak 500 | 44.2 | 108.2 | 133.8 | 153.1 | 167.4 | 22.6 |
+| mobius + peak 300 | 55.5 | 123.0 | 150.3 | 171.1 | 186.6 | 24.2 |
+| mobius + peak 300 + 补偿（采用） | 32.9 | 107.8 | 140.5 | 166.1 | 186.2 | 43.1 |
+
+`target-peak` 在这条链路上是单调的：100 → 中位 190、300 → 150、500 → 134（数值越大画面越暗）。
+
+硬解与软解同帧差约 10% 亮度、饱和度相对低 17%，是丢 EL + RPU 的代价；色调一致，
+硬解 4K24 余量更大（`mediacodec-copy`、0 解码丢帧），所以默认走硬解。
 
 实测：
 
 | 片源 | 结果 |
 | --- | --- |
 | `samples/p5.mkv`（3840×2160 24p） | `hwdec no`、`prim bt2020 · trc pq · sig-peak 4.93`、fps 24；起播切 120Hz×5 有少量呈现丢弃，之后 0，`decoder-frame-drop-count` 恒 0 |
-| `samples/p7-fel.mkv` | `profile=7`、`mediacodec-copy`、`trc pq`、23.976fps、0 丢帧 |
+| `samples/p7-fel.mkv` | `profile=7`、硬解、`Decoder format` 无 `dolbyvision`、静态元数据不写、23.976fps、0 丢帧 |
+| fnOS `歪心狼对阵 ACME`（P7 FEL 4K24 65Mbps） | mpv 报 `dolby-vision-profile=7` → `mediacodec-copy`；`max=10000` 不写，再按下面「DV 走 SDR」呈现，`estimated-vf-fps` 23.976、解码丢帧 0 |
+| fnOS `这货哪来的`（1080p SDR） | 无 profile、`mediacodec-copy`、不切软解、不写 HDR 元数据 |
 | 4K HDR10（`dv-hdr10-4k-30s.mp4`） | 无 profile、`mediacodec-copy`、`prim bt2020 · trc pq` |
 | SMB `Lovesick S01E01`（9.36GB，2160p DV P5） | 探到 `profile=5` 自动软解；20s 窗口 19 帧全在起播 seek，之后 12s 不再增长；cache 14.1s，读速 ~4.8MB/s |
 
@@ -668,6 +747,16 @@ JVM 上用门控测试 `NfsLiveTest`（`NFS_LIVE=1 NFS_URL=...`）校准协议�
 色差，看起来像两块内容。
 
 - 3 秒无操作淡出；面板 / 菜单 / 拖动期间不淡出。
+- 图标：顶栏 22dp（全屏 20dp），底部播放键 26 / 暂停 28dp、快退快进 26dp，
+  选集 / 音轨 22dp、字幕 24dp。规格 chip 固定 10sp / 12sp、Medium——不写字号会
+  继承 Material 的 16sp，比时间码（10–11sp）还大，HEVC / 1080p 那行会抢眼。
+- 控制层出现时叠 `PlayerScrim`：顶 112dp 0.70 → 透明、底 190dp 透明 → 0.86。
+  视频是 SurfaceView，Compose 采不到它背后的像素，做不了真正的背景模糊，渐变是
+  等效替代。
+- 顶栏右侧显示 `↓ 68.3 MB/s`（`cache-speed`，低于 0.05 MB/s 不显示）；进度条
+  三层配色：已播 = 强调色、已缓冲 = `#DADBE1`、未缓冲 = `#4A4B50`，缓冲位置取
+  `demuxer-cache-time` 与 `demuxer-cache-duration` 的较大者。缓冲 / 未缓冲用
+  不透明色，白色半透会和底下的画面混色，亮画面上两段会挤成同一个灰度。
 - 手势：点击唤出 / 收起、双击暂停、长按 2×、左右滑 seek；锁屏后只剩画面，
   长按解锁。
 - 面板：音轨 / 字幕 / 选集 / 媒体信息；齿轮菜单里是内核、媒体信息、画面比例、

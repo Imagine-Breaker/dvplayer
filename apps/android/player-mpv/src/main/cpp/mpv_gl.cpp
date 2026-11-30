@@ -265,11 +265,17 @@ void force_sdr_output(Player *p, const char *why) {
         return;
     }
     int err = 0;
+    // 与 macOS 产品播放器（MpvEngine.swift）同一条 HDR→SDR 链路：曲线用
+    // `tone-mapping=mobius`，prim / trc / compute-peak 走 auto（SDR surface 就是
+    // sRGB，gpu-next 自己从 swapchain 推）。`target-peak` 不照抄 Mac 的 100：
+    // 同一个值在 Android 上实测偏亮（中位 190 vs Mac 141），按 Mac 参考帧校准到 300。
+    // 这些属性必须在这里设：Kotlin 侧在 load 前 setProperty 写不进去（读回仍是 auto）。
     err |= mpv_set_property_string(p->mpv, "target-colorspace-hint", "no");
-    err |= mpv_set_property_string(p->mpv, "target-prim", "bt.709");
-    err |= mpv_set_property_string(p->mpv, "target-trc", "bt.1886");
-    err |= mpv_set_property_string(p->mpv, "tone-mapping", "auto");
-    err |= mpv_set_property_string(p->mpv, "hdr-compute-peak", "yes");
+    err |= mpv_set_property_string(p->mpv, "target-prim", "auto");
+    err |= mpv_set_property_string(p->mpv, "target-trc", "auto");
+    err |= mpv_set_property_string(p->mpv, "tone-mapping", "mobius");
+    err |= mpv_set_property_string(p->mpv, "target-peak", "300");
+    err |= mpv_set_property_string(p->mpv, "hdr-compute-peak", "auto");
     // surface 已经是 sRGB，不需要再走一次 surface_dirty 重建。
     p->desired_dataspace.store(kDataspaceSrgb, std::memory_order_release);
     LOGW("%s：改由 mpv 做 HDR→SDR tone mapping（err=%d）", why, err);
@@ -403,6 +409,16 @@ bool apply_static_hdr(Player *p) {
     const float max_fall = read_prop("video-params/max-fall");
     if (!(max_luma > 0.0f)) {
         return false;
+    }
+    // 10000 是 PQ 的名义峰值，也就是「元数据缺失」时 libplacebo 填的默认值，
+    // 不是片源的真实峰值。写进 EGL 会让显示端按 10000 尼特做 tone mapping，
+    // 整幅画面被压暗、发灰（DV P7 的 BL 硬解实测平均亮度只有软解的 40%）。
+    // 这种情况什么都不写：显示端对「没有静态元数据的 HDR10」按默认约 1000
+    // 尼特处理，肉眼与参考一致。
+    if (max_luma >= 9999.0f && max_cll <= 0.0f && max_fall <= 0.0f) {
+        LOGI("静态 HDR 元数据缺失（max=%.0f 只是 PQ 名义峰值），不写，交给显示端默认",
+             max_luma);
+        return true;  // 已经决定，不再逐帧重试
     }
 
     auto set_f = [p](EGLint attr, float value) {
@@ -599,14 +615,22 @@ void update_colorspace(Player *p) {
         prim = p->primaries;
         g = p->gamma;
     }
-    const int32_t ds = p->hdr_passthrough.load(std::memory_order_acquire)
-                           ? pick_dataspace(prim, g)
-                           : kDataspaceSrgb;
+    const bool want_hdr = p->hdr_passthrough.load(std::memory_order_acquire);
+    // `target-colorspace-hint=yes` 只对真 HDR（PQ / HLG）有意义：它让 mpv 按
+    // 片源的色域 / 传递函数原样输出，交给 HDR surface。SDR 片开着它，BT.2020 的
+    // 像素会被原样送进声明为 sRGB（BT.709 色域）的 surface —— 色域错配，广色域
+    // SDR 片（prim=bt.2020 gamma=bt.1886）整幅偏亮、偏青。所以 SDR 一律关掉，
+    // 让 gpu-next 自己转到 sRGB。
+    const bool src_hdr = (g == "pq" || g == "hlg");
+    // 直通只有在片源本身就是 HDR 时才成立；SDR 片一律让 gpu-next 转到 sRGB。
+    const bool passthrough = want_hdr && src_hdr;
+    mpv_set_property_string(p->mpv, "target-colorspace-hint", passthrough ? "yes" : "no");
+    const int32_t ds = passthrough ? pick_dataspace(prim, g) : kDataspaceSrgb;
     if (ds != p->desired_dataspace.load(std::memory_order_acquire)) {
         p->desired_dataspace.store(ds, std::memory_order_release);
         p->surface_dirty.store(true, std::memory_order_release);
-        LOGI("色彩空间变化：prim=%s gamma=%s hdr=%s -> dataspace 0x%x", prim.c_str(), g.c_str(),
-             p->hdr_passthrough.load() ? "on" : "sdr", ds);
+        LOGI("色彩空间变化：prim=%s gamma=%s hdr=%s hint=%s -> dataspace 0x%x", prim.c_str(),
+             g.c_str(), passthrough ? "on" : "sdr", passthrough ? "yes" : "no", ds);
         p->cv.notify_one();
     }
 }
@@ -720,8 +744,10 @@ Java_com_dvplayer_player_mpv_MpvNative_create(JNIEnv *, jobject, jboolean verbos
     set_option(p->mpv, "vo", "libmpv");
     set_option(p->mpv, "gpu-api", "opengl");
     set_option(p->mpv, "hwdec", "auto-safe");
-    // A5：把片源的色彩空间（PQ / BT.2020）交给显示端，不做 tone mapping。
-    set_option(p->mpv, "target-colorspace-hint", "yes");
+    // 起播前先关：真 HDR 片在 FILE_LOADED 之后由 update_colorspace() 按片源的
+    // 传递函数决定要不要开（`pq` / `hlg` 才开）。SDR 片必须保持关，否则 BT.2020
+    // 的 SDR 内容会被原样塞进 sRGB surface，整幅偏亮偏青。
+    set_option(p->mpv, "target-colorspace-hint", "no");
     // ffmpeg 的 https 走静态 mbedTLS。Android 的系统 CA 不在 mbedTLS 的默认
     // 路径里，开校验会让所有 https 直接失败；局域网 NAS 也多为自签证书。
     // 所以默认不校验，需要时用 tls-ca-file（源级开关待接）。
@@ -938,13 +964,27 @@ Java_com_dvplayer_player_mpv_MpvNative_setHdrPassthrough(JNIEnv *, jobject, jlon
         err |= mpv_set_property_string(p->mpv, "target-colorspace-hint", "yes");
         err |= mpv_set_property_string(p->mpv, "target-prim", "auto");
         err |= mpv_set_property_string(p->mpv, "target-trc", "auto");
+        // 直出时撤掉 SDR 补偿，免得串到下一次回退。
+        err |= mpv_set_property_string(p->mpv, "contrast", "0");
+        err |= mpv_set_property_string(p->mpv, "saturation", "0");
+        err |= mpv_set_property_string(p->mpv, "gamma", "0");
     } else {
-        // 回退 SDR：mpv 的 gpu VO 按 BT.709 / bt.1886 做 tone mapping。
+        // 回退 SDR：参数与 force_sdr_output 保持一致。
         err |= mpv_set_property_string(p->mpv, "target-colorspace-hint", "no");
-        err |= mpv_set_property_string(p->mpv, "target-prim", "bt.709");
-        err |= mpv_set_property_string(p->mpv, "target-trc", "bt.1886");
-        err |= mpv_set_property_string(p->mpv, "tone-mapping", "auto");
-        err |= mpv_set_property_string(p->mpv, "hdr-compute-peak", "yes");
+        err |= mpv_set_property_string(p->mpv, "target-prim", "auto");
+        err |= mpv_set_property_string(p->mpv, "target-trc", "auto");
+        err |= mpv_set_property_string(p->mpv, "tone-mapping", "mobius");
+        err |= mpv_set_property_string(p->mpv, "target-peak", "300");
+        err |= mpv_set_property_string(p->mpv, "hdr-compute-peak", "auto");
+        // DV 的 BL-only 补偿：macOS 的 VideoToolbox 会连 DV 的 RPU/EL 元数据一起
+        // 交给 libplacebo（实测 decoder format 是 `dolbyvision`），Android 的
+        // MediaCodec 只给 BL（`nv12`、无 DOVI），所以同一套参数下来比 DV 母版灰：
+        // 中位能对上，但色度只有一半、暗部整体抬起。这里按 Mac 参考帧的直方图
+        // 做固定补偿（实测 中位 140.5 vs 141.6、色度 43.1 vs 41.6）。
+        // 只在这条 DV→SDR 路径生效，普通 SDR 片不受影响。
+        err |= mpv_set_property_string(p->mpv, "contrast", "20");
+        err |= mpv_set_property_string(p->mpv, "saturation", "45");
+        err |= mpv_set_property_string(p->mpv, "gamma", "-13");
     }
     // 属性本身没变，需要主动重算一次 dataspace 并重建 surface。
     update_colorspace(p);
