@@ -116,22 +116,15 @@ jobs:
           key: mpv-${{ hashFiles('scripts/windows/build-mpv-shared.sh') }}-windows-x64
 
       - name: 编 mpv（共享链接自建）
-        shell: pwsh
+        # 必须用 setup-msys2 注册的 shell：它装在临时目录，
+        # runner 镜像自带的 C:\msys64 是另一套（缺 git / 工具链）。
+        # 登录 shell 会 cd 到 $HOME，所以先把工作目录设回仓库根。
+        shell: msys2 {0}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $log = Join-Path $env:RUNNER_TEMP 'mpv-build.log'
-          # bash -l 会走 MSYS2 的 /etc/profile，那里会 cd "$HOME"；
-          # 必须先把工作目录显式设回仓库根，否则相对路径找不到脚本。
-          $root = $PWD.Path -replace '\\', '/'
-          & C:\msys64\usr\bin\bash.exe -lc "cd '$root' && (command -v git && git --version || { echo NO_GIT; ls -l /usr/bin/git.exe; pacman -Q git; })" 2>&1 |
-            Tee-Object -FilePath $log
-          & C:\msys64\usr\bin\bash.exe -lc "cd '$root' && bash scripts/windows/build-mpv-shared.sh" 2>&1 |
-            Tee-Object -Append -FilePath $log
-          if ($LASTEXITCODE -ne 0) {
-            Get-Content $log -Tail 60
-            throw '自建 mpv 编译失败'
-          }
-          & .\out\mpv-shared\mpv.exe --version | Select-Object -First 4
+          set -eu
+          cd "$(cygpath -u "$GITHUB_WORKSPACE")"
+          bash scripts/windows/build-mpv-shared.sh
+          ./out/mpv-shared/mpv.exe --version | head -4
 
       - name: 缓存 mpv 依赖栈（保存）
         if: steps.mpv-cache.outputs.cache-hit != 'true'
