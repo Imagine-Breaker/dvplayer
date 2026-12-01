@@ -36,6 +36,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.dvplayer.core.MediaDetail
 import com.dvplayer.core.MediaHub
 import com.dvplayer.core.SourceConfig
+import com.dvplayer.core.MediaInfo
 import com.dvplayer.core.PlaySource
 import com.dvplayer.core.config.SourceStore
 import com.dvplayer.design.DvTheme
@@ -81,6 +82,12 @@ class PlaybackActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "DvPlayback"
+
+        /**
+         * 窗口亮度覆盖：-1 = 跟随系统（BRIGHTNESS_OVERRIDE_NONE）。
+         * 播放时拉到 1f（100%），退出时还原成这个值。
+         */
+        const val BrightnessFollowSystem = -1f
     }
 
     /** 最近一次内核报出的视频宽高比，PiP 窗口按它定形状。 */
@@ -106,6 +113,9 @@ class PlaybackActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         // Compose 的播放页根节点是透明的，黑底由窗口提供，SurfaceView 才能透出来。
         window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+        // 起播就把屏幕拉到最亮：暗场景 / HDR 在低亮度下观感发灰。
+        // 用窗口级覆盖，不改系统设置；退出时还原成跟随系统（见 onDestroy）。
+        window.attributes = window.attributes.apply { screenBrightness = 1f }
 
         val mode = intent.getStringExtra("mode").orEmpty()
         val landscape = when (mode) {
@@ -120,6 +130,9 @@ class PlaybackActivity : ComponentActivity() {
             "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
+
+        // 系统返回键（API 33+ 走分发器）：先停播再退出。
+        registerBackToStopPlayback()
 
         applySystemBars(hide = true)
 
@@ -176,6 +189,10 @@ class PlaybackActivity : ComponentActivity() {
     /**
      * 返回键 = 退出播放。这里必须显式停播：播放器在 [PlaybackHolder] 上，
      * 只把 Activity 移走的话音频会一直在后台放。
+     *
+     * API 33+ 的系统返回键不再走 [onBackPressed]，而是 [onBackPressedDispatcher]，
+     * 所以要在 onCreate 里注册回调（见 [registerBackToStopPlayback]）。
+     * 这个 override 只留给旧版本 / 直接调用 super 的路径。
      */
     @Deprecated("ComponentActivity 的 onBackPressed 在 API 33 之后走 OnBackPressedDispatcher")
     override fun onBackPressed() {
@@ -183,9 +200,39 @@ class PlaybackActivity : ComponentActivity() {
         super.onBackPressed()
     }
 
+    /**
+     * 注册返回键回调：先停播再退出。
+     *
+     * 之前只在 `onBackPressed()` 里 close，API 33+ 的系统返回键绕过了它，
+     * 结果 Activity 退出了、播放器还在后台放（实测按返回后 MediaSession 仍是
+     * PLAYING、前台服务也还在）。这里走官方分发器，所有版本都能收到。
+     */
+    private fun registerBackToStopPlayback() {
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : androidx.activity.OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    PlaybackHolder.close()
+                    finish()
+                }
+            },
+        )
+    }
+
     override fun onDestroy() {
-        // 注意：这里不 close 播放器——旋转 / 进后台也会走到 onDestroy，
-        // 关掉就变成「一切后台就停」。真正退出走关闭按钮或 [onBackPressed]。
+        // 只有真正退出（finish）才停播。旋转 / 进后台也会走到 onDestroy，
+        // 那时 isFinishing 是 false，播放要继续（画面由 detachSurface 断开）。
+        // 这里再兜一次底：无论从哪条路 finish（关闭按钮、定时关闭、返回键），
+        // 都保证内核被释放，不会留下后台音频。
+        if (isFinishing) {
+            PlaybackHolder.close()
+        }
+        // 亮度还原成跟随系统，即进入播放页之前的亮度。
+        runCatching {
+            window.attributes = window.attributes.apply {
+                screenBrightness = BrightnessFollowSystem
+            }
+        }
         super.onDestroy()
     }
 
@@ -286,6 +333,14 @@ class PlaybackActivity : ComponentActivity() {
             val dvProfile: Int?,
             /** 这个源的 HTTP 代理；空表示直连。 */
             val proxy: String,
+            /**
+             * 服务器的媒体信息（ffprobe 读到的轨道表）。
+             *
+             * 原盘 remux 的 mpv 轨常常只有容器标题（`HDMV PGS_SUBTITLE`）、
+             * `lang` 也是空的，光看内核轨分不出中文。桌面端就是拿这份表按轨序
+             * 补语言、并按它决定默认选哪条字幕，这里照搬。
+             */
+            val info: MediaInfo?,
         ) : Load
 
         data class Failed(val message: String) : Load
@@ -315,6 +370,7 @@ class PlaybackActivity : ComponentActivity() {
                 engineId = current.engine,
                 dvProfile = current.dvProfile,
                 proxy = current.proxy,
+                mediaInfo = current.info,
                 panel = panel,
                 menuOpen = menuOpen,
                 autoHide = autoHide,
@@ -344,6 +400,7 @@ class PlaybackActivity : ComponentActivity() {
         engineId: EngineId,
         dvProfile: Int?,
         proxy: String,
+        mediaInfo: MediaInfo?,
         panel: PlayerPanel,
         menuOpen: Boolean,
         autoHide: Boolean,
@@ -356,6 +413,10 @@ class PlaybackActivity : ComponentActivity() {
 
         // 当前内核：菜单里切换会重建 session（同一个 play / 位置继续）。
         var currentEngine by remember(play.url) { mutableStateOf(engineId) }
+        // 回滚时 [PlaybackHolder] 会把挂起的旧会话挂回来，但 Compose 的 remember
+        // 不会自己重跑。加一个版本号当 key，回滚后强制重新取一次 session——那时
+        // open() 发现「同一个片 + 同一个内核」会直接返回挂回来那个，不会重新打开流。
+        var sessionVersion by remember(play.url) { mutableStateOf(0) }
         // 切内核重建 session 时，用这个把位置接上。
         var lastKnownPositionMs by remember(play.url) { mutableStateOf(0L) }
 
@@ -370,7 +431,7 @@ class PlaybackActivity : ComponentActivity() {
         // 会话在 PlaybackHolder 上（进程级）：Activity 被回收 / 旋转都不中断播放，
         // 这里只是拿一个引用。
         // 代理变了也要重建内核：mpv 的 http-proxy 只在打开流时读一次。
-        val session = remember(play.url, currentEngine, proxy) {
+        val session = remember(play.url, currentEngine, proxy, sessionVersion) {
             // 切内核时从当前位置接着播，不要跳回片头。
             val resumeMs = if (currentEngine == engineId) startMs else resumePosition
             PlaybackHolder.open(
@@ -380,6 +441,7 @@ class PlaybackActivity : ComponentActivity() {
                 dvProfile = dvProfile,
                 startPositionMs = resumeMs,
                 proxy = proxy,
+                mediaInfo = mediaInfo,
             )
         }
 
@@ -501,6 +563,17 @@ class PlaybackActivity : ComponentActivity() {
                     EngineId.MPV
                 }
             },
+            // 新内核确实出画了：挂起的旧会话可以真关掉，释放它的缓冲。
+            onEngineSettled = { PlaybackHolder.commitSwitch() },
+            // 新内核播不了：把挂起的旧会话接回来。它的解复用缓冲还在，不用重新
+            // 打开流，所以不会再有十几秒黑屏。
+            onRollbackEngine = {
+                val back = PlaybackHolder.rollback()
+                if (back != null) {
+                    currentEngine = back.engineId
+                    sessionVersion++
+                }
+            },
             onAspectChanged = { mode ->
                 aspectMode = mode
                 session.setAspect(mode)
@@ -599,6 +672,7 @@ class PlaybackActivity : ComponentActivity() {
                     engine = engineId,
                     dvProfile = dvProfile,
                     proxy = proxy,
+                    info = info,
                 )
             }
         } catch (err: Exception) {

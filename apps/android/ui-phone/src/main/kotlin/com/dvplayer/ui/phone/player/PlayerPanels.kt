@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -29,17 +31,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dvplayer.design.DvColors
+import com.dvplayer.design.DvGlassSurface
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.dvSafeTopPadding
+import com.kyant.backdrop.Backdrop
 
-enum class PlayerPanel { None, Audio, Subtitle, Episodes, Info }
+enum class PlayerPanel { None, Audio, Subtitle, Episodes, Ratio, Info }
 
 private val card = Color(0xFF1F1F27)
 private val divider = Color(0xFF3B3B49)
@@ -47,114 +53,225 @@ private val text = DvColors.Text
 private val subtle = DvColors.Subtle
 private val muted = DvColors.Muted
 
-/** 底部弹出的选择面板：音轨 / 字幕 / 选集。 */
+// 播放页的弹出层都压在视频上，所以底色是「深色雾」而不是实心色：玻璃取景
+// 把底下的画面模糊后透上来，雾只负责压暗到能看清白字。
+// 小面板（齿轮 / 比例 / 音轨列表）雾淡一些，让画面明显透出来；媒体信息这种
+// 大段文字的面板雾要厚一些，否则字和底下的进度条、顶栏叠在一起看不清。
+private val glassFog = Color(0xA6141419)
+private val glassFogDense = Color(0xD9141419)
+private val glassFallback = Color(0xF2141419)
+
+/**
+ * 播放页弹出层的底：和 [DvGlassSurface] 同一块玻璃，只是把播放页固定的几档
+ * 颜色（深雾 / 浅边）收进来，调用处只传形状。
+ */
+@Composable
+private fun PlayerGlass(
+    backdrop: Backdrop?,
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    /** 大段文字的面板传 true：雾更厚，保证可读性。 */
+    dense: Boolean = false,
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+) {
+    DvGlassSurface(
+        backdrop = backdrop,
+        shape = shape,
+        modifier = modifier,
+        fog = if (dense) glassFogDense else glassFog,
+        edge = Color.White.copy(alpha = 0.22f),
+        fallback = glassFallback,
+        content = content,
+    )
+}
+
+/**
+ * 音轨 / 字幕 / 选集面板。
+ *
+ * 横屏：右侧一枚竖向面板，宽 ≤ 38% 屏宽、高 ≤ 76% 屏高，视频主体在左边照常
+ * 可见；竖屏：底部 sheet，高 ≤ 46% 屏高。两种都不加全屏遮罩——遮罩会把整幅
+ * 画面压黑，横屏时尤其明显（用户实测「把播放窗口遮挡完」）。列表太长时面板
+ * 内部滚动，面板本身永远不铺满。
+ */
 @Composable
 fun PlayerBottomSheet(
     panel: PlayerPanel,
     model: PlayerUiModel,
-    /** 横屏：选集卡片给大一号。 */
+    /** 录了视频 + 控制层的取景层；null 时退回半透明底色。 */
+    backdrop: Backdrop?,
     wide: Boolean = false,
     onDismiss: () -> Unit,
     onPickAudio: (Int) -> Unit,
     onPickSubtitle: (Int) -> Unit,
     onPickEpisode: (Int) -> Unit,
 ) {
-    if (panel == PlayerPanel.None || panel == PlayerPanel.Info) return
+    if (panel == PlayerPanel.None || panel == PlayerPanel.Info || panel == PlayerPanel.Ratio) return
 
+    // 点面板外的画面收起。这是一层透明层，不压暗。
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x99000000))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onDismiss,
             ),
-        contentAlignment = Alignment.BottomCenter,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 420.dp)
-                .background(
-                    if (panel == PlayerPanel.Episodes) Color(0xF2101014) else card,
-                    RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
-                )
-                .navigationBarsPadding()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = if (wide) Alignment.CenterEnd else Alignment.BottomCenter,
         ) {
-            Row(
-                modifier = Modifier
+            val shape = if (wide) RoundedCornerShape(16.dp) else RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            val hostHeight = maxHeight
+            // 面板本体的高度上限：横屏右侧竖面板 76%，竖屏底部 sheet 46%。
+            val panelMax = if (wide) hostHeight * 0.76f else hostHeight * 0.46f
+            // 标题栏 + 底部留白：列表可用的高度要扣掉这两块，否则最后一行会被
+            // 面板下边缘切掉半截（看着像「列表没滚动」）。
+            val header = 46.dp
+            val footer = 12.dp
+            val listMax = panelMax - header - footer
+            val outer = if (wide) {
+                Modifier
+                    .padding(end = 12.dp)
+                    .widthIn(max = maxWidth * 0.38f)
+                    .heightIn(max = panelMax)
+            } else {
+                Modifier
                     .fillMaxWidth()
-                    .height(46.dp)
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = when (panel) {
-                        PlayerPanel.Audio -> "音轨"
-                        PlayerPanel.Subtitle -> "字幕"
-                        else -> "选集"
-                    },
-                    color = text,
-                    fontSize = DvType.Body.fontSize,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (panel == PlayerPanel.Episodes) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "共 ${model.episodes.size} 集",
-                        color = muted,
-                        fontSize = DvType.Micro.fontSize,
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = "关闭",
-                    color = muted,
-                    fontSize = DvType.Caption.fontSize,
-                    modifier = Modifier.clickable(
+                    .heightIn(max = panelMax)
+            }
+            PlayerGlass(
+                backdrop = backdrop,
+                shape = shape,
+                modifier = outer
+                    .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onDismiss,
+                        onClick = {},
                     ),
-                )
-            }
+            ) {
+                Column(
+                    modifier = if (wide) {
+                        Modifier.fillMaxWidth()
+                    } else {
+                        Modifier.fillMaxWidth().navigationBarsPadding()
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = when (panel) {
+                                PlayerPanel.Audio -> "音轨"
+                                PlayerPanel.Subtitle -> "字幕"
+                                else -> "选集"
+                            },
+                            color = text,
+                            fontSize = DvType.Body.fontSize,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (panel == PlayerPanel.Episodes) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "共 ${model.episodes.size} 集",
+                                color = muted,
+                                fontSize = DvType.Micro.fontSize,
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = "关闭",
+                            color = muted,
+                            fontSize = DvType.Caption.fontSize,
+                            modifier = Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onDismiss,
+                            ),
+                        )
+                    }
 
-            when (panel) {
-                PlayerPanel.Audio -> TrackList(model.audios, onPickAudio)
-                PlayerPanel.Subtitle -> TrackList(model.subtitles, onPickSubtitle)
-                PlayerPanel.Episodes -> if (model.episodes.isEmpty()) {
-                    Text(
-                        text = "这部片没有分集",
-                        color = muted,
-                        fontSize = DvType.Caption.fontSize,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    )
-                } else {
-                    EpisodeStrip(
-                        episodes = model.episodes,
-                        onPickEpisode = onPickEpisode,
-                        cardWidth = if (wide) 168.dp else 132.dp,
-                    )
+                    when (panel) {
+                        PlayerPanel.Audio -> TrackList(model.audios, onPickAudio, listMax)
+                        PlayerPanel.Subtitle -> TrackList(model.subtitles, onPickSubtitle, listMax)
+                        PlayerPanel.Episodes -> if (model.episodes.isEmpty()) {
+                            Text(
+                                text = "这部片没有分集",
+                                color = muted,
+                                fontSize = DvType.Caption.fontSize,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            )
+                        } else {
+                            EpisodeStrip(
+                                episodes = model.episodes,
+                                onPickEpisode = onPickEpisode,
+                                cardWidth = if (wide) 168.dp else 132.dp,
+                            )
+                        }
+                        else -> Unit
+                    }
+                    Spacer(Modifier.height(12.dp))
                 }
-                else -> Unit
             }
-            Spacer(Modifier.height(12.dp))
         }
     }
 }
 
+/**
+ * 画面比例：锚在齿轮菜单旁的小面板。
+ *
+ * 只占右上角一小块，选完立刻收起。
+ */
 @Composable
-private fun TrackList(tracks: List<PlayerTrack>, onPick: (Int) -> Unit) {
+fun PlayerRatioMenu(
+    current: PlayerAspect,
+    onPick: (PlayerAspect) -> Unit,
+    backdrop: Backdrop?,
+    modifier: Modifier = Modifier,
+) {
+    PlayerGlass(
+        backdrop = backdrop,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.width(172.dp),
+    ) {
+        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+            PlayerAspect.entries.forEach { aspect ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onPick(aspect) },
+                        )
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(aspect.label, color = text, fontSize = DvType.Caption.fontSize)
+                        Text(aspect.hint, color = muted, fontSize = DvType.Micro.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (aspect == current) {
+                        DvIcon(DvIcon.Check, tint = DvTheme.palette.accentInk, sizeDp = 14)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 列表区：高度跟着条数走，超过 [maxHeight] 才在内部滚动。 */
+@Composable
+private fun TrackList(tracks: List<PlayerTrack>, onPick: (Int) -> Unit, maxHeight: Dp) {
     // 用 Column 而不是 LazyColumn：后者会把剩余高度全部占掉，单条音轨也撑成满屏。
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(max = maxHeight)
             .verticalScroll(rememberScrollState()),
     ) {
         tracks.forEachIndexed { index, track ->
@@ -191,39 +308,41 @@ fun PlayerSettingsMenu(
     onEpisodes: () -> Unit,
     onRatio: () -> Unit,
     onSleep: () -> Unit,
+    backdrop: Backdrop?,
     modifier: Modifier = Modifier,
     /** 当前画面比例，显示在菜单里。 */
     ratioLabel: String = "适应",
     /** 定时关闭剩余秒数；0 表示关。 */
     sleepLeftSeconds: Int = 0,
 ) {
-    Column(
-        modifier = modifier
-            .width(184.dp)
-            .background(Color(0xF2202028), RoundedCornerShape(10.dp))
-            .padding(vertical = 4.dp),
+    PlayerGlass(
+        backdrop = backdrop,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.width(184.dp),
     ) {
-        MenuRow(
-            label = "播放内核",
-            value = model.chips.firstOrNull { it.accent }?.text ?: "mpv",
-            onClick = onToggleEngine,
-        )
-        HorizontalDivider()
-        MenuRow("媒体信息", null, onInfo)
-        MenuRow("画面比例", ratioLabel, onRatio)
-        // 电影没有分集，不摆这一项（和底部的选集按钮一致）。
-        if (model.episodes.isNotEmpty()) {
-            MenuRow("选集", "${model.episodes.size} 集", onEpisodes)
+        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+            MenuRow(
+                label = "播放内核",
+                value = model.chips.firstOrNull { it.accent }?.text ?: "mpv",
+                onClick = onToggleEngine,
+            )
+            HorizontalDivider()
+            MenuRow("媒体信息", null, onInfo)
+            MenuRow("画面比例", ratioLabel, onRatio)
+            // 电影没有分集，不摆这一项（和底部的选集按钮一致）。
+            if (model.episodes.isNotEmpty()) {
+                MenuRow("选集", "${model.episodes.size} 集", onEpisodes)
+            }
+            MenuRow(
+                "定时关闭",
+                when {
+                    sleepLeftSeconds <= 0 -> "关"
+                    sleepLeftSeconds >= 60 -> "${(sleepLeftSeconds + 59) / 60} 分钟"
+                    else -> "${sleepLeftSeconds} 秒"
+                },
+                onSleep,
+            )
         }
-        MenuRow(
-            "定时关闭",
-            when {
-                sleepLeftSeconds <= 0 -> "关"
-                sleepLeftSeconds >= 60 -> "${(sleepLeftSeconds + 59) / 60} 分钟"
-                else -> "${sleepLeftSeconds} 秒"
-            },
-            onSleep,
-        )
     }
 }
 
@@ -259,99 +378,135 @@ private fun HorizontalDivider() {
     )
 }
 
-/** 媒体信息：整页覆盖，视频 / 音轨 / 字幕 / 源。 */
+/**
+ * 媒体信息：居中的玻璃卡片。里面也有音轨 / 字幕可选，所以不是整页——整页会
+ * 把画面全盖掉。雾比小面板厚一档：这里是大段文字，底下透出来的进度条 / 顶栏
+ * 会和字打架。
+ *
+ * 尺寸按「宽度优先」收：横屏给 520dp 宽（约 46% 屏宽）、最高 68% 屏高。之前
+ * 给到 72% × 80%，横屏（1440×3216 时高度只有 ~430dp）几乎顶满一屏，用户嫌
+ * 太大。内容超出就内部滚动，卡片本身不再继续长。
+ */
 @Composable
 fun PlayerInfoPanel(
     model: PlayerUiModel,
     onDismiss: () -> Unit,
     onPickAudio: (Int) -> Unit,
     onPickSubtitle: (Int) -> Unit,
+    backdrop: Backdrop?,
     /** 横屏沉浸时系统栏已经隐藏，不需要留状态栏高度。 */
     statusBarInset: Boolean = true,
 ) {
-    Column(
+    // 点卡片外的画面收起。
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            // 必须完全不透明：半透明会把底下的选集 / 进度条透出来。
-            .background(Color(0xFF141419)),
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (statusBarInset) Modifier.dvSafeTopPadding() else Modifier)
-                .height(40.dp)
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "媒体信息",
-                color = text,
-                fontSize = DvType.Body.fontSize,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            IconAction(DvIcon.Close, 18, onDismiss, contentDescription = "关闭")
-        }
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val hostHeight = maxHeight
+            val infoMax = hostHeight * 0.62f
+            PlayerGlass(
+                backdrop = backdrop,
+                shape = RoundedCornerShape(18.dp),
+                dense = true,
+                modifier = Modifier
+                    // 宽度优先：手机上横屏只有 ~400dp 高，按比例收很容易顶满，
+                    // 卡着宽度收更稳。460dp 在平板上仍是一张正常大小的卡片。
+                    .widthIn(max = minOf(maxWidth * 0.50f, 460.dp))
+                    .heightIn(max = infoMax)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (statusBarInset) Modifier.dvSafeTopPadding() else Modifier)
+                            .height(40.dp)
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "媒体信息",
+                            color = text,
+                            fontSize = DvType.Body.fontSize,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconAction(DvIcon.Close, 18, onDismiss, contentDescription = "关闭")
+                    }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 16.dp),
-        ) {
-            Spacer(Modifier.height(2.dp))
-            Section("视频") {
-                KeyValue("编码", model.video.codec)
-                KeyValue("分辨率", model.video.resolution)
-                KeyValue("动态范围", model.video.colorRange)
-                KeyValue("帧率", model.video.frameRate)
-                KeyValue("码率", model.video.bitRate)
-                KeyValue("位深", model.video.bitDepth)
-                KeyValue("内核", model.video.engine)
-            }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = infoMax - 40.dp)
+                            .verticalScroll(rememberScrollState())
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        Spacer(Modifier.height(2.dp))
+                        Section("视频") {
+                            KeyValue("编码", model.video.codec)
+                            KeyValue("分辨率", model.video.resolution)
+                            KeyValue("动态范围", model.video.colorRange)
+                            KeyValue("帧率", model.video.frameRate)
+                            KeyValue("码率", model.video.bitRate)
+                            KeyValue("位深", model.video.bitDepth)
+                            KeyValue("内核", model.video.engine)
+                        }
 
-            Section("音轨") {
-                if (model.audios.isEmpty()) {
-                    EmptyRow("源未提供音轨信息")
-                } else {
-                    model.audios.forEachIndexed { index, track ->
-                        PickRow(track, onClick = { onPickAudio(index) })
+                        Section("音轨") {
+                            if (model.audios.isEmpty()) {
+                                EmptyRow("源未提供音轨信息")
+                            } else {
+                                model.audios.forEachIndexed { index, track ->
+                                    PickRow(track, onClick = { onPickAudio(index) })
+                                }
+                            }
+                        }
+
+                        Section("字幕") {
+                            model.subtitles.forEachIndexed { index, track ->
+                                PickRow(track, onClick = { onPickSubtitle(index) })
+                            }
+                        }
+
+                        Section("源") {
+                            KeyValue("名称", "${model.source.name}（${model.source.kind}）")
+                            KeyValue("直连", if (model.source.direct) "是" else "否（走服务器转码）")
+                            KeyValue(
+                                "请求头",
+                                if (model.source.headers == 0) "无" else "${model.source.headers} 条",
+                            )
+                            model.source.resumeAtMs?.let { KeyValue("续播点", formatTime(it)) }
+                        }
+
+                        model.video.warning?.let { warning ->
+                            Text(
+                                text = warning,
+                                color = DvTheme.palette.accentInk,
+                                fontSize = DvType.Micro.fontSize,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp, bottom = 12.dp)
+                                    .background(DvTheme.palette.accent.copy(alpha = 0.10f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            )
+                        }
+
+                        Spacer(Modifier.height(16.dp))
                     }
                 }
             }
-
-            Section("字幕") {
-                model.subtitles.forEachIndexed { index, track ->
-                    PickRow(track, onClick = { onPickSubtitle(index) })
-                }
-            }
-
-            Section("源") {
-                KeyValue("名称", "${model.source.name}（${model.source.kind}）")
-                KeyValue("直连", if (model.source.direct) "是" else "否（走服务器转码）")
-                KeyValue(
-                    "请求头",
-                    if (model.source.headers == 0) "无" else "${model.source.headers} 条",
-                )
-                model.source.resumeAtMs?.let { KeyValue("续播点", formatTime(it)) }
-            }
-
-            model.video.warning?.let { warning ->
-                Text(
-                    text = warning,
-                    color = DvTheme.palette.accentInk,
-                    fontSize = DvType.Micro.fontSize,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 12.dp)
-                        .background(DvTheme.palette.accent.copy(alpha = 0.10f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -364,7 +519,9 @@ private fun Section(title: String, content: @Composable () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(card, RoundedCornerShape(10.dp))
+                // 玻璃上再压一层很淡的深色，把每组信息分出块面；不能再实心，
+                // 否则这层又把底下透出来的画面盖掉。
+                .background(Color(0x33141419), RoundedCornerShape(10.dp))
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
             content()

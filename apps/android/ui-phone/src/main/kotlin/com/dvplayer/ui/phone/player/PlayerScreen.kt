@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,8 +40,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.dvplayer.design.dvSafeEdgesPadding
 import com.dvplayer.design.dvSafeTopPadding
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -90,6 +92,18 @@ fun PlayerScreen(
     /** 换内核（重建 session）。为 null 表示只改本地状态（Demo）。 */
     onSwitchEngine: ((String) -> Unit)? = null,
     /**
+     * 新内核已经出画（报出时长）。上层借此释放切内核时挂起的旧会话。
+     * 为 null 表示没有可释放的（Demo / 预览）。
+     */
+    onEngineSettled: (() -> Unit)? = null,
+    /**
+     * 新内核播不了，把切换前那个内核接回来。
+     *
+     * 和 `onSwitchEngine(back)` 的区别：这里旧会话是挂起的（缓冲都还在），
+     * 直接接回去就行，不需要重新打开流，也就不会有十几秒黑屏。
+     */
+    onRollbackEngine: (() -> Unit)? = null,
+    /**
      * 画面比例变了（适应 / 填充 / 拉伸 / 16:9 / 4:3）。
      * 接到内核后由它真正裁切或拉伸画面，光改 Compose 容器的尺寸不够——
      * mpv / Media3 会按自己的比例在 Surface 里留黑边。
@@ -129,6 +143,23 @@ fun PlayerScreen(
     // 连续手势里 levelOsd 的值常常不变（音量卡在同一档），只靠字符串变化
     // 重启计时会让气泡在手势中途提前消失；用计数器单独触发。
     var levelOsdTick by remember { mutableIntStateOf(0) }
+    // 切内核的失败回滚：记录「这次切到哪个内核、之前是哪个」。
+    // 新内核打不开这个片时（有些片 Media3 解不了、有些只吃 mpv），自动切回
+    // 原来能播的那个并提示，而不是卡在错误页等用户自己退出去重进。
+    // 只回滚一次（rollbackDone），避免两个内核互相弹回死循环。
+    var engineSwitch by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var rollbackDone by remember { mutableStateOf(false) }
+    // 新内核打开流要十几秒（实测约 16s），这期间 Surface 已销毁、新画面还没
+    // 出来，整屏全黑且没有任何反馈——用户以为卡死了。切换期间盖一层「正在切换
+    // 内核」，新内核报出时长或报错时收起。
+    var engineSwitching by remember { mutableStateOf(false) }
+    // 切换超时兜底：内核卡在打开中（不报错也不出时长）时，光等错误永远等不到。
+    // 25 秒还没拿到时长就按失败处理，回滚到原来那个内核。
+    var switchTimedOut by remember { mutableStateOf(false) }
+    // 切换那一刻的时长。新 session 建好之前 playback 还是旧会话的，durationMs
+    // 会一直是个大于 0 的旧值——直接判 `> 0` 会在切换当帧就误判成「已完成」。
+    // 只有时长真的变了（新内核报出新时长），才算切换完成。
+    var switchBaseDuration by remember { mutableStateOf(0L) }
     // 画面比例：适应 / 填充 / 拉伸 / 16:9 / 4:3。
     var aspectMode by remember { mutableStateOf(initialAspect) }
     // 外部恢复的比例（Activity 重建 / 换内核后）同步回来：内核属性是真身，
@@ -190,13 +221,20 @@ fun PlayerScreen(
     var brightness by remember {
         mutableFloatStateOf(
             runCatching {
-                val system = Settings.System.getInt(
-                    context.contentResolver,
-                    Settings.System.SCREEN_BRIGHTNESS,
-                    -1,
-                )
-                if (system in 1..255) system / 255f else 0.5f
-            }.getOrDefault(0.5f),
+                // 播放页进来时窗口亮度已被拉到 1f（见 PlaybackActivity.onCreate），
+                // 以它为准；没有覆盖时再读系统亮度。
+                val windowValue = activity?.window?.attributes?.screenBrightness ?: -1f
+                if (windowValue >= 0f) {
+                    windowValue
+                } else {
+                    val system = Settings.System.getInt(
+                        context.contentResolver,
+                        Settings.System.SCREEN_BRIGHTNESS,
+                        -1,
+                    )
+                    if (system in 1..255) system / 255f else 0.5f
+                }
+            }.getOrDefault(1f),
         )
     }
     var volume by remember { mutableIntStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC)) }
@@ -442,6 +480,11 @@ fun PlayerScreen(
         }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(background)) {
+        // 弹出层（音轨 / 字幕 / 选集 / 齿轮 / 媒体信息）的玻璃取景层：录的是
+        // 这一层的 drawContent，也就是视频 + 控制层 + OSD。面板压在上面时透出
+        // 模糊后的画面，而不是一块实心色。Android 12 以下 rememberLayerBackdrop
+        // 仍会返回对象，但 drawBackdrop 会跳过 blur，DvGlassSurface 的雾仍在。
+        val panelBackdrop = rememberLayerBackdrop()
         // 视频区的目标比例：强制比例优先，否则用视频自身比例。
         val targetAspect = aspectMode.forcedAspect ?: model.videoAspect
         val containerAspect = maxWidth / maxHeight
@@ -476,7 +519,9 @@ fun PlayerScreen(
             modifier = Modifier
                 .align(Alignment.Center)
                 .size(videoWidth, videoHeight)
-                .then(videoModifier),
+                .then(videoModifier)
+                // 录进玻璃取景层：面板透出来的就是这块视频。
+                .layerBackdrop(panelBackdrop),
         ) {
             video()
         }
@@ -492,12 +537,20 @@ fun PlayerScreen(
                 onBack = onBack,
                 onPip = onPip,
                 onFullscreen = onToggleFullscreen,
-                onSettings = { menuOpen = true },
+                onSettings = {
+                    panel = PlayerPanel.None
+                    menuOpen = true
+                },
                 bufferSpeedBps = shownModel.bufferSpeedBps,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    // 沉浸式下要让出刘海：竖屏在顶上，横屏跑到左边。
-                    .dvSafeEdgesPadding(),
+                    // 只让顶部，不让左右。
+                    //
+                    // 之前用的是 dvSafeEdgesPadding()，横屏时会按「左侧最大深度」
+                    // 让出 32dp——但挖孔横屏是转到屏幕左侧**中部**（y≈720px），
+                    // 顶栏在最上面（y 0–160px），两者根本不重叠，那 32dp 纯粹是
+                    // 白让，导致左上角关闭按钮离屏幕边缘比右侧齿轮远一截。
+                    .dvSafeTopPadding(),
             )
             PlayerSideActions(
                 locked = locked,
@@ -604,16 +657,51 @@ fun PlayerScreen(
             }
         }
 
-        // 菜单打开时，点画面任意处先关菜单；压暗一层，明确是模态。
+        // 菜单打开时，点画面任意处先关菜单。透明层：不压暗画面。
         if (menuOpen) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0x40000000))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) { menuOpen = false },
+            )
+        }
+
+        // 画面比例：点画面任意处收起（透明层，不压暗画面）。
+        if (panel == PlayerPanel.Ratio) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { panel = PlayerPanel.None },
+            )
+        }
+
+        // 画面比例：和齿轮菜单同位置的小面板，只占右上角，不遮画面。
+        AnimatedVisibility(
+            visible = panel == PlayerPanel.Ratio,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(
+                    top = if (landscape) 44.dp else 88.dp,
+                    end = 8.dp,
+                ),
+        ) {
+            PlayerRatioMenu(
+                current = aspectMode,
+                backdrop = panelBackdrop,
+                onPick = { picked ->
+                    aspectMode = picked
+                    panel = PlayerPanel.None
+                    toast = "画面比例：${picked.label}"
+                    onAspectChanged?.invoke(picked)
+                },
             )
         }
 
@@ -631,11 +719,18 @@ fun PlayerScreen(
         ) {
             PlayerSettingsMenu(
                 model = model,
+                backdrop = panelBackdrop,
                 onDismiss = { menuOpen = false },
                 onToggleEngine = {
                     val next = if (engine.contains("mpv", ignoreCase = true)) "Media3" else "mpv"
                     menuOpen = false
                     if (onSwitchEngine != null) {
+                        // 记下切换方向，新内核起不来时按它回滚。
+                        engineSwitch = engine to next
+                        rollbackDone = false
+                        engineSwitching = true
+                        switchTimedOut = false
+                        switchBaseDuration = playback?.durationMs ?: 0L
                         onSwitchEngine(next)
                         toast = "正在切到 $next…"
                     } else {
@@ -651,10 +746,8 @@ fun PlayerScreen(
                     panel = PlayerPanel.Episodes
                 },
                 onRatio = {
-                    aspectMode = aspectMode.next()
                     menuOpen = false
-                    toast = "画面比例：${aspectMode.label}"
-                    onAspectChanged?.invoke(aspectMode)
+                    panel = PlayerPanel.Ratio
                 },
                 ratioLabel = aspectMode.label,
                 sleepLeftSeconds = sleepLeftSeconds,
@@ -674,10 +767,11 @@ fun PlayerScreen(
             )
         }
 
-        if (panel != PlayerPanel.None && panel != PlayerPanel.Info) {
+        if (panel != PlayerPanel.None && panel != PlayerPanel.Info && panel != PlayerPanel.Ratio) {
             PlayerBottomSheet(
                 panel = panel,
                 model = shownModel.copy(audios = shownAudios, subtitles = shownSubtitles),
+                backdrop = panelBackdrop,
                 wide = landscape,
                 onDismiss = { panel = PlayerPanel.None },
                 onPickAudio = {
@@ -722,8 +816,66 @@ fun PlayerScreen(
                 onDismiss = { panel = PlayerPanel.None },
                 onPickAudio = { selectedAudio = it },
                 onPickSubtitle = { selectedSubtitle = it },
+                backdrop = panelBackdrop,
                 statusBarInset = !landscape,
             )
+        }
+
+        // 切内核失败：自动切回原来那个能播的内核，并提示一句。
+        //
+        // 之前的行为是「新内核报错 → 停在错误页」，只能退出去重进（用户实测）。
+        // 这里判断「当前内核正是这次切换的目标」，说明是切换导致失败，回滚到
+        // 切换前的内核，位置由上层沿用（PlaybackActivity 会用当前位置重建）。
+        // 切换完成（新内核报出了不同的时长）或失败（有错误）都收起「正在切换」。
+        if (engineSwitching) {
+            val duration = playback?.durationMs ?: 0L
+            val settled = playbackError != null ||
+                (duration > 0L && duration != switchBaseDuration)
+            if (settled) {
+                SideEffect {
+                    engineSwitching = false
+                    // 新内核确实出画了，旧会话的缓冲可以释放。
+                    if (playbackError == null) onEngineSettled?.invoke()
+                }
+            }
+        }
+        // 超时：25 秒还没结果，按失败处理。
+        if (engineSwitching) {
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(25_000)
+                if (engineSwitching && playbackError == null) switchTimedOut = true
+            }
+        }
+
+        if ((playbackError != null || switchTimedOut) && !inPip) {
+            val pending = engineSwitch
+            val switchedTo = pending?.second
+            if (!rollbackDone && pending != null && switchedTo != null &&
+                (engine.contains(switchedTo, ignoreCase = true) || switchTimedOut)
+            ) {
+                // 切换内核会重建 session，是实打实的副作用，必须放在 SideEffect 里，
+                // 不能在组合过程中直接调（重组可能重复执行）。
+                SideEffect {
+                    rollbackDone = true
+                    engineSwitch = null
+                    engineSwitching = false
+                    switchTimedOut = false
+                    val back = pending.first
+                    // 优先走「接回挂起的会话」：旧内核只是暂停了，缓冲都还在，
+                    // 接回来立刻出画。没有可接的（Demo / 预览）才退回重新切。
+                    if (onRollbackEngine != null) {
+                        onRollbackEngine.invoke()
+                    } else {
+                        onSwitchEngine?.invoke(back)
+                    }
+                    toast = "这个内核播不了，已切回 $back"
+                }
+            }
+        }
+
+        // 切内核期间的等待提示：这十几秒 Surface 是空的，不提示就是一块黑屏。
+        if (engineSwitching && playbackError == null && !inPip) {
+            PlayerLoadingOverlay("正在切换内核…")
         }
 
         // 失败提示放最后：盖住控制层和面板，重试 / 返回是唯一可点的两个。

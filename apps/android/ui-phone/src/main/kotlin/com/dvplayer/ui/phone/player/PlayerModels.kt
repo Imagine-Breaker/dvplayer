@@ -17,12 +17,12 @@ data class PlayerChip(val text: String, val accent: Boolean = false)
  * - [Stretch]：拉伸铺满，不裁边（变形画面 / 老片）
  * - [Ratio16x9] / [Ratio4x3]：强制某个比例
  */
-enum class PlayerAspect(val label: String) {
-    Fit("适应"),
-    Fill("填充"),
-    Stretch("拉伸"),
-    Ratio16x9("16:9"),
-    Ratio4x3("4:3");
+enum class PlayerAspect(val label: String, val hint: String) {
+    Fit("适应", "完整显示，留黑边"),
+    Fill("填充", "放大裁切，铺满屏幕"),
+    Stretch("拉伸", "变形拉满，不裁切"),
+    Ratio16x9("16:9", "强制 16:9 画幅"),
+    Ratio4x3("4:3", "强制 4:3 画幅");
 
     /** 该模式下视频区的目标宽高比；null 表示跟随视频自身。 */
     val forcedAspect: Float?
@@ -55,8 +55,6 @@ enum class PlayerAspect(val label: String) {
             Ratio4x3 -> "4:3"
             else -> ""
         }
-
-    fun next(): PlayerAspect = entries[(ordinal + 1) % entries.size]
 }
 
 /** 一条音轨 / 字幕。 */

@@ -44,6 +44,21 @@ object PlaybackHolder {
     /** 当前会话走的代理；同一个 URL 换了代理也要重建内核。 */
     private var currentProxy: String? = null
 
+    /**
+     * 切内核时被「挂起」的旧会话。
+     *
+     * 以前切内核直接 `close()` 旧会话，新内核起不来再切回去时只能从零重新
+     * 打开流——4K 网络流要重新缓冲十几秒，画面全黑，用户以为卡死。现在切换
+     * 期间旧会话只是暂停 + 断开画面，解复用缓冲全留着；确认新内核能播才真正
+     * 关掉它，新内核失败就直接接回去，几乎立刻出画。
+     *
+     * 同一时刻最多挂一个：连续切内核时更早的那个直接关掉。
+     */
+    private var suspended: PlaybackSession? = null
+
+    /** 挂起前是否在播；回滚接回去时按它恢复，别把用户主动暂停的片弄响。 */
+    private var suspendedWasPlaying = false
+
     /** 通知 / 锁屏控制。跟着 session 一起建。 */
     private var mediaSession: MediaSessionController? = null
 
@@ -75,6 +90,7 @@ object PlaybackHolder {
         dvProfile: Int?,
         startPositionMs: Long,
         proxy: String = "",
+        mediaInfo: com.dvplayer.core.MediaInfo? = null,
     ): PlaybackSession {
         val appContext = context.applicationContext
         val proxyValue = proxy.trim()
@@ -86,8 +102,14 @@ object PlaybackHolder {
                 Log.i(TAG, "复用已有会话：${source.url}")
                 return existing
             }
-            Log.i(TAG, "换片 / 换内核，关闭旧会话")
-            close()
+            if (currentUrl == source.url) {
+                // 同一个片换内核：挂起而不是关掉，见 [suspended]。
+                Log.i(TAG, "换内核，挂起旧会话：${existing.engineId} -> $engineId")
+                suspendCurrent(existing)
+            } else {
+                Log.i(TAG, "换片，关闭旧会话")
+                close()
+            }
         }
 
         Log.i(TAG, "新建会话：${source.url} · $engineId")
@@ -101,6 +123,7 @@ object PlaybackHolder {
             preferredSubtitleIndex = com.dvplayer.ui.phone.data.TrackPrefs.subtitleIndex(appContext),
             proxy = proxyValue,
             bufferSizeMb = com.dvplayer.ui.phone.data.PlaybackPrefs(appContext).bufferSizeMb,
+            serverInfo = mediaInfo,
         )
         session = created
         currentUrl = source.url
@@ -141,6 +164,76 @@ object PlaybackHolder {
         }
     }
 
+    /**
+     * 把当前会话挂起：暂停、断开画面、留着解复用缓冲。
+     *
+     * 暂停是必须的：新内核接管 Surface 之前旧内核还在出声音，两个声音会叠一起。
+     */
+    private fun suspendCurrent(existing: PlaybackSession) {
+        suspended?.let { stale ->
+            runCatching { stale.close() }
+        }
+        suspendedWasPlaying = !existing.state.value.paused
+        runCatching { existing.pause() }
+        runCatching { existing.detach() }
+        suspended = existing
+    }
+
+    /**
+     * 新内核确认能播：挂起的旧会话可以真关了。
+     *
+     * 由播放页在新内核报出时长时调用（切换完成的那一刻）。
+     */
+    fun commitSwitch() {
+        suspended?.let { old ->
+            Log.i(TAG, "新内核已起播，关闭挂起的旧会话")
+            runCatching { old.close() }
+        }
+        suspended = null
+        suspendedWasPlaying = false
+    }
+
+    /**
+     * 新内核起不来：丢掉它，把挂起的旧会话接回来。
+     *
+     * 返回接回来的会话；没有可回滚的（比如本来就只有一个内核）返回 null。
+     * 旧会话的解复用缓冲还在，所以这里不需要重新打开流，画面很快就回来。
+     */
+    fun rollback(): PlaybackSession? {
+        val old = suspended ?: return null
+        Log.i(TAG, "新内核失败，回滚到挂起的会话：${old.engineId}")
+        // 丢掉失败的新会话。它的 Surface 已经在 detach，关掉不会影响画面。
+        ticker?.cancel()
+        ticker = null
+        scope?.cancel()
+        scope = null
+        mediaSession?.release()
+        mediaSession = null
+        runCatching { session?.close() }
+
+        suspended = null
+        session = old
+        currentUrl = old.sourceUrl
+        currentProxy = old.proxyValue
+        lastState = old.state.value
+        if (suspendedWasPlaying) runCatching { old.play() }
+        suspendedWasPlaying = false
+
+        // 通知栏 / 前台服务挂回旧会话。
+        runCatching {
+            val controller = MediaSessionController(
+                AppContextHolder.get(),
+                old.engine,
+                old.sourceTitle,
+            )
+            mediaSession = controller
+            PlaybackForegroundService.start(AppContextHolder.get(), controller.notification())
+            startTicker(AppContextHolder.get(), old, controller)
+        }.onFailure { Log.w(TAG, "回滚后媒体会话恢复失败：${it.message}") }
+
+        return old
+    }
+
     /** Activity 销毁：只断开画面，播放继续。 */
     fun detachSurface() {
         session?.detach()
@@ -152,9 +245,15 @@ object PlaybackHolder {
         ticker = null
         scope?.cancel()
         scope = null
+        // 先释放媒体会话：不 release 的话通知栏 / 锁屏那条会一直残留，
+        // MediaSession 也还挂着「正在播放」，系统面板会显示过期状态。
+        mediaSession?.release()
         mediaSession = null
         session?.close()
         session = null
+        suspended?.let { runCatching { it.close() } }
+        suspended = null
+        suspendedWasPlaying = false
         currentUrl = null
         currentProxy = null
         lastState = null
