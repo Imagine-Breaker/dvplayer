@@ -117,6 +117,9 @@ struct Player {
     // 设备 / 窗口给不了 HDR surface（EGL 没有 colorspace 扩展，或创建失败）。
     // 一旦置位就不要再打开直出：把 PQ 画进 sRGB 缓冲区会整屏偏色。
     std::atomic<bool> hdr_surface_unavailable{false};
+    // 当前片源是杜比视界。只有 DV 走 SDR 时才需要 BL-only 补偿（MediaCodec 只给
+    // 基础层、没有 RPU）；普通 HDR10 套上去会把暗部压死（gamma=-13 的锅）。
+    std::atomic<bool> is_dolby_vision{false};
     std::atomic<bool> surface_dirty{false};
     std::string primaries;
     std::string gamma;
@@ -952,6 +955,16 @@ Java_com_dvplayer_player_mpv_MpvNative_takeLastError(JNIEnv *env, jobject, jlong
 }
 
 JNIEXPORT void JNICALL
+Java_com_dvplayer_player_mpv_MpvNative_setDolbyVision(JNIEnv *, jobject, jlong handle,
+                                                      jboolean enabled) {
+    auto *p = reinterpret_cast<Player *>(handle);
+    if (!p) {
+        return;
+    }
+    p->is_dolby_vision.store(enabled == JNI_TRUE, std::memory_order_release);
+}
+
+JNIEXPORT void JNICALL
 Java_com_dvplayer_player_mpv_MpvNative_setHdrPassthrough(JNIEnv *, jobject, jlong handle,
                                                          jboolean enabled) {
     auto *p = reinterpret_cast<Player *>(handle);
@@ -987,10 +1000,19 @@ Java_com_dvplayer_player_mpv_MpvNative_setHdrPassthrough(JNIEnv *, jobject, jlon
         // MediaCodec 只给 BL（`nv12`、无 DOVI），所以同一套参数下来比 DV 母版灰：
         // 中位能对上，但色度只有一半、暗部整体抬起。这里按 Mac 参考帧的直方图
         // 做固定补偿（实测 中位 140.5 vs 141.6、色度 43.1 vs 41.6）。
-        // 只在这条 DV→SDR 路径生效，普通 SDR 片不受影响。
-        err |= mpv_set_property_string(p->mpv, "contrast", "20");
-        err |= mpv_set_property_string(p->mpv, "saturation", "45");
-        err |= mpv_set_property_string(p->mpv, "gamma", "-13");
+        //
+        // **只对 DV 生效**：普通 HDR10 没有 BL-only 的问题，套上这套参数
+        // （尤其 gamma=-13）会把暗部直接压死——用户实测「和没修一样」。
+        if (p->is_dolby_vision.load(std::memory_order_acquire)) {
+            err |= mpv_set_property_string(p->mpv, "contrast", "20");
+            err |= mpv_set_property_string(p->mpv, "saturation", "45");
+            err |= mpv_set_property_string(p->mpv, "gamma", "-13");
+        } else {
+            // 普通 HDR10 / HLG：只做 mobius tone mapping，不动对比度和 gamma。
+            err |= mpv_set_property_string(p->mpv, "contrast", "0");
+            err |= mpv_set_property_string(p->mpv, "saturation", "0");
+            err |= mpv_set_property_string(p->mpv, "gamma", "0");
+        }
     }
     // 属性本身没变，需要主动重算一次 dataspace 并重建 surface。
     update_colorspace(p);

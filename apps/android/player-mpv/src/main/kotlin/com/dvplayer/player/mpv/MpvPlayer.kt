@@ -35,6 +35,16 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
 
         /** 打开失败时 mpv 会退回 idle；刚提交 loadfile 的短暂 idle 不算。 */
         const val IdleGraceMs = 1_500L
+
+        /**
+         * 屏幕峰值达到这个值才允许 HDR10 直出。
+         *
+         * HDR10 母版按 1000–4000 nit 制作，显示端拿不到静态元数据时只能按
+         * PQ 名义峰值硬压。手机屏（500–700 nit）压完暗部死黑、发青蓝，实测
+         * 与 Mac 的 SDR 参考差到一眼可见；1000 nit 以上（电视）交显示端映射
+         * 才和母版接近。
+         */
+        const val HdrCapablePeakNits = 1000f
     }
 
     private var handle: Long = MpvNative.create(verbose)
@@ -104,12 +114,78 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
         if (handle != 0L) MpvNative.setHdrPassthrough(handle, enabled)
     }
 
+    /**
+     * 屏幕的 HDR 峰值亮度（nit）；拿不到返回 -1。
+     *
+     * 直出时 mpv 只写 dataspace，真正的 tone mapping 由显示端按自己报的
+     * 峰值做。手机屏通常只有 500–1000 nit，而 HDR10 母版按 1000–4000 nit
+     * 制作、`max-luma` 往往是 PQ 名义的 10000，显示端只能硬压——暗部死黑、
+     * 高光过曝、整体发灰发青。这个值用来判断「直出到底靠不靠谱」。
+     */
+    var displayHdrPeakNits: Float = -1f
+
+    /**
+     * 起播后按「片源是不是 HDR」+「屏幕接不接得住」决定直出还是 SDR tone map。
+     *
+     * 只在非 DV 的 HDR10 / HLG 上生效（DV 已经由 [applyDolbyVisionRendering]
+     * 固定走 SDR）。
+     *
+     * 判据是屏幕峰值：HDR10 母版按 1000–4000 nit 制作，容器又常常不带
+     * MaxCLL / MaxFALL（奥德赛实测：79 条 SEI 里没有 MDCV / CLLI），这时
+     * mpv 只写 dataspace，显示端拿不到内容亮度，只能按 PQ 名义峰值硬压。
+     * 手机屏报 500–700 nit，压完就是暗部死黑、发青蓝——和 Mac 的 SDR 参考
+     * 差到一眼可见。峰值够（≥1000 nit，电视这类）就照旧直出，让显示端按
+     * 自己的曲线映射；不够就走 libplacebo 的 mobius，和 Mac 同一条路。
+     */
+    private fun maybeDecideHdrOutput() {
+        if (hdrOutputDecided || hdrDecisionOverride) return
+        val gamma = getProperty("video-params/gamma") ?: return
+        if (gamma != "pq" && gamma != "hlg") {
+            // SDR：直出不成立，mpv 自己转 sRGB 即可，不用再判。
+            hdrOutputDecided = true
+            return
+        }
+        // DV 的呈现已经定过（SDR），这里不再覆盖。
+        if (dvProfile != null) {
+            hdrOutputDecided = true
+            return
+        }
+        hdrOutputDecided = true
+        val peak = getProperty("video-params/max-luma")?.toFloatOrNull() ?: 0f
+        // 峰值拿不到（-1）时按「接不住」处理：宁可 SDR，也别暗成一片。
+        val displayPeak = displayHdrPeakNits
+        val known = displayPeak > 0f
+        val canPassthrough = known && displayPeak >= HdrCapablePeakNits
+        Log.i(
+            TAG,
+            "HDR10 片源：gamma=$gamma max-luma=$peak 屏幕峰值=" +
+                (if (known) "$displayPeak nit" else "未知") +
+                if (canPassthrough) {
+                    " -> 直出（屏幕峰值够，交显示端映射）"
+                } else {
+                    " -> SDR tone mapping（屏幕峰值不够，直出会暗部死黑）"
+                },
+        )
+        setHdrPassthrough(canPassthrough)
+    }
+
     /** GL 就绪前的调用会被 native 侧暂存，等 render context 建好再真正加载。 */
     /** 起播前就知道的 DV profile（本地文件的 `dvcC` / `dvvC`）。 */
     private var dvProfile: Int? = null
 
     /** 打开文件后只查一次 mpv 报的 DV profile。 */
     private var dvChecked = false
+
+    /** HDR 直出 / SDR 的判定只做一次（片源色彩属性起播后才就绪）。 */
+    private var hdrOutputDecided = false
+
+    /**
+     * 验证页用：强制按调用方给的直出开关，跳过自动判定。
+     *
+     * `--es hdr_force 1` 复现「HDR 直出暗部死黑」，`--es force_sdr 1` 强制 SDR；
+     * 正式播放路径不动它。
+     */
+    var hdrDecisionOverride = false
 
     /** P5 切了软解：本轮轮询结束后重建视频链（`vid` 关掉再打开）。 */
     private var rebuildVideoPending = false
@@ -131,6 +207,9 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
      */
     fun setDolbyVisionProfile(profile: Int?) {
         dvProfile = profile
+        // 先告诉 native 是不是 DV，再切 SDR：native 按这个标志决定要不要套
+        // BL-only 补偿（普通 HDR10 套上去会把暗部压死）。
+        if (handle != 0L) MpvNative.setDolbyVision(handle, profile != null)
         if (profile != null) applyDolbyVisionRendering(profile)
     }
 
@@ -199,6 +278,12 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
         }
         dvChecked = false
         rebuildVideoPending = false
+        hdrOutputDecided = false
+        // 换片源要清掉上一部片的 DV 标志：否则上一部 DV 片留下的 BL-only 补偿
+        // 会串到这部普通 HDR10 上（暗部被 gamma=-13 压死）。
+        dvRenderingApplied = false
+        dvProfile = null
+        if (handle != 0L) MpvNative.setDolbyVision(handle, false)
         loadAtMs = SystemClock.elapsedRealtime()
         loadStarted = false
         errorReported = false
@@ -501,6 +586,11 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
                 listener?.onPlayerEvent(PlayerEvent.Tracks(tracks))
             }
             checkStartup(state, tracks)
+            // 网络源的 DV profile 只有打开文件后才报得出来（本地文件起播前已探）。
+            // 这段以前漏了调用：P5 的软解兜底和 DV 的 SDR 呈现对网络源都没生效。
+            checkDolbyVisionProfile()
+            // 非 DV 的 HDR10 / HLG：起播后按片源属性决定直出还是 SDR tone map。
+            maybeDecideHdrOutput()
             try {
                 Thread.sleep(200)
             } catch (_: InterruptedException) {
@@ -547,6 +637,8 @@ internal object MpvNative {
     external fun getProperty(handle: Long, name: String): String?
 
     external fun setHdrPassthrough(handle: Long, enabled: Boolean)
+
+    external fun setDolbyVision(handle: Long, enabled: Boolean)
 
     external fun destroy(handle: Long)
 }
