@@ -1,7 +1,7 @@
 # ADR-0012：Windows 加一条进程内 libmpv 后端（保留子进程为默认）
 
-- 状态：已接受（实现完成，真机 DV P7 FEL 已验证；**体积收益实测只有约 6 MB**）
-- 日期：2026-11-24（2026-11-25 补真机与体积实测）
+- 状态：已接受（2026-11-30 改为自建**共享链接** mpv，瘦身目标达成）
+- 日期：2026-11-24（2026-11-25 补真机与体积实测；2026-11-30 换自建构建）
 
 ## 背景
 
@@ -103,5 +103,58 @@ VO 代码路径。所以 DV P7 的拆层、EL 合成、DV 整形逻辑完全一�
 1. **自建 shared 构建**：ffmpeg `--enable-shared` + mpv `-Dlibmpv=true`
    共享链接，只留用得到的解码器 / 滤镜。参照 macOS 那边自建的 mpv 全栈，
    `.app` 一共才 42 MB。要在 Windows 上搭交叉编译（MSYS2/mingw），1-2 天。
+   **→ 2026-11-30 已落地，见下一节。**
 2. **框架依赖发布**：不打包 .NET 运行时，payload 直接少约 138 MB（zip 约
    55 MB），代价是用户要先装 .NET Desktop Runtime，不再是解压即用。
+
+## 自建共享链接 mpv（2026-11-30）
+
+官方 shinchiro 构建把全部解码器 / 滤镜静态塞进 `mpv.exe`。现在改成自己编：
+`scripts/windows/build-mpv-shared.sh` 在 MSYS2 MINGW64 里从源码编一套共享
+链接的栈，版本和 macOS 侧（`scripts/build-deps-macos.sh`）对齐。
+
+| 组件 | 版本 | 说明 |
+| --- | --- | --- |
+| FFmpeg | n9.0.2 | `--enable-shared`，只留解码 / 封装 / 基础滤镜；D3D11VA + DXVA2 + SChannel + dav1d |
+| libplacebo | v7.387.0 | 只开 D3D11；**必须开 shaderc**，否则运行时报 `Failed initializing any SPIR-V compiler` |
+| libass | 0.17.4 | 字体走 DirectWrite（`-Dfontconfig=disabled`），不拖 glib / pcre |
+| libudfread / libbluray | 1.2.0 / 1.5.0 | 无 BD-J（不要 JVM） |
+| libdvdread / libdvdnav | 7.0.0 | GPL（`-Dgpl=true`），DVD 盘内菜单 |
+| Lua | 5.2.4 | 静态链接进 mpv，`--script` 用（原盘章节探测） |
+| mpv | `1eb941f` | gpu-next + d3d11，命令行和 libmpv 两个后端都编 |
+
+打包机（4 核 Win11）冷缓存一轮约 30-35 分钟，增量（只重编 mpv）几分钟；
+CI 用 `prefix-win` 做缓存，脚本版本一变 key 就失效。
+
+### 体积（同一版本、同一台机器实测）
+
+| 指标 | 官方静态 mpv | 自建共享 mpv | 差 |
+| --- | --- | --- | --- |
+| `mpv.exe` | 116.2 MB | 3.3 MB | −112.9 MB |
+| `mpv\` 目录 | 116.2 MB | 65.8 MB / 40 文件 | −50.4 MB |
+| payload 未压缩 | 265.7 MB | 210.1 MB / 311 文件 | −55.6 MB |
+| portable zip | 115.0 MB | **89.9 MB** | −25.1 MB |
+| setup（Inno） | 83.5 MB | **64.5 MB** | −19.0 MB |
+
+剩下的 65.8 MB 里，`avcodec-63.dll` 17.9 MB、`libshaderc_shared.dll` 10.2 MB、
+`avfilter` 5.5 MB、`spirv-cross` 3.3 MB 是大头。再想小就得裁解码器（比如只
+留 HEVC / AV1 / H.264），目前没做：DTS-HD / TrueHD 直通和冷门格式还要用。
+
+### 真机验证
+
+- DV P7 FEL：`Dolby Vision Profile 7 splitter: ... virtual EL stream 1`、
+  `[vf] [el_pair]`、`Using hardware decoding (d3d11va)`、
+  `VO: [gpu-next] 3840x2160 d3d11[p010]`，截帧颜色正常。
+- 字幕：libass 0.17.4 + DirectWrite（`Arial` 直接解析），ASS 斜体正常上屏。
+- 原盘：`--disc-list` 列出 2 个标题（正片 0:20 / 花絮 0:08）；
+  `--disc-menu` 走 `bd://` + HDMV，应用内播放正常。
+- 自包含：把 `PATH` 收成只剩系统目录，`mpv.exe --version` 仍能跑（DLL 都在
+  它旁边，不依赖 MSYS2）。
+
+### 其它影响
+
+- 打包脚本 `-MpvDir` 默认改成 `out\mpv-shared`；`mpv\` 里现在是 `mpv.exe` +
+  `mpv.com` + 37 个 DLL + `build-info.txt`，安装包照旧递归包含。
+- 进程内后端 `libmpv-2.dll` 也从同一套源码编出来（3.3 MB），不再是 116 MB
+  的静态库；但默认仍是子进程（崩溃隔离），结论不变。
+- 需要 GPL：DVD 菜单走 mpv 的 `dvdnav://`，只有 GPL 构建才有。

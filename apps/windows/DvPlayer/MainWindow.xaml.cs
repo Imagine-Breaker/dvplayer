@@ -20,6 +20,22 @@ namespace DvPlayer;
 
 public partial class MainWindow : FluentWindow
 {
+    /// <summary>托盘图标：设置打开时才有；隐藏到托盘期间靠它回来。</summary>
+    private TrayIcon? _tray;
+
+    /// <summary>从托盘菜单退出：重写关闭流程，真的关掉程序。</summary>
+    private bool _exiting;
+
+    /// <summary>--tray-test 期间允许关闭拦截（其它自检一律跑完就退）。</summary>
+    private bool _trayTest;
+
+    /// <summary>
+    /// 截图 / 播放 / 各种 -- 自检都是「跑完就退」，不能被托盘留住。
+    /// 正常双击启动没有命令行参数。
+    /// </summary>
+    private static bool SelfCheckRun =>
+        Environment.GetCommandLineArgs().Skip(1).Any(arg => arg.StartsWith("--", StringComparison.Ordinal));
+
     public MainWindow()
     {
         InitializeComponent();
@@ -31,13 +47,41 @@ public partial class MainWindow : FluentWindow
 
         Loaded += OnLoaded;
 
+        // 第二个实例双击 exe 时会广播 ActivateMessage：把主窗口从托盘叫出来。
+        SourceInitialized += OnSourceInitialized;
+
         // 每个源连完都会发一次：侧栏的红绿灯跟着立刻变，不等最慢的源。
         AppServices.Instance.ConnectionChanged += OnConnectionsChanged;
-        Closed += (_, _) => AppServices.Instance.ConnectionChanged -= OnConnectionsChanged;
+        Closing += OnClosing;
+        Closed += (_, _) =>
+        {
+            AppServices.Instance.ConnectionChanged -= OnConnectionsChanged;
+            _tray?.Dispose();
+        };
     }
 
     private void OnConnectionsChanged(object? sender, EventArgs e) =>
         Dispatcher.BeginInvoke(UpdateSourceNavStatus);
+
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        if (PresentationSource.FromVisual(this) is HwndSource source)
+        {
+            source.AddHook(OnAppMessage);
+        }
+    }
+
+    /// <summary>第二个实例启动后广播「把主窗口叫出来」，这里接住。</summary>
+    private IntPtr OnAppMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message == App.ActivateMessage)
+        {
+            Dispatcher.BeginInvoke(ShowFromTray);
+            handled = true;
+        }
+
+        return IntPtr.Zero;
+    }
 
     /// <summary>
     /// 把设计稿尺寸收进当前显示器工作区（已扣掉任务栏），四周留 16 DIP。
@@ -83,6 +127,9 @@ public partial class MainWindow : FluentWindow
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        // 托盘图标跟设置走：打开「关闭时最小化到托盘」就常驻。
+        SyncTrayIcon();
+
         try
         {
             await OnLoadedCoreAsync();
@@ -98,6 +145,30 @@ public partial class MainWindow : FluentWindow
 
     private async Task OnLoadedCoreAsync()
     {
+        // --gpu-list：把 DXGI 枚举到的显卡写进 player.log，供远程核对选卡功能。
+        if (Environment.GetCommandLineArgs().Contains("--gpu-list"))
+        {
+            var adapters = VideoAdapters.All();
+            Trace.Write("gpu adapters: " +
+                        (adapters.Count == 0 ? "(none)" : string.Join(" | ", adapters)));
+
+            // 同一行命令里连「存的卡解析成哪块 / 是否回退自动」一起写出来，
+            // 换机、拔卡这种失配分支不用真的换硬件也能核对。
+            var stored = AppServices.Instance.Settings.VideoAdapter;
+            var resolved = VideoAdapters.Match(stored, adapters);
+            Trace.Write($"gpu selected=\"{stored ?? ""}\" resolved=\"{resolved ?? "(auto)"}\"");
+
+            Application.Current.Shutdown();
+            return;
+        }
+
+        // --tray-test <目录>：验证关闭收进托盘、从托盘显示、从托盘退出。
+        if (ArgumentAfter("--tray-test") is { Length: > 0 } trayDir)
+        {
+            await RunTrayTestAsync(trayDir);
+            return;
+        }
+
         // --window-test：没人能手动点按钮，自检一遍最小化 / 最大化 / 关闭，
         // 结果写到 %TEMP%\dvplayer\window-test.log，供远程核对。
         if (Environment.GetCommandLineArgs().Contains("--window-test"))
@@ -192,6 +263,27 @@ public partial class MainWindow : FluentWindow
         UpdateService.AvailabilityChanged -= OnUpdateAvailabilityChanged;
         UpdateService.AvailabilityChanged += OnUpdateAvailabilityChanged;
         _ = CheckUpdatesOnStartupAsync();
+
+        // --switch-line <源 id>=<地址>：启动后 2 秒切一条线路——这时第一轮连接
+        // 通常还没结束，正好覆盖「上一轮的写回不能盖掉用户刚切的线路」。
+        if (ArgumentAfter("--switch-line") is { Length: > 0 } earlySwitch &&
+            earlySwitch.Contains('='))
+        {
+            var spec = earlySwitch;
+            _ = Task.Delay(2000).ContinueWith(_ => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                var sep = spec.IndexOf('=');
+                if (sep <= 0)
+                {
+                    return;
+                }
+
+                if (AppServices.Instance.SwitchLine(spec[..sep], spec[(sep + 1)..]))
+                {
+                    _ = AppServices.Instance.ConnectAllAsync();
+                }
+            })));
+        }
 
         // 截图巡检时不受「启动时自动连接」开关影响，否则回归会拍到空页面。
         if (AppServices.Instance.Settings.AutoConnect || shotDir is not null)
@@ -461,6 +553,76 @@ public partial class MainWindow : FluentWindow
                 }
 
                 coverPlayer?.Close();
+                Close();
+                return;
+            }
+
+            // --play-fullscreen-shot <png>：点窗口右上角的最大化（出画后 = 真正全屏），
+            // 从桌面抓一张，核对任务栏是否被盖住、窗口按钮是否收掉。
+            if (ArgumentAfter("--play-fullscreen-shot") is { Length: > 0 } fullscreenShot)
+            {
+                var fsPlayer = await PlayWindow.OpenAsync(this, playId);
+                await Task.Delay(7000);
+                if (fsPlayer is { IsAlive: true })
+                {
+                    // 等首帧：出画前点最大化只是铺满工作区，测不到全屏。
+                    for (var i = 0; i < 60 && !fsPlayer.ReadyForShot; i++)
+                    {
+                        await Task.Delay(500);
+                    }
+
+                    fsPlayer.BringToFrontForShot();
+                    await Task.Delay(600);
+                    fsPlayer.ClickMaximizeForShot();
+                    await Task.Delay(1500);
+                    UiCapture.SaveDesktop(fullscreenShot);
+                    var fsDir = Path.GetDirectoryName(fullscreenShot)!;
+                    UiCapture.Save(fsPlayer, Path.Combine(fsDir, "play-fullscreen.png"));
+                    Trace.Write("fullscreen shot " + fsPlayer.DescribeFeatureState());
+                    Trace.Write("fullscreen cover " + fsPlayer.ProbeFullscreenCoverForShot());
+
+                    // 再点一次同一个按钮：应该退回窗口态，右上角按钮回来。
+                    fsPlayer.ClickMaximizeForShot();
+                    await Task.Delay(900);
+                    UiCapture.Save(fsPlayer, Path.Combine(fsDir, "play-windowed.png"));
+                    Trace.Write("exit fullscreen " + fsPlayer.DescribeFeatureState());
+                    Trace.Write("windowed cover " + fsPlayer.ProbeFullscreenCoverForShot());
+                }
+                else
+                {
+                    Trace.Write("fullscreen shot player missing");
+                }
+
+                fsPlayer?.Close();
+                Close();
+                return;
+            }
+
+            // --play-narrow-shot <png>：收成竖屏窄窗，核对片名从左边开始、不被挤断。
+            if (ArgumentAfter("--play-narrow-shot") is { Length: > 0 } narrowShot)
+            {
+                var narrow = await PlayWindow.OpenAsync(this, playId);
+                for (var i = 0; i < 60 && narrow is { IsAlive: true } && !narrow.ReadyForShot; i++)
+                {
+                    await Task.Delay(500);
+                }
+
+                if (narrow is { IsAlive: true })
+                {
+                    narrow.ResizeForShot(430, 760);
+                    await Task.Delay(900);
+                    UiCapture.Save(narrow, narrowShot);
+                    Trace.Write("narrow shot " + narrow.DescribeFeatureState());
+
+                    // 长片名回归：窄窗里标题必须被省略，不能压到右上角窗口按钮上。
+                    narrow.SetTitleForShot("三界婚书，二胎夫君是真神 第二季 第 12 集 大结局 特别加长版");
+                    await Task.Delay(400);
+                    Trace.Write("long title " + narrow.DescribeTitleLayout());
+                    UiCapture.Save(narrow,
+                        Path.Combine(Path.GetDirectoryName(narrowShot) ?? ".", "narrow-long.png"));
+                }
+
+                narrow?.Close();
                 Close();
                 return;
             }
@@ -1285,6 +1447,14 @@ public partial class MainWindow : FluentWindow
 
                 case "skipoutro":
                     player.SkipOutroForShot();
+                    break;
+
+                case "fullscreen":
+                    // 全屏后从桌面抓一张：核对任务栏是否被盖住、窗口按钮是否收掉。
+                    player.ToggleFullscreenForShot();
+                    await Task.Delay(1200);
+                    UiCapture.SaveDesktop(Path.Combine(dir, "play-fullscreen-screen.png"));
+                    Trace.Write("fullscreen shot " + player.DescribeFeatureState());
                     break;
 
                 case "menu":
@@ -2742,6 +2912,78 @@ public partial class MainWindow : FluentWindow
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
 
+    /// <summary>
+    /// 按设置同步托盘图标：打开就常驻，关掉就收起来。设置页改完开关也调这里。
+    /// </summary>
+    public void SyncTrayIcon()
+    {
+        if (!_exiting && (!SelfCheckRun || _trayTest) &&
+            AppServices.Instance.Settings.CloseToTray)
+        {
+            EnsureTray();
+            return;
+        }
+
+        _tray?.Dispose();
+        _tray = null;
+    }
+
+    private void EnsureTray()
+    {
+        if (_tray is not null)
+        {
+            return;
+        }
+
+        _tray = new TrayIcon("DV Player");
+        _tray.ShowRequested += () => Dispatcher.BeginInvoke(ShowFromTray);
+        _tray.ExitRequested += () => Dispatcher.BeginInvoke(ExitFromTray);
+    }
+
+    private void OnClosing(object? sender, CancelEventArgs e)
+    {
+        if (_exiting || (SelfCheckRun && !_trayTest) ||
+            !AppServices.Instance.Settings.CloseToTray)
+        {
+            return;
+        }
+
+        // 关闭 = 收进托盘：只隐藏主窗口。正在播放的窗口是独立的，继续显示、
+        // 继续播放，关主界面不该打断它。托盘菜单里再真正退出。
+        e.Cancel = true;
+        EnsureTray();
+        Hide();
+        Trace.Write("window hidden to tray players=" +
+                    Application.Current.Windows.OfType<PlayWindow>().Count());
+    }
+
+    /// <summary>托盘左键 / 菜单「显示主界面」：还原窗口并拿到前台。</summary>
+    public void ShowFromTray()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        Activate();
+        // 从托盘回来时窗口在后面：短暂置顶再放开，确保真的到最前面。
+        Topmost = true;
+        Topmost = false;
+        Focus();
+        Trace.Write("window shown from tray");
+    }
+
+    /// <summary>托盘菜单「退出」：真正关闭程序。</summary>
+    public void ExitFromTray()
+    {
+        _exiting = true;
+        _tray?.Dispose();
+        _tray = null;
+        Trace.Write("exit from tray");
+        Application.Current.Shutdown();
+    }
+
     private void ToggleMaximize() =>
         WindowState = WindowState == WindowState.Maximized
             ? WindowState.Normal
@@ -2851,6 +3093,96 @@ public partial class MainWindow : FluentWindow
     /// 走的是真实的 Click 事件，验证 XAML 里的接线和 WindowState 行为；
     /// 最后点关闭，进程应该直接退出（日志停在「点关闭」）。
     /// </summary>
+    /// <summary>
+    /// 关闭到托盘的自检：真的走一次「点 × → 收进托盘 → 从托盘显示 → 从托盘退出」。
+    /// 结果写 tray-test.log；收进托盘后抓一张桌面，看通知区域有没有图标。
+    /// </summary>
+    private async Task RunTrayTestAsync(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        var logPath = Path.Combine(dir, "tray-test.log");
+        File.WriteAllText(logPath, "");
+        void Log(string line) => File.AppendAllText(logPath, line + Environment.NewLine);
+
+        var settings = AppServices.Instance.Settings;
+        var previous = settings.CloseToTray;
+        settings.CloseToTray = true;
+        _trayTest = true;
+        SyncTrayIcon();
+        Log($"icon={(_tray is not null ? "created" : "missing")}");
+        if (_tray is not null)
+        {
+            Log("icon " + _tray.TrayRectForTest());
+        }
+
+        // 开关写盘后能读回来（设置页的开关走的是同一份配置）。
+        settings.Save();
+        Log($"persisted={AppSettings.Load().CloseToTray}");
+
+        // 可选 --play <id>：先开一集，验证关闭到托盘不打断播放。
+        PlayWindow? player = null;
+        if (ArgumentAfter("--play") is { Length: > 0 } trayPlayId)
+        {
+            // 这个自检分支跳过了正常启动流程，源还没连：先连上再开播。
+            await AppServices.Instance.ConnectSavedAsync();
+            player = await PlayWindow.OpenAsync(this, trayPlayId);
+            for (var i = 0; i < 60 && player is { IsAlive: true } && !player.ReadyForShot; i++)
+            {
+                await Task.Delay(500);
+            }
+
+            Log($"player ready={player?.ReadyForShot} paused={player?.PausedForShot} " +
+                (player?.DescribeFeatureState() ?? ""));
+        }
+
+        // 真的关一次：应该被拦下来，窗口隐藏、进程还在，播放窗继续播。
+        Close();
+        await Task.Delay(3000);
+        Log($"after close visible={IsVisible} state={WindowState} " +
+            $"player paused={player?.PausedForShot} shown={player?.IsShownForShot}");
+        if (player is { IsAlive: true })
+        {
+            Log("after close player " + player.DescribeFeatureState());
+        }
+
+        UiCapture.SaveDesktop(Path.Combine(dir, "tray-hidden.png"));
+
+        // 托盘右键菜单：显示主界面 / 退出。没这个菜单就没法真正退出。
+        _tray?.OpenMenuForTest();
+        await Task.Delay(600);
+        if (_tray is not null)
+        {
+            var menu = _tray.MenuForShot;
+            var items = string.Join("/", menu.Items
+                .OfType<System.Windows.Controls.MenuItem>()
+                .Select(item => item.Header));
+            Log($"menu open={menu.IsOpen} items={items}");
+            UiCapture.Save(menu, Path.Combine(dir, "tray-menu.png"));
+            menu.IsOpen = false;
+        }
+
+        ShowFromTray();
+        await Task.Delay(800);
+        Log($"after show visible={IsVisible} state={WindowState} topmost={Topmost} " +
+            $"player paused={player?.PausedForShot} shown={player?.IsShownForShot}");
+        UiCapture.SaveDesktop(Path.Combine(dir, "tray-shown.png"));
+
+        settings.CloseToTray = previous;
+        settings.Save();
+
+        // --tray-hold <秒>：暂停一会儿再退出，方便在托盘上核对图标 / 点开溢出面板。
+        if (ArgumentAfter("--tray-hold") is { Length: > 0 } holdText &&
+            int.TryParse(holdText, out var hold) && hold > 0)
+        {
+            Log($"hold {hold}s");
+            await Task.Delay(TimeSpan.FromSeconds(hold));
+        }
+
+        player?.Close();
+        Log("exit through tray");
+        ExitFromTray();
+    }
+
     private async Task RunWindowTestAsync()
     {
         var path = Path.Combine(Path.GetTempPath(), "dvplayer", "window-test.log");

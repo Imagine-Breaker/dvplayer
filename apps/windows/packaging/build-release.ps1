@@ -23,7 +23,11 @@
 param(
     [string]$Version = '0.1.0',
     [string]$Configuration = 'Release',
-    [string]$MpvDir = 'D:\dvplayer\mpv',
+    <#
+      mpv 运行时目录。默认用 scripts\windows\build-mpv-shared.sh 编出来的
+      out\mpv-shared（自建共享链接版）。
+    #>
+    [string]$MpvDir = '',
     [string]$OutputDir = '',
     <#
       共享核心 dll。默认自动找：windows-gnu（打包机）→ windows-msvc（GitHub
@@ -33,7 +37,7 @@ param(
     <#
       播放后端：
         process  mpv.exe 子进程（默认，DV P7 FEL 已在真机验证）
-        libmpv   libmpv-2.dll 进程内（官方 dev 包是静态链接，体积和 mpv.exe 相同）
+        libmpv   libmpv-2.dll 进程内（自建构建里是共享链接，DLL 一起拷到根目录）
     #>
     [ValidateSet('process', 'libmpv')]
     [string]$Backend = 'process',
@@ -49,6 +53,7 @@ $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $packaging))
 $out = if ($OutputDir) { $OutputDir } else { Join-Path $repo 'out\release' }
 $payload = Join-Path $out 'payload'
 $proj = Join-Path $repo 'apps\windows\DvPlayer\DvPlayer.csproj'
+if (-not $MpvDir) { $MpvDir = Join-Path $repo 'out\mpv-shared' }
 
 Write-Host "== DVPlayer release $Version =="
 
@@ -175,11 +180,11 @@ if ($core) {
 # mpv: ship it beside the exe so the package works on a clean machine.
 #
 # 两个后端，用 -Backend 选（默认 process，和线上版本一致）：
-#   process  mpv.exe --wid（子进程）        → mpv\ 目录，约 116 MB
-#   libmpv   libmpv-2.dll（进程内，C API）  → 根目录一个 dll，约 116 MB（静态链接）
+#   process  mpv.exe --wid（子进程）        → mpv\ 目录（mpv.exe + 依赖 DLL）
+#   libmpv   libmpv-2.dll（进程内，C API）  → 根目录一个 dll + 同一批 DLL
 #
-# 进程内后端的 dll 列表由 mpv 官方构建决定，shinchiro 的包解压后就是
-# libmpv-2.dll + 一堆 lib*.dll，全部平铺在 exe 旁边即可。
+# 现在两端都用自建共享链接构建（ADR-0012）：mpv.exe 只有几 MB，解码器在
+# out\mpv-shared 里那一堆 DLL 里；把目录整个拷进 mpv\ 即可。
 $payloadMpv = Join-Path $payload 'mpv'
 if ($Backend -eq 'libmpv') {
     $lib = Join-Path $MpvDir 'libmpv-2.dll'
@@ -211,7 +216,7 @@ DVPlayer $Version - Windows 便携版
 2. 双击 DvPlayer.exe 运行。
 3. 配置、播放记录和日志在 %LOCALAPPDATA%\dvplayer\。
 
-mpv\ 是播放引擎（含 DV P7 FEL 合成），不要删除或改名。
+mpv\ 是播放引擎（mpv.exe 和它旁边的 DLL，含 DV P7 FEL 合成），不要删除或改名。
 "@
 [IO.File]::WriteAllText((Join-Path $payload 'README-portable.txt'), $readme,
     (New-Object System.Text.UTF8Encoding -ArgumentList $false))

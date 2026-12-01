@@ -48,6 +48,9 @@ pub struct SourceConnect {
     /// 网络往返延迟（毫秒）。本地目录没有，探测失败也没有。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<u64>,
+    /// 这次真正连上的线路（多线路源自动换过之后就是新线路）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 /// 一个源建连的结果：适配器（成功时）+ 给界面的状态。失败时带错误文本。
@@ -58,23 +61,54 @@ type LoginOutcome = (
 );
 
 /// 创建 + 登录一个源，顺带测一次延迟。跑在建连线程里，不碰任何共享结构。
+///
+/// 多线路的 HTTP 源按 `base` → `lines` 的顺序逐条试，第一条登录成功的就是
+/// 本次使用的线路；全部失败时把最后一条的错误带回去（提示里带上线路数）。
 fn login_one(config: SourceConfig) -> LoginOutcome {
     let started = Instant::now();
-    let result = match create(&config) {
-        Some(mut source) => source
-            .login()
-            .map(|()| source)
-            .map_err(|err| err.to_string()),
-        None => Err(format!("不支持的源类型：{}", config.kind)),
+    let bases = config.line_candidates();
+    let mut last_error: Option<String> = None;
+    let mut success: Option<(SourceConfig, Box<dyn MediaSource>)> = None;
+
+    for base in &bases {
+        let mut attempt = config.clone();
+        attempt.base = base.clone();
+        match create(&attempt) {
+            Some(mut source) => match source.login() {
+                Ok(()) => {
+                    success = Some((attempt, source));
+                    break;
+                }
+                Err(err) => last_error = Some(err.to_string()),
+            },
+            None => {
+                last_error = Some(format!("不支持的源类型：{}", config.kind));
+                break;
+            }
+        }
+    }
+
+    let (effective, result) = match success {
+        Some((effective, source)) => (effective, Ok(source)),
+        None => {
+            let error = match (bases.len(), last_error) {
+                (n, Some(err)) if n > 1 => format!("{n} 条线路都连不上：{err}"),
+                (_, Some(err)) => err,
+                _ => "没有可用的线路地址".to_string(),
+            };
+            (config.clone(), Err(error))
+        }
     };
+
     // 登录成功后再测一次往返：连接池已热，量到的是真正的延迟，
     // 而不是 DNS / TLS 握手的开销。
     let latency = if result.is_ok() {
-        probe_latency(&config)
+        probe_latency(&effective)
     } else {
         None
     };
 
+    let base = result.is_ok().then(|| effective.base.clone());
     let info = match &result {
         Ok(_) => SourceConnect {
             id: config.id.clone(),
@@ -84,6 +118,7 @@ fn login_one(config: SourceConfig) -> LoginOutcome {
             error: None,
             ms: started.elapsed().as_millis() as u64,
             latency_ms: latency,
+            base,
         },
         Err(error) => SourceConnect {
             id: config.id.clone(),
@@ -93,10 +128,11 @@ fn login_one(config: SourceConfig) -> LoginOutcome {
             error: Some(error.clone()),
             ms: started.elapsed().as_millis() as u64,
             latency_ms: None,
+            base: None,
         },
     };
 
-    (config, result, info)
+    (effective, result, info)
 }
 
 /// 并行建连多个源，**不碰聚合层**：每连好一个就把适配器交给 `on_result`。
@@ -142,6 +178,7 @@ where
                     error: Some("建连线程异常退出".to_string()),
                     ms: 0,
                     latency_ms: None,
+                    base: None,
                 };
                 on_result(config, Err("建连线程异常退出".to_string()), info.clone());
                 slots[index] = Some(info);
@@ -296,6 +333,7 @@ impl MediaHub {
                         error: Some("建连线程异常退出".to_string()),
                         ms: 0,
                         latency_ms: None,
+                        base: None,
                     };
                     on_done(info.clone());
                     slots[index] = Some(info);
@@ -1652,5 +1690,101 @@ mod tests {
         let hub = MediaHub::new();
         let err = hub.detail("nope:x").unwrap_err().to_string();
         assert!(err.contains("没有这个媒体源"), "{err}");
+    }
+
+    /// 第一条线路立刻拒绝连接时，要自动换到第二条并把它回报成当前线路。
+    #[test]
+    fn connect_many_falls_back_to_the_next_line() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        // 占一个端口再释放：拿它当「第一条线路」，连接会被立刻拒绝。
+        let dead = {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}", listener.local_addr().unwrap())
+        };
+
+        // 第二条线路：最小飞牛服务端，登录直接给 token，其余请求给一个 200。
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let live = format!("http://{}", listener.local_addr().unwrap());
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_server = stop.clone();
+        let server = std::thread::spawn(move || {
+            while !stop_server.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut socket, _)) => {
+                        socket
+                            .set_read_timeout(Some(Duration::from_secs(2)))
+                            .unwrap();
+                        let mut buf = [0u8; 4096];
+                        let _ = socket.read(&mut buf);
+                        let body = r#"{"code":0,"data":{"token":"t"}}"#;
+                        let reply = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = socket.write_all(reply.as_bytes());
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(5)),
+                }
+            }
+        });
+
+        let config = SourceConfig {
+            id: "s1".into(),
+            name: "源".into(),
+            kind: "fnos".into(),
+            base: dead,
+            username: "u".into(),
+            password: "p".into(),
+            data_dir: String::new(),
+            paths: Vec::new(),
+            proxy: String::new(),
+            lines: vec![live.clone()],
+        };
+
+        let results = connect_many(&[config], |_, _, _| {});
+        stop.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+
+        assert!(results[0].ok, "没换到第二条线路：{:?}", results[0].error);
+        assert_eq!(results[0].base.as_deref(), Some(live.as_str()));
+    }
+
+    #[test]
+    fn connect_reports_when_every_line_fails() {
+        use std::net::TcpListener;
+
+        // 两条线路都指向刚释放的端口：连接会被立刻拒绝，不用等超时。
+        // 两个 listener 同时占着再一起释放，保证拿到的是两个不同端口。
+        let first_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let second_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let first = format!("http://{}", first_listener.local_addr().unwrap());
+        let second = format!("http://{}", second_listener.local_addr().unwrap());
+        assert_ne!(first, second);
+        drop((first_listener, second_listener));
+
+        let config = SourceConfig {
+            id: "s1".into(),
+            name: "源".into(),
+            kind: "fnos".into(),
+            base: first,
+            username: "u".into(),
+            password: "p".into(),
+            data_dir: String::new(),
+            paths: Vec::new(),
+            proxy: String::new(),
+            lines: vec![second],
+        };
+
+        let results = connect_many(&[config], |_, _, _| {});
+
+        assert!(!results[0].ok, "全部线路都不通，结果不该是成功");
+        let error = results[0].error.clone().unwrap_or_default();
+        assert!(error.contains("2 条线路都连不上"), "实际提示：{error}");
     }
 }

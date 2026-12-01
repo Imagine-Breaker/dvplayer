@@ -120,7 +120,8 @@ public partial class SourcesPage : Page
     private void UpdateKindUi()
     {
         // InitializeComponent 里 IsChecked="True" 会先触发一次，那时控件还没建全。
-        if (CredentialPanel is null || BaseLabel is null || AddTitle is null || ProxyPanel is null)
+        if (CredentialPanel is null || BaseLabel is null || AddTitle is null ||
+            ProxyPanel is null || LinePanel is null)
         {
             return;
         }
@@ -133,10 +134,10 @@ public partial class SourcesPage : Page
 
         CredentialPanel.Visibility = needsCredentials ? Visibility.Visible : Visibility.Collapsed;
         Services.Trace.Write($"source form kind={kind} credentials={CredentialPanel.Visibility}");
-        // 只有走 HTTP 的服务器才有代理：本地目录、SMB / NFS / WebDAV 是系统挂载。
-        ProxyPanel.Visibility = kind is "fnos" or "feiniu" or "emby" or "jellyfin"
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        // 只有走 HTTP 的服务器才有代理 / 多线路：本地目录、SMB / NFS / WebDAV 是系统挂载。
+        var http = kind is "fnos" or "feiniu" or "emby" or "jellyfin";
+        ProxyPanel.Visibility = http ? Visibility.Visible : Visibility.Collapsed;
+        LinePanel.Visibility = http ? Visibility.Visible : Visibility.Collapsed;
         AddressPanel.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
         LocalPathsPanel.Visibility = local ? Visibility.Visible : Visibility.Collapsed;
         if (local)
@@ -301,7 +302,55 @@ public partial class SourcesPage : Page
             .Where(text => text.Length > 0)
             .ToList();
 
-    /// <summary>卡片上的一行地址：多目录时显示数量 + 第一个路径。</summary>
+    /// <summary>加一行备用线路；HTTP 服务器源可以有多条。</summary>
+    private void AddLineRow(string text)
+    {
+        var row = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var box = new TextBox
+        {
+            Text = text,
+            Style = (Style)FindResource("Input"),
+            Margin = new Thickness(0),
+        };
+        var remove = new Button
+        {
+            Content = "移除",
+            Style = (Style)FindResource("GhostButton"),
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        remove.Click += (_, _) => LineList.Children.Remove(row);
+
+        Grid.SetColumn(box, 0);
+        Grid.SetColumn(remove, 1);
+        row.Children.Add(box);
+        row.Children.Add(remove);
+        LineList.Children.Add(row);
+    }
+
+    private void OnAddLineRow(object sender, RoutedEventArgs e) => AddLineRow(string.Empty);
+
+    /// <summary>表单里的备用线路：去空、去重，也不重复当前地址。</summary>
+    private List<string> CollectLines()
+    {
+        var primary = BaseBox.Text.Trim();
+        var lines = new List<string>();
+        foreach (var text in LineList.Children
+                     .OfType<Grid>()
+                     .Select(row => row.Children.OfType<TextBox>().FirstOrDefault()?.Text.Trim() ?? ""))
+        {
+            if (text.Length > 0 && text != primary && !lines.Contains(text))
+            {
+                lines.Add(text);
+            }
+        }
+        return lines;
+    }
+
+    /// <summary>卡片上的一行地址：多目录时显示数量 + 第一个路径；多线路时显示线路数。</summary>
     private static string AddressSummary(SourceConfig source)
     {
         var paths = source.Paths?.Where(path => !string.IsNullOrWhiteSpace(path)).ToList()
@@ -309,6 +358,12 @@ public partial class SourcesPage : Page
         if (source.Kind == "local" && paths.Count > 1)
         {
             return $"{paths.Count} 个文件夹 · {paths[0]}";
+        }
+
+        var lines = source.AllLines;
+        if (lines.Count > 1)
+        {
+            return $"{source.Base} · {lines.Count} 条线路";
         }
         return source.Base;
     }
@@ -739,6 +794,7 @@ public partial class SourcesPage : Page
                     KindLabel = kind,
                     IconPath = SourceIcons.Pack(s.Kind),
                     Base = AddressSummary(s),
+                    LineVisibility = s.AllLines.Count > 1 ? Visibility.Visible : Visibility.Collapsed,
                     StatusText = status,
                     StatusBrush = (Brush)Application.Current.Resources[brush]!,
                 };
@@ -804,6 +860,7 @@ public partial class SourcesPage : Page
         BaseBox.Text = DefaultBase;
         LocalPathList.Children.Clear();
         AddLocalPathRow(string.Empty);
+        LineList.Children.Clear();
         UserBox.Text = string.Empty;
         PassBox.Password = string.Empty;
         ProxyBox.Text = string.Empty;
@@ -845,6 +902,7 @@ public partial class SourcesPage : Page
         // 面板是复用的：先清掉上一个源（可能是本地源）留下的路径行，
         // 免得之后切成本地类型时把旧路径保存到当前这个源上。
         LocalPathList.Children.Clear();
+        LineList.Children.Clear();
 
         SelectKind(source.Kind);
         UpdateKindUi();
@@ -873,6 +931,12 @@ public partial class SourcesPage : Page
         UserBox.Text = source.Username;
         PassBox.Password = string.Empty;
         ProxyBox.Text = source.Proxy;
+
+        foreach (var line in source.Lines?.Where(item => !string.IsNullOrWhiteSpace(item))
+                     ?? Enumerable.Empty<string>())
+        {
+            AddLineRow(line);
+        }
         // NFS 没有密码框，别留一句「密码留空」让人找。
         AddStatus.Text = SelectedKind() == "nfs" ? string.Empty : "密码留空表示不修改。";
 
@@ -886,6 +950,46 @@ public partial class SourcesPage : Page
     private async void OnReconnectClick(object sender, RoutedEventArgs e)
     {
         await ReconnectAsync("已重新连接全部服务器。");
+    }
+
+    /// <summary>卡片上的「线路」按钮：列出这个源的所有地址，点一条就切过去。</summary>
+    private void OnLineClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id } button)
+        {
+            return;
+        }
+
+        var source = AppServices.Instance.Settings.Sources.FirstOrDefault(s => s.Id == id);
+        if (source is null)
+        {
+            return;
+        }
+
+        var menu = new ContextMenu { PlacementTarget = button };
+        foreach (var line in source.AllLines)
+        {
+            var item = new MenuItem
+            {
+                Header = line == source.Base ? line + "（当前）" : line,
+            };
+            item.Click += (_, _) => _ = SwitchLineAsync(id, line);
+            menu.Items.Add(item);
+        }
+
+        menu.IsOpen = true;
+    }
+
+    /// <summary>手动切换线路：写回设置后重连，下次启动也优先用这条。</summary>
+    private async Task SwitchLineAsync(string id, string line)
+    {
+        if (!AppServices.Instance.SwitchLine(id, line))
+        {
+            return;
+        }
+
+        StatusText.Text = "正在切换线路…";
+        await ReconnectAsync($"已切换到线路：{line}");
     }
 
     private async void OnRemoveClick(object sender, RoutedEventArgs e)
@@ -1057,6 +1161,8 @@ public partial class SourcesPage : Page
         var dataDir = mount
             ? Path.GetDirectoryName(AppSettings.FilePath) ?? string.Empty
             : string.Empty;
+        // 备用线路只对 HTTP 服务器源有意义；本地 / 挂载源把地址当路径用。
+        var lines = mount || kind == "local" ? new List<string>() : CollectLines();
         var config = new SourceConfig(
             editing?.Id ?? "src-" + Guid.NewGuid().ToString("N")[..8],
             name,
@@ -1065,7 +1171,8 @@ public partial class SourcesPage : Page
             user,
             effectivePass,
             dataDir,
-            proxy);
+            proxy,
+            Lines: lines.Count > 0 ? lines : null);
 
         // 地址可能变了，先卸掉旧的挂载（重连时会按新地址重挂）。
         if (editing is not null)
@@ -1089,31 +1196,14 @@ public partial class SourcesPage : Page
         settings.LastSourceId = config.Id;
         settings.Save();
 
-        AddStatus.Text = "正在连接…";
-        var (ok, error) = await ReconnectAsync(null);
-
-        // 「有一个源连上」不代表刚加的这一个连上了：按这个源自己的状态提示。
-        var connection = AppServices.Instance.Connections.FirstOrDefault(c => c.Id == config.Id);
-        if (ok && (connection?.Ok ?? false))
-        {
-            var wasEditing = _editingId is not null;
-            PassBox.Password = string.Empty;
-            CloseAddPanel();
-            StatusText.Text = wasEditing
-                ? "已保存并连接：" + name
-                : "已添加并连接：" + name;
-        }
-        else
-        {
-            // 源已经落盘（可能只是暂时离线）。把它锁成「正在编辑这一条」：
-            // 用户改完直接点保存就是编辑，不会又生成一条僵尸源。
-            _editingId = config.Id;
-            AddTitle.Text = "编辑服务器";
-            AddSubmitButton.Content = "保存并连接";
-            var why = connection?.Error ?? error ?? "未知错误";
-            AddStatus.Text = "已保存，但连接失败：" + why + "。改好后可直接重试。";
-            (Window.GetWindow(this) as MainWindow)?.RefreshSourceStatus();
-        }
+        // 连接可能被慢源拖很久（甚至不返回）：设置已经落盘，先把表单收起来，
+        // 连接结果由卡片和状态栏显示，别让「保存并连接」一直等下去。
+        // 状态栏只报整轮结果（「已连接 N 个服务器」/「部分源不可用：…」），
+        // 不能把「别的源连上了」说成刚保存的这个源连上了。
+        PassBox.Password = string.Empty;
+        CloseAddPanel();
+        _ = ReconnectAsync(null);
+        (Window.GetWindow(this) as MainWindow)?.RefreshSourceStatus();
     }
 
     /// <summary>重建聚合句柄（加/删源之后必须重连，hub 是新建的）。</summary>
@@ -1140,6 +1230,7 @@ public partial class SourcesPage : Page
         public string KindLabel { get; init; } = "";
         public string IconPath { get; init; } = "";
         public string Base { get; init; } = "";
+        public Visibility LineVisibility { get; init; } = Visibility.Collapsed;
         public string StatusText { get; init; } = "";
         public Brush? StatusBrush { get; init; }
     }

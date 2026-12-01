@@ -45,9 +45,12 @@
   （`create_time DESC` / Emby `DateCreated`），和点进库里的默认排序一致，
   不依赖各家服务器的默认顺序。
 - 网格：类别（全部 / 剧集 / 电影 / 风格 / 文件夹）、排序 + 升降序、风格标签、
-  页内搜索、分页；右侧常显一条自绘滚动条（可点可拖，见下面的坑）。点卡片进详情
+  页内搜索、分页；右侧常显一条自绘滚动条（可点可拖，见下面的坑）。滚到已加载的
+  最后一页末尾会自动续下一页（和 Windows 的 `OnBrowseScroll` 同一思路）；页内搜索
+  只过滤已加载的条目，过滤时自动续页不触发，用底部按钮继续取页。手动「加载更多」
+  同时也是自动续页失败时的兜底。点卡片进详情
   时列表**叠在详情下面**而不是被替换，返回后类别 / 排序 / 分页和滚动位置都还在；
-  只用 `browseRefresh` 重拉已加载的页（观看进度、收藏会变），不重置筛选
+  只用 `browseRefresh` 重拉已经加载过的页（观看进度、收藏会变），不重置筛选
 - 卡片副标题的片长用中文可读格式：「电影 · 2 小时 12 分钟」/「45 分钟」，
   和 Windows 的 `MediaText.Runtime` 一致；播放页进度 / 剩余时间仍然用时间码
 
@@ -258,6 +261,12 @@ core.playSource() ──► PlaySource(url, headers, position, duration, 轨道)
   `http_client`，海报走 `PosterStore` 里按代理缓存的 `URLSession`
   （`connectionProxyDictionary`），播放通过 mpv 的 `http-proxy` 属性设置。
   空代理 = 直连。
+- 网络服务器可以配多条线路：`SourceConfig.base` 是当前线路，`lines` 是备用地址。
+  连接失败时核心按「当前 → 备用」顺序自动重试，成功的那条写回设置，下次启动先试它；
+  服务器卡片上的线路按钮可以手动切换。只对飞牛 / Emby / Jellyfin 生效，
+  SMB / NFS / WebDAV 挂载和本地目录永远只用 `base`。建连超时 8 秒：
+  拒绝连接 / 不可达的线路很快失败，不会把整轮拖满 30 秒；能建连但服务端
+  不回包的线路仍按 30 秒总超时算。
 - `PlayerSession`：起播、切集、EOF 接下一集、进度回写（10 秒一次）、
   轨道解析与中文默认、规格 chips、截图、浮层自动隐藏。
 - `PlayerWindowController`：单窗口 + 假全屏 + 键盘 / 滚轮。
@@ -318,13 +327,15 @@ core.playSource() ──► PlaySource(url, headers, position, duration, 轨道)
 | `DVPLAYER_APPEARANCE_SWITCH=light@8` | 启动 8 秒后切到指定外观，验证运行中换色板整窗即时重绘 |
 | `DVPLAYER_ACCENT=blue\|3B82F6` | 这次运行强制用某个主题色（预设 id 或 hex，不写回设置） |
 | `DVPLAYER_ACCENT_SWITCH=blue@8` | 启动 8 秒后换主题色，验证运行中换色整窗即时重绘（会写回 UserDefaults） |
-| `DVPLAYER_LIBRARY=<库 id>` | 直接打开某个库的网格（配合 `DVPLAYER_CAT` 截图） |
+| `DVPLAYER_LIBRARY=<库 id>` | 直接打开某个库的网格（配合 `DVPLAYER_CAT` 截图）；库 id 是应用里的 `<源 id>:<核心库 id>`，日志 `[DebugLibrary]` 会打印对不上的 id |
 | `DVPLAYER_CAT=全部\|剧集\|电影\|风格\|文件夹` | 网格页直接落到某个类别 |
+| `DVPLAYER_SHOT_WAIT=<秒>` | 滚动 / 点击后、截图前再多等一会儿（远程源续页比 900ms 慢时用） |
 | `DVPLAYER_PAGE=sources\|daily\|records\|search\|settings` | 启动直接落在某一页（截图巡检不用合成点击切页） |
 | `DVPLAYER_SEARCH=<关键词>` | 搜索页预置一个查询（配 `DVPLAYER_PAGE=search` 截图） |
 | `DVPLAYER_SEARCH_PICK=<词>` | 走「点最近搜索标签」同一条路径，验证重搜与历史排序 |
 | `DVPLAYER_SEARCH_CLEAR=1` | 走「清空搜索记录」同一条路径 |
 | `DVPLAYER_RECORD_TAB=favorites\|watch` | 记录页直接停在「收藏」/「观看」分段，截图回归用 |
+| `DVPLAYER_SWITCH_LINE=<源 id>=<地址>` | 启动 2 秒后走一遍手动切换线路（卡片线路菜单点的是同一条路径）：此时第一轮连接还在进行中，用来验证写回设置、重连，以及上一轮的结果不会盖掉刚切的这条 |
 | `DVPLAYER_PLAY=<itemId>` | 等核心连上后直接开播放窗 |
 | `DVPLAYER_PLAY_CONTAINER=<剧集 id>` | 先列这一季的集，再带 playlist 打开（模拟详情页） |
 | `DVPLAYER_PLAY_RECORD=1` | 从第一条观看记录续播（模拟「继续观看」，选集由 `PlaylistLoader` 补） |

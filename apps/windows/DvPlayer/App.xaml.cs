@@ -1,12 +1,44 @@
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 
 namespace DvPlayer;
 
 public partial class App : Application
 {
+    /// <summary>
+    /// 第二个实例唤起已运行实例用的窗口消息。注册成同一个字符串，
+    /// 两边拿到同一个消息号（广播给所有顶层窗口）。
+    /// </summary>
+    internal static readonly int ActivateMessage =
+        RegisterWindowMessage("DvPlayer.ActivateMainWindow");
+
+    private static readonly IntPtr BroadcastHandle = new(0xFFFF); // HWND_BROADCAST
+
+    /// <summary>单实例互斥；带 -- 的自检不参与，所以可能为 null。</summary>
+    private Mutex? _instanceMutex;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // 单实例：双击第二次时把已经在跑的那个叫出来（可能在托盘里），
+        // 不要多开一个主窗口和托盘图标。带 -- 的自检不参与——远程回归
+        // 会连续跑，不能被上一个实例挡掉。
+        if (!IsSelfCheckRun(e.Args))
+        {
+            _instanceMutex = new Mutex(true, @"Local\DvPlayer.SingleInstance", out var created);
+            if (!created)
+            {
+                // 这里直接退出进程，不要走 Shutdown()：后者返回后 WPF 仍会按
+                // StartupUri 建一次主窗（于是又多一个窗口实例，还会写隐藏日志）。
+                Services.Trace.Write("single instance: already running, activating it");
+                NotifyRunningInstance();
+                Environment.Exit(0);
+            }
+
+            Services.Trace.Write("single instance: owner");
+        }
 
         // 外观要在主窗口解析 XAML 之前定下来：--appearance / --accent 只影响这次运行
         // （截图自检用），不写回设置。色板换不起来也别让程序起不来。
@@ -47,6 +79,49 @@ public partial class App : Application
             $"sources={Services.AppServices.Instance.Settings.Sources.Count} ===");
         Services.Trace.Write("settings " + Services.AppSettings.FilePath);
     }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        if (_instanceMutex is not null)
+        {
+            try
+            {
+                _instanceMutex.ReleaseMutex();
+            }
+            catch
+            {
+                // 退出时互斥没释放也没关系：进程结束句柄就没了。
+            }
+
+            _instanceMutex.Dispose();
+            _instanceMutex = null;
+        }
+
+        base.OnExit(e);
+    }
+
+    /// <summary>带 -- 参数的是自检实例，跳开单实例检查。</summary>
+    private static bool IsSelfCheckRun(string[] args) =>
+        args.Any(arg => arg.StartsWith("--", StringComparison.Ordinal));
+
+    /// <summary>
+    /// 叫醒已经在跑的那个实例：广播消息让它的主窗口从托盘出来。
+    /// 它可能刚启动、还没挂窗口钩子，隔一会儿多广播几次。
+    /// </summary>
+    private static void NotifyRunningInstance()
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            PostMessage(BroadcastHandle, ActivateMessage, IntPtr.Zero, IntPtr.Zero);
+            Thread.Sleep(250);
+        }
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int RegisterWindowMessage(string name);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
 
     /// <summary>--appearance light|dark|system（也认 --appearance=light）。</summary>
     private static string? AppearanceArgument() => Argument("--appearance");

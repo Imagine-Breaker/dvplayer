@@ -286,6 +286,25 @@ public sealed class AppServices
         results = snapshot;
         Connections = snapshot;
 
+        // 多线路源自动换过线路：把能用的那条记下来，下次启动先试它。
+        // 这里已经在后台线程（上面是 ConfigureAwait(false)）：Sources 归界面线程管，
+        // 先在界面线程上写回，免得和保存 / 删除 / 拖动排序撞在一起。
+        if (batch.Data is { } data)
+        {
+            var attemptedBase = toConnect
+                .GroupBy(c => c.Id)
+                .ToDictionary(g => g.Key, g => g.First().Base);
+            var app = System.Windows.Application.Current;
+            if (app is null)
+            {
+                AdoptActiveLines(data, attemptedBase);
+            }
+            else
+            {
+                app.Dispatcher.Invoke(() => AdoptActiveLines(data, attemptedBase));
+            }
+        }
+
         if (!results.Any(r => r.Ok))
         {
             // 一个都没连上：提前交出去的那个句柄要先摘掉，不能再让页面拿到。
@@ -313,6 +332,83 @@ public sealed class AppServices
         var proxy = string.IsNullOrEmpty(config.Proxy) ? "-" : config.Proxy;
         return $"{config.Name} id={config.Id} kind={config.Kind} base={config.Base} " +
                $"user={user} pass={pass} proxy={proxy}";
+    }
+
+    /// <summary>核心回报了实际连上的线路时，把它写回设置（下次启动优先试它）。</summary>
+    /// <param name="attemptedBase">这一轮开始时每个源的主线路；用户在这一轮里换过线路的源不再写回。</param>
+    private static void AdoptActiveLines(IEnumerable<SourceConnectDto> results,
+                                         IReadOnlyDictionary<string, string> attemptedBase)
+    {
+        var settings = Instance.Settings;
+        foreach (var dto in results)
+        {
+            if (!dto.Ok || string.IsNullOrWhiteSpace(dto.Base))
+            {
+                continue;
+            }
+
+            var index = settings.Sources.FindIndex(s => s.Id == dto.Id);
+            if (index < 0)
+            {
+                continue;
+            }
+
+            var current = settings.Sources[index];
+            // 只有 HTTP 服务器源有线路：挂载类源的 Base 在连接时已经换成
+            // 本地挂载点，绝不能把那个路径写回设置。
+            if (current.Kind is not ("fnos" or "feiniu" or "emby" or "jellyfin"))
+            {
+                continue;
+            }
+
+            // 这一轮开始之后用户手动切过线路（或改过地址）：旧轮次的结果不能
+            // 把用户刚选的那条盖回去。
+            if (!attemptedBase.TryGetValue(current.Id, out var attempted) ||
+                !string.Equals(attempted, current.Base, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!current.AllLines.Contains(dto.Base))
+            {
+                continue;
+            }
+
+            if (string.Equals(current.Base, dto.Base, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            settings.Sources[index] = current.WithActiveLine(dto.Base);
+            Trace.Write($"source {current.Name} 线路切到 {dto.Base}");
+        }
+    }
+
+    /// <summary>
+    /// 手动切换某个源的线路：把选中的那条写回 `Base`，其余按原顺序留作备用。
+    /// 只改设置，重连由调用方发起（页面要显示「正在切换线路…」，自检要在
+    /// 第一轮连接还没结束时切）。返回 false 表示这条线路不能切。
+    /// </summary>
+    public bool SwitchLine(string id, string line)
+    {
+        var settings = Settings;
+        var index = settings.Sources.FindIndex(s => s.Id == id);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        var source = settings.Sources[index];
+        if (string.Equals(source.Base, line, StringComparison.Ordinal) ||
+            !source.AllLines.Contains(line) ||
+            source.Kind is not ("fnos" or "feiniu" or "emby" or "jellyfin"))
+        {
+            return false;
+        }
+
+        settings.Sources[index] = source.WithActiveLine(line);
+        settings.Save();
+        return true;
     }
 
     /// <summary>启动时自动连一次。</summary>

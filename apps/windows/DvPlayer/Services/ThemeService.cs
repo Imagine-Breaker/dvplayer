@@ -56,14 +56,20 @@ public static class ThemeService
         SwapPalette(_light);
         ApplyAccentOverrides();
 
+        // 不支持 Mica 时把侧栏的半透明底换成实色（要在换完色板之后取值）。
+        if (Application.Current is { } app)
+        {
+            ApplyGlassFallback(app.Resources);
+        }
+
         try
         {
-            // backdrop 传 None、updateAccent 传 false：只换 WPF-UI 自带的字典，
-            // 不碰窗口背景（我们的 BgBrush 是不透明自绘，Mica 会把它抹掉），
-            // 也不改强调色（色板里自己那档强调色才是准的）。
+            // 侧栏改成半透明（WindowGlassBrush）后 Mica 才透得出来；不支持 Mica 的
+            // 系统（Win10）退回 None，侧栏由 ApplyGlassFallback 换成实色。
+            // updateAccent 传 false：强调色用色板里自己那档，不用 WPF-UI 的。
             ApplicationThemeManager.Apply(
                 _light ? ApplicationTheme.Light : ApplicationTheme.Dark,
-                WindowBackdropType.None,
+                SupportsMica ? WindowBackdropType.Mica : WindowBackdropType.None,
                 updateAccent: false);
         }
         catch (Exception ex)
@@ -73,8 +79,41 @@ public static class ThemeService
         }
 
         WatchSystemChanges();
-        Trace.Write($"appearance {Name(mode)} -> {(_light ? "light" : "dark")}");
+        Trace.Write($"appearance {Name(mode)} -> {(_light ? "light" : "dark")} mica={SupportsMica}");
         Changed?.Invoke();
+    }
+
+    /// <summary>当前系统支持不支持 Mica（Win11 22H2+）。</summary>
+    public static bool SupportsMica
+    {
+        get
+        {
+            try
+            {
+                return WindowBackdrop.IsSupported(WindowBackdropType.Mica);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 不支持 Mica 时把侧栏的半透明底换成实色：半透明底下没有 Mica 就是一片
+    /// 发灰的桌面，不如直接用原来的 SidebarBrush。
+    /// </summary>
+    public static void ApplyGlassFallback(ResourceDictionary resources)
+    {
+        if (SupportsMica)
+        {
+            return;
+        }
+
+        if (resources["SidebarBrush"] is SolidColorBrush sidebar)
+        {
+            resources["WindowGlassBrush"] = Brush(sidebar.Color);
+        }
     }
 
     /// <summary>
@@ -117,6 +156,7 @@ public static class ThemeService
         resources["AccentInkBrush"] = Brush(ink);
         resources["AccentSoftBrush"] = Brush(AccentTheme.Soft(fill, _light));
         resources["OnAccentBrush"] = Brush(AccentTheme.OnFill(fill));
+        resources["AccentGlowBrush"] = GlowBrush(fill);
     }
 
     /// <summary>
@@ -133,11 +173,36 @@ public static class ThemeService
         target["AccentInkBrush"] = Brush(AccentTheme.Ink(fill, light: false));
         target["AccentSoftBrush"] = Brush(AccentTheme.Soft(fill, light: false));
         target["OnAccentBrush"] = Brush(AccentTheme.OnFill(fill));
+        target["AccentGlowBrush"] = GlowBrush(fill);
     }
 
     private static SolidColorBrush Brush(Color color)
     {
         var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
+    /// <summary>
+    /// 侧栏底部的强调色光晕：从主色派生出中心一档、向外淡出的径向渐变，
+    /// 换主题色时跟着变。透明中心用低 alpha，避免在深色侧栏上糊成一团。
+    /// </summary>
+    private static RadialGradientBrush GlowBrush(Color fill)
+    {
+        var center = Color.FromArgb(0x26, fill.R, fill.G, fill.B);
+        var edge = Color.FromArgb(0x00, fill.R, fill.G, fill.B);
+        var brush = new RadialGradientBrush
+        {
+            GradientOrigin = new Point(0.5, 1),
+            Center = new Point(0.5, 1),
+            RadiusX = 0.9,
+            RadiusY = 0.7,
+            GradientStops =
+            {
+                new GradientStop(center, 0),
+                new GradientStop(edge, 1),
+            },
+        };
         brush.Freeze();
         return brush;
     }

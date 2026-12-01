@@ -41,17 +41,45 @@ Windows 壳是 WPF（`apps/windows/DvPlayer`），视频交给官方 mpv 子进�
   资源区只有一个来源时也显示那一行，箭头隐藏。
 - 自检：`--appearance light|dark|system`、`--accent blue|7C3AED|custom:3B82F6`，都不写回设置。
 
-## 2. 播放后端：子进程（默认）/ 进程内 libmpv
+### 1.2 毛玻璃分层
+
+参考 glass-player 的视觉语言做了一层「玻璃」，但**没有**抄它的抓屏折射
+（`WDA_EXCLUDEFROMCAPTURE` + CPU 折射会让窗口从截图 / 录屏里消失，正好废掉
+`--screenshot` / `--play-shot` 的回归）。用的是 Win11 原生 Mica + 手绘高光边。
+
+- 主窗 `WindowBackdropType="Mica"`、窗口 `Background="Transparent"`：Mica 画在
+  窗口背景下面，只有半透明的地方才透得出来。内容区 `Frame` 仍是不透明 `BgBrush`
+  （详情 / 每日推荐那几条 hero 渐变的收尾就是页面底色，不能半透明），所以只让
+  侧栏吃 Mica。
+- 色板新增 5 个 key：`WindowGlassBrush`（侧栏半透明底）、`CardGlassBrush` /
+  `CardGlassHoverBrush`（卡片玻璃面）、`CardRimBrush`（顶部高光边——玻璃感主要靠
+  它和 1px 描边，不是靠透明度）、`AccentGlowBrush`（侧栏底部强调色光晕，换色时由
+  `ThemeService` 重算）。
+- 不支持 Mica 的机器（Win10）由 `ThemeService.ApplyGlassFallback` 把
+  `WindowGlassBrush` 换成实色 `SidebarBrush`，避免半透明底下露出一片发灰的桌面。
+- 卡片样式 `MediaCard` / `PanelCard` 换成玻璃面 + `CardRimBrush` 描边。面板**不加**
+  `DropShadowEffect`——那会让整块子树的文字失去 ClearType、正文字发虚。
+- 导航选中：强调色淡底胶囊 + 左侧 3px 强调色竖条（「一处最响」）。
+- 播放窗控制条外面套圆角玻璃胶囊（`ChromeGlass`，`#B3101014` + 顶部高光边），
+  底层那条 230 高的黑渐变保留、负责在亮画面上压对比度；窄窗把边距设在胶囊上
+  （`ChromeGlass.Margin`），`ChromeStack` 只留固定内边距。
+- 自检：`--appearance dark|light` 起窗后读 DWM `SystemBackdropType` 应为 `2`（Mica），
+  真机截图里侧栏能透出壁纸色即为生效。
+
+## 2. 播放后端：自建共享链接 mpv（子进程默认）
+
+`mpv\` 里是 `scripts/windows/build-mpv-shared.sh` 从源码编出来的**共享链接**
+mpv：`mpv.exe` 3.3 MB，旁边 37 个 DLL（FFmpeg / libplacebo / libass /
+libbluray / libdvdnav / shaderc / dav1d…），整个目录 65.8 MB。官方 shinchiro
+构建是单文件静态 116 MB，换成自建后 portable zip 从 115.0 MB 降到 89.9 MB、
+setup 从 83.5 MB 降到 64.5 MB。版本组、编译选项和实测数据见
+[ADR-0012](adr/0012-windows-libmpv-backend.md)。
 
 默认是子进程：`mpv\mpv.exe --wid` + 命名管道 IPC。打包时用
-`-Backend libmpv -MpvDir <shinchiro dev 包解压目录>` 可以换成进程内的
-`libmpv-2.dll`（C API，仍然是 `wid`，不是 render API），运行时再设
-`DVPLAYER_MPV_BACKEND=libmpv` 才会走这条路。
-
-体积上**两者几乎一样**：官方 dev 包的 `libmpv-2.dll` 也是静态链接（116 MB，
-和 `mpv.exe` 相同），实测 zip 只差 2.9 MB。默认保持子进程（崩溃隔离）。DV P7
-FEL 在进程内后端已真机验证通过，细节和实测数据见
-[ADR-0012](adr/0012-windows-libmpv-backend.md)。
+`-Backend libmpv` 可以换成进程内的 `libmpv-2.dll`（C API，仍然是 `wid`，不是
+render API），运行时再设 `DVPLAYER_MPV_BACKEND=libmpv` 才会走这条路。自建
+构建里 `libmpv-2.dll` 也是共享链接的（3.3 MB），依赖同一批 DLL。默认仍保持
+子进程（崩溃隔离），DV P7 FEL 两个后端都真机验证过。
 
 日志：mpv 自己的日志两个后端都写到 `%LOCALAPPDATA%\dvplayer\mpv.log`
 （进程内后端靠 `log-file`，子进程靠重定向 stderr）；进程内后端还有
@@ -105,16 +133,58 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   位置仍交给 XAML 的 `CenterScreen`——只要尺寸不超过工作区，居中就不会算出
   负的顶边。回归：`--window-test` 会打印几组典型工作区的验算
   （`适配 1080p@150% 工作区=1280x693 → 窗口=1248x661 居中顶边=16 越界=否`）。
+- **关闭到托盘**：设置 → 通用 →「关闭时最小化到托盘」打开后，点右上角 × 只是
+  隐藏主窗口，连接留着；托盘常驻图标（`Shell_NotifyIcon`，不引 WinForms，
+  免得自包含包多带十几 MB），左键单击 / 双击显示主界面，右键菜单是应用自己的深色
+  菜单：「显示主界面 / 退出」（套 `AppTheme` 的 `DarkContextMenu` / `DarkMenuItem` /
+  `DarkMenuSeparator`，和媒体库右键菜单同一套模板）。**正在播放时关主窗口不影响
+  播放**：播放窗是独立窗口，主界面收进托盘后它照常显示、继续播（日志
+  `players=1`）；从托盘回来主界面只是重新显示，播放不用手动继续。带 `--` 参数
+  的自检不受影响（跑完照常退出），否则截图 / 播放自检会被拦在托盘里。回归：
+  `--tray-test <目录> --play <id>`，日志
+  `icon=created` / `icon rect=...` / `persisted=True` /
+  `player ready=True paused=False pos=...` /
+  `after close visible=False ... player paused=False shown=True` /
+  `after close player ... pos=<比关闭前更大>` /
+  `menu open=True items=显示主界面/退出` /
+  `after show ... player paused=False`；同目录的 `tray-menu.png` 应该是深色底。
+- **单实例**：普通双击只允许一个进程。已经在跑时（窗口显示着或在托盘里都一样），
+  第二次启动只广播一条自定义窗口消息把已有实例叫出来（`ShowFromTray`），进程直接
+  `Environment.Exit(0)`，不会再多一个主窗口 / 托盘图标。注意不能用 `Shutdown()`：
+  它返回后 WPF 仍会按 `StartupUri` 建一次主窗。带 `--` 参数的自检不参与单实例，
+  远程回归连着跑不受影响。回归：先启动一个实例，再启动第二个，日志应有
+  `single instance: already running, activating it` 和 `window shown from tray`，
+  进程数始终是 1。
+- **托盘图标**：用 `ExtractIconEx` 从 exe 内嵌资源取图标——`LoadImage` 不能直接读
+  exe，之前失败后 `hIcon=0`，通知区域只剩一块空白。`shell32` 的
+  `Shell_NotifyIconGetRect` 能确认图标真的注册到了通知区域（`--tray-test` 会打印
+  `icon rect=...`）。Windows 11 默认把新图标收进「^ 显示隐藏的图标」面板，
+  想让它常驻任务栏就在系统设置里把 DV Player 拖出来。
 
 ### 3.2 播放窗
 
 - **顶栏状态与置顶**：右上角显示缓存 / 下载速度（mpv `cache-speed`，低于
   0.05 MB/s 不显示，和 macOS 同一阈值），旁边是窗口置顶图钉：置顶时图钉换成
   强调色，浮层和视频层两个窗口同时 `Topmost`，状态落 `settings.json` 的
-  `alwaysOnTop`，下次开播放窗还是置顶。片名左右各留 150，不让长片名压到窗口
-  按钮上（竖屏短剧 420 宽时原来会盖住图钉）。回归：`--play <id> --play-start 0
-  --play-shot <目录>` 看 `play.png`；置顶用 `--play <id> --play-pin --play-shot
-  <目录>`，日志应有 `pin test click1 … topmost=True surface=True`。
+  `alwaysOnTop`，下次开播放窗还是置顶。片名从左边 18 开始、占按钮组剩下的宽度
+  （超长才 `CharacterEllipsis`），右侧速度 / 图钉 / 窗口按钮按内容宽排。以前片名
+  居中再左右各留 150：竖屏短剧窗口只有 420 来像素时标题被截断，左边还空一大块。
+  右上角的窗口按钮（图钉 / 最小化 / 最大化 / 关闭）按 Windows 11 系统标题栏尺寸做：
+  46×32、直角、图标 10 号，悬停 `#1AFFFFFF`、关闭悬停 `#C42B1C`；顶栏高度也收到
+  32，四个按钮贴满顶栏、贴到窗口右上角（没有上下 / 右边的留白），和系统窗口放一起
+  看不出差别；窄窗（宽度 < 700）顺手把缓存速度文本收掉，把宽度让给片名；
+  回到宽窗按记下的 `cache-speed` 恢复显示（不等 mpv 下一次推送，暂停 / 本地缓存
+  时它不推这个属性）。片名容器用 `Grid` 不用水平 `StackPanel`：StackPanel 量孩子
+  给的是无限宽，`TextTrimming` 在无限约束下不生效，长片名会整行排出去压到右边
+  窗口按钮上（之前靠 `MaxWidth=560` 兜着，去掉后必须换成有限约束）。
+  回归：`--play <id> --play-narrow-shot <png>`（430×760 窄窗）看标题靠左且完整、
+  按钮不挤；同一目录还会存 `narrow-long.png`（塞一条超长片名），日志
+  `long title ... overflow=False` 核对标题右边缘没越过按钮左边缘；
+  顶部深色渐变单独铺在 `TopBar` 外面（`TopScrim`，到 100 高才完全透明）：以前它是
+  48 高顶栏的子元素，超出部分被顶栏裁掉，48 处留一条硬边，竖屏窗口放大后看着像
+  给顶栏套了个框。`--play <id> --play-start 0 --play-shot <目录>` 看 `play.png`；
+  置顶用 `--play <id> --play-pin --play-shot <目录>`，日志应有
+  `pin test click1 … topmost=True surface=True`。
 - **键盘快进**：← / → 各 10 秒，按住 Shift 是 30 秒（和 macOS 一致）。事件用
   `PreviewKeyDown` 挂在窗口上——以前用 `KeyDown`，点过进度条后焦点在 Slider 上，
   左右键会被滑块自己吃掉。回归：`--play <id> --play-keys --play-shot <目录>`，
@@ -133,6 +203,19 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   **播放中**卡住（mpv `paused-for-cache`，停超过 400ms）则在画面中间浮一个
   「正在缓冲…」小胶囊，画面、控制条都不盖掉。回归：`--play <id> --play-cover-shot
   <目录>`（配合 `DVPLAYER_OPENING_HOLD=1` 假装首帧不来，截 1.5 / 12 / 31 秒三张）。
+- **最大化 = 真正全屏**：出画后点右上角最大化（或双击画面）进的是全屏，不是
+  「铺满工作区」：窗口改成整块显示器（含任务栏区域），浮层和视频层一起置顶，并用
+  `ITaskbarList2.MarkFullscreenWindow` 通知系统；全屏里右上角的最小化 / 最大化 /
+  关闭收掉，退出用 Esc / F11 / 双击画面 / 底部全屏按钮。窗口在前台时任务栏让位
+  （`WindowFromPoint` 打在任务栏位置命中的是播放窗），退回窗口态后任务栏和右上角
+  按钮都回来。打开阶段（黑底）最大化仍只铺满工作区；从那里再进全屏时，退出全屏
+  会还原到最大化之前那次的大小（而不是停在铺满工作区、标记却写着「最大化」）。
+  回归：
+  `--play <id> --play-fullscreen-shot <png>`，日志应有
+  `fullscreen on bounds=0,0 <显示器宽高> topmost=True surface=True`、
+  `fullscreen cover covered=True`、`exit fullscreen ... bounds=<窗口宽高>`、
+  `windowed cover covered=False`；同目录的 `play-fullscreen.png` 没有窗口按钮，
+  `play-windowed.png` 有。
 - **续播取较长的进度**：电影 / 视频在同一部片的其它源或 Trakt 上看得更多时，按
   百分比取较长的那条，用当前源片长换算；剧集按「同季同集号」到其它源找同一集
   （集号优先，未刮削目录按数组顺序取第 N 集），只认 1%–99.5%，另一源已看完的集
@@ -190,6 +273,18 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   `127.0.0.1:7890`）。这个源的接口请求（核心 `http_client`）、海报下载
   （`PosterLoader` 按代理缓存 `HttpClient`）和播放（mpv `--http-proxy`）全走它；
   已配置过的老源会原样带过来。
+- **多线路**：同类型源可再填若干「备用线路」，`base` 是当前线路、`lines` 是备用地址。
+  连接失败时核心按「当前 → 备用」顺序自动重试，成功的那条写回 `settings.json`，
+  下次启动先试它；卡片上的线路按钮可以手动切换。只对飞牛 / Emby / Jellyfin 生效，
+  SMB / NFS / WebDAV 挂载和本地目录永远只用 `base`。建连超时 8 秒：
+  拒绝连接 / 不可达的线路很快失败；能建连但服务端不回包的线路仍按 30 秒
+  总超时算。
+- **详情 / 海报缓存都有上限**：`DetailCache` 每个快照含详情 + 演职 + 季集，
+  120 秒 TTL 之外再加 24 条上限，按最近最少使用淘汰（`Put` 时顺手清过期）。
+  `PosterLoader` 的内存缓存留 240 张；磁盘缓存
+  （`%LOCALAPPDATA%\dvplayer\cache`）在启动后第一次取图时后台清一次，超过 30 天
+  或总量超过 256 MB 就从最旧的开始删，顺带清掉停了一小时以上的 `.part`。
+  回归日志：`poster cache 255MB`。
 - **源首页每行默认「添加时间」倒序**：首页每个库的预览显式传
   `sort=added&descending=true`（飞牛 → `create_time DESC`，Emby →
   `DateCreated` 降序），和点进库里的默认排序一致。以前不传排序，各家服务器用
@@ -307,6 +402,14 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   默认 512，可选 256 / 512 / 1024 / 2048 / 4096；`MpvProcess` 映射成
   `--demuxer-max-bytes`（回看缓冲取一半），起播日志带 `buffer=<MB>MiB`。
   `DVPLAYER_BUFFER_MB` 可临时覆盖，自检时压到 8 才能看到「未缓冲」那一段。
+- **硬件解码显卡可选**：设置 → 播放 →「硬件解码显卡」，默认「自动」。多显卡
+  机器上从 DXGI 枚举出的适配器里选（`Services/VideoAdapters.cs`，
+  `IDXGIFactory1.EnumAdapters1` + `GetDesc1`，跳过 WARP 软件适配器）。选中的
+  描述写进 `AppSettings.VideoAdapter`，`MpvProcess` / `LibMpvProcess` 映射成
+  `--d3d11-adapter`（mpv 按前缀、忽略大小写匹配，同时作用于 D3D11 渲染和
+  D3D11VA 硬解）。`VideoAdapters.Match` 先找完全相等的描述，再容忍「驱动改名
+  加了后缀」的单向前缀；命中多块或找不到（换机 / 拔卡）就回退自动，不会静默
+  用错卡、也不会把播放搞坏；改完下次起播生效。
 - **没有独立的字幕搜索面板**：受控环境里不方便做 380 宽的右侧面板，
   「搜索字幕…」在「更多」里就地弹出结果菜单（语言 + 发行名 + 下载数），
   点一条即下载并选中。
@@ -338,6 +441,9 @@ DvPlayer.exe --play <itemId> --play-series <剧容器 id> \
   总数和条目必须不一样。
 - `DVPLAYER_PREFETCH_TEST=1`：把「预加载下一集」的阈值放大到起播就触发，验证
   `player.log` 里的 `[Prefetch] ready` 和切集时的 `[Prefetch] hit`。
+- `--gpu-list`：把 DXGI 枚举到的显卡写进 `player.log`（`gpu adapters: ...`），
+  下一行 `gpu selected="..." resolved="..."` 是设置里的卡和它解析到的适配器
+  （`(auto)` = 回退自动）；设置页的「硬件解码显卡」下拉读的就是同一份列表。
 - `mark:intro:<秒>` / `mark:outro:<秒>`：**开窗前**写进 `skip-markers.json`，
   这样起播才走得到片头跳过。
 - `--play-features` 的项：`aspect:<fit|fill|stretch|16:9|4:3>`、`sleep:<秒>`、

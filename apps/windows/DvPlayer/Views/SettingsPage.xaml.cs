@@ -31,6 +31,13 @@ public partial class SettingsPage : Page
 
     /// <summary>取色面板的宽度，和 XAML 里 Border 的 Width 一致（右对齐时要用）。</summary>
     private const double AccentPopupWidth = 238;
+
+    /// <summary>
+    /// 打开设置页时显卡下拉里那一项的值。保存时只有和它不同才写回，
+    /// 否则枚举失败（session 0 / 远程会话）时会把已选显卡悄悄清掉。
+    /// </summary>
+    private string _loadedVideoAdapter = "";
+
     private readonly System.Windows.Threading.DispatcherTimer _saveTimer = new()
     {
         Interval = TimeSpan.FromMilliseconds(500),
@@ -83,6 +90,7 @@ public partial class SettingsPage : Page
         _ready = false;
 
         AutoConnectSwitch.IsChecked = settings.AutoConnect;
+        TraySwitch.IsChecked = settings.CloseToTray;
         ResolutionSwitch.IsChecked = settings.ShowResolution;
         ResumeSwitch.IsChecked = settings.ResumePlayback;
         PrefetchSwitch.IsChecked = settings.PrefetchNextEpisode;
@@ -104,6 +112,7 @@ public partial class SettingsPage : Page
         SelectContent(PageSizeBox, settings.PageSize.ToString());
         SelectTag(BufferSizeBox, settings.BufferSizeMb.ToString());
         SelectTag(HdrPeakBox, settings.HdrPeakNits.ToString());
+        LoadVideoAdapters();
 
         DanmakuSwitch.IsChecked = settings.DanmakuEnabled ?? false;
         TraktEnabledSwitch.IsChecked = settings.TraktEnabled ?? true;
@@ -151,6 +160,56 @@ public partial class SettingsPage : Page
         }
 
         box.SelectedIndex = 1;
+    }
+
+    /// <summary>
+    /// 显卡下拉：第一项永远是「自动」，后面接 DXGI 枚举到的真实显卡。
+    /// 枚举失败（没有 DXGI / 远程会话）时就只剩「自动」。
+    /// </summary>
+    private void LoadVideoAdapters()
+    {
+        VideoAdapterBox.Items.Clear();
+
+        // 显卡描述可能很长（NVIDIA GeForce RTX … Laptop GPU），用带省略号的
+        // TextBlock 撑住，悬停显示完整名字，避免在 240 宽的下拉里被硬切。
+        static ComboBoxItem Option(string text, string tag) => new()
+        {
+            Content = new TextBlock
+            {
+                Text = text,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 196,
+                ToolTip = text,
+            },
+            Tag = tag,
+        };
+
+        VideoAdapterBox.Items.Add(Option("自动（系统默认）", ""));
+
+        var all = VideoAdapters.All();
+        foreach (var name in all)
+        {
+            VideoAdapterBox.Items.Add(Option(name, name));
+        }
+
+        // 和播放侧用同一套规则回显（完全相等 → 单向前缀）；解析不到就停在
+        // 「自动」，但保存时不会覆盖原值（见 _loadedVideoAdapter）。
+        var stored = AppServices.Instance.Settings.VideoAdapter ?? "";
+        var target = VideoAdapters.Match(stored, all);
+        VideoAdapterBox.SelectedIndex = 0;
+        if (target is not null)
+        {
+            foreach (var item in VideoAdapterBox.Items.OfType<ComboBoxItem>())
+            {
+                if (string.Equals(item.Tag as string, target, StringComparison.OrdinalIgnoreCase))
+                {
+                    VideoAdapterBox.SelectedItem = item;
+                    break;
+                }
+            }
+        }
+
+        _loadedVideoAdapter = (VideoAdapterBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
     }
 
     private void RefreshSourceSummary()
@@ -515,6 +574,7 @@ public partial class SettingsPage : Page
 
         var settings = AppServices.Instance.Settings;
         settings.AutoConnect = AutoConnectSwitch.IsChecked == true;
+        settings.CloseToTray = TraySwitch.IsChecked == true;
         settings.ShowResolution = ResolutionSwitch.IsChecked == true;
         settings.ResumePlayback = ResumeSwitch.IsChecked == true;
         settings.PrefetchNextEpisode = PrefetchSwitch.IsChecked == true;
@@ -539,8 +599,21 @@ public partial class SettingsPage : Page
             settings.HdrPeakNits = hdrPeakNits;
         }
 
+        // 显卡选择：空串 = 自动。换卡 / 拔卡后由 VideoAdapters.Match 回退自动。
+        // 下拉不可用（枚举为空 / 存的卡不在列表里）时它停在「自动」，
+        // 这时不要覆盖原值，免得保存别的设置顺手把已选卡清掉。
+        var adapter = (VideoAdapterBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+        if (!string.Equals(adapter, _loadedVideoAdapter, StringComparison.Ordinal))
+        {
+            settings.VideoAdapter = string.IsNullOrWhiteSpace(adapter) ? null : adapter;
+            _loadedVideoAdapter = adapter;
+        }
+
         settings.Save();
         StatusText.Text = "已保存";
+
+        // 「关闭时最小化到托盘」开关：立刻让托盘图标跟着出现 / 消失。
+        (Window.GetWindow(this) as MainWindow)?.SyncTrayIcon();
 
         // 播放窗还开着的话，亮度参考立刻生效，不用等下一次播放。
         foreach (var window in Application.Current.Windows.OfType<PlayWindow>())

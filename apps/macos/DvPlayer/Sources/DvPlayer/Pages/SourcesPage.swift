@@ -15,6 +15,8 @@ struct SourcesPage: View {
     @State private var username = ""
     @State private var password = ""
     @State private var proxy = ""
+    /// HTTP 服务器源的备用线路：当前地址连不上时按顺序自动试。
+    @State private var spareLines: [String] = []
     @State private var saving = false
 
     /// 拖动时鼠标下的目标源，用来画落点高亮。
@@ -37,6 +39,16 @@ struct SourcesPage: View {
         isFolder ? cleanedFolderPaths.isEmpty : base.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
+    /// 备用线路：去空、去重，也不重复当前地址。
+    private var cleanedSpareLines: [String] {
+        let primary = base.trimmingCharacters(in: .whitespaces)
+        var seen = Set<String>()
+        return spareLines
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && $0 != primary }
+            .filter { seen.insert($0).inserted }
+    }
+
     /// 表单里的源已经在设置里（编辑）；新增时 `editing` 也非空，但那是草稿。
     private var isExisting: Bool {
         guard let editing else { return false }
@@ -46,11 +58,14 @@ struct SourcesPage: View {
     /// 本地文件夹源：地址是一个目录（或单个视频 / ISO），没有账号密码。
     private var isFolder: Bool { kind == "local" }
 
-    /// 卡片上的一行地址：多目录时显示数量 + 第一个路径。
+    /// 卡片上的一行地址：多目录时显示数量 + 第一个路径；多线路时显示线路数。
     private func addressSummary(_ config: SourceConfig) -> String {
         let paths = config.paths?.filter { !$0.isEmpty } ?? []
         if config.kind == "local", paths.count > 1 {
             return "\(paths.count) 个文件夹 · \(paths.first ?? "")"
+        }
+        if config.allLines.count > 1 {
+            return "\(config.base) · \(config.allLines.count) 条线路"
         }
         return config.base
     }
@@ -294,6 +309,33 @@ struct SourcesPage: View {
                 Spacer(minLength: 4)
 
                 HStack(spacing: 2) {
+                    if config.allLines.count > 1 {
+                        Menu {
+                            ForEach(config.allLines, id: \.self) { line in
+                                Button {
+                                    Task { await state.switchLine(config.id, to: line) }
+                                } label: {
+                                    if line == config.base {
+                                        Label(line, systemImage: "checkmark")
+                                    } else {
+                                        Text(line)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "network")
+                                .font(.system(size: 14))
+                                .foregroundStyle(Theme.muted)
+                                .frame(width: 30, height: 30)
+                                .background(Theme.surfaceHover,
+                                            in: RoundedRectangle(cornerRadius: 9))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("切换线路")
+                    }
+
                     Button {
                         beginEdit(config)
                     } label: {
@@ -491,6 +533,33 @@ struct SourcesPage: View {
                 }
             }
 
+            if needsProxy {
+                VStack(alignment: .leading, spacing: 6) {
+                    FieldLabel(text: "备用线路（可选）")
+                    ForEach(spareLines.indices, id: \.self) { index in
+                        HStack(spacing: 8) {
+                            InputField(placeholder: "http://192.168.1.10:8005", text: $spareLines[index])
+                            Button {
+                                spareLines.remove(at: index)
+                            } label: {
+                                Image(systemName: "minus.circle")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(Theme.muted)
+                                    .frame(width: 30, height: 30)
+                            }
+                            .buttonStyle(.plain)
+                            .help("移除这条线路")
+                        }
+                    }
+                    Button("+ 添加线路") { spareLines.append("") }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .padding(.top, 2)
+                    Text("当前地址连不上时会按顺序自动尝试；也可以点源卡片上的线路按钮手动切换。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.faint)
+                }
+            }
+
             if needsCredentials {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -540,6 +609,7 @@ struct SourcesPage: View {
         username = ""
         password = ""
         proxy = ""
+        spareLines = []
     }
 
     private static func defaultName(for kind: String) -> String {
@@ -590,6 +660,7 @@ struct SourcesPage: View {
         username = config.username
         password = config.password
         proxy = config.proxy ?? ""
+        spareLines = (config.lines ?? []).filter { !$0.isEmpty }
     }
 
     private func save() {
@@ -614,25 +685,16 @@ struct SourcesPage: View {
             config.password = password
         }
         config.proxy = proxy.trimmingCharacters(in: .whitespaces)
+        // 备用线路只在 HTTP 服务器源上有意义；本地 / 挂载源把地址当路径用。
+        config.lines = needsProxy && !cleanedSpareLines.isEmpty ? cleanedSpareLines : nil
 
         saving = true
         Task {
             await state.saveSource(config)
+            // 连接在后台继续（可能被慢源拖很久），这里只负责把表单收起来。
             saving = false
             editing = nil
-
-            // 按这个源自己的状态提示：别的源连着不代表新源也连上了。
-            if let connection = state.connections.first(where: { $0.id == config.id }) {
-                if connection.ok {
-                    state.showToast("已保存并连接")
-                } else if let error = connection.error, !error.isEmpty {
-                    state.showToast("已保存，但连接失败：\(error)")
-                } else {
-                    state.showToast("已保存，正在连接…")
-                }
-            } else {
-                state.showToast("已保存")
-            }
+            state.showToast("已保存，正在连接…")
         }
     }
 }

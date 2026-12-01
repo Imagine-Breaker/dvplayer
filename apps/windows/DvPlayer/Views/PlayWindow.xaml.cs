@@ -195,6 +195,9 @@ public partial class PlayWindow : Window
     // —— 画面比例 / 定时关闭 / 片头片尾 / 弹幕 / 在线字幕 ——
     private PlayerAspect _aspect = PlayerAspect.Fit;
     private bool _compactChrome;
+
+    /// <summary>最近一次 mpv 报的缓存 / 下载速度（MB/s），窄窗切回宽窗时按它恢复显示。</summary>
+    private double _cacheSpeed;
     private double _videoAspect;
     private int _videoWidth;
     private int _videoHeight;
@@ -237,6 +240,9 @@ public partial class PlayWindow : Window
     /// <summary>视频层，跟这个窗口保持同一矩形。</summary>
     private PlayerSurfaceWindow? _surface;
 
+    /// <summary>任务栏的 ITaskbarList2：全屏时告诉系统让任务栏让位。</summary>
+    private ITaskbarList2? _taskbar;
+
     private bool _fullscreen;
     /// <summary>播放窗置顶（右上角图钉），跨会话保留在设置里。</summary>
     private bool _alwaysOnTop;
@@ -254,7 +260,7 @@ public partial class PlayWindow : Window
     private DragKind _drag = DragKind.None;
     private Point _dragOrigin;
     private Rect _dragBounds;
-    private const double TopBarHeight = 48;
+    private const double TopBarHeight = 32;
 
     private enum DragKind
     {
@@ -1114,11 +1120,19 @@ public partial class PlayWindow : Window
         FullscreenButton.Visibility = tools;
 
         // 窄窗左右各收一点边，给进度条多留几十像素。
-        ChromeStack.Margin = compact
+        // 现在控制条外面套了一层玻璃胶囊，边距要设在胶囊上（ChromeStack 只留固定内边距）。
+        ChromeGlass.Margin = compact
             ? new Thickness(16, 0, 16, 14)
             : new Thickness(24, 0, 24, 18);
         PositionText.Width = compact ? 46 : 58;
         DurationText.Width = compact ? 52 : 66;
+
+        // 窄窗里把速度文本收掉：窗口按钮已经是系统尺寸，片名不能再被它挤。
+        // 离开窄窗按记下的速度恢复，不等下一次 cache-speed——暂停 / 本地缓存时
+        // mpv 不推这个属性，否则速度文本会一直不回来。
+        SpeedText.Visibility = !compact && _cacheSpeed >= 0.05
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     /// <summary>
@@ -1205,11 +1219,23 @@ public partial class PlayWindow : Window
             return;
         }
 
-        _windowedBounds = new Rect(Left, Top, Width, Height);
+        // 从「打开阶段最大化」进全屏时，当前 bounds 是铺满工作区的尺寸：还原目标要
+        // 回到最大化之前那次的大小，否则退出全屏会停在铺满工作区、标记却是未最大化
+        // （非 fit 比例时 FitWindowToVideo 不会重算，这个尺寸就留下了）。
+        _windowedBounds = _maximized && _maximizedFrom.Width > 320
+            ? _maximizedFrom
+            : new Rect(Left, Top, Width, Height);
         _fullscreen = true;
+        _maximized = false;
         ApplyBounds(MonitorBounds());
+        SyncSurface();
+        ApplyAlwaysOnTop();
+        MarkFullscreenWindow(true);
+        SetCaptionButtonsVisible(false);
         UpdateFullscreenGlyph();
         ShowChrome();
+        Trace.Write($"fullscreen on bounds={Left:0},{Top:0} {Width:0}x{Height:0} " +
+                    $"topmost={Topmost} surface={_surface?.Topmost}");
     }
 
     private void ExitFullscreen()
@@ -1220,11 +1246,48 @@ public partial class PlayWindow : Window
         }
 
         _fullscreen = false;
+        MarkFullscreenWindow(false);
         ApplyBounds(_windowedBounds.Width > 320 ? _windowedBounds : MonitorLessRect());
         _fitApplied = false;
         FitWindowToVideo();
+        ApplyAlwaysOnTop();
+        SetCaptionButtonsVisible(true);
         UpdateFullscreenGlyph();
         ShowChrome();
+    }
+
+    /// <summary>
+    /// 告诉系统这个窗口进入全屏：任务栏和通知会让位。只靠置顶不够——
+    /// 窗口没拿到前台时任务栏仍压在它上面。
+    /// </summary>
+    private void MarkFullscreenWindow(bool fullscreen)
+    {
+        try
+        {
+            _taskbar ??= (ITaskbarList2)new TaskbarList();
+            _taskbar.HrInit();
+            var hwnd = _surface is null
+                ? new WindowInteropHelper(this).Handle
+                : new WindowInteropHelper(_surface).Handle;
+            _taskbar.MarkFullscreenWindow(hwnd, fullscreen);
+        }
+        catch (Exception ex)
+        {
+            Trace.Write($"mark fullscreen={fullscreen} failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 全屏时把右上角的最小化 / 最大化 / 关闭收掉：真正的全屏里不该有窗口按钮。
+    /// 退出全屏用 Esc / F11 / 双击画面，或底部控制条的全屏按钮。
+    /// </summary>
+    private void SetCaptionButtonsVisible(bool visible)
+    {
+        var mode = visible ? Visibility.Visible : Visibility.Collapsed;
+        PinButton.Visibility = mode;
+        MinimizeButton.Visibility = mode;
+        MaximizeButton.Visibility = mode;
+        CloseCaptionButton.Visibility = mode;
     }
 
     /// <summary>窗口置顶（右上角图钉）：和 macOS 播放页一样，切到别的 App 也盖在上面。</summary>
@@ -1243,10 +1306,12 @@ public partial class PlayWindow : Window
     /// <summary>置顶要同时落在视频层和浮层上：它们是两个独立窗口，只设一层会露馅。</summary>
     private void ApplyAlwaysOnTop()
     {
-        Topmost = _alwaysOnTop;
+        // 全屏时强制置顶：普通窗口盖不住任务栏，置顶才能真正铺满整块屏幕。
+        var topmost = _alwaysOnTop || _fullscreen;
+        Topmost = topmost;
         if (_surface is not null)
         {
-            _surface.Topmost = _alwaysOnTop;
+            _surface.Topmost = topmost;
         }
 
         PinGlyph.Foreground = _alwaysOnTop
@@ -1254,7 +1319,7 @@ public partial class PlayWindow : Window
             : new SolidColorBrush(Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF));
         PinButton.ToolTip = _alwaysOnTop ? "取消置顶" : "窗口置顶";
         Trace.Write($"always on top {(_alwaysOnTop ? "on" : "off")} " +
-                    $"topmost={Topmost} surface={_surface?.Topmost}");
+                    $"fullscreen={_fullscreen} topmost={Topmost} surface={_surface?.Topmost}");
     }
 
     private void OnMinimizeClick(object sender, RoutedEventArgs e)
@@ -1270,7 +1335,18 @@ public partial class PlayWindow : Window
         _surface.WindowState = WindowState.Minimized;
     }
 
-    private void OnMaximizeClick(object sender, RoutedEventArgs e) => ToggleMaximize();
+    private void OnMaximizeClick(object sender, RoutedEventArgs e)
+    {
+        // 出画后「最大化」就是真正的全屏（铺满整块屏幕、盖住任务栏），
+        // 和双击画面 / 底部全屏按钮同一条路径；还在打开黑底时只铺满工作区。
+        if (_ready)
+        {
+            ToggleFullscreen();
+            return;
+        }
+
+        ToggleMaximize();
+    }
 
     /// <summary>最大化 = 铺满工作区（不含任务栏），和全屏不是一回事。</summary>
     private void ToggleMaximize()
@@ -2079,7 +2155,9 @@ public partial class PlayWindow : Window
                     // 刚起播或本地缓存时速度是 0，这时候没必要显示。
                     var megaBytes = value.GetDouble() / 1024 / 1024;
                     SpeedText.Text = $"{megaBytes:0.0} MB/s";
-                    var showSpeed = megaBytes >= 0.05;
+                    _cacheSpeed = megaBytes;
+                    // 窄窗不显示：四个系统尺寸的窗口按钮已经很占地方。
+                    var showSpeed = megaBytes >= 0.05 && !_compactChrome;
                     if (showSpeed != (SpeedText.Visibility == Visibility.Visible))
                     {
                         // 只在显示状态变化时记一行，不然每秒一条会把 player.log 刷满。
@@ -3094,6 +3172,21 @@ public partial class PlayWindow : Window
         _paused = !_paused;
         _ipc.Command("set_property", "pause", _paused);
         PlayPauseGlyph.Text = _paused ? "\uE768" : "\uE769";
+    }
+
+    /// <summary>巡检用：当前是不是暂停。</summary>
+    public bool PausedForShot => _paused;
+
+    /// <summary>巡检用：浮层 / 视频层在系统层面是否可见（不受 owner 影响）。</summary>
+    public bool IsShownForShot
+    {
+        get
+        {
+            var overlay = IsWindowVisible(new WindowInteropHelper(this).Handle);
+            var surface = _surface is not null &&
+                          IsWindowVisible(new WindowInteropHelper(_surface).Handle);
+            return overlay || surface;
+        }
     }
 
     private void OnPrevEpisodeClick(object sender, RoutedEventArgs e) => JumpEpisode(-1);
@@ -5917,6 +6010,75 @@ public partial class PlayWindow : Window
         ResetHideTimer();
     }
 
+    /// <summary>巡检用：走一遍全屏切换（和全屏按钮 / F11 同一条路径）。</summary>
+    public void ToggleFullscreenForShot() => ToggleFullscreen();
+
+    /// <summary>巡检用：点右上角的最大化按钮（出画后应该进真正的全屏）。</summary>
+    public void ClickMaximizeForShot() =>
+        MaximizeButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+    /// <summary>巡检用：等首帧出来（出画前最大化只铺满工作区，不算全屏）。</summary>
+    public bool ReadyForShot => _ready;
+
+    /// <summary>
+    /// 巡检用：把窗口抢到前台。计划任务起的进程没有输入，SetForegroundWindow
+    /// 会被前台锁挡住，只能临时挂到当前前台线程上。
+    /// </summary>
+    public void BringToFrontForShot()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        var foreground = GetForegroundWindow();
+        var from = GetWindowThreadProcessId(foreground, IntPtr.Zero);
+        var mine = GetWindowThreadProcessId(hwnd, IntPtr.Zero);
+        var attached = from != 0 && from != mine && AttachThreadInput(from, mine, true);
+        try
+        {
+            SetForegroundWindow(hwnd);
+        }
+        finally
+        {
+            if (attached)
+            {
+                AttachThreadInput(from, mine, false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 全屏巡检：任务栏贴着屏幕底边，取底边上方一个点看最上层窗口是不是我们。
+    /// 桌面截图抓不到分层窗口，只能靠命中测试证明任务栏被盖住了。
+    /// </summary>
+    public string ProbeFullscreenCoverForShot()
+    {
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        var monitor = MonitorFromWindow(new WindowInteropHelper(this).Handle, 2);
+        if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info))
+        {
+            return "covered=unknown";
+        }
+
+        var point = new POINT
+        {
+            X = (info.rcMonitor.Left + info.rcMonitor.Right) / 2,
+            Y = info.rcMonitor.Bottom - 6,
+        };
+        var under = GetAncestor(WindowFromPoint(point), 2);
+        var surface = _surface is null ? IntPtr.Zero : new WindowInteropHelper(_surface).Handle;
+        var overlay = new WindowInteropHelper(this).Handle;
+
+        var bar = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>() };
+        var state = (int)SHAppBarMessage(4, ref bar); // ABM_GETSTATE
+        var taskbar = (state & 1) != 0 ? "autohide" : (state & 2) != 0 ? "alwaysontop" : "normal";
+
+        var className = new System.Text.StringBuilder(64);
+        GetClassName(under, className, className.Capacity);
+        var foreground = GetForegroundWindow();
+
+        return $"covered={(under == surface || under == overlay)} taskbar={taskbar} " +
+               $"under={under}({className}) foreground={foreground} " +
+               $"surface={surface} overlay={overlay} point={point.X},{point.Y}";
+    }
+
     /// <summary>巡检用：像点错误面板的「重试」一样再取一次地址。</summary>
     public void RetryForShot() =>
         ErrorRetryButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
@@ -6401,6 +6563,19 @@ public partial class PlayWindow : Window
         return $"chromeHit={Chrome.IsHitTestVisible} " + string.Join(" < ", chain);
     }
 
+    /// <summary>巡检用：改片名（验证长标题在窄窗里被省略、不压到右上角窗口按钮）。</summary>
+    public void SetTitleForShot(string title) => TopTitle.Text = title;
+
+    /// <summary>巡检用：当前片名实际渲染宽度和右列按钮左边缘，核对有没有溢出。</summary>
+    public string DescribeTitleLayout()
+    {
+        var titleRight = TopTitle.TranslatePoint(new Point(TopTitle.ActualWidth, 0), Root).X;
+        var pinLeft = PinButton.TranslatePoint(new Point(0, 0), Root).X;
+        return $"title={TopTitle.Text} titleWidth={TopTitle.ActualWidth:0} " +
+               $"titleRight={titleRight:0} buttonsLeft={pinLeft:0} " +
+               $"overflow={titleRight > pinLeft + 0.5}";
+    }
+
     /// <summary>自检：改窗口尺寸（验证画面比例和窗口不一致时的坐标换算）。</summary>
     public void ResizeForShot(double width, double height)
     {
@@ -6544,6 +6719,63 @@ public partial class PlayWindow : Window
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct APPBARDATA
+    {
+        public int cbSize;
+        public IntPtr hWnd;
+        public uint uCallbackMessage;
+        public uint uEdge;
+        public RECT rc;
+        public IntPtr lParam;
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern IntPtr SHAppBarMessage(uint message, ref APPBARDATA data);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int max);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr processId);
+
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint attach, uint attachTo, bool attachFlag);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+
+    [ComImport]
+    [Guid("56FDF344-FD6D-11D0-958A-006097C9A090")]
+    [ClassInterface(ClassInterfaceType.None)]
+    private class TaskbarList
+    {
+    }
+
+    [ComImport]
+    [Guid("602D4995-B13A-429B-A66E-1935E44F4317")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ITaskbarList2
+    {
+        void HrInit();
+        void AddTab(IntPtr hwnd);
+        void DeleteTab(IntPtr hwnd);
+        void ActivateTab(IntPtr hwnd);
+        void SetActiveAlt(IntPtr hwnd);
+        void MarkFullscreenWindow(IntPtr hwnd, [MarshalAs(UnmanagedType.Bool)] bool fullscreen);
+    }
     private sealed class MpvTrack
     {
         public MpvTrack(int id, string type, string? language, string? title, string? codec,

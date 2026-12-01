@@ -443,6 +443,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 可以走完「进详情 → 返回」这种两步路径再截图。
             if let spec = env["DVPLAYER_TAP"] {
                 for part in spec.split(separator: ";") {
+                    // 段也可以是 `scroll:<像素>`：很长的表单（编辑服务器）里
+                    // 保存按钮在窗口外，得先滚进视野才点得到。
+                    if part.hasPrefix("scroll:"),
+                       let dy = Double(part.dropFirst("scroll:".count)) {
+                        Self.scrollBy(CGFloat(dy))
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        continue
+                    }
                     await Self.tap(in: String(part))
                     let wait = Double(env["DVPLAYER_TAP_WAIT"] ?? "") ?? 1.8
                     try? await Task.sleep(nanoseconds: UInt64(max(0.05, wait) * 1_000_000_000))
@@ -479,6 +487,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if env["DVPLAYER_CLICK_CLEAR"] == "1" {
                 Self.clickCancelButton()
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
+
+            // `DVPLAYER_SHOT_WAIT=<秒>`：滚动 / 点击之后再多等一会儿再截。
+            // 远程源的分页请求比 900ms 慢时，用它截「续页已经回来」的样子。
+            if let extra = Double(env["DVPLAYER_SHOT_WAIT"] ?? ""), extra > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(extra * 1_000_000_000))
             }
 
             Self.capture(to: shot)

@@ -106,9 +106,15 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="ListBoxItem">
-          <Border x:Name="Bd" Background="Transparent" CornerRadius="9" Padding="{TemplateBinding Padding}">
-            <ContentPresenter />
-          </Border>
+          <Grid>
+            <Border x:Name="Bd" Background="Transparent" CornerRadius="9" Padding="{TemplateBinding Padding}">
+              <ContentPresenter />
+            </Border>
+            <!-- 选中时左侧一条强调色竖条：玻璃时代「一处最响」的落点 -->
+            <Border x:Name="AccentBar" Width="3" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                    Margin="0,7" CornerRadius="2" Visibility="Collapsed"
+                    Background="{DynamicResource AccentBrush}" />
+          </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavHoverBrush}" />
@@ -117,6 +123,7 @@
             <Trigger Property="IsSelected" Value="True">
               <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
               <Setter Property="Foreground" Value="{DynamicResource AccentInkBrush}" />
+              <Setter TargetName="AccentBar" Property="Visibility" Value="Visible" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -124,14 +131,17 @@
     </Setter>
   </Style>
 
-  <!-- 媒体卡片（海报/缩略图） -->
+  <!-- 媒体卡片（海报/缩略图）：半透明玻璃面 + 顶部一道高光边，
+       悬停时整体提亮。不加阴影——列表里可能有上百张，逐个渲染代价太高。 -->
   <Style x:Key="MediaCard" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="Background" Value="{DynamicResource CardGlassBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource CardRimBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="12" />
     <Setter Property="SnapsToDevicePixels" Value="True" />
     <Style.Triggers>
       <Trigger Property="IsMouseOver" Value="True">
-        <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+        <Setter Property="Background" Value="{DynamicResource CardGlassHoverBrush}" />
       </Trigger>
     </Style.Triggers>
   </Style>
@@ -404,26 +414,27 @@
     </Setter>
   </Style>
 
-  <!-- 播放页右上角的窗口按钮（最小化 / 最大化 / 关闭）：比圆按钮紧凑，关闭悬停红底 -->
+  <!-- 播放页右上角的窗口按钮（最小化 / 最大化 / 关闭）：尺寸和 Windows 11
+       系统标题栏一致（46×32、直角、悬停白色 10%），关闭悬停系统红。 -->
   <Style x:Key="PlayerCaptionButton" TargetType="Button">
     <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
-    <Setter Property="Width" Value="30" />
-    <Setter Property="Height" Value="26" />
-    <Setter Property="Margin" Value="0,0,4,0" />
+    <Setter Property="Width" Value="46" />
+    <Setter Property="Height" Value="32" />
+    <Setter Property="Margin" Value="0" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="Foreground" Value="#F2FFFFFF" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Border x:Name="Bd" CornerRadius="5" Background="Transparent">
+          <Border x:Name="Bd" Background="Transparent">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ChipBrush}" />
+              <Setter TargetName="Bd" Property="Background" Value="#1AFFFFFF" />
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
-              <Setter TargetName="Bd" Property="Background" Value="#44FFFFFF" />
+              <Setter TargetName="Bd" Property="Background" Value="#0FFFFFFF" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -437,15 +448,15 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Border x:Name="Bd" CornerRadius="5" Background="Transparent">
+          <Border x:Name="Bd" Background="Transparent">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Bd" Property="Background" Value="#E81123" />
+              <Setter TargetName="Bd" Property="Background" Value="#C42B1C" />
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
-              <Setter TargetName="Bd" Property="Background" Value="#B30D19" />
+              <Setter TargetName="Bd" Property="Background" Value="#B02A1F" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -886,9 +897,13 @@
     </Setter>
   </Style>
 
-  <!-- 设置页的分组卡片 -->
+  <!-- 设置页的分组卡片：玻璃面 + 顶部高光边。
+       不挂 DropShadowEffect——那会让整块子树的文字失去 ClearType、正文字发虚；
+       层次靠半透明面和 CardRimBrush 那道高光就够。 -->
   <Style x:Key="PanelCard" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="Background" Value="{DynamicResource CardGlassBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource CardRimBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="12" />
     <Setter Property="Padding" Value="18,16" />
     <Setter Property="Margin" Value="0,0,0,16" />

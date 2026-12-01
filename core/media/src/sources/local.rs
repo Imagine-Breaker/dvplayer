@@ -62,7 +62,7 @@ struct RootDir {
     path: PathBuf,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 struct Index {
     films: Vec<Film>,
     shows: Vec<Show>,
@@ -105,6 +105,7 @@ impl Index {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 struct Film {
     /// 相对根的路径，`/` 分隔。
     rel: String,
@@ -113,6 +114,7 @@ struct Film {
     meta: Scrape,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 struct Show {
     rel: String,
     title: String,
@@ -121,11 +123,13 @@ struct Show {
     meta: Scrape,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 struct Season {
     number: i32,
     episodes: Vec<Episode>,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 struct Episode {
     /// 相对根的路径。
     rel: String,
@@ -136,7 +140,7 @@ struct Episode {
 
 /// 同目录刮削出来的信息（Kodi / Emby / Jellyfin 的 `<视频名>.nfo`、`tvshow.nfo`
 /// 以及海报图片）。核心不联网，只认磁盘上真实存在的文件。
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 struct Scrape {
     title: Option<String>,
     original_title: Option<String>,
@@ -338,6 +342,101 @@ impl LocalSource {
         if fs::write(&tmp, text).is_ok() {
             let _ = fs::rename(&tmp, &path);
         }
+    }
+
+    // —— 索引缓存 ——
+
+    /// 这次登录要不要读写索引缓存。
+    ///
+    /// 两种情况不缓存：
+    /// - **根里有单个文件**：它的刮削信息来自同目录的 NFO / 海报（`meta_for_video`），
+    ///   只签这个文件覆盖不到，缓存会一直返回旧标题。单文件根的扫描本身很便宜，
+    ///   每次重扫即可。
+    /// - **数据目录就是某个根**：缓存文件会落在被扫描的目录里，签名永远对不上，
+    ///   白走一遍签名还永远不命中。
+    fn cache_enabled(&self) -> bool {
+        self.data_dir.as_ref().is_some_and(|dir| {
+            !self
+                .roots
+                .iter()
+                .any(|root| root.path.is_file() || &root.path == dir)
+        })
+    }
+
+    /// 扫描结果放这里。和进度文件分开：进度是用户的，索引可以随时重建。
+    fn index_cache_file(&self) -> Option<PathBuf> {
+        self.data_dir.as_ref().map(|dir| {
+            dir.join(format!(
+                "local-library-index-{}.json",
+                safe_file_stem(&self.id)
+            ))
+        })
+    }
+
+    fn index_cache_version() -> String {
+        format!("{INDEX_CACHE_FORMAT}-{}", env!("CARGO_PKG_VERSION"))
+    }
+
+    /// 根集合、前缀、内容签名都对得上才复用上次的索引。
+    fn load_index_cache(&self, roots: &[(&RootDir, u64)]) -> Option<Index> {
+        let path = self.index_cache_file()?;
+        let bytes = fs::read(&path).ok()?;
+        let cached: CachedIndex = serde_json::from_slice(&bytes).ok()?;
+        if cached.version != Self::index_cache_version() || cached.roots.len() != roots.len() {
+            return None;
+        }
+        for (root, signature) in roots {
+            let path = root.path.to_string_lossy();
+            let hit = cached.roots.iter().any(|entry| {
+                entry.path == path && entry.prefix == root.prefix && entry.signature == *signature
+            });
+            if !hit {
+                return None;
+            }
+        }
+        Some(cached.index)
+    }
+
+    fn save_index_cache(&self, roots: &[(&RootDir, u64)], index: &Index) {
+        let Some(path) = self.index_cache_file() else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let cached = CachedIndex {
+            version: Self::index_cache_version(),
+            roots: roots
+                .iter()
+                .map(|(root, signature)| CachedRoot {
+                    path: root.path.to_string_lossy().into_owned(),
+                    prefix: root.prefix.clone(),
+                    signature: *signature,
+                })
+                .collect(),
+            index: index.clone(),
+        };
+        let Ok(text) = serde_json::to_vec(&cached) else {
+            return;
+        };
+        let tmp = path.with_extension("json.tmp");
+        if fs::write(&tmp, text).is_ok() {
+            let _ = fs::rename(&tmp, &path);
+        }
+    }
+
+    /// 把所有可用根扫一遍，多根时给每个根加前缀再合并。
+    fn scan_roots(&self, roots: &[(&RootDir, u64)]) -> Index {
+        let mut merged = Index::default();
+        for (root, _) in roots {
+            let mut one = scan(&root.path);
+            if !root.prefix.is_empty() {
+                one.prefix(&root.prefix);
+            }
+            merged.films.extend(one.films);
+            merged.shows.extend(one.shows);
+        }
+        merged
     }
 
     /// 加 / 删目录后修正进度里的 rel 前缀：多根补前缀，回到单根剥前缀。
@@ -913,19 +1012,28 @@ impl MediaSource for LocalSource {
     }
 
     fn login(&mut self) -> Result<()> {
-        let mut scanned = Index::default();
         let mut missing: Vec<String> = Vec::new();
+        // 每个可用根带一个内容签名：签名没变就说明上次的索引还能用。
+        // 不缓存的源（单文件根 / 数据目录就是根）连签名都不算，别白走一遍。
+        let cache_enabled = self.cache_enabled();
+        let mut available: Vec<(&RootDir, u64)> = Vec::new();
         for root in &self.roots {
             if !root.path.exists() {
                 missing.push(root.path.display().to_string());
                 continue;
             }
-            let mut one = scan(&root.path);
-            if !root.prefix.is_empty() {
-                one.prefix(&root.prefix);
-            }
-            scanned.films.extend(one.films);
-            scanned.shows.extend(one.shows);
+            let signature = if cache_enabled {
+                // 数据目录写在根里面时（测试 / 便携用法），它自己的读写不能算进签名，
+                // 否则写一次缓存就让下次登录失效。
+                let ignore = self
+                    .data_dir
+                    .as_deref()
+                    .filter(|dir| dir.starts_with(&root.path) && *dir != root.path);
+                tree_signature(&root.path, ignore)
+            } else {
+                0
+            };
+            available.push((root, signature));
         }
 
         // 一个可用目录都没有才算失败；某个移动硬盘没插时其它目录照常能用。
@@ -946,8 +1054,16 @@ impl MediaSource for LocalSource {
             );
         }
 
-        self.index = scanned;
-        if self.index.films.is_empty() && self.index.shows.is_empty() {
+        // 签名全对得上就直接复用；否则整棵重扫并写回缓存。
+        let cached = if cache_enabled {
+            self.load_index_cache(&available)
+        } else {
+            None
+        };
+        let from_cache = cached.is_some();
+        let scanned = cached.unwrap_or_else(|| self.scan_roots(&available));
+
+        if scanned.films.is_empty() && scanned.shows.is_empty() {
             return Err(MediaError::Other(format!(
                 "这些目录里没有认得的视频文件：{}",
                 self.roots
@@ -957,6 +1073,10 @@ impl MediaSource for LocalSource {
                     .join("、")
             )));
         }
+        if !from_cache && cache_enabled {
+            self.save_index_cache(&available, &scanned);
+        }
+        self.index = scanned;
         self.migrate_progress_prefixes();
         Ok(())
     }
@@ -1472,6 +1592,89 @@ fn read_children(dir: &Path) -> Vec<(PathBuf, bool)> {
     children
 }
 
+/// 本地源索引缓存的格式版本。改了缓存结构或 `scan()` 的产出就 +1；
+/// 核心版本也进 key，升级后会自动重扫一次。
+const INDEX_CACHE_FORMAT: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+struct CachedIndex {
+    version: String,
+    roots: Vec<CachedRoot>,
+    index: Index,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedRoot {
+    path: String,
+    prefix: String,
+    signature: u64,
+}
+
+fn fnv1a(hash: &mut u64, bytes: &[u8]) {
+    for byte in bytes {
+        *hash ^= u64::from(*byte);
+        *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+}
+
+fn hash_meta(hash: &mut u64, meta: &fs::Metadata) {
+    fnv1a(hash, &meta.len().to_le_bytes());
+    if let Ok(modified) = meta.modified() {
+        if let Ok(since) = modified.duration_since(UNIX_EPOCH) {
+            fnv1a(hash, &since.as_nanos().to_le_bytes());
+        }
+    }
+}
+
+/// 目录树的内容签名：只 readdir + 取元数据，不读文件内容。
+///
+/// 判断上次扫出来的索引还能不能用。目录里的条目列表覆盖增删改名，文件的
+/// mtime + 大小覆盖同名替换。BDMV 里几千个 m2ts 不展开：盘目录自己的
+/// mtime 变了就已经能看出来，而盘里换一个 m2ts 不影响标题。
+///
+/// `ignore` 是源自己的数据目录（缓存 / 进度写在这里），不能让写缓存
+/// 把签名改掉，否则每次登录都会重扫。
+///
+/// 只给目录根用：单文件根的刮削信息在它旁边的 NFO / 海报里，只签这个
+/// 文件覆盖不到，那种源本来就不缓存（见 `cache_enabled`）。
+fn tree_signature(root: &Path, ignore: Option<&Path>) -> u64 {
+    fn walk(dir: &Path, depth: usize, hash: &mut u64, ignore: Option<&Path>) {
+        if depth == 0 {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+
+        let mut items: Vec<(String, PathBuf, bool, Option<fs::Metadata>)> = Vec::new();
+        for entry in entries.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            if is_hidden(&path) || ignore.is_some_and(|ig| path == ig) {
+                continue;
+            }
+            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            items.push((file_name(&path), path, is_dir, entry.metadata().ok()));
+        }
+
+        // readdir 顺序不保证稳定，按名字排好再哈希。
+        items.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, path, is_dir, meta) in items {
+            fnv1a(hash, name.as_bytes());
+            fnv1a(hash, if is_dir { b"d" } else { b"f" });
+            if let Some(meta) = &meta {
+                hash_meta(hash, meta);
+            }
+            if is_dir && !name.eq_ignore_ascii_case("BDMV") {
+                walk(&path, depth - 1, hash, ignore);
+            }
+        }
+    }
+
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    walk(root, 8, &mut hash, ignore);
+    hash
+}
+
 fn scan(root: &Path) -> Index {
     let mut index = Index::default();
 
@@ -1572,14 +1775,18 @@ fn top_entries(root: &Path, path: &Path, is_dir: bool) -> Vec<TopEntry> {
                 .map(|film| vec![TopEntry::Film(film)])
                 .unwrap_or_default();
         }
+        // 这一层的目录只读一次：找合集盘、找视频、判剧集都要用，
+        // 以前三个地方各 readdir 一遍，网络挂载上等于乘三。
+        let children = read_children(path);
+
         // 合集：直接子目录各是一张原盘（`合集/Disc1/BDMV`、`Disc2/BDMV`）。
         // 合集里还可能夹着花絮视频，不能因为 collect_videos 非空就把盘全丢掉。
-        let mut discs: Vec<PathBuf> = read_children(path)
-            .into_iter()
+        let mut discs: Vec<PathBuf> = children
+            .iter()
             .filter(|(child, child_is_dir)| {
                 *child_is_dir && !is_bdmv_dir(child) && bdmv_in(child).is_some()
             })
-            .map(|(child, _)| child)
+            .map(|(child, _)| child.clone())
             .collect();
         discs.sort();
         let mut entries: Vec<TopEntry> = discs
@@ -1588,11 +1795,11 @@ fn top_entries(root: &Path, path: &Path, is_dir: bool) -> Vec<TopEntry> {
             .map(TopEntry::Film)
             .collect();
 
-        let videos = collect_videos(path, MAX_DEPTH);
+        let videos = collect_videos_in(&children, MAX_DEPTH);
         if videos.is_empty() {
             return entries;
         }
-        if looks_like_show(path, &videos) {
+        if looks_like_show(&videos, &children) {
             entries.push(TopEntry::Show(build_show(root, path)));
         } else if let Some(film) = film_from_dir(root, path, &videos) {
             entries.push(TopEntry::Film(film));
@@ -1817,29 +2024,37 @@ fn collect_videos(dir: &Path, depth: usize) -> Vec<PathBuf> {
     if depth == 0 {
         return Vec::new();
     }
+    collect_videos_in(&read_children(dir), depth)
+}
+
+/// 已经 readdir 过一层时用这个，省掉对同一目录的重复读取。
+fn collect_videos_in(children: &[(PathBuf, bool)], depth: usize) -> Vec<PathBuf> {
+    if depth == 0 {
+        return Vec::new();
+    }
     let mut out = Vec::new();
 
-    for (child, is_dir) in read_children(dir) {
-        if is_dir {
+    for (child, is_dir) in children {
+        if *is_dir {
             // 解开的蓝光目录：`BDMV/STREAM` 里是一堆 m2ts，按 ISO 处理更合适，
             // 这里不展开，避免一个原盘变成几千个「集」。
-            if file_name(&child).eq_ignore_ascii_case("BDMV") {
+            if file_name(child).eq_ignore_ascii_case("BDMV") {
                 continue;
             }
-            out.extend(collect_videos(&child, depth - 1));
-        } else if is_video(&child) {
-            out.push(child);
+            out.extend(collect_videos(child, depth - 1));
+        } else if is_video(child) {
+            out.push(child.clone());
         }
     }
     out
 }
 
 /// 目录像「剧」而不是「电影」：有季子目录、有两个以上视频，或唯一视频带集号。
-fn looks_like_show(dir: &Path, videos: &[PathBuf]) -> bool {
+fn looks_like_show(videos: &[PathBuf], children: &[(PathBuf, bool)]) -> bool {
     if videos.len() >= 2 {
         return true;
     }
-    if read_children(dir)
+    if children
         .iter()
         .any(|(path, is_dir)| *is_dir && parse_season_dir(&file_name(path)).is_some())
     {
@@ -2625,6 +2840,97 @@ mod tests {
         assert!(!play.disc);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn index_cache_is_reused_until_the_tree_changes() {
+        let root = temp_root("index-cache");
+        touch(&root.join("A.mkv"));
+
+        // 数据目录故意放在根里，而且不叫 `.data`：这样 `is_hidden` 不会跳过它，
+        // 真正验证 `tree_signature` 的 ignore 逻辑。
+        let data = root.join("data-cache");
+        let mut source = LocalSource::new(
+            "local-1".into(),
+            "本地文件".into(),
+            root.to_string_lossy().into_owned(),
+            data.to_string_lossy().into_owned(),
+        );
+        source.login().unwrap();
+
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.total, 1);
+        let film_id = page.items[0].id.clone();
+
+        // 偷偷改缓存里的标题：第二次登录若走缓存，标题会跟着变；
+        // 若重扫了磁盘，还会是文件名。
+        let file = source.index_cache_file().unwrap();
+        let mut cached: CachedIndex =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        cached.index.films[0].title = "缓存标题".into();
+        fs::write(&file, serde_json::to_vec(&cached).unwrap()).unwrap();
+
+        source.login().unwrap();
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.items[0].title, "缓存标题", "签名没变却没走缓存");
+
+        // 进度文件写在数据目录里，不该改变签名。
+        source.report_progress(&film_id, 10, 100).unwrap();
+        source.login().unwrap();
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.items[0].title, "缓存标题", "写进度把缓存顶掉了");
+
+        // 加了新片子，签名变了，必须重扫。
+        touch(&root.join("B.mkv"));
+        source.login().unwrap();
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.total, 2);
+        assert!(page.items.iter().any(|i| i.title == "B"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn single_file_root_is_not_cached_so_nfo_changes_show_up() {
+        let dir = temp_root("file-cache");
+        let video = dir.join("影片.mkv");
+        touch(&video);
+        let nfo = dir.join("影片.nfo");
+        fs::write(&nfo, r#"<movie><title>旧标题</title></movie>"#).unwrap();
+
+        let mut source = LocalSource::new(
+            "local-file".into(),
+            "单文件".into(),
+            video.to_string_lossy().into_owned(),
+            dir.join(".data").to_string_lossy().into_owned(),
+        );
+        source.login().unwrap();
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.items[0].title, "旧标题");
+        assert!(
+            source.index_cache_file().is_some_and(|path| !path.exists()),
+            "单文件根不该写索引缓存"
+        );
+
+        // 同目录 NFO 改了，第二次登录必须读到新标题（不能被缓存挡住）。
+        fs::write(&nfo, r#"<movie><title>新标题</title></movie>"#).unwrap();
+        source.login().unwrap();
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        assert_eq!(page.items[0].title, "新标题");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

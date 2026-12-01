@@ -638,11 +638,14 @@ struct LibrariesPage: View {
         // 截图巡检：直接打开某个条目 / 某个库。
         if let detail = state.debugDetail {
             detailId = detail
-        } else if let library = state.debugLibrary,
-                  let section = built.first(where: { $0.library.id == library }) {
-            browseTarget = BrowseTarget(id: section.library.id,
-                                        title: MediaText.clean(section.library.title),
-                                        isLibrary: true)
+        } else if let library = state.debugLibrary {
+            NSLog("[DebugLibrary] want=%@ have=%@", library,
+                  built.map { $0.library.id }.joined(separator: ","))
+            if let section = built.first(where: { $0.library.id == library }) {
+                browseTarget = BrowseTarget(id: section.library.id,
+                                            title: MediaText.clean(section.library.title),
+                                            isLibrary: true)
+            }
         }
 
         // 截图巡检：`DVPLAYER_TAB=search|favorites` 直接落在某个页签，

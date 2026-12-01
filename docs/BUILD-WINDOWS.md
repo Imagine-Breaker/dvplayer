@@ -114,6 +114,47 @@ exe 的图标来自 `Assets/DvPlayer.ico`（`ApplicationIcon`），侧栏左上�
 琥珀圆角块 + 摄像机，16–32 px 用简化成三角形的版本。换配色只需改脚本里的
 `AMBER_*` / `INK` 再跑一次（会同时更新 `assets/branding/` 下给 macOS 用的那份）。
 
+## mpv（自建共享链接）
+
+发布包里的 `mpv\` 不是上游的静态构建，而是本仓库自己编的共享链接版本：
+
+```bash
+# 在 MSYS2 MINGW64 里跑（脚本自己把 /mingw64/bin 放到 PATH 最前面）
+/d/msys64/usr/bin/bash -lc "/d/dvplayer/scripts/windows/build-mpv-shared.sh"
+```
+
+| 环境变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `ROOT` | 脚本往上两级的仓库根 | 源码 / 产物都相对它 |
+| `PREFIX` | `$ROOT/prefix-win` | 依赖装这里（CI 缓存这个目录） |
+| `SRC` | `$ROOT/build/src-win` | 源码树；放一份 `src-win.tar.gz` 会自动解开 |
+| `DL` | `$ROOT/build/dl` | 源码包缓存 |
+| `OUT` | `$ROOT/out/mpv-shared` | 最终 `mpv.exe` + DLL，打包脚本直接用它 |
+| `JOBS` | `nproc` | 并行数 |
+
+版本组（FFmpeg n9.0.2 / libplacebo v7.387.0 / libass 0.17.4 / libbluray 1.5.0 /
+libdvdread+libdvdnav 7.0.0 / Lua 5.2.4 / mpv `1eb941f`）写在脚本开头，和
+`scripts/build-deps-macos.sh` 对齐。改任何一个版本都要在真机上重跑 DV P7 FEL
+和盘内菜单。
+
+几个容易踩的点：
+
+- **libplacebo 必须 `-Dshaderc=enabled`**。关掉时能编过，但 gpu-next 起 D3D11
+  上下文会报 `Failed initializing any SPIR-V compiler`，播放直接失败。
+- **libass 用 DirectWrite**（`-Dfontconfig=disabled -Ddirectwrite=enabled`），
+  否则要额外带 glib / pcre / iconv 一串 DLL。
+- **libdvdread / libdvdnav 7.0.0 已经是 meson**，不是 `./configure`。
+- **Lua 要编 `linit.c`**（`luaL_openlibs` 在里面），漏了 mpv 链接失败。
+- **GPL 要开**（`-Dgpl=true`）：DVD 盘内菜单走 `dvdnav://`，只有 GPL 构建有。
+- 产物里 `mpv.com`（控制台包装）也要带，盘内标题探测靠它读 stdout。
+
+打包机 4 核冷缓存一轮 30-35 分钟；依赖编完后重编 mpv 只要几分钟。脚本用
+`$SRC/.mpv-shared.lock` 防止两个构建同时写同一个 prefix。
+
+体积基线：`mpv.exe` 3.3 MB，`mpv\` 40 个文件 65.8 MB（官方静态版单文件
+116.2 MB）。打出来的 portable zip 89.9 MB、setup 64.5 MB。详见
+[ADR-0012](adr/0012-windows-libmpv-backend.md)。
+
 ## 发布打包
 
 `apps/windows/packaging/build-release.ps1` 用**同一份自包含 win-x64 发布目录**
@@ -132,7 +173,8 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\build-core.ps1
 powershell -ExecutionPolicy Bypass -File apps\windows\packaging\build-release.ps1
 ```
 
-常用参数：`-Version 0.1.1`、`-MpvDir <目录>`（默认 `D:\dvplayer\mpv`）、
+常用参数：`-Version 0.1.1`、`-MpvDir <目录>`（默认仓库里的 `out\mpv-shared`，
+即上面自建出来的那份）、
 `-SkipPublish`（复用 `out\release\payload`）、`-SkipPortable` / `-SkipInstaller`。
 第一次出安装版时如果找不到 `ISCC.exe`，脚本会下载 Inno Setup 静默装到
 `tools\innosetup`（需要联网；本机若已装 `C:\Program Files (x86)\Inno Setup 6`
@@ -192,6 +234,11 @@ DvPlayer.exe --screenshot D:\dvplayer\tmp\ui
 | `--favorites` | 媒体库页 / 记录页切到「收藏」分段再截，检查空态与海报网格 |
 | `--inline-search <关键词>` | 媒体库页切到页内搜索并填好关键词 |
 | `--edit-source` | 服务器页打开第一个源的编辑表单 |
+| `--switch-line <源 id>=<地址>` | 启动 2 秒后切一条线路（第一轮连接还在进行中就切），验证写回设置并重连、且上一轮的结果不会盖掉刚切的这条 |
+| `--gpu-list` | 把 DXGI 枚举到的显卡、设置里选的卡和它的解析结果写进 `player.log`（`gpu adapters:` / `gpu selected=...`），核对选卡与失配回退自动 |
+| `--tray-test <目录>` | 验证「关闭时最小化到托盘」：真的关一次（窗口隐藏、进程还在）、托盘菜单项、从托盘显示和退出，日志写 `tray-test.log`；加 `--play <id>` 时先开播，验证关到托盘不影响正在播放的窗口（播放窗继续播、不用手动继续）；加 `--tray-hold <秒>` 会在退出前多等一会儿（方便截图核对托盘图标） |
+| `--play-fullscreen-shot <png>` | 出画后点右上角最大化，截全屏桌面 + `play-fullscreen.png`；再退回窗口态截 `play-windowed.png`，日志核对 `covered=True/False` |
+| `--play-narrow-shot <png>` | 出画后把播放窗收成 430×760 的竖屏窄窗截图，核对顶栏片名从左边开始、不被截断；同一目录还会存 `narrow-long.png`（塞一条超长片名），日志 `long title ... overflow=False` 核对没有压到右上角窗口按钮 |
 | `--series <id>[,<id>...]` | 额外截剧集详情页（`series.png` / `series-N.png`）；传 `first` 自动挑一个有集的条目。同一个 id 写两遍可以验证详情缓存（日志出现 `detail cache hit`，且不再有第二次 `episodes first`） |
 | `--series-season <n>` | 详情页默认展开第 n 季（验证季切换） |
 | `--series-scroll <像素>` | 详情页往下滚 N 像素（集行在首屏下沿之外时用） |
@@ -257,7 +304,7 @@ DvPlayer.exe --screenshot D:\dvplayer\tmp\ui
 | | 打包机 | CI |
 | --- | --- | --- |
 | Rust 目标 | `x86_64-pc-windows-gnu`（`scripts\windows\build-core.ps1`） | `x86_64-pc-windows-msvc`（runner 自带） |
-| mpv | `D:\dvplayer\mpv` | 下载钉死的 shinchiro 构建（`MPV_RELEASE_TAG` / `MPV_ASSET`） |
+| mpv | 只用打包机上的 `out\mpv-shared` | 同一支 `build-mpv-shared.sh` 现编（缓存 `prefix-win`，key 是脚本哈希） |
 | Inno Setup | `tools\innosetup` 或系统安装 | 脚本自己下载（`DVPLAYER_GH_PROXY=''` 直连） |
 
 `build-release.ps1` 的 `-CoreDll <路径>` 或 `DVPLAYER_CORE_DLL` 环境变量可以

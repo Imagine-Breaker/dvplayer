@@ -22,12 +22,21 @@ public sealed record DetailSnapshot(
 /// 和 page_size 不完全成正比）。同一部片来回进时不该每次都等，
 /// 这里缓存两分钟。只放在内存里；收藏 / 标记看过之后主动 <see cref="Drop"/>，
 /// 避免状态过期。
+///
+/// 条目大小和剧的集数成正比，不能只靠 TTL：连着翻几十部剧，
+/// 两分钟内没清掉的快照会一直占着内存。这里再加一个容量上限，
+/// 按最久没被用的淘汰。
 /// </summary>
 public static class DetailCache
 {
     private static readonly object Gate = new();
     private static readonly Dictionary<string, DetailSnapshot> Items = new();
+    /// <summary>最近使用顺序，头部最旧。</summary>
+    private static readonly LinkedList<string> Order = new();
     private static readonly TimeSpan Ttl = TimeSpan.FromSeconds(120);
+
+    /// <summary>最多缓存多少部详情；一部剧几百集时单条也能到几百 KB。</summary>
+    private const int Limit = 24;
 
     public static DetailSnapshot? Get(string id)
     {
@@ -40,10 +49,13 @@ public static class DetailCache
 
             if (DateTime.UtcNow - snapshot.At > Ttl)
             {
-                Items.Remove(id);
+                Remove(id);
                 return null;
             }
 
+            // 命中就挪到队尾，淘汰时先丢最久没用的。
+            Order.Remove(id);
+            Order.AddLast(id);
             return snapshot;
         }
     }
@@ -53,6 +65,14 @@ public static class DetailCache
         lock (Gate)
         {
             Items[id] = snapshot;
+            Order.Remove(id);
+            Order.AddLast(id);
+
+            PurgeExpired();
+            while (Order.Count > Limit)
+            {
+                Remove(Order.First!.Value);
+            }
         }
     }
 
@@ -60,7 +80,38 @@ public static class DetailCache
     {
         lock (Gate)
         {
-            Items.Remove(id);
+            Remove(id);
         }
+    }
+
+    /// <summary>顺手清掉已经过期的，避免它们白占容量。调用方必须持有 <see cref="Gate"/>。</summary>
+    private static void PurgeExpired()
+    {
+        if (Items.Count == 0)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        var expired = new List<string>();
+        foreach (var (key, snapshot) in Items)
+        {
+            if (now - snapshot.At > Ttl)
+            {
+                expired.Add(key);
+            }
+        }
+
+        foreach (var key in expired)
+        {
+            Remove(key);
+        }
+    }
+
+    /// <summary>两处都要删：只删字典会留下一个指向空气的队列节点。调用方必须持有 <see cref="Gate"/>。</summary>
+    private static void Remove(string id)
+    {
+        Items.Remove(id);
+        Order.Remove(id);
     }
 }

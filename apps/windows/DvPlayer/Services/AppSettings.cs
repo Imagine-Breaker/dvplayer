@@ -34,6 +34,12 @@ public sealed class AppSettings
     /// <summary>启动后先打开哪一页：sources / daily / records / search / settings。</summary>
     public string StartPage { get; set; } = "sources";
 
+    /// <summary>
+    /// 点关闭按钮时收进系统托盘，不退出程序（连接和播放不中断）。
+    /// 打开后任务栏托盘里常驻图标，右键菜单可以显示主界面或真正退出。
+    /// </summary>
+    public bool CloseToTray { get; set; }
+
     /// <summary>外观：system（跟随系统）/ dark / light。</summary>
     public string Appearance { get; set; } = "system";
 
@@ -81,6 +87,12 @@ public sealed class AppSettings
 
     /// <summary>音频输出设备（mpv audio-device 的名字）；空 = 系统默认。</summary>
     public string? AudioDevice { get; set; }
+
+    /// <summary>
+    /// 硬件解码 / D3D11 渲染用的显卡：DXGI 适配器描述（mpv <c>--d3d11-adapter</c>）；
+    /// 空 = 自动（系统默认）。多显卡机器上让用户指定独显或集显。
+    /// </summary>
+    public string? VideoAdapter { get; set; }
 
     /// <summary>弹幕默认开关。凭据不在这里：打包时写进程序集元数据
     /// （见 Services/DanmakuCredential.cs），用户不用填。</summary>

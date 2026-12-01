@@ -6,7 +6,8 @@
                  Width="1440" Height="900"
                  MinWidth="1080" MinHeight="680"
                  WindowStartupLocation="CenterScreen"
-                 Background="{DynamicResource BgBrush}"
+                 Background="Transparent"
+                 WindowBackdropType="Mica"
                  ExtendsContentIntoTitleBar="True"
                  StateChanged="OnWindowStateChanged"
                  PreviewMouseLeftButtonDown="OnWindowMouseDown">
@@ -19,9 +20,15 @@
       <ColumnDefinition Width="*" />
     </Grid.ColumnDefinitions>
 
-    <!-- 侧栏：品牌 / 导航 / 连接状态，入口平铺 -->
-    <Border Grid.Column="0" Background="{DynamicResource SidebarBrush}"
+    <!-- 侧栏：品牌 / 导航 / 连接状态，入口平铺。
+         底色是半透明的 WindowGlassBrush，Win11 上让 Mica 的壁纸色透出来；
+         不支持 Mica 的机器由 ThemeService 把它换成实色（见 ApplyGlassFallback）。 -->
+    <Border Grid.Column="0" Background="{DynamicResource WindowGlassBrush}"
             BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0">
+      <Grid>
+        <!-- 侧栏底部的强调色光晕：换主题色时跟着变，给玻璃一点景深 -->
+        <Border Height="220" VerticalAlignment="Bottom" IsHitTestVisible="False"
+                Background="{DynamicResource AccentGlowBrush}" />
       <DockPanel>
 
         <StackPanel DockPanel.Dock="Top" Margin="18,20,18,16">
@@ -158,6 +165,7 @@
         </StackPanel>
         </ScrollViewer>
       </DockPanel>
+      </Grid>
     </Border>
 
     <!-- 内容区 -->

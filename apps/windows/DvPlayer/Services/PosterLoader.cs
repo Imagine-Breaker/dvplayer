@@ -60,6 +60,15 @@ public static class PosterLoader
     /// <summary>内存里最多留多少张：翻几十页也不会一直涨。</summary>
     private const int MemoryLimit = 240;
 
+    /// <summary>磁盘缓存上限；只看写入时间，超出就丢最旧的。海报都是重新下得来的。</summary>
+    private const long DiskBudgetBytes = 256L * 1024 * 1024;
+
+    /// <summary>超过这个天数的缓存也清掉，换过片源的老图不会一直躺着。</summary>
+    private static readonly TimeSpan DiskMaxAge = TimeSpan.FromDays(30);
+
+    /// <summary>0 表示还没跑过，保证每次启动只清一次。</summary>
+    private static int _cleanupStarted;
+
     /// <summary>放进内存缓存并按 LRU 淘汰最旧的。</summary>
     private static void Remember(string key, BitmapSource bitmap)
     {
@@ -91,6 +100,100 @@ public static class PosterLoader
         }
     }
 
+    /// <summary>第一次取图时在后台清一次磁盘缓存，不拖慢当前这张。</summary>
+    private static void ScheduleCleanup()
+    {
+        if (Interlocked.Exchange(ref _cleanupStarted, 1) != 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(CleanDiskCache);
+    }
+
+    /// <summary>
+    /// 磁盘缓存只增不减会慢慢吃掉用户盘：按总大小（256 MB）和写入时间
+    /// （30 天）清，顺带扫掉下载中断留下的 .part。
+    ///
+    /// 只看写入时间不看访问时间：Windows 上访问时间默认关着，而且每次读图
+    /// 回写一遍 mtime 代价更大。海报丢了重下就行。
+    /// </summary>
+    private static void CleanDiskCache()
+    {
+        try
+        {
+            var dir = CacheDir;
+            var now = DateTime.UtcNow;
+
+            // 按写入时间从旧到新，超龄或超预算的从这头开始删。
+            var entries = new List<(FileInfo File, long Length)>();
+            long total = 0;
+            foreach (var path in Directory.EnumerateFiles(dir))
+            {
+                var file = new FileInfo(path);
+                var extension = Path.GetExtension(path);
+
+                if (extension.Equals(".part", StringComparison.OrdinalIgnoreCase))
+                {
+                    // 正在下载的 .part 不能动；停了一小时以上才算半截垃圾。
+                    if (now - file.LastWriteTimeUtc > TimeSpan.FromHours(1))
+                    {
+                        TryDelete(file);
+                    }
+                    continue;
+                }
+
+                if (!extension.Equals(".img", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                entries.Add((file, file.Length));
+                total += file.Length;
+            }
+
+            entries.Sort((a, b) => a.File.LastWriteTimeUtc.CompareTo(b.File.LastWriteTimeUtc));
+            foreach (var (file, length) in entries)
+            {
+                var tooOld = now - file.LastWriteTimeUtc > DiskMaxAge;
+                if (!tooOld && total <= DiskBudgetBytes)
+                {
+                    // 后面的只会更新，既不过期也不超预算，不用再删。
+                    break;
+                }
+                if (TryDelete(file))
+                {
+                    total -= length;
+                }
+            }
+
+            Trace.Write($"poster cache {total / 1024 / 1024}MB");
+        }
+        catch (Exception ex)
+        {
+            // 清缓存失败不影响取图，下次启动再说。
+            Trace.Write($"poster cache clean {ex.Message}");
+        }
+    }
+
+    private static bool TryDelete(FileInfo file)
+    {
+        try
+        {
+            file.Delete();
+            return true;
+        }
+        catch (IOException)
+        {
+            // 正被读取 / 占用，跳过。
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// 取图。<paramref name="width"/> 是解码宽度：卡片 400 就够，
     /// 详情页的横版背景要 1280，不然铺满窗口会糊。
@@ -101,6 +204,8 @@ public static class PosterLoader
         {
             return Task.FromResult<BitmapSource?>(null);
         }
+
+        ScheduleCleanup();
 
         var key = $"{width}:{posterPath}";
 

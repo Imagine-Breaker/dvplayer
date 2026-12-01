@@ -65,59 +65,85 @@
     <!-- 播放器浮层：跟着鼠标显隐 -->
     <Grid x:Name="Overlay" Background="Transparent">
 
-      <!-- 顶部：片名居中，右边是缓存速度 / 静音 / 窗口按钮。整条压在画面上，不要实底 -->
-      <Grid x:Name="TopBar" VerticalAlignment="Top" Height="48" Opacity="1">
-        <Border x:Name="TopScrim" Height="100" VerticalAlignment="Top" IsHitTestVisible="False">
-          <Border.Background>
-            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-              <GradientStop Color="#99000000" Offset="0" />
-              <GradientStop Color="#00000000" Offset="1" />
-            </LinearGradientBrush>
-          </Border.Background>
-        </Border>
+      <!--
+        顶栏渐变铺在整条顶栏下面，从窗口顶端一直渐隐到 100 高。
+        以前它是 TopBar（Height=48）的子元素，超出 48 的部分被顶栏裁掉，
+        48 处留下一条硬边——竖屏放大后看着像给顶栏套了个框。
+        放在 TopBar 外面，渐变到底自然透明，和画面接得上。
+      -->
+      <Border x:Name="TopScrim" Height="100" VerticalAlignment="Top" IsHitTestVisible="False">
+        <Border.Background>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#99000000" Offset="0" />
+            <GradientStop Color="#00000000" Offset="1" />
+          </LinearGradientBrush>
+        </Border.Background>
+      </Border>
 
-        <!-- 片名 + 播放状态：盘内菜单期间收掉（那是壳的 UI，菜单自己有标题）。 -->
-        <StackPanel x:Name="TopInfo" Orientation="Horizontal" HorizontalAlignment="Center"
-                    VerticalAlignment="Center" Margin="150,0,150,1">
-          <TextBlock x:Name="TopTitle" VerticalAlignment="Center"
-                     FontSize="14" FontWeight="SemiBold"
-                     Foreground="#F2FFFFFF" TextTrimming="CharacterEllipsis" MaxWidth="560" />
-        </StackPanel>
+      <!-- 顶部：片名靠左，右边是缓存速度 / 窗口按钮。整条压在画面上，不要实底。
+           高度和 Windows 系统标题栏一样是 32：窗口按钮能贴满顶栏、贴到右上角，
+           和系统窗口放一起不会多出上下 / 右边的空隙。 -->
+      <Grid x:Name="TopBar" VerticalAlignment="Top" Height="32" Opacity="1">
+        <!--
+          两列：标题吃剩下的宽度、靠左；右侧状态 / 窗口按钮按内容宽。
+          以前标题居中 + 左右各留 150，窄的竖屏窗口只剩 300 来像素，标题被截断，
+          左边还空一大块。
+        -->
+        <Grid Margin="18,0,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
 
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
-                    Margin="0,0,12,0">
-          <!-- 缓存速度 / 静音：和片名一样，菜单期间收掉。 -->
-          <StackPanel x:Name="TopStatus" Orientation="Horizontal" VerticalAlignment="Center">
-            <TextBlock x:Name="SpeedText" FontSize="12" Foreground="#D9FFFFFF"
-                       VerticalAlignment="Center" Margin="0,0,12,0"
-                       Visibility="Collapsed" />
-            <TextBlock x:Name="TopMuteGlyph" Text="&#xE74F;" FontFamily="{StaticResource IconFont}"
-                       FontSize="14" Foreground="#E6FFFFFF" VerticalAlignment="Center"
-                       Margin="0,0,10,0" Visibility="Collapsed" />
+          <!--
+            片名 + 播放状态：盘内菜单期间收掉（那是壳的 UI，菜单自己有标题）。
+            用 Grid 而不是水平 StackPanel：StackPanel 量孩子给的是无限宽，
+            TextTrimming 在无限约束下不生效，长片名会按整行宽度排出去压到右边的
+            窗口按钮上。Grid 里孩子拿的是这一列的有限宽度，超长才会省略。
+          -->
+          <Grid x:Name="TopInfo" HorizontalAlignment="Left" VerticalAlignment="Center"
+                Margin="0,0,12,1">
+            <TextBlock x:Name="TopTitle" VerticalAlignment="Center"
+                       FontSize="14" FontWeight="SemiBold"
+                       Foreground="#F2FFFFFF" TextTrimming="CharacterEllipsis" />
+          </Grid>
+
+          <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right"
+                      VerticalAlignment="Center">
+            <!-- 缓存速度 / 静音：和片名一样，菜单期间收掉。 -->
+            <StackPanel x:Name="TopStatus" Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock x:Name="SpeedText" FontSize="12" Foreground="#D9FFFFFF"
+                         VerticalAlignment="Center" Margin="0,0,12,0"
+                         Visibility="Collapsed" />
+              <TextBlock x:Name="TopMuteGlyph" Text="&#xE74F;" FontFamily="{StaticResource IconFont}"
+                         FontSize="14" Foreground="#E6FFFFFF" VerticalAlignment="Center"
+                         Margin="0,0,10,0" Visibility="Collapsed" />
+            </StackPanel>
+
+            <!-- 窗口置顶：和 macOS 播放页的图钉一样，置顶后切到别的 App 也盖在上面。
+                 尺寸跟系统标题栏按钮一致（46×32，图标 10）。 -->
+            <Button x:Name="PinButton" Style="{StaticResource PlayerCaptionButton}"
+                    Click="OnPinClick" ToolTip="窗口置顶">
+              <TextBlock x:Name="PinGlyph" Text="&#xE718;" FontFamily="{StaticResource IconFont}"
+                         FontSize="10" Foreground="#F2FFFFFF" />
+            </Button>
+            <Button x:Name="MinimizeButton" Style="{StaticResource PlayerCaptionButton}"
+                    Click="OnMinimizeClick" ToolTip="最小化">
+              <TextBlock Text="&#xE921;" FontFamily="{StaticResource IconFont}" FontSize="10"
+                         Foreground="#F2FFFFFF" />
+            </Button>
+            <Button x:Name="MaximizeButton" Style="{StaticResource PlayerCaptionButton}"
+                    Click="OnMaximizeClick" ToolTip="最大化">
+              <TextBlock x:Name="MaximizeGlyph" Text="&#xE922;" FontFamily="{StaticResource IconFont}"
+                         FontSize="10" Foreground="#F2FFFFFF" />
+            </Button>
+            <Button x:Name="CloseCaptionButton" Style="{StaticResource PlayerCloseButton}"
+                    Click="OnCloseClick" ToolTip="关闭（Esc）">
+              <TextBlock Text="&#xE8BB;" FontFamily="{StaticResource IconFont}" FontSize="10"
+                         Foreground="#F2FFFFFF" />
+            </Button>
           </StackPanel>
-
-          <!-- 窗口置顶：和 macOS 播放页的图钉一样，置顶后切到别的 App 也盖在上面 -->
-          <Button x:Name="PinButton" Style="{StaticResource PlayerCaptionButton}"
-                  Click="OnPinClick" ToolTip="窗口置顶" Margin="0,0,2,0">
-            <TextBlock x:Name="PinGlyph" Text="&#xE718;" FontFamily="{StaticResource IconFont}"
-                       FontSize="12" Foreground="#F2FFFFFF" />
-          </Button>
-          <Button x:Name="MinimizeButton" Style="{StaticResource PlayerCaptionButton}"
-                  Click="OnMinimizeClick" ToolTip="最小化">
-            <TextBlock Text="&#xE921;" FontFamily="{StaticResource IconFont}" FontSize="12"
-                       Foreground="#F2FFFFFF" />
-          </Button>
-          <Button x:Name="MaximizeButton" Style="{StaticResource PlayerCaptionButton}"
-                  Click="OnMaximizeClick" ToolTip="最大化">
-            <TextBlock x:Name="MaximizeGlyph" Text="&#xE922;" FontFamily="{StaticResource IconFont}"
-                       FontSize="12" Foreground="#F2FFFFFF" />
-          </Button>
-          <Button x:Name="CloseCaptionButton" Style="{StaticResource PlayerCloseButton}"
-                  Click="OnCloseClick" ToolTip="关闭（Esc）">
-            <TextBlock Text="&#xE8BB;" FontFamily="{StaticResource IconFont}" FontSize="12"
-                       Foreground="#F2FFFFFF" />
-          </Button>
-        </StackPanel>
+        </Grid>
       </Grid>
 
       <!-- 右侧中部：截图 / 选集 -->
@@ -263,7 +289,19 @@
           </Border.Background>
         </Border>
 
-        <StackPanel x:Name="ChromeStack" Margin="24,0,24,18" VerticalAlignment="Bottom">
+        <!-- 控制条玻璃胶囊：半透明深底 + 顶部高光边，压在视频上既有层次，
+             又不会像一块死黑板。底层那条渐变保留，亮画面上靠它压住对比度。 -->
+        <Border x:Name="ChromeGlass" Margin="24,0,24,18" VerticalAlignment="Bottom" CornerRadius="18"
+                Background="#B3101014" BorderThickness="1">
+          <Border.BorderBrush>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+              <GradientStop Color="#38FFFFFF" Offset="0" />
+              <GradientStop Color="#0FFFFFFF" Offset="0.45" />
+              <GradientStop Color="#00FFFFFF" Offset="1" />
+            </LinearGradientBrush>
+          </Border.BorderBrush>
+
+        <StackPanel x:Name="ChromeStack" Margin="12,8" VerticalAlignment="Bottom">
 
           <!-- 规格标签：HW / HEVC / HDR / 2160p / 23FPS / 70mbps -->
           <WrapPanel x:Name="ChipsRow" Margin="0,0,0,10" />
@@ -392,6 +430,7 @@
             </Button>
           </Grid>
         </StackPanel>
+        </Border>
       </Grid>
     </Grid>
 

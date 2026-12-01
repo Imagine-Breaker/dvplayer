@@ -1,5 +1,20 @@
 # Windows 上的 A4 验证脚本
 
+## 自建 mpv（发布包用的那份）
+
+`build-mpv-shared.sh` 在 MSYS2 MINGW64 里从源码编一套**共享链接**的 mpv
+（FFmpeg + libplacebo + libass + libbluray + libdvdnav + Lua + mpv），产物在
+`out\mpv-shared\`：`mpv.exe` 3.3 MB + 37 个 DLL，整个目录 65.8 MB。构建细节、
+版本组和踩过的坑见 `docs/BUILD-WINDOWS.md`。
+
+```bash
+# 在测试机上（MSYS2 bash 里）跑；打包脚本默认就用这个目录
+/d/msys64/usr/bin/bash -lc "/d/dvplayer/scripts/windows/build-mpv-shared.sh"
+```
+
+改完 mpv / FFmpeg 版本后要重跑 DV P7 FEL 和盘内菜单验证；`prefix-win` 是
+CI 缓存的目录，脚本版本一变缓存自动失效。
+
 ## 远程驱动（SSH，当前在用）
 
 笔记本装了 Win32-OpenSSH 10.4，`sshd` 开机自启，Mac 的 ed25519 公钥已经写进
@@ -37,9 +52,9 @@ schtasks /run /tn verify-a5
 
 ## 下面的 A4 脚本可以单独跑，不依赖 Mac
 
-用官方 Windows mpv 构建（shinchiro `mpv-x86_64`）验证 Dolby Vision Profile 7 FEL
-能不能在 `--wid` 子窗口里正确起播。不需要自己编译：官方构建已经带
-`sh_dovi_compose_nlq`（FEL 合成）和 gpu-next/D3D11。
+用 Windows 版 mpv 验证 Dolby Vision Profile 7 FEL 能不能在 `--wid` 子窗口里
+正确起播。用仓库自建的 `out\mpv-shared` 或官方 shinchiro `mpv-x86_64` 都行：
+两者都带 `sh_dovi_compose_nlq`（FEL 合成）和 gpu-next/D3D11。
 
 ## 目录布局
 

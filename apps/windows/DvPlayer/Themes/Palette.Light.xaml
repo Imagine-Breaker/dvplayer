@@ -50,6 +50,28 @@
   <SolidColorBrush x:Key="ChipBrush" Color="#14000000" />
   <SolidColorBrush x:Key="HairlineBrush" Color="#14000000" />
 
+  <!--
+    玻璃分层（key 和深色色板一致）。浅色下「半透明白」在浅底上几乎看不见，
+    所以浅色的玻璃感全靠 CardRimBrush 那道高光和 1px 描边撑起来，
+    透明度只用来让 Mica 的壁纸色稍微透一点。
+  -->
+  <SolidColorBrush x:Key="WindowGlassBrush" Color="#B3FBFBFD" />
+  <SolidColorBrush x:Key="CardGlassBrush" Color="#E6FFFFFF" />
+  <SolidColorBrush x:Key="CardGlassHoverBrush" Color="#F2ECEFF4" />
+
+  <LinearGradientBrush x:Key="CardRimBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#99FFFFFF" Offset="0" />
+    <GradientStop Color="#40FFFFFF" Offset="0.5" />
+    <GradientStop Color="#00FFFFFF" Offset="1" />
+  </LinearGradientBrush>
+
+  <!-- 侧栏底部的强调色光晕，换主题色时跟着变 -->
+  <RadialGradientBrush x:Key="AccentGlowBrush" GradientOrigin="0.5,1" Center="0.5,1"
+                       RadiusX="0.9" RadiusY="0.7">
+    <GradientStop Color="#1FFFB020" Offset="0" />
+    <GradientStop Color="#00FFB020" Offset="1" />
+  </RadialGradientBrush>
+
   <SolidColorBrush x:Key="SwitchTrackBrush" Color="#CDD2DA" />
   <SolidColorBrush x:Key="SwitchKnobBrush" Color="#FFFFFF" />
 
