@@ -17,12 +17,12 @@ data class PlayerChip(val text: String, val accent: Boolean = false)
  * - [Stretch]：拉伸铺满，不裁边（变形画面 / 老片）
  * - [Ratio16x9] / [Ratio4x3]：强制某个比例
  */
-enum class PlayerAspect(val label: String) {
-    Fit("适应"),
-    Fill("填充"),
-    Stretch("拉伸"),
-    Ratio16x9("16:9"),
-    Ratio4x3("4:3");
+enum class PlayerAspect(val label: String, val hint: String) {
+    Fit("适应", "完整显示，留黑边"),
+    Fill("填充", "放大裁切，铺满屏幕"),
+    Stretch("拉伸", "变形拉满，不裁切"),
+    Ratio16x9("16:9", "强制 16:9 画幅"),
+    Ratio4x3("4:3", "强制 4:3 画幅");
 
     /** 该模式下视频区的目标宽高比；null 表示跟随视频自身。 */
     val forcedAspect: Float?
@@ -33,7 +33,28 @@ enum class PlayerAspect(val label: String) {
             Ratio4x3 -> 4f / 3f
         }
 
-    fun next(): PlayerAspect = entries[(ordinal + 1) % entries.size]
+    /**
+     * 交给内核的画面比例参数，含义同 mpv 的 `keepaspect` / `panscan` /
+     * `video-aspect-override`。
+     *
+     * 播放页的视频区始终是整屏，由内核按内容比例居中：这样无论屏幕多宽，
+     * 至少有一边贴满，黑边只来自内容本身。只改 Compose 容器的尺寸不够 ——
+     * 容器收窄后内核还会再留一圈边，手机这类超宽屏就成了四周黑边。
+     */
+    val keepAspect: Boolean
+        get() = this != Stretch
+
+    /** 裁切量（0..1）：填充模式把画面放大到填满一个方向。 */
+    val panscan: Float
+        get() = if (this == Fill) 1f else 0f
+
+    /** 强制比例；空串表示不覆盖，按片源自身比例。 */
+    val aspectOverride: String
+        get() = when (this) {
+            Ratio16x9 -> "16:9"
+            Ratio4x3 -> "4:3"
+            else -> ""
+        }
 }
 
 /** 一条音轨 / 字幕。 */
@@ -58,6 +79,8 @@ data class PlayerPlaybackState(
     val speed: Float = 1f,
     val ended: Boolean = false,
     val bufferedMs: Long = 0,
+    /** 网络缓存 / 下载速度（字节每秒）；0 = 没在缓冲（本地文件或已缓存完）。 */
+    val bufferSpeedBps: Long = 0,
     /** 内核名（mpv / Media3），覆盖规格行第一个 chip。 */
     val engine: String? = null,
     /** 是不是硬解；内核还没报时为 null（规格行不显示 HW/SW）。 */
@@ -117,6 +140,8 @@ data class PlayerUiModel(
     val positionMs: Long,
     val durationMs: Long,
     val bufferedMs: Long = 0,
+    /** 网络缓存 / 下载速度（字节每秒）；0 = 不显示。 */
+    val bufferSpeedBps: Long = 0,
     val paused: Boolean = false,
     val speed: Float = 1f,
     val videoAspect: Float = 16f / 9f,

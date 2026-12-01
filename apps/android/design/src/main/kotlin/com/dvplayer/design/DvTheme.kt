@@ -6,6 +6,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -37,9 +38,13 @@ data class DvPalette(
     /** 说明文字、计数。 */
     val faint: Color,
     val divider: Color,
+    /** 强调色填充：按钮、进度条、选中块。 */
     val accent: Color,
+    /** 强调色当文字 / 图标用：已按 [background] 保证 ≥ 4.5:1（见 [DvAccent]）。 */
+    val accentInk: Color,
+    /** 填充上的文字：深字或白字，由对比度决定。 */
     val onAccent: Color,
-    /** 强调色的 9%（浅）/ 14%（深）填充，用于胶囊、选中块、图标底。 */
+    /** 强调色的 10%（浅）/ 14%（深）填充，用于胶囊、选中块、图标底。 */
     val accentSoft: Color,
     val success: Color,
     val warning: Color,
@@ -56,42 +61,77 @@ data class DvPalette(
         get() = if (isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.60f)
 }
 
+/**
+ * 中性层：深浅两套固定，不随主题色变。
+ *
+ * 深色把背景压到接近黑（`#05070C`），卡片靠明度差分层而不是阴影；浅色是
+ * 冷纸白，阴影只在浅色下用。强调色由 [DvAccent] 派生后覆盖，见 [forAccent]。
+ */
 object DvPalettes {
 
-    val Light = DvPalette(
+    private val LightNeutral = DvPalette(
         isDark = false,
-        background = Color(0xFFF5F7FB),
+        background = Color(0xFFF3F5F9),
         surface = Color(0xFFFFFFFF),
-        surfaceAlt = Color(0xFFE9EEF7),
-        text = Color(0xFF14171F),
-        subtle = Color(0xFF3F4655),
-        muted = Color(0xFF626875),
-        faint = Color(0xFF6B7280),
-        divider = Color(0x0D000000),
+        surfaceAlt = Color(0xFFE9EEF6),
+        text = Color(0xFF0E1520),
+        subtle = Color(0xFF3C4553),
+        muted = Color(0xFF5F6878),
+        faint = Color(0xFF6B7482),
+        divider = Color(0x0F000000),
         accent = Color(0xFF2563EB),
+        accentInk = Color(0xFF2563EB),
         onAccent = Color(0xFFFFFFFF),
-        accentSoft = Color(0x172563EB),
+        accentSoft = Color(0x1A2563EB),
         success = Color(0xFF22A55B),
         warning = Color(0xFFD98E04),
         danger = Color(0xFFE5484D),
     )
 
-    val Dark = DvPalette(
+    private val DarkNeutral = DvPalette(
         isDark = true,
-        background = Color(0xFF0A0E16),
-        surface = Color(0xFF141926),
-        surfaceAlt = Color(0xFF1C2433),
-        text = Color(0xFFEEF2F9),
-        subtle = Color(0xFFC3CBD9),
-        muted = Color(0xFF8A93A6),
-        faint = Color(0xFF7C879B),
+        background = Color(0xFF05070C),
+        surface = Color(0xFF0C1018),
+        surfaceAlt = Color(0xFF12161F),
+        text = Color(0xFFF4F7FC),
+        subtle = Color(0xFFC8D2E2),
+        muted = Color(0xFF93A0B5),
+        faint = Color(0xFF6F7C92),
         divider = Color(0x12FFFFFF),
-        accent = Color(0xFF60A5FA),
-        onAccent = Color(0xFF071019),
-        accentSoft = Color(0x2460A5FA),
+        accent = Color(0xFF2563EB),
+        accentInk = Color(0xFF8BB8FF),
+        onAccent = Color(0xFFFFFFFF),
+        accentSoft = Color(0x242563EB),
         success = Color(0xFF4ADE80),
         warning = Color(0xFFFBBF24),
         danger = Color(0xFFF87171),
+    )
+
+    /** 默认主题色（[DvAccent.Default]）下的浅色调色板。 */
+    val Light: DvPalette = LightNeutral.withAccent(DvAccent.defaultBase())
+
+    /** 默认主题色下的深色调色板。 */
+    val Dark: DvPalette = DarkNeutral.withAccent(DvAccent.defaultBase())
+
+    /** 指定主色时的调色板：中性层不动，只换强调色那四档。 */
+    fun forAccent(base: Color, isDark: Boolean): DvPalette {
+        val neutral = if (isDark) DarkNeutral else LightNeutral
+        return if (base == DvAccent.defaultBase()) {
+            if (isDark) Dark else Light
+        } else {
+            neutral.withAccent(base)
+        }
+    }
+}
+
+/** 换掉强调色四档，其余（中性层、语义色）保持。 */
+internal fun DvPalette.withAccent(base: Color): DvPalette {
+    val c = DvAccent.derive(base, isDark, background)
+    return copy(
+        accent = c.fill,
+        accentInk = c.ink,
+        onAccent = c.onFill,
+        accentSoft = c.soft,
     )
 }
 
@@ -151,6 +191,8 @@ object DvRadius {
 object DvSpace {
     val Gutter = 18.dp
     val CardRadius = 14.dp
+    /** 海报 / 缩略图：比卡片小一号，网格里不显笨。 */
+    val PosterRadius = 12.dp
     val ControlRadius = 9.dp
     val PillRadius = 99.dp
     val TabHeight = 60.dp
@@ -206,13 +248,15 @@ object DvType {
         fontSize = 9.sp,
         lineHeight = 11.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = 0.1.sp,
+        letterSpacing = 0.3.sp,
     )
+    /** 大号数字（集数、时长、码率）：表格数字，滚动时不跳。 */
     val Numeral = TextStyle(
         fontSize = 17.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = (-0.5).sp,
+        fontFeatureSettings = "tnum",
     )
 }
 
@@ -220,6 +264,8 @@ private fun DvPalette.toColorScheme() = if (isDark) {
     darkColorScheme(
         primary = accent,
         onPrimary = onAccent,
+        primaryContainer = accentSoft,
+        onPrimaryContainer = accentInk,
         secondary = muted,
         background = background,
         onBackground = text,
@@ -234,6 +280,8 @@ private fun DvPalette.toColorScheme() = if (isDark) {
     lightColorScheme(
         primary = accent,
         onPrimary = onAccent,
+        primaryContainer = accentSoft,
+        onPrimaryContainer = accentInk,
         secondary = muted,
         background = background,
         onBackground = text,
@@ -246,19 +294,26 @@ private fun DvPalette.toColorScheme() = if (isDark) {
     )
 }
 
+/**
+ * @param accent 主题色的主色（[DvAccent.baseOf] 的结果）；文字色等由它派生。
+ */
 @Composable
 fun DvTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    accent: Color = DvAccent.defaultBase(),
     content: @Composable () -> Unit,
 ) {
-    val palette = if (darkTheme) DvPalettes.Dark else DvPalettes.Light
+    val palette = remember(darkTheme, accent) { DvPalettes.forAccent(accent, darkTheme) }
     CompositionLocalProvider(LocalDvPalette provides palette) {
         MaterialTheme(colorScheme = palette.toColorScheme(), content = content)
     }
 }
 
-/** 播放页用：无论系统深浅，一律深色。 */
+/** 播放页用：无论系统深浅，一律深色；强调色跟着设置走。 */
 @Composable
-fun DvPlayerTheme(content: @Composable () -> Unit) {
-    DvTheme(darkTheme = true, content = content)
+fun DvPlayerTheme(
+    accent: Color = DvAccent.defaultBase(),
+    content: @Composable () -> Unit,
+) {
+    DvTheme(darkTheme = true, accent = accent, content = content)
 }

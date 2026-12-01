@@ -1,7 +1,13 @@
 package com.dvplayer.ui.phone.screens
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,10 +21,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -32,8 +40,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,11 +58,14 @@ import com.dvplayer.core.MediaItem
 import com.dvplayer.core.MediaLibrary
 import com.dvplayer.core.PlayRecord
 import com.dvplayer.design.DvGlyph
+import com.dvplayer.design.DvSkeleton
+import com.dvplayer.design.DvSafeTop
 import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.LocalDvWindow
 import com.dvplayer.design.TabReserve
+import com.dvplayer.design.appearStagger
 import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.design.DvOnImage
 import com.dvplayer.ui.phone.data.PhoneRepository
@@ -59,6 +75,7 @@ import com.dvplayer.ui.phone.ui.RemoteImage
 import com.dvplayer.ui.phone.ui.PosterCard
 import com.dvplayer.ui.phone.ui.ScreenHeader
 import com.dvplayer.ui.phone.ui.SectionHeader
+import com.dvplayer.ui.phone.ui.SourceIcon
 import com.dvplayer.ui.phone.ui.WideCard
 
 /**
@@ -71,10 +88,13 @@ import com.dvplayer.ui.phone.ui.WideCard
 fun SourceHomeScreen(
     repo: PhoneRepository,
     sourceId: String,
-    onBack: () -> Unit,
+    // 顶部不放返回键了：返回走系统手势 / 返回键，或点「源名 ⌄」弹出的面板里
+    // 那一行「返回媒体库列表」。
     onPlay: (String, String?) -> Unit,
     onOpenCategory: (String, String) -> Unit,
     onOpenDetail: (String) -> Unit,
+    /** 左上角「源名 ▾」点开：由上层弹出整个窗口的切换面板。 */
+    onOpenSwitcher: () -> Unit,
 ) {
     val p = DvTheme.palette
     // Hero 和桌面一样是一组（跨库挑带图的条目），底部圆点切换 + 定时轮播。
@@ -105,7 +125,9 @@ fun SourceHomeScreen(
     }
 
     // 有多个时每 6 秒换一张（桌面版也是自动轮播）。
-    LaunchedEffect(heroes.size) {
+    // 手动滑动 / 点圆点会 bump heroManualTick，把计时重置——否则刚滑完
+    // 可能 0.1 秒后又被自动轮播顶走。
+    LaunchedEffect(heroes.size, state.heroManualTick) {
         if (heroes.size <= 1) return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(6_000)
@@ -126,10 +148,60 @@ fun SourceHomeScreen(
             val window = LocalDvWindow.current
             val heroHeight =
                 if (window.compact) 392.dp else (window.width * 0.58f).coerceIn(340.dp, 520.dp)
+            // 源里没有带图的条目（本地目录常见）时别留一整屏空白：只留一条
+            // 放返回键和源名的窄栏，下面的列表整体上移。
+            val heroPresent = hero != null
+            // Ken Burns：每换一张图，从 1.0 在 6.5 秒里慢慢推到 1.045。只给 hero，
+            // 列表不动——低端机上整屏缩放会掉帧。换图时归位，所以看不到回弹。
+            val kenBurns = remember { Animatable(1f) }
+            LaunchedEffect(hero?.id) {
+                kenBurns.snapTo(1f)
+                kenBurns.animateTo(1.045f, tween(6_500, easing = LinearEasing))
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(heroHeight)
+                    .height(if (heroPresent) heroHeight else 96.dp)
+                    .clipToBounds()
+                    // 左右滑动切换 hero：左滑下一张、右滑上一张。
+                    // 用横向拖拽而不是 Pager，是因为这块已经有 Crossfade + Ken Burns
+                    // 的换图动画；只要在松手时按拖动方向切 index 就能复用它们。
+                    // 竖向滑动不拦截，LazyColumn 照常滚动。
+                    .then(
+                        if (heroPresent && heroes.size > 1) {
+                            Modifier.pointerInput(heroes.size) {
+                                var dragged = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { dragged = 0f },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragged += dragAmount
+                                    },
+                                    onDragEnd = {
+                                        val threshold = size.width * 0.12f
+                                        val count = heroes.size
+                                        if (count > 1) {
+                                            when {
+                                                dragged <= -threshold -> {
+                                                    state.heroIndex = (state.heroIndex + 1) % count
+                                                    state.heroManualTick++
+                                                }
+                                                dragged >= threshold -> {
+                                                    state.heroIndex =
+                                                        (state.heroIndex - 1 + count) % count
+                                                    state.heroManualTick++
+                                                }
+                                            }
+                                        }
+                                        dragged = 0f
+                                    },
+                                    onDragCancel = { dragged = 0f },
+                                )
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
                     // 整块都能点进详情：之前只有底部那几行字挂了 clickable，
                     // 点图片中间没反应。
                     .then(
@@ -140,18 +212,46 @@ fun SourceHomeScreen(
                         },
                     ),
             ) {
-                HeroBackdrop(
-                    path = hero?.backdrop ?: hero?.poster,
-                    modifier = Modifier.fillMaxSize(),
-                    // 图要露得更多：模糊和渐隐都往下压，别让整块 hero 都糊成毛玻璃。
-                    bottomFadeStart = 0.50f,
-                    blurStart = 0.44f,
-                    blurEnd = 0.80f,
-                )
+                if (!loaded && hero == null) {
+                    // 首屏还没拉到数据：先铺一块呼吸的骨架，避免「黑一下再蹦出来」。
+                    DvSkeleton(Modifier.fillMaxSize(), corner = 0.dp)
+                } else {
+                    Crossfade(
+                        targetState = heroIndex,
+                        animationSpec = tween(650),
+                        label = "heroCrossfade",
+                    ) { index ->
+                        val shown = heroes.getOrNull(index)
+                        HeroBackdrop(
+                            path = shown?.backdrop ?: shown?.poster,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = kenBurns.value
+                                    scaleY = kenBurns.value
+                                },
+                            // 和详情页同一套：上半清晰，下半渐变模糊 + 渐隐到页面
+                            // 底色，标题压在柔软的画面上、和下面的列表连成一片。
+                            progressiveFade = true,
+                            progressiveFadeStart = 0.46f,
+                        )
+                    }
+                }
 
                 if (hero != null) {
+                    // hero 底部已经渐隐到页面底色，所以文字颜色要跟着主题走：
+                    // 深色下白字，浅色下深字——否则浅色主题里标题是一白片。
+                    val p = DvTheme.palette
+                    val onHero = if (p.isDark) DvOnImage.Primary else p.text
+                    val onHeroSub = if (p.isDark) DvOnImage.Secondary else p.muted
+                    // 玻璃小胶囊：半透明底 + 一圈发丝边。实心 0.22 的白是一块
+                    // 灰方块，压在剧照上很硬；描边才让它像一片玻璃片。
+                    val chipBg =
+                        if (p.isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.62f)
+                    val chipLine =
+                        if (p.isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.05f)
                     // 照 macOS 首页 hero：标题 / meta / chips / 简介水平居中贴底，
-                    // 下面是圆点（可点，也可以等它自己轮播）。
+                    // 下面是轮播指示（可点，也可以等它自己轮播）。
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -169,7 +269,16 @@ fun SourceHomeScreen(
                             fontSize = DvType.PageTitle.fontSize,
                             lineHeight = 32.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = DvOnImage.Primary,
+                            color = onHero,
+                            // 深色下白字压在亮剧照上时，渐隐未必够：补一层软阴影。
+                            // 浅色下是深字压在浅底上，加阴影反而发脏。
+                            style = TextStyle(
+                                shadow = if (p.isDark) {
+                                    Shadow(Color.Black.copy(alpha = 0.45f), blurRadius = 14f)
+                                } else {
+                                    null
+                                },
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
@@ -179,7 +288,7 @@ fun SourceHomeScreen(
                             Text(
                                 hero.meta,
                                 fontSize = DvType.CardTitle.fontSize,
-                                color = DvOnImage.Secondary,
+                                color = onHeroSub,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.padding(top = 7.dp),
                             )
@@ -191,13 +300,15 @@ fun SourceHomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 hero.chips.take(3).forEach { text ->
+                                    val chipShape = RoundedCornerShape(6.dp)
                                     Text(
                                         text,
                                         fontSize = DvType.Caption.fontSize,
-                                        color = DvOnImage.Primary,
+                                        color = onHero,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Color.White.copy(alpha = 0.22f))
+                                            .clip(chipShape)
+                                            .background(chipBg)
+                                            .border(1.dp, chipLine, chipShape)
                                             .padding(horizontal = 9.dp, vertical = 3.dp),
                                     )
                                 }
@@ -209,7 +320,7 @@ fun SourceHomeScreen(
                                 overview,
                                 fontSize = DvType.Caption.fontSize,
                                 lineHeight = 18.sp,
-                                color = DvOnImage.Secondary,
+                                color = onHeroSub,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,
@@ -229,22 +340,30 @@ fun SourceHomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         heroes.indices.forEach { index ->
+                            val active = index == heroIndex
+                            val dotWidth by animateDpAsState(
+                                targetValue = if (active) 16.dp else 6.dp,
+                                label = "heroDot",
+                            )
                             Box(
                                 modifier = Modifier
                                     .size(22.dp)
-                                    .clickableNoRipple { state.heroIndex = index }
-                                    // 视觉上还是 6dp 的点，可点区撑到 48dp。
+                                    .clickableNoRipple {
+                                        state.heroIndex = index
+                                        state.heroManualTick++
+                                    }
+                                    // 视觉上只有 6dp，可点区撑到 48dp。
                                     .minimumInteractiveComponentSize(),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(6.dp)
+                                        .width(dotWidth)
+                                        .height(6.dp)
                                         .clip(RoundedCornerShape(percent = 50))
                                         .background(
-                                            Color.White.copy(
-                                                alpha = if (index == heroIndex) 0.92f else 0.35f,
-                                            ),
+                                            (if (DvTheme.palette.isDark) Color.White else DvTheme.palette.text)
+                                                .copy(alpha = if (active) 0.92f else 0.30f),
                                         ),
                                 )
                             }
@@ -252,33 +371,60 @@ fun SourceHomeScreen(
                     }
                 }
 
+                // 没有带图条目时 hero 只剩一条 96dp 的窄栏（本地目录常见）。
+                // 此时底下不是剧照，而是页面底色：返回键和白字都要换成普通页
+                // 的样式，否则白字压在浅色底上几乎看不见。
+                val onImage = hero != null
+                // 左上角只有一枚「媒体库图标 + 源名 ⌄」胶囊，点开从底部弹出媒体库
+                // 列表，既能直接切到别的源，也能回媒体库列表——所以顶部不再放
+                // 单独的返回键（系统返回手势 / 返回键仍然能回媒体库列表）。
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 16.dp, top = 10.dp),
+                        // 沉浸式下状态栏 inset 是 0，靠刘海安全边把它压到镜头下面。
+                        .padding(start = 16.dp, top = 10.dp + DvSafeTop)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(
+                            if (onImage) Color.Black.copy(alpha = 0.40f) else p.surface,
+                        )
+                        .border(
+                            1.dp,
+                            if (onImage) Color.White.copy(alpha = 0.18f) else p.divider,
+                            RoundedCornerShape(percent = 50),
+                        )
+                        .clickableNoRipple(onOpenSwitcher)
+                        .padding(start = 7.dp, end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
+                    // 源的种类图标（飞牛牛头 / Emby 绿三角 …），和媒体库列表的卡片同一张图。
+                    SourceIcon(
+                        kind = config?.kind ?: "local",
+                        size = 28.dp,
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(percent = 50))
-                            .background(Color.Black.copy(alpha = 0.40f))
-                            .clickableNoRipple(onBack)
-                            .minimumInteractiveComponentSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        DvGlyph(glyph = DvGlyph.Back, tint = DvOnImage.Icon, sizeDp = 15)
-                    }
+                            // 图标本身是圆角方块，这里再裁一次圆，让它在胶囊里像枚徽章。
+                            .clip(RoundedCornerShape(percent = 30)),
+                    )
                     Text(
                         config?.name ?: sourceId,
                         fontSize = DvType.SectionTitle.fontSize,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = if (onImage) Color.White else p.text,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 11.dp),
+                        modifier = Modifier
+                            .padding(start = 9.dp)
+                            // 源名太长时别把胶囊撑满整行，留出右边下拉箭头的位置。
+                            .widthIn(max = 200.dp),
+                    )
+                    DvGlyph(
+                        glyph = DvGlyph.ChevronDown,
+                        tint = if (onImage) DvOnImage.Icon else p.text,
+                        sizeDp = 13,
+                        modifier = Modifier.padding(start = 6.dp),
                     )
                 }
+
             }
         }
 
@@ -295,9 +441,10 @@ fun SourceHomeScreen(
                     contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(watches, key = { it.itemId }) { record ->
+                    itemsIndexed(watches, key = { _, it -> it.itemId }) { index, record ->
                         WideCard(
                             record = record,
+                            modifier = Modifier.appearStagger(index, maxIndex = 4),
                             // 和桌面一致：点卡进详情（剧集用 parentId 回到整部剧），
                             // 想看就点详情里的播放。
                             onClick = { onOpenDetail(record.parentId ?: record.itemId) },
@@ -349,8 +496,12 @@ fun SourceHomeScreen(
                     contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(row, key = { it.id }) { item ->
-                        PosterCard(item = item, onClick = { onOpenDetail(item.id) })
+                    itemsIndexed(row, key = { _, it -> it.id }) { index, item ->
+                        PosterCard(
+                            item = item,
+                            onClick = { onOpenDetail(item.id) },
+                            modifier = Modifier.appearStagger(index),
+                        )
                     }
                 }
             }
@@ -633,6 +784,8 @@ private suspend fun upgradeHeroes(
 private class SourceHomeState {
     var heroes by mutableStateOf<List<HeroCard>>(emptyList())
     var heroIndex by mutableIntStateOf(0)
+    /** 手动切换一次 +1，用来重置 6 秒自动轮播的计时。 */
+    var heroManualTick by mutableIntStateOf(0)
     var libRows by mutableStateOf<Map<String, List<MediaItem>>>(emptyMap())
     var libArts by mutableStateOf<Map<String, List<String>>>(emptyMap())
     var watches by mutableStateOf<List<PlayRecord>>(emptyList())

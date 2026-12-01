@@ -24,8 +24,8 @@ import androidx.compose.ui.unit.dp
  */
 enum class DvGlyph {
     Media, Watch, Search, Settings,
-    Back, ChevronRight, More, Refresh, Plus,
-    Heart, HeartFilled, CheckCircle, Restart,
+    Back, ChevronRight, ChevronDown, More, Refresh, Plus,
+    Heart, HeartFilled, CheckCircle, Check, Restart,
     Audio, Subtitle, Trakt, Grid, ListRows, Filter, Sort, Play,
     Folder, Star, Link,
 }
@@ -124,6 +124,12 @@ private fun DrawScope.drawGlyph(glyph: DvGlyph, c: Color, u: Float, stroke: Stro
             lineTo(u * 0.61f, u * 0.50f)
             lineTo(u * 0.43f, u * 0.72f)
         }
+        // 和 ChevronRight 同一条折线，只是转了 90°：留给「源名 ▾」这类下拉按钮。
+        DvGlyph.ChevronDown -> path {
+            moveTo(u * 0.28f, u * 0.43f)
+            lineTo(u * 0.50f, u * 0.61f)
+            lineTo(u * 0.72f, u * 0.43f)
+        }
         DvGlyph.More -> for (x in listOf(0.28f, 0.50f, 0.72f)) {
             drawCircle(c, u * 0.055f, Offset(u * x, u * 0.5f))
         }
@@ -162,6 +168,11 @@ private fun DrawScope.drawGlyph(glyph: DvGlyph, c: Color, u: Float, stroke: Stro
                 lineTo(u * 0.45f, u * 0.63f)
                 lineTo(u * 0.68f, u * 0.38f)
             }
+        }
+        DvGlyph.Check -> path {
+            moveTo(u * 0.26f, u * 0.52f)
+            lineTo(u * 0.43f, u * 0.69f)
+            lineTo(u * 0.76f, u * 0.33f)
         }
         DvGlyph.Restart -> {
             val r = 0.30f

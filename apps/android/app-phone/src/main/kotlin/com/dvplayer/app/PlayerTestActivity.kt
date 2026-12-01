@@ -284,6 +284,14 @@ class PlayerTestActivity : Activity(), SurfaceHolder.Callback {
                     routeReason = "SDR tone mapping（force_sdr）"
                     Log.i(TAG, "force_sdr -> mpv tone mapping")
                 }
+                // A5 的 A/B：--es hdr_force 1 强制 HDR 直出，用来复现「暗部死黑」。
+                // 正式路径按屏幕峰值自动判（见 MpvPlayer.maybeDecideHdrOutput）。
+                if (intent.getStringExtra("hdr_force") == "1") {
+                    mpv.hdrDecisionOverride = true
+                    mpv.setHdrPassthrough(true)
+                    routeReason = "HDR 直出（hdr_force）"
+                    Log.i(TAG, "hdr_force -> HDR 直出")
+                }
                 // 本地文件直接探；P5 的硬解会丢 RPU（绿紫），交给 MpvPlayer 切软解。
                 if (dvProfile == null && !url.contains("://")) {
                     dvProfile = DolbyVisionProbe.probe(url)?.profile

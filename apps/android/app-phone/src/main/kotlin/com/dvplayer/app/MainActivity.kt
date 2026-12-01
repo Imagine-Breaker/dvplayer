@@ -27,7 +27,7 @@ class MainActivity : ComponentActivity() {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-        enterFullscreen()
+        applySystemBars()
         setContent {
             PhoneApp(
                 onPlay = { itemId, seriesId ->
@@ -42,10 +42,11 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 每次回到前台都重新隐藏一次。
+     * 每次回到前台都重新摆一次系统栏。
      *
-     * 从播放页返回、弹过输入法、插拔耳机都可能让系统栏自己冒出来；只在 onCreate
-     * 里隐藏一次会漏这些场景，页面就变回「有状态栏」的样子了。
+     * 状态栏和导航条都留着（edge-to-edge，底色透明），内容页靠 `DvScaffold`
+     * 让出它们的高度。从播放页返回、弹过输入法、插拔耳机都可能让系统栏状态变化，
+     * 只在 onCreate 里设一次会漏这些场景。
      */
     override fun onResume() {
         super.onResume()
@@ -55,14 +56,26 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) enterFullscreen()
+        if (hasFocus) applySystemBars()
     }
 
-    private fun enterFullscreen() {
+    private fun applySystemBars() {
         val controller = WindowInsetsControllerCompat(window, window.decorView)
-        // 从边缘上滑可以临时唤出系统栏，几秒后自己缩回去，不至于把人困在全屏里。
+        // 系统栏都保持可见，所以这里用默认行为：不抢边缘滑动，交还给系统手势。
         controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+            WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+        // 状态栏保留：刘海屏把它藏掉以后，顶部会空出一条和镜头一样高的白带。
+        controller.show(WindowInsetsCompat.Type.statusBars())
+        // 导航条也必须保留可见。**不能隐藏**：沉浸模式下系统会把边缘滑动
+        // 让给「唤出系统栏」，直接禁用返回手势——手势事件在输入分发的拦截区
+        // 就被系统拿走，应用的 BackHandler / OnBackInvokedCallback 根本收不到，
+        // 只剩 ColorOS 那句「再次滑动返回」的退出提示。自己写边缘手势也没用，
+        // 因为应用拿不到那些触摸。edge-to-edge 下导航条是透明的，只留一根手势条，
+        // 底部的浮空 tab 由 DvScaffold 的 navigationBarsPadding 抬到它上面。
+        controller.show(WindowInsetsCompat.Type.navigationBars())
+        // 三键导航时别给导航栏加半透明遮罩，保持内容一直铺到屏幕底。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
     }
 }

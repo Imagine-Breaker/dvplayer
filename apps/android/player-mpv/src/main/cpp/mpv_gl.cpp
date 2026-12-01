@@ -101,6 +101,14 @@ struct Player {
     bool has_pending = false;
     int pending_width = 0;
     int pending_height = 0;
+    // loadfile 是否真的交给 mpv 了（GL 就绪前会一直攒着）。Kotlin 侧的起播
+    // 看门狗靠它区分「还没开始打开」和「打开失败退回 idle」。
+    std::atomic<bool> file_issued{false};
+
+    // 最近一次打开 / 播放失败的原因：错误级日志，或 end-file 的 error。
+    // 事件线程写，JNI 读走即清空，给界面显示「为什么播不了」。
+    std::mutex err_mu;
+    std::string last_error;
 
     // 事件线程写、渲染线程读
     std::atomic<int32_t> desired_dataspace{kDataspaceSrgb};
@@ -109,6 +117,9 @@ struct Player {
     // 设备 / 窗口给不了 HDR surface（EGL 没有 colorspace 扩展，或创建失败）。
     // 一旦置位就不要再打开直出：把 PQ 画进 sRGB 缓冲区会整屏偏色。
     std::atomic<bool> hdr_surface_unavailable{false};
+    // 当前片源是杜比视界。只有 DV 走 SDR 时才需要 BL-only 补偿（MediaCodec 只给
+    // 基础层、没有 RPU）；普通 HDR10 套上去会把暗部压死（gamma=-13 的锅）。
+    std::atomic<bool> is_dolby_vision{false};
     std::atomic<bool> surface_dirty{false};
     std::string primaries;
     std::string gamma;
@@ -194,13 +205,14 @@ bool init_egl(Player *p) {
     return true;
 }
 
-void load_file(mpv_handle *mpv, const std::string &url) {
+void load_file(Player *p, const std::string &url) {
     const char *args[] = {"loadfile", url.c_str(), nullptr};
-    int err = mpv_command(mpv, args);
+    int err = mpv_command(p->mpv, args);
     if (err < 0) {
         LOGE("loadfile 失败: %s", mpv_error_string(err));
     } else {
         LOGI("loadfile %s", url.c_str());
+        p->file_issued.store(true, std::memory_order_release);
     }
 }
 
@@ -256,17 +268,31 @@ void force_sdr_output(Player *p, const char *why) {
         return;
     }
     int err = 0;
+    // 与 macOS 产品播放器（MpvEngine.swift）同一条 HDR→SDR 链路：曲线用
+    // `tone-mapping=mobius`，prim / trc / compute-peak 走 auto（SDR surface 就是
+    // sRGB，gpu-next 自己从 swapchain 推）。`target-peak` 不照抄 Mac 的 100：
+    // 同一个值在 Android 上实测偏亮（中位 190 vs Mac 141），按 Mac 参考帧校准到 300。
+    // 这些属性必须在这里设：Kotlin 侧在 load 前 setProperty 写不进去（读回仍是 auto）。
     err |= mpv_set_property_string(p->mpv, "target-colorspace-hint", "no");
-    err |= mpv_set_property_string(p->mpv, "target-prim", "bt.709");
-    err |= mpv_set_property_string(p->mpv, "target-trc", "bt.1886");
-    err |= mpv_set_property_string(p->mpv, "tone-mapping", "auto");
-    err |= mpv_set_property_string(p->mpv, "hdr-compute-peak", "yes");
+    err |= mpv_set_property_string(p->mpv, "target-prim", "auto");
+    err |= mpv_set_property_string(p->mpv, "target-trc", "auto");
+    err |= mpv_set_property_string(p->mpv, "tone-mapping", "mobius");
+    err |= mpv_set_property_string(p->mpv, "target-peak", "300");
+    err |= mpv_set_property_string(p->mpv, "hdr-compute-peak", "auto");
     // surface 已经是 sRGB，不需要再走一次 surface_dirty 重建。
     p->desired_dataspace.store(kDataspaceSrgb, std::memory_order_release);
     LOGW("%s：改由 mpv 做 HDR→SDR tone mapping（err=%d）", why, err);
 }
 
-/** dataspace → EGL surface 的 GL colorspace。设备不支持时回退 SRGB。 */
+/**
+ * dataspace → EGL surface 的 GL colorspace；0 表示不带 colorspace 属性建面。
+ *
+ * SDR 必须返回 0（无属性）。传 EGL_GL_COLORSPACE_SRGB_KHR 会让驱动把默认
+ * framebuffer 当 sRGB 目标，而 gpu-next 写进去的已经是 sRGB 编码值，硬件再
+ * 编码一次 —— 黑位被抬没、整幅发白（NE2210 实测 p1 21→76、p50 108→171，
+ * 正好等于把参考帧再编码一次 sRGB）。mpv 官方 Android 后端（context_android.c）
+ * 也是无属性建面；HBY 5502 没有这个扩展、走无属性，所以一直是对的。
+ */
 EGLint egl_colorspace_for(Player *p, int32_t dataspace) {
     if (dataspace == kDataspaceBt2020Pq && p->has_pq_colorspace) {
         return EGL_GL_COLORSPACE_BT2020_PQ_EXT;
@@ -274,7 +300,7 @@ EGLint egl_colorspace_for(Player *p, int32_t dataspace) {
     if (dataspace == kDataspaceBt2020Hlg && p->has_hlg_colorspace) {
         return EGL_GL_COLORSPACE_BT2020_HLG_EXT;
     }
-    return EGL_GL_COLORSPACE_SRGB_KHR;
+    return 0;
 }
 
 /** 用指定 colorspace 重建 EGLSurface（换窗口、切 HDR 都走这里）。 */
@@ -291,7 +317,7 @@ bool rebuild_surface(Player *p, EGLint colorspace) {
     // tone mapping，否则 PQ 数据被当成 sRGB 显示。
     if (!p->has_gl_colorspace) {
         force_sdr_output(p, "EGL 无 EGL_KHR_gl_colorspace");
-        colorspace = EGL_GL_COLORSPACE_SRGB_KHR;
+        colorspace = 0;
     }
 
     if (p->surface != EGL_NO_SURFACE) {
@@ -301,12 +327,15 @@ bool rebuild_surface(Player *p, EGLint colorspace) {
     }
 
     EGLint used_colorspace = colorspace;
+    // colorspace == 0 是 SDR 的常规路径：无属性建面，让默认 framebuffer 保持
+    // 线性 RGBA8。带 EGL_GL_COLORSPACE_SRGB_KHR 会被驱动当 sRGB 目标，导致
+    // gpu-next 已编码的像素被硬件再编码一次（见 egl_colorspace_for 的注释）。
     // 设备没有 EGL_KHR_gl_colorspace 时，EGL_GL_COLORSPACE_KHR 这个属性本身
-    // 就是非法的（EGL_BAD_ATTRIBUTE），必须一开始就无属性建面。早期版本这里
-    // 先试一次带属性的、再试一次带 SRGB 属性的，两次都失败后才无属性建面：
-    // MTK 等驱动在被拒绝两次后窗口会进入坏状态，最后连无属性创建都返回
-    // EGL_BAD_ALLOC，整条 HDR / SDR 出画路径直接断掉（HBY 5502 实测）。
-    if (!p->has_gl_colorspace) {
+    // 就是非法的（EGL_BAD_ATTRIBUTE），也必须无属性建面。早期版本这里先试一次
+    // 带属性的、再试一次带 SRGB 属性的，两次都失败后才无属性建面：MTK 等驱动
+    // 在被拒绝两次后窗口会进入坏状态，最后连无属性创建都返回 EGL_BAD_ALLOC，
+    // 整条 HDR / SDR 出画路径直接断掉（HBY 5502 实测）。
+    if (!p->has_gl_colorspace || colorspace == 0) {
         p->surface = eglCreateWindowSurface(p->display, p->config, p->window, nullptr);
         if (p->surface == EGL_NO_SURFACE) {
             LOGE("eglCreateWindowSurface(无属性) 失败: 0x%x", eglGetError());
@@ -318,22 +347,16 @@ bool rebuild_surface(Player *p, EGLint colorspace) {
         p->surface = eglCreateWindowSurface(p->display, p->config, p->window, attribs);
         if (p->surface == EGL_NO_SURFACE) {
             const EGLint first_err = eglGetError();
-            LOGE("eglCreateWindowSurface(colorspace 0x%x) 失败: 0x%x，回退 SRGB", colorspace,
-                 first_err);
-            used_colorspace = EGL_GL_COLORSPACE_SRGB_KHR;
-            const EGLint fallback[] = {EGL_GL_COLORSPACE_KHR, used_colorspace, EGL_NONE};
-            p->surface = eglCreateWindowSurface(p->display, p->config, p->window, fallback);
+            LOGE("eglCreateWindowSurface(colorspace 0x%x) 失败: 0x%x，改用无属性创建",
+                 colorspace, first_err);
+            // 无属性建面 = SDR：必须让 mpv 做 tone mapping，别把 PQ 塞进线性面。
+            p->surface = eglCreateWindowSurface(p->display, p->config, p->window, nullptr);
             if (p->surface == EGL_NO_SURFACE) {
-                // 扩展在、但驱动不认这个 colorspace（个别盒子 / 模拟器）。
-                // 无属性建面，颜色按 surface 默认来，至少有画面。
-                LOGE("回退 SRGB 也失败: 0x%x，改用无属性创建", eglGetError());
-                p->surface = eglCreateWindowSurface(p->display, p->config, p->window, nullptr);
-                if (p->surface == EGL_NO_SURFACE) {
-                    LOGE("无属性创建也失败: 0x%x", eglGetError());
-                    return false;
-                }
-                used_colorspace = 0;
+                LOGE("无属性创建也失败: 0x%x", eglGetError());
+                return false;
             }
+            used_colorspace = 0;
+            force_sdr_output(p, "HDR colorspace 创建失败，回退无属性 SDR surface");
         }
     }
 
@@ -344,10 +367,10 @@ bool rebuild_surface(Player *p, EGLint colorspace) {
     } else {
         p->surface_dataspace = kDataspaceSrgb;
     }
-    // 想要 HDR 却只拿到 sRGB（扩展在、但窗口/驱动不认这个 colorspace）：
+    // 想要 HDR 却只拿到无属性 / sRGB 面（扩展在、但窗口/驱动不认这个 colorspace）：
     // 同样不能让 mpv 继续按 PQ 直出，否则整屏偏色。
-    if (colorspace != EGL_GL_COLORSPACE_SRGB_KHR && p->surface_dataspace == kDataspaceSrgb) {
-        force_sdr_output(p, "HDR colorspace 创建失败，回退 sRGB surface");
+    if (colorspace != 0 && p->surface_dataspace == kDataspaceSrgb) {
+        force_sdr_output(p, "HDR colorspace 创建失败，回退无属性 SDR surface");
     }
     if (!eglMakeCurrent(p->display, p->surface, p->surface, p->context)) {
         LOGE("eglMakeCurrent 失败: 0x%x", eglGetError());
@@ -359,7 +382,8 @@ bool rebuild_surface(Player *p, EGLint colorspace) {
     p->force_render = true;
     p->gl_ready.store(create_render_context(p), std::memory_order_release);
     p->redraw.store(true, std::memory_order_release);
-    LOGI("EGLSurface 重建：colorspace 0x%x · %dx%d", colorspace, p->width, p->height);
+    LOGI("EGLSurface 重建：colorspace 0x%x（0=无属性）· %dx%d", used_colorspace, p->width,
+         p->height);
     return p->gl_ready.load(std::memory_order_acquire);
 }
 
@@ -394,6 +418,16 @@ bool apply_static_hdr(Player *p) {
     const float max_fall = read_prop("video-params/max-fall");
     if (!(max_luma > 0.0f)) {
         return false;
+    }
+    // 10000 是 PQ 的名义峰值，也就是「元数据缺失」时 libplacebo 填的默认值，
+    // 不是片源的真实峰值。写进 EGL 会让显示端按 10000 尼特做 tone mapping，
+    // 整幅画面被压暗、发灰（DV P7 的 BL 硬解实测平均亮度只有软解的 40%）。
+    // 这种情况什么都不写：显示端对「没有静态元数据的 HDR10」按默认约 1000
+    // 尼特处理，肉眼与参考一致。
+    if (max_luma >= 9999.0f && max_cll <= 0.0f && max_fall <= 0.0f) {
+        LOGI("静态 HDR 元数据缺失（max=%.0f 只是 PQ 名义峰值），不写，交给显示端默认",
+             max_luma);
+        return true;  // 已经决定，不再逐帧重试
     }
 
     auto set_f = [p](EGLint attr, float value) {
@@ -549,7 +583,7 @@ void render_loop(Player *p) {
                 }
             }
             if (!pending.empty()) {
-                load_file(p->mpv, pending);
+                load_file(p, pending);
             }
         } else if (colorspace_change && p->window) {
             rebuild_surface(p, egl_colorspace_for(p, p->desired_dataspace.load()));
@@ -590,14 +624,22 @@ void update_colorspace(Player *p) {
         prim = p->primaries;
         g = p->gamma;
     }
-    const int32_t ds = p->hdr_passthrough.load(std::memory_order_acquire)
-                           ? pick_dataspace(prim, g)
-                           : kDataspaceSrgb;
+    const bool want_hdr = p->hdr_passthrough.load(std::memory_order_acquire);
+    // `target-colorspace-hint=yes` 只对真 HDR（PQ / HLG）有意义：它让 mpv 按
+    // 片源的色域 / 传递函数原样输出，交给 HDR surface。SDR 片开着它，BT.2020 的
+    // 像素会被原样送进声明为 sRGB（BT.709 色域）的 surface —— 色域错配，广色域
+    // SDR 片（prim=bt.2020 gamma=bt.1886）整幅偏亮、偏青。所以 SDR 一律关掉，
+    // 让 gpu-next 自己转到 sRGB。
+    const bool src_hdr = (g == "pq" || g == "hlg");
+    // 直通只有在片源本身就是 HDR 时才成立；SDR 片一律让 gpu-next 转到 sRGB。
+    const bool passthrough = want_hdr && src_hdr;
+    mpv_set_property_string(p->mpv, "target-colorspace-hint", passthrough ? "yes" : "no");
+    const int32_t ds = passthrough ? pick_dataspace(prim, g) : kDataspaceSrgb;
     if (ds != p->desired_dataspace.load(std::memory_order_acquire)) {
         p->desired_dataspace.store(ds, std::memory_order_release);
         p->surface_dirty.store(true, std::memory_order_release);
-        LOGI("色彩空间变化：prim=%s gamma=%s hdr=%s -> dataspace 0x%x", prim.c_str(), g.c_str(),
-             p->hdr_passthrough.load() ? "on" : "sdr", ds);
+        LOGI("色彩空间变化：prim=%s gamma=%s hdr=%s hint=%s -> dataspace 0x%x", prim.c_str(),
+             g.c_str(), passthrough ? "on" : "sdr", passthrough ? "yes" : "no", ds);
         p->cv.notify_one();
     }
 }
@@ -618,12 +660,30 @@ void event_loop(Player *p) {
             auto *msg = static_cast<mpv_event_log_message *>(ev->data);
             __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[%s] %s", msg->prefix,
                                 msg->text);
+            // 只留错误级：warn 里常有「找不到封面」这类不影响播放的噪音。
+            if (msg->log_level <= MPV_LOG_LEVEL_ERROR && msg->text && msg->text[0]) {
+                std::lock_guard<std::mutex> lock(p->err_mu);
+                p->last_error = msg->text;
+                // mpv 的日志自带换行。
+                while (!p->last_error.empty() &&
+                       (p->last_error.back() == '\n' || p->last_error.back() == '\r')) {
+                    p->last_error.pop_back();
+                }
+            }
             break;
         }
         case MPV_EVENT_END_FILE: {
             auto *end = static_cast<mpv_event_end_file *>(ev->data);
             LOGI("播放结束: reason=%d error=%s", end->reason,
                  end->error < 0 ? mpv_error_string(end->error) : "none");
+            if (end->reason == MPV_END_FILE_REASON_ERROR && end->error < 0) {
+                std::lock_guard<std::mutex> lock(p->err_mu);
+                // 日志里的 FFmpeg 原因（如 "Failed to recognize file format."）
+                // 比 loading failed 具体，别覆盖它。
+                if (p->last_error.empty()) {
+                    p->last_error = mpv_error_string(end->error);
+                }
+            }
             break;
         }
         case MPV_EVENT_FILE_LOADED: {
@@ -693,8 +753,10 @@ Java_com_dvplayer_player_mpv_MpvNative_create(JNIEnv *, jobject, jboolean verbos
     set_option(p->mpv, "vo", "libmpv");
     set_option(p->mpv, "gpu-api", "opengl");
     set_option(p->mpv, "hwdec", "auto-safe");
-    // A5：把片源的色彩空间（PQ / BT.2020）交给显示端，不做 tone mapping。
-    set_option(p->mpv, "target-colorspace-hint", "yes");
+    // 起播前先关：真 HDR 片在 FILE_LOADED 之后由 update_colorspace() 按片源的
+    // 传递函数决定要不要开（`pq` / `hlg` 才开）。SDR 片必须保持关，否则 BT.2020
+    // 的 SDR 内容会被原样塞进 sRGB surface，整幅偏亮偏青。
+    set_option(p->mpv, "target-colorspace-hint", "no");
     // ffmpeg 的 https 走静态 mbedTLS。Android 的系统 CA 不在 mbedTLS 的默认
     // 路径里，开校验会让所有 https 直接失败；局域网 NAS 也多为自签证书。
     // 所以默认不校验，需要时用 tls-ca-file（源级开关待接）。
@@ -777,6 +839,12 @@ Java_com_dvplayer_player_mpv_MpvNative_play(JNIEnv *env, jobject, jlong handle, 
     std::string copy(url);
     env->ReleaseStringUTFChars(jurl, url);
 
+    // 新的一次打开：清掉上一次留下的原因，免得界面显示旧错误。
+    {
+        std::lock_guard<std::mutex> lock(p->err_mu);
+        p->last_error.clear();
+    }
+
     // GL 还没就绪就先攒着；install_window 建好 render context 后会加载。
     // 判断和暂存都放在 p->mu 里：否则可能出现「渲染线程刚建好 context、
     // 检查完 has_pending 之后，我们才写入 pending_file」的窗口，文件就不加载了。
@@ -789,7 +857,7 @@ Java_com_dvplayer_player_mpv_MpvNative_play(JNIEnv *env, jobject, jlong handle, 
             return;
         }
     }
-    load_file(p->mpv, copy);
+    load_file(p, copy);
 }
 
 JNIEXPORT jstring JNICALL
@@ -859,6 +927,43 @@ Java_com_dvplayer_player_mpv_MpvNative_getProperty(JNIEnv *env, jobject, jlong h
     return result;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_dvplayer_player_mpv_MpvNative_fileIssued(JNIEnv *, jobject, jlong handle) {
+    auto *p = reinterpret_cast<Player *>(handle);
+    if (!p) {
+        return JNI_FALSE;
+    }
+    return p->file_issued.load(std::memory_order_acquire) ? JNI_TRUE : JNI_FALSE;
+}
+
+/**
+ * 取走「最近一次打开 / 播放失败的原因」。取走即清空，避免同一个错误反复弹出。
+ */
+JNIEXPORT jstring JNICALL
+Java_com_dvplayer_player_mpv_MpvNative_takeLastError(JNIEnv *env, jobject, jlong handle) {
+    auto *p = reinterpret_cast<Player *>(handle);
+    if (!p) {
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(p->err_mu);
+    if (p->last_error.empty()) {
+        return nullptr;
+    }
+    jstring result = env->NewStringUTF(p->last_error.c_str());
+    p->last_error.clear();
+    return result;
+}
+
+JNIEXPORT void JNICALL
+Java_com_dvplayer_player_mpv_MpvNative_setDolbyVision(JNIEnv *, jobject, jlong handle,
+                                                      jboolean enabled) {
+    auto *p = reinterpret_cast<Player *>(handle);
+    if (!p) {
+        return;
+    }
+    p->is_dolby_vision.store(enabled == JNI_TRUE, std::memory_order_release);
+}
+
 JNIEXPORT void JNICALL
 Java_com_dvplayer_player_mpv_MpvNative_setHdrPassthrough(JNIEnv *, jobject, jlong handle,
                                                          jboolean enabled) {
@@ -878,13 +983,36 @@ Java_com_dvplayer_player_mpv_MpvNative_setHdrPassthrough(JNIEnv *, jobject, jlon
         err |= mpv_set_property_string(p->mpv, "target-colorspace-hint", "yes");
         err |= mpv_set_property_string(p->mpv, "target-prim", "auto");
         err |= mpv_set_property_string(p->mpv, "target-trc", "auto");
+        // 直出时撤掉 SDR 补偿，免得串到下一次回退。
+        err |= mpv_set_property_string(p->mpv, "contrast", "0");
+        err |= mpv_set_property_string(p->mpv, "saturation", "0");
+        err |= mpv_set_property_string(p->mpv, "gamma", "0");
     } else {
-        // 回退 SDR：mpv 的 gpu VO 按 BT.709 / bt.1886 做 tone mapping。
+        // 回退 SDR：参数与 force_sdr_output 保持一致。
         err |= mpv_set_property_string(p->mpv, "target-colorspace-hint", "no");
-        err |= mpv_set_property_string(p->mpv, "target-prim", "bt.709");
-        err |= mpv_set_property_string(p->mpv, "target-trc", "bt.1886");
-        err |= mpv_set_property_string(p->mpv, "tone-mapping", "auto");
-        err |= mpv_set_property_string(p->mpv, "hdr-compute-peak", "yes");
+        err |= mpv_set_property_string(p->mpv, "target-prim", "auto");
+        err |= mpv_set_property_string(p->mpv, "target-trc", "auto");
+        err |= mpv_set_property_string(p->mpv, "tone-mapping", "mobius");
+        err |= mpv_set_property_string(p->mpv, "target-peak", "300");
+        err |= mpv_set_property_string(p->mpv, "hdr-compute-peak", "auto");
+        // DV 的 BL-only 补偿：macOS 的 VideoToolbox 会连 DV 的 RPU/EL 元数据一起
+        // 交给 libplacebo（实测 decoder format 是 `dolbyvision`），Android 的
+        // MediaCodec 只给 BL（`nv12`、无 DOVI），所以同一套参数下来比 DV 母版灰：
+        // 中位能对上，但色度只有一半、暗部整体抬起。这里按 Mac 参考帧的直方图
+        // 做固定补偿（实测 中位 140.5 vs 141.6、色度 43.1 vs 41.6）。
+        //
+        // **只对 DV 生效**：普通 HDR10 没有 BL-only 的问题，套上这套参数
+        // （尤其 gamma=-13）会把暗部直接压死——用户实测「和没修一样」。
+        if (p->is_dolby_vision.load(std::memory_order_acquire)) {
+            err |= mpv_set_property_string(p->mpv, "contrast", "20");
+            err |= mpv_set_property_string(p->mpv, "saturation", "45");
+            err |= mpv_set_property_string(p->mpv, "gamma", "-13");
+        } else {
+            // 普通 HDR10 / HLG：只做 mobius tone mapping，不动对比度和 gamma。
+            err |= mpv_set_property_string(p->mpv, "contrast", "0");
+            err |= mpv_set_property_string(p->mpv, "saturation", "0");
+            err |= mpv_set_property_string(p->mpv, "gamma", "0");
+        }
     }
     // 属性本身没变，需要主动重算一次 dataspace 并重建 surface。
     update_colorspace(p);

@@ -2,8 +2,15 @@ package com.dvplayer.ui.phone
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -21,13 +28,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.dvplayer.core.SourceConfig
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvScaffold
 import com.dvplayer.design.DvTab
 import com.dvplayer.design.DvTheme
+import com.dvplayer.design.DvType
+import com.dvplayer.ui.phone.data.AppearanceMode
+import com.dvplayer.ui.phone.data.AppearancePrefs
+import com.dvplayer.ui.phone.data.LibraryPrefs
+import com.dvplayer.ui.phone.data.PlaybackPrefs
 import com.dvplayer.ui.phone.data.PhoneRepoHolder
 import com.dvplayer.ui.phone.data.PhoneRepository
-import com.dvplayer.ui.phone.screens.AddSourceDialog
+import com.dvplayer.ui.phone.screens.AddSourceSheet
+import com.dvplayer.ui.phone.screens.SourceSwitchSheet
+import com.dvplayer.ui.phone.screens.busyOf
 import com.dvplayer.ui.phone.screens.CategoryScreen
 import com.dvplayer.ui.phone.screens.DetailScreen
 import com.dvplayer.ui.phone.screens.SearchScreen
@@ -35,6 +50,7 @@ import com.dvplayer.ui.phone.screens.SettingsScreen
 import com.dvplayer.ui.phone.screens.SourceHomeScreen
 import com.dvplayer.ui.phone.screens.SourceListScreen
 import com.dvplayer.ui.phone.screens.WatchScreen
+import com.dvplayer.ui.phone.ui.DialogFullscreen
 import com.dvplayer.ui.phone.ui.LocalRepo
 import kotlinx.coroutines.launch
 
@@ -68,6 +84,16 @@ private val PhoneTabs = listOf(
 fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
     val context = LocalContext.current
     val repo = remember { PhoneRepository(context) }
+    // 外观偏好：设置页改、这里读，Compose 状态一变整页立刻跟着换色。
+    val appearance = remember { AppearancePrefs(context) }
+    // 媒体库页面的版式 / 排序 / 最近打开，和源配置分开存。
+    val libraryPrefs = remember { LibraryPrefs(context) }
+    val playbackPrefs = remember { PlaybackPrefs(context) }
+    val darkTheme = when (appearance.mode) {
+        AppearanceMode.System -> isSystemInDarkTheme()
+        AppearanceMode.Dark -> true
+        AppearanceMode.Light -> false
+    }
     // 播放页（另一个 Activity）取剧照要复用这个仓库的位图缓存。
     LaunchedEffect(repo) { PhoneRepoHolder.repo = repo }
     val scope = rememberCoroutineScope()
@@ -77,6 +103,11 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
     var tab by remember { mutableStateOf(0) }
     val stack = remember { mutableStateListOf<PhoneRoute>(PhoneRoute.Sources) }
     var addingSource by remember { mutableStateOf(false) }
+    // 编辑 / 删除走同一份配置；添加和编辑共用一个弹窗（有 initial 就是编辑）。
+    var editingSource by remember { mutableStateOf<SourceConfig?>(null) }
+    var deletingSource by remember { mutableStateOf<SourceConfig?>(null) }
+    // 源首页左上角「源名 ▾」弹出的切换面板。
+    var switchingSource by remember { mutableStateOf(false) }
     // 观看 tab 每次切进来都重新拉：收藏 / 播放进度是别的页面改的，
     // 停留在 tab 里的状态会过期。
     var watchRevision by remember { mutableIntStateOf(0) }
@@ -90,6 +121,12 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
     val heroPage = tab == 0 &&
         (topRoute is PhoneRoute.SourceHome || topRoute is PhoneRoute.Detail)
 
+    // 返回：源首页的页面栈先退，退到只剩根页就交给系统（退出应用）；
+    // 其他 tab 一律先回媒体 tab。
+    //
+    // 注意系统返回手势能不能生效，取决于 MainActivity 有没有把导航条藏起来——
+    // 沉浸模式（hide(navigationBars())）会让系统关闭返回手势，边缘滑动被它拿
+    // 去「唤出系统栏」，应用连事件都收不到。所以那边必须保留导航条。
     BackHandler(enabled = tab == 0 && stack.size > 1) {
         stack.removeAt(stack.lastIndex)
     }
@@ -97,56 +134,120 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
         tab = 0
     }
 
-    DvTheme {
+    DvTheme(darkTheme = darkTheme, accent = appearance.accentBase) {
         CompositionLocalProvider(LocalRepo provides repo) {
             SystemBarIcons(dark = DvTheme.palette.isDark)
-            DvScaffold(
-                tabs = PhoneTabs,
-                selectedTab = tab,
-                onTab = { next ->
-                    if (next == 1 && tab != 1) watchRevision += 1
-                    tab = next
-                },
-                showTab = !keyboardOpen,
-                backdropKey = tab to stack.lastOrNull(),
-                topInset = !heroPage,
-                // 搜索照参考图单独做成右侧的圆形按钮，胶囊里只留三个页签。
-                detachedTab = 2,
-            ) {
-                when (tab) {
-                    0 -> MediaHost(
-                        repo = repo,
-                        stack = stack,
-                        onPlay = onPlay,
-                        onAddSource = { addingSource = true },
-                    )
-                    1 -> WatchScreen(
-                        repo = repo,
-                        revision = watchRevision,
-                        onPlay = onPlay,
-                        onOpenDetail = { stack.add(PhoneRoute.Detail(it)); tab = 0 },
-                    )
-                    2 -> SearchScreen(
-                        repo = repo,
-                        onOpenDetail = { stack.add(PhoneRoute.Detail(it)); tab = 0 },
-                    )
-                    else -> SettingsScreen(
-                        repo = repo,
-                        onAddSource = { addingSource = true },
-                        onReconnect = { scope.launch { repo.reconnect(it) } },
+            Box(Modifier.fillMaxSize()) {
+                DvScaffold(
+                    tabs = PhoneTabs,
+                    selectedTab = tab,
+                    onTab = { next ->
+                        if (next == 1 && tab != 1) watchRevision += 1
+                        tab = next
+                    },
+                    showTab = !keyboardOpen,
+                    backdropKey = tab to stack.lastOrNull(),
+                    topInset = !heroPage,
+                    // 搜索照参考图单独做成右侧的圆形按钮，胶囊里只留三个页签。
+                    detachedTab = 2,
+                ) {
+                    when (tab) {
+                        0 -> MediaHost(
+                            repo = repo,
+                            prefs = libraryPrefs,
+                            stack = stack,
+                            onPlay = onPlay,
+                            onAddSource = { addingSource = true },
+                            onEditSource = { editingSource = it },
+                            onDeleteSource = { deletingSource = it },
+                            onOpenSwitcher = { switchingSource = true },
+                        )
+                        1 -> WatchScreen(
+                            repo = repo,
+                            revision = watchRevision,
+                            onPlay = onPlay,
+                            onOpenDetail = { stack.add(PhoneRoute.Detail(it)); tab = 0 },
+                        )
+                        2 -> SearchScreen(
+                            repo = repo,
+                            onOpenDetail = { stack.add(PhoneRoute.Detail(it)); tab = 0 },
+                        )
+                        else -> SettingsScreen(
+                            repo = repo,
+                            appearance = appearance,
+                            playback = playbackPrefs,
+                            onAddSource = { addingSource = true },
+                            onReconnect = { scope.launch { repo.reconnect(it) } },
+                            // 设置页里那个旧列表的删除也走同一套二次确认。
+                            onRemoveSource = { deletingSource = it },
+                        )
+                    }
+                }
+
+                // 源首页左上角「源名 ▾」的切换面板：挂在根层级，蒙层盖住整个窗口。
+                if (switchingSource && stack.lastOrNull() is PhoneRoute.SourceHome) {
+                    val currentId = (stack.last() as PhoneRoute.SourceHome).sourceId
+                    SourceSwitchSheet(
+                        configs = repo.configs,
+                        connections = repo.connections,
+                        currentId = currentId,
+                        busy = { id -> busyOf(repo, id, repo.connections[id]) },
+                        onPick = { config, connected ->
+                            switchingSource = false
+                            if (!connected) {
+                                // 没连上的源先重连（和媒体库列表「点一下重试」一样），
+                                // 连上后用户再点一次切过去。
+                                scope.launch { repo.reconnect(config.id) }
+                            } else if (config.id != currentId) {
+                                // 换源 = 把栈顶这一页换成目标源的首页，深度不变：
+                                // 再按返回仍然回媒体库列表，不会因为换了源就多出一层。
+                                libraryPrefs.markOpened(config.id)
+                                stack[stack.lastIndex] = PhoneRoute.SourceHome(config.id)
+                            }
+                        },
+                        onBackToLibrary = { stack.removeAt(stack.lastIndex) },
+                        onAddSource = {
+                            switchingSource = false
+                            addingSource = true
+                        },
+                        onDismiss = { switchingSource = false },
                     )
                 }
-            }
 
-            if (addingSource) {
-                AddSourceDialog(
-                    onDismiss = { addingSource = false },
-                    onConfirm = { config ->
-                        addingSource = false
-                        repo.addSource(config)
-                        scope.launch { repo.connect() }
-                    },
-                )
+                if (addingSource || editingSource != null) {
+                    val initial = editingSource
+                    AddSourceSheet(
+                        initial = initial,
+                        onDismiss = {
+                            addingSource = false
+                            editingSource = null
+                        },
+                        onConfirm = { config ->
+                            val wasEditing = initial != null
+                            addingSource = false
+                            editingSource = null
+                            repo.addSource(config)
+                            // 编辑就只重连这一条（顺带把新密码 / 新地址用上），
+                            // 新增才整体重连——都是一次登录，差别只是别把别的源也重来一遍。
+                            scope.launch {
+                                if (wasEditing) repo.reconnect(config.id) else repo.connect()
+                            }
+                        },
+                    )
+                }
+
+                deletingSource?.let { config ->
+                    RemoveSourceDialog(
+                        config = config,
+                        onDismiss = { deletingSource = null },
+                        onConfirm = {
+                            deletingSource = null
+                            libraryPrefs.forget(config.id)
+                            repo.removeSource(config.id)
+                            scope.launch { repo.connect() }
+                        },
+                    )
+                }
             }
         }
     }
@@ -177,9 +278,13 @@ private fun SystemBarIcons(dark: Boolean) {
 @Composable
 private fun MediaHost(
     repo: PhoneRepository,
+    prefs: LibraryPrefs,
     stack: MutableList<PhoneRoute>,
     onPlay: (String, String?) -> Unit,
     onAddSource: () -> Unit,
+    onEditSource: (SourceConfig) -> Unit,
+    onDeleteSource: (SourceConfig) -> Unit,
+    onOpenSwitcher: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val route = stack.last()
@@ -187,18 +292,24 @@ private fun MediaHost(
     when (route) {
         is PhoneRoute.Sources -> SourceListScreen(
             repo = repo,
-            onOpenSource = { stack.add(PhoneRoute.SourceHome(it)) },
+            prefs = prefs,
+            onOpenSource = {
+                prefs.markOpened(it)
+                stack.add(PhoneRoute.SourceHome(it))
+            },
             onReconnect = { scope.launch { repo.reconnect(it) } },
             onAddSource = onAddSource,
+            onEditSource = onEditSource,
+            onDeleteSource = onDeleteSource,
         )
 
         is PhoneRoute.SourceHome -> SourceHomeScreen(
             repo = repo,
             sourceId = route.sourceId,
-            onBack = { stack.removeAt(stack.lastIndex) },
             onPlay = onPlay,
             onOpenCategory = { libId, title -> stack.add(PhoneRoute.Category(route.sourceId, libId, title)) },
             onOpenDetail = { stack.add(PhoneRoute.Detail(it)) },
+            onOpenSwitcher = onOpenSwitcher,
         )
 
         is PhoneRoute.Category -> CategoryScreen(
@@ -217,4 +328,44 @@ private fun MediaHost(
             onPlay = onPlay,
         )
     }
+}
+
+/**
+ * 删除源前的二次确认。
+ *
+ * 删了要重建 hub 才会从库里消失，顺手清掉「最近打开」，免得下次又冒出来。
+ */
+@Composable
+private fun RemoveSourceDialog(
+    config: SourceConfig,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val p = DvTheme.palette
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.surface,
+        title = { Text("删除「${config.name}」？", style = DvType.SectionTitle, color = p.text) },
+        text = {
+            Column {
+                // 弹窗有自己的 window，不处理的话删源确认一出来系统栏就冒回去了。
+                DialogFullscreen()
+                Text(
+                    "会从这台设备移除这个源，服务器本身的数据和账号不受影响。之后想用可以重新添加。",
+                    style = DvType.Caption,
+                    color = p.muted,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("删除", color = p.danger)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = p.muted)
+            }
+        },
+    )
 }

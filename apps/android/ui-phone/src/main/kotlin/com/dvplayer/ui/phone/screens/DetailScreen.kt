@@ -4,9 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,7 +41,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -64,14 +68,16 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvOnImage
-import com.dvplayer.design.DvPalettes
+import com.dvplayer.design.DvSafeTop
+import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
-import com.dvplayer.design.LocalDvPalette
 import com.dvplayer.design.DvType
 import com.dvplayer.design.LocalDvWindow
 import com.dvplayer.design.TabReserve
 import com.dvplayer.design.clickableNoRipple
+import com.dvplayer.design.pressScale
 import com.dvplayer.ui.phone.data.PhoneRepository
+import com.dvplayer.ui.phone.data.TrackLabels
 import com.dvplayer.ui.phone.data.TrackPrefs
 import com.dvplayer.ui.phone.ui.HeroBackdrop
 import com.dvplayer.ui.phone.ui.runtimeLabel
@@ -93,13 +99,10 @@ fun DetailScreen(
     onBack: () -> Unit,
     onPlay: (String, String?) -> Unit,
 ) {
-    // 详情页整页压在大图（它的模糊版）上。深色主题照旧用深色调色板；
-    // 浅色主题下背景压白雾、正文和卡片都走浅色，否则「浅色模式」打开还是
-    // 一整页黑底白字。图上的文字色由 DvPalette.onImage* 一组扩展决定。
-    val palette = if (isSystemInDarkTheme()) DvPalettes.Dark else DvPalettes.Light
-    CompositionLocalProvider(LocalDvPalette provides palette) {
-        DetailBody(repo = repo, itemId = itemId, onBack = onBack, onPlay = onPlay)
-    }
+    // 详情页整页压在大图（它的模糊版）上：浅色主题下背景压白雾、正文和卡片走浅色，
+    // 深色主题照旧。深浅和强调色都跟随 App 设置（不能自己读系统主题——那样在
+    // 「固定浅色 / 固定深色」下会和其它页不一致，主题色也会掉回默认蓝）。
+    DetailBody(repo = repo, itemId = itemId, onBack = onBack, onPlay = onPlay)
 }
 
 @Composable
@@ -166,7 +169,18 @@ private fun DetailBody(
                 people = repo.people(d.id)
 
                 // 媒体信息走源的真实轨道接口（视频/音频/字幕），不再用详情里那几个摘要字段拼。
-                mediaInfo = repo.mediaInfo(d.playItemId ?: d.id)
+                val info = repo.mediaInfo(d.playItemId ?: d.id)
+                mediaInfo = info
+                // 有字幕就默认选中文：没手动选过时按「简体 → 繁体 → 任意中文 →
+                // 服务器默认」挑一条（和桌面版 TrackPrefs.resolveSubtitle 一致）。
+                // 只改界面上的选中态，不写回 TrackPrefs——用户没表态，换一部片
+                // 还要按同一规则重新挑，不能把这部片的下标粘到下一部片上。
+                if (info != null) {
+                    subtitleChoice = TrackLabels.resolveSubtitle(
+                        saved = TrackPrefs.subtitleIndex(context),
+                        subtitles = info.subtitles,
+                    )
+                }
 
                 // 续播点：剧集看有进度的那一集，电影看自己的播放记录。
                 val records = runCatching { repo.records() }.getOrDefault(emptyList())
@@ -195,13 +209,29 @@ private fun DetailBody(
     // 背景图实际占的高度（由 HeroBackdrop 量出来）：手机的文字从图下沿往下排，
     // 首帧还没量到时先按 240dp 兜底。
     var backdropImageHeight by remember(itemId) { mutableStateOf(0.dp) }
-    val textTopPadding = if (twoColumn) {
-        0.dp
-    } else if (backdropImageHeight > 0.dp) {
-        backdropImageHeight + 30.dp
-    } else {
-        240.dp
+    // 没有剧照 / 海报的条目（本地文件、源没刮到图）不要留那 240dp 的空位：
+    // 图高量到 0 就说明确实没图，正文直接从顶上排。详情还没回来时先按有图算，
+    // 免得首帧先塌下去再撑开。
+    val hasHero = detail?.let {
+        !(it.backdropPath ?: it.posterPath).isNullOrBlank()
+    } ?: true
+    val textTopPadding = when {
+        twoColumn -> 0.dp
+        // 图片底边已经渐隐到页面底色，文字紧贴着排即可——中间留白会断开
+        // 「图 → 文字」的连贯性（用户看到的那块空白就是它）。
+        backdropImageHeight > 0.dp -> backdropImageHeight + 8.dp
+        hasHero -> 248.dp
+        else -> 30.dp
     }
+    // 手机：信息层是一张压在图上沿的板子——从图下沿往上盖 [sheetOverlap]，
+    // 图的下边缘收在板子后面，不再是一条「渐变刚好走完」的直线。
+    // 平板是双栏、文字本来就压在模糊图上，不套这层。
+    //
+    // [sheetOverlap] 只用来「收边」：压在图上那一小段是为了让图的下沿不要
+    // 硬切，不能大——压得越多，图上的人/物就被雾化得越高，看着像被拉长了。
+    // 过渡带的高度交给 [GlassTail] 那条模糊尾带，它在图片下方，不碰图片本身。
+    val sheetOverlap = 24.dp
+    val sheetTop = if (twoColumn) 0.dp else (textTopPadding - 8.dp - sheetOverlap).coerceAtLeast(0.dp)
 
     val d = detail
     val playTarget = d?.playItemId ?: d?.singleChildId ?: itemId
@@ -238,9 +268,37 @@ private fun DetailBody(
                         imageOnly = true,
                         // 手机的文字从图下沿往下排；图高由背景量出来回调上来。
                         onImageHeight = { backdropImageHeight = it },
+                        // 图下面接一条糊掉的延续，板子的半透明渐变压在它上面。
+                        glassTail = true,
                     )
                 }
-                Column(modifier = Modifier.fillMaxWidth()) {
+                // 内容整块往上提 sheetOverlap，压在图上 = 一张信息板。
+                //
+                // 板子不是一块纯色：一层半透明渐变（从「全透」压到页面底色）
+                // + 一小段强调色冷光。渐变的头 56dp 压在剧照上（图被压暗但还
+                // 看得见），后面压的是 HeroBackdrop 接在图下面的模糊尾带，所以
+                // 颜色从图里一路流进页面底色——这才是「玻璃」，而不是一条把图
+                // 切开的实心板。
+                //
+                // 这里**不能**给板子裁圆角：圆角会把渐变也裁掉，于是圆角处的
+                // 压暗突然消失，看起来就像板子在图上投了一道弧形阴影。
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = sheetTop)
+                        .then(
+                            if (twoColumn || !hasHero) {
+                                // 双栏不套板子；没有图时也没东西可压，画出来只是
+                                // 凭空多一道高光线。
+                                Modifier
+                            } else {
+                                // 颜色延续带已经在 HeroBackdrop 的位图里渐变到页面
+                                // 底色了（图片 → 底边色 → 背景色），这里再压一层
+                                // 半透明渐变只会把过渡带重复压暗一次，反而更脏。
+                                Modifier
+                            },
+                        ),
+                ) {
                     // 平板：左海报 + 右信息并排，标题不再孤零零地漂在大图上；
                     // 手机（compact）保持原样：图 240dp，文字照旧往下排。
                     Row(
@@ -248,7 +306,7 @@ private fun DetailBody(
                             .fillMaxWidth()
                             .padding(
                                 start = if (twoColumn) 32.dp else 0.dp,
-                                top = if (twoColumn) 88.dp else 0.dp,
+                                top = if (twoColumn) 88.dp else sheetOverlap + 8.dp,
                             ),
                         horizontalArrangement = Arrangement.spacedBy(if (twoColumn) 28.dp else 0.dp),
                         verticalAlignment = Alignment.Top,
@@ -268,7 +326,6 @@ private fun DetailBody(
                                 .padding(
                                     start = if (twoColumn) 0.dp else 20.dp,
                                     end = if (twoColumn) 32.dp else 20.dp,
-                                    top = textTopPadding,
                                     bottom = 0.dp,
                                 ),
                         ) {
@@ -600,7 +657,7 @@ private fun DetailBody(
             TrackPickerDialog(
                 title = "选择音轨",
                 options = mediaInfo?.audios.orEmpty().mapIndexed { index, audio ->
-                    index to (audio.title ?: languageLabel(audio.language) ?: "音轨 ${index + 1}")
+                    index to TrackLabels.audioName(audio.language, audio.title, audio.codec)
                 },
                 selected = audioChoice,
                 onPick = {
@@ -613,12 +670,17 @@ private fun DetailBody(
         }
 
         if (pickingSubtitle) {
+            val subtitleOptions = mediaInfo?.subtitles.orEmpty()
+            // 同名轨补序号（`中文 1` / `中文 2`），和播放页字幕面板一致。
+            val labels = TrackLabels.subtitleLabels(
+                subtitleOptions.map { it.language to it.title },
+            )
             TrackPickerDialog(
                 title = "选择字幕",
                 options = buildList {
                     add(TrackPrefs.SUBTITLE_OFF to "关闭字幕")
-                    mediaInfo?.subtitles.orEmpty().forEachIndexed { index, sub ->
-                        add(index to (sub.title ?: languageLabel(sub.language) ?: "字幕 ${index + 1}"))
+                    subtitleOptions.forEachIndexed { index, sub ->
+                        add(index to labels[index])
                     }
                 },
                 selected = if (subtitleChoice < 0) TrackPrefs.SUBTITLE_OFF else subtitleChoice,
@@ -631,11 +693,11 @@ private fun DetailBody(
             )
         }
 
-        // 返回：黑底半透明圆，压在图上。
+        // 返回：黑底半透明圆，压在图上。顶部让出刘海，别被镜头挡住。
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 16.dp, top = 10.dp)
+                .padding(start = 16.dp, top = 10.dp + DvSafeTop)
                 .size(36.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.40f))
@@ -654,26 +716,33 @@ private fun PlayPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // 压在剧照上时用白胶囊（macOS 的样子）；手机上浅色主题正文在浅底上，
-    // 白胶囊会糊掉，改强调色。
-    val light = onLightPage()
-    val bg = if (light) DvTheme.palette.accent else Color.White
-    val fg = if (light) DvTheme.palette.onAccent else Color.Black
+    // 强调色渐变胶囊：顶部提亮、底部压深，再加一圈白色细描边。纯白 / 纯黑
+    // 的实心胶囊在深色页面上像贴纸，渐变 + 描边才有「灯从上面打下来」的立体感。
+    val p = DvTheme.palette
+    val pillShape = RoundedCornerShape(percent = 50)
+    val fill = Brush.verticalGradient(
+        listOf(
+            lerp(p.accent, Color.White, 0.18f),
+            p.accent,
+            lerp(p.accent, Color.Black, 0.20f),
+        ),
+    )
     // 宽度写死：续播文案长短（第几集 / 时间）不再让按钮忽大忽小。
     Row(
         modifier = modifier
             .width(208.dp)
             .height(50.dp)
-            .clip(RoundedCornerShape(percent = 50))
-            .background(bg)
+            .clip(pillShape)
+            .background(fill)
+            .border(1.dp, Color.White.copy(alpha = 0.20f), pillShape)
             .clickableNoRipple(onClick),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        DvGlyph(glyph = DvGlyph.Play, tint = fg, sizeDp = 17)
+        DvGlyph(glyph = DvGlyph.Play, tint = p.onAccent, sizeDp = 17)
         Text(
             text,
-            color = fg,
+            color = p.onAccent,
             fontSize = DvType.SectionTitle.fontSize,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -699,7 +768,7 @@ private fun RoundAction(
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(48.dp)
                 .clip(RoundedCornerShape(percent = 50))
                 .background(
                     when {
@@ -721,7 +790,7 @@ private fun RoundAction(
                 // 这几个按钮压在照片上，不能用调色板里的灰（浅色主题下几乎看不见），
                 // 统一走白色 alpha，和 GlassAction 一致。
                 tint = if (active) p.accent else if (onLightPage()) p.text else DvOnImage.Icon,
-                sizeDp = 18,
+                sizeDp = 22,
                 strokeWidth = if (active) 0.085f else 0.07f,
             )
         }
@@ -785,12 +854,14 @@ private fun GlassAction(
 private fun EpisodeCard(ep: MediaItem, active: Boolean = false, onClick: () -> Unit) {
     val p = DvTheme.palette
     val number = ep.episodeNumber?.takeIf { it > 0 }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(DvSpace.PosterRadius)
+    val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .width(176.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickableNoRipple(onClick),
+            .clip(RoundedCornerShape(DvSpace.PosterRadius))
+            .clickableNoRipple(interaction, onClick)
+            .pressScale(interaction, pressed = 0.96f),
     ) {
         Box(
             modifier = Modifier
@@ -804,6 +875,7 @@ private fun EpisodeCard(ep: MediaItem, active: Boolean = false, onClick: () -> U
             if (number != null) {
                 Text(
                     "E%02d".format(number),
+                    fontSize = DvType.Badge.fontSize,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     modifier = Modifier
@@ -835,7 +907,7 @@ private fun EpisodeCard(ep: MediaItem, active: Boolean = false, onClick: () -> U
         Text(
             if (number != null) "第 $number 集" else cleanTitle(ep.title),
             fontSize = DvType.Caption.fontSize,
-            color = if (active) p.accent else p.text,
+            color = if (active) p.accentInk else p.text,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
@@ -941,16 +1013,36 @@ private fun ActionPill(
 /** 图上的一行小标签：white 0.18 底。 */
 @Composable
 private fun Chip(text: String) {
+    val p = DvTheme.palette
+    val onImage = LocalDvWindow.current.medium
+    val shape = RoundedCornerShape(5.dp)
     Text(
         text = text,
+        // 规格全是拉丁（720p / SDR / 1080×1920）；「26 集」的汉字会自然回落系统字体。
         fontSize = DvType.Caption.fontSize,
-        color = photoText(),
+        color = if (onImage) DvOnImage.Primary else p.subtle,
         modifier = Modifier
-            .clip(RoundedCornerShape(5.dp))
-            // 浅色主题的正文在浅底上：胶囊要立得住，否则和底色糊在一起。
+            .clip(shape)
+            // 落在板子上时用「一档浅底 + 1dp 发丝边」：深色下原来的白 0.22
+            // 是一块实心灰，和纯黑背景拼在一起很硬。
             .background(
-                if (onLightPage()) DvTheme.palette.glassPill
-                else Color.White.copy(alpha = 0.22f),
+                when {
+                    onImage -> Color.White.copy(alpha = 0.18f)
+                    p.isDark -> Color.White.copy(alpha = 0.06f)
+                    else -> p.surface
+                },
+            )
+            .then(
+                if (onImage) {
+                    Modifier
+                } else {
+                    Modifier.border(
+                        1.dp,
+                        if (p.isDark) Color.White.copy(alpha = 0.10f)
+                        else Color.Black.copy(alpha = 0.06f),
+                        shape,
+                    )
+                },
             )
             .padding(horizontal = 8.dp, vertical = 3.dp),
     )
@@ -989,7 +1081,18 @@ private fun SectionTitle(
             modifier = Modifier.weight(1f),
         )
         if (trailing != null) {
-            Text(trailing, fontSize = DvType.Caption.fontSize, color = p.faint)
+            Text(
+                trailing,
+                style = DvType.Micro,
+                color = p.faint,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(
+                        if (p.isDark) Color.White.copy(alpha = 0.07f)
+                        else Color.Black.copy(alpha = 0.045f),
+                    )
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
         }
     }
 }
@@ -1191,13 +1294,13 @@ private fun TrackPickerDialog(
                         Text(
                             label,
                             fontSize = DvType.Body.fontSize,
-                            color = if (index == selected) p.accent else p.text,
+                            color = if (index == selected) p.accentInk else p.text,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
                         if (index == selected) {
-                            DvGlyph(glyph = DvGlyph.CheckCircle, tint = p.accent, sizeDp = 16)
+                            DvGlyph(glyph = DvGlyph.CheckCircle, tint = p.accentInk, sizeDp = 16)
                         }
                     }
                 }
@@ -1211,24 +1314,6 @@ private fun TrackPickerDialog(
         },
         containerColor = p.surface,
     )
-}
-
-/** `zh` / `chi` 这类语言码转中文名，认不出就原样返回。 */
-private fun languageLabel(code: String?): String? {
-    val raw = code?.trim().orEmpty()
-    if (raw.isEmpty()) return null
-    return when (raw.lowercase()) {
-        "zh", "chi", "zho", "zh-cn", "zh-hans" -> "中文"
-        "zh-tw", "zh-hant" -> "繁体中文"
-        "en", "eng" -> "英语"
-        "ja", "jpn" -> "日语"
-        "ko", "kor" -> "韩语"
-        "fr", "fra", "fre" -> "法语"
-        "de", "deu", "ger" -> "德语"
-        "es", "spa" -> "西班牙语"
-        "ru", "rus" -> "俄语"
-        else -> raw
-    }
 }
 
 /** 秒 → `H:MM:SS` / `M:SS`，和桌面的 MediaText.duration 一样。 */
