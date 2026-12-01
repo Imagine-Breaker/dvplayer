@@ -30,15 +30,8 @@ class DvPlayerAndroidApplicationConventionPlugin : Plugin<Project> {
                     targetSdk = AndroidBaseline.TARGET_SDK
                     vectorDrawables.useSupportLibrary = true
 
-                    ndk {
-                        // 只发 arm64-v8a。x86_64 只在本机 16KB 页模拟器调试时才
-                        // 需要，显式 -Pdvplayer.debugAbi=x86_64 才带上（产物会白占
-                        // 两份 .so 的体积，libmpv.so 一份就 28MB）。
-                        abiFilters.add("arm64-v8a")
-                        if (target.providers.gradleProperty("dvplayer.debugAbi").orNull == "x86_64") {
-                            abiFilters.add("x86_64")
-                        }
-                    }
+                    // ABI 由下面的 splits 决定；同时设置 abiFilters 会和 splits
+                    // 冲突（AGP 直接报错），所以这里不再写 ndk.abiFilters。
                 }
 
                 compileOptions {
@@ -53,6 +46,21 @@ class DvPlayerAndroidApplicationConventionPlugin : Plugin<Project> {
                     }
                     resources {
                         excludes += "/META-INF/{AL2.0,LGPL2.1}"
+                    }
+                }
+
+                // 按 ABI 拆包：每个架构一个 APK，谁也不白带别人的 .so。
+                // 发版只编 arm64；x86_64 只在 -Pdvplayer.debugAbi=x86_64 时
+                // （16KB 页模拟器）额外出一份。不生成 universal APK。
+                splits {
+                    abi {
+                        isEnable = true
+                        reset()
+                        include("arm64-v8a")
+                        if (target.providers.gradleProperty("dvplayer.debugAbi").orNull == "x86_64") {
+                            include("x86_64")
+                        }
+                        isUniversalApk = false
                     }
                 }
 
