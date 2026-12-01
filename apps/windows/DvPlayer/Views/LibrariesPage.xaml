@@ -295,13 +295,10 @@
               </Grid.Clip>
 
               <!--
-                Hero 底图两层，按有没有横版图二选一（ShowHeroAsync 里切）：
-                · 有横版图 → HeroFit 完整大图 UniformToFill 铺满。横幅比 16:9 宽，
-                  上下各裁一截，但图本身是清晰的（用户 2026-12-01 选「参考 mac」）。
-                · 只有竖海报 → HeroBlur 放大模糊铺满。竖图铺满会裁成一条窄图，
-                  反正完整海报已经在左边卡片里露出来了。
-                2026-12-01 曾经一律只留模糊层（以为和左海报卡重复），结果整块
-                横幅一片糊，用户报「正常的大图都被模糊了」，完整图必须留着。
+                Hero 底图一律虚化铺满，当氛围用（同 mac 的 bannerBackdrop：blurOnly）。
+                清晰的整张图由左侧海报卡负责露出——底图再清晰，大字压上去只会更乱。
+                有横版图用横版图，没有就退回竖海报（backdrop ?? poster）：
+                竖图铺满要裁掉大半，虚化之后只剩一层颜色，反而看不出裁切。
               -->
               <Border x:Name="HeroBackdrop" Background="{DynamicResource SurfaceBrush}"
                       RenderOptions.BitmapScalingMode="HighQuality" />
@@ -313,28 +310,15 @@
                   <ImageBrush Stretch="UniformToFill" />
                 </Border.Background>
               </Border>
-              <Border x:Name="HeroFit" Visibility="Collapsed"
-                      RenderOptions.BitmapScalingMode="HighQuality">
+              <!-- 换帧时的交叉淡入：新的一帧从 0 淡到 1，结束后落到上面那层。 -->
+              <Border x:Name="HeroFade" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False">
+                <Border.Effect>
+                  <BlurEffect Radius="48" KernelType="Gaussian" />
+                </Border.Effect>
                 <Border.Background>
                   <ImageBrush Stretch="UniformToFill" />
                 </Border.Background>
               </Border>
-              <!-- 换帧时的交叉淡入：模糊层 + 完整图一起淡入，结束后落到上面两层。 -->
-              <Grid x:Name="HeroFade" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False">
-                <Border x:Name="HeroFadeBlur">
-                  <Border.Effect>
-                    <BlurEffect Radius="48" KernelType="Gaussian" />
-                  </Border.Effect>
-                  <Border.Background>
-                    <ImageBrush Stretch="UniformToFill" />
-                  </Border.Background>
-                </Border>
-                <Border x:Name="HeroFadeFit">
-                  <Border.Background>
-                    <ImageBrush Stretch="UniformToFill" />
-                  </Border.Background>
-                </Border>
-              </Grid>
 
               <!-- 两层压暗（§1.3，同 mac bannerBackdrop）：左侧 86→55→12 给海报卡
                    和文字留出可读区，底部 0→35 收底。固定 0A0A0E 不跟外观——

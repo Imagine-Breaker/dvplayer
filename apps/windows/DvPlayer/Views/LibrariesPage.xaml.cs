@@ -1385,16 +1385,13 @@ public partial class LibrariesPage : Page
         // 海报卡跟着换（竖版海报，整张装进不裁切）。
         UpdateHeroPoster(hero);
 
-        // 底图用横版图；没有横版图时退回海报（同 mac 的 `backdrop ?? poster`），
-        // 虚化后至少还有氛围，不会是一块纯色。
+        // 底图一律虚化当氛围：横版图优先，没有就退回海报（同 mac 的 `backdrop ?? poster`）。
+        // 清晰的整张图由左侧海报卡负责露出。
         var artPath = hero.BackdropPath ?? hero.PosterPath;
-        var hasBackdrop = !string.IsNullOrWhiteSpace(hero.BackdropPath);
 
         // 同一张图已经在背景上了，就不必再淡入一次（实时数据回来时会走这里）。
-        // 也要看当前落在哪一层：图换了角色（海报 → 横版图）时必须重画。
-        var shownOnFit = HeroFit.Visibility == Visibility.Visible;
         if (hero.Id == _shownHeroId && artPath == _shownHeroPath &&
-            HeroBlur.Background is ImageBrush && shownOnFit == hasBackdrop)
+            HeroBlur.Background is ImageBrush)
         {
             return;
         }
@@ -1410,20 +1407,10 @@ public partial class LibrariesPage : Page
             return;
         }
 
-        // 底图分两种（用户 2026-12-01 定）：
-        // · 有横版图 → 完整大图 UniformToFill 铺满，左右各裁一点，但图本身是清晰的
-        //   （之前只留模糊层，整块横幅一片糊，用户报「正常的大图都被模糊了」）。
-        // · 只有竖版海报（没刮到横图）→ 海报铺满会被裁成一条窄图，这时才用模糊氛围，
-        //   反正完整海报已经在左边卡片里露出来了。
         var blur = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
         blur.Freeze();
-        var fit = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
-        fit.Freeze();
 
-        HeroFadeBlur.Background = blur;
-        HeroFadeBlur.Visibility = hasBackdrop ? Visibility.Collapsed : Visibility.Visible;
-        HeroFadeFit.Background = fit;
-        HeroFadeFit.Visibility = hasBackdrop ? Visibility.Visible : Visibility.Collapsed;
+        HeroFade.Background = blur;
         HeroFade.Visibility = Visibility.Visible;
         HeroFade.BeginAnimation(OpacityProperty,
             new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(320))
@@ -1439,9 +1426,7 @@ public partial class LibrariesPage : Page
 
         // 动画结束把图落到下层，下一次还能从 0 淡入。
         HeroBlur.Background = blur;
-        HeroBlur.Visibility = hasBackdrop ? Visibility.Collapsed : Visibility.Visible;
-        HeroFit.Background = fit;
-        HeroFit.Visibility = hasBackdrop ? Visibility.Visible : Visibility.Collapsed;
+        HeroBlur.Visibility = Visibility.Visible;
         _shownHeroId = hero.Id;
         _shownHeroPath = artPath;
         HeroFade.BeginAnimation(OpacityProperty, null);
