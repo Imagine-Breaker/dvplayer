@@ -633,29 +633,81 @@ public partial class LibrariesPage : Page
 
         if (details is { Count: > 0 })
         {
-            _heroPool.AddRange(details
-                .Where(d => !string.IsNullOrWhiteSpace(d.BackdropPath) ||
-                            !string.IsNullOrWhiteSpace(d.PosterPath))
-                // 有横版图的排前面：竖版海报裁成横幅会放大、也不好看。
-                .OrderBy(d => string.IsNullOrWhiteSpace(d.BackdropPath) ? 1 : 0)
-                .ThenByDescending(d => HeroQuality(d.Title))
-                .ThenBy(d => string.IsNullOrWhiteSpace(d.Overview) ? 1 : 0)
-                .ThenByDescending(d => d.Rating ?? 0)
-                // 同标题跨源去重：排序已把高清顶在前面，留第一条。
-                .GroupBy(d => HeroTitleKey(d.Title))
-                .Select(g => g.First())
-                .Take(8)
-                .Select(ToHero));
+            var picked = HeroSpread(
+                details
+                    .Where(d => !string.IsNullOrWhiteSpace(d.BackdropPath) ||
+                                !string.IsNullOrWhiteSpace(d.PosterPath))
+                    // 有横版图的排前面：竖版海报裁成横幅会放大、也不好看。
+                    .OrderBy(d => string.IsNullOrWhiteSpace(d.BackdropPath) ? 1 : 0)
+                    .ThenByDescending(d => HeroQuality(d.Title))
+                    .ThenBy(d => string.IsNullOrWhiteSpace(d.Overview) ? 1 : 0)
+                    .ThenByDescending(d => d.Rating ?? 0)
+                    // 同标题跨源去重：排序已把高清顶在前面，留第一条。
+                    .GroupBy(d => HeroTitleKey(d.Title))
+                    .Select(g => g.First())
+                    .ToList(),
+                d => LibrarySourceOf(d.Id),
+                d => d.Title);
+
+            _heroPool.AddRange(picked.Take(8).Select(ToHero));
             return;
         }
 
-        _heroPool.AddRange(pages
-            .SelectMany(p => p.Items)
-            .Where(item => !string.IsNullOrWhiteSpace(item.PosterPath))
-            .GroupBy(item => HeroTitleKey(item.Title))
-            .Select(g => g.First())
+        _heroPool.AddRange(HeroSpread(
+                pages.SelectMany(p => p.Items
+                        .Where(item => !string.IsNullOrWhiteSpace(item.PosterPath)))
+                    .ToList(),
+                item => item.SourceId,
+                item => item.Title)
             .Take(8)
             .Select(ToHeroFromItem));
+    }
+
+    /// <summary>
+    /// 「全部源」下让各库都有机会进 Hero：按来源轮流取、每来源最多两条
+    /// （mac `buildHeroPool` 的 perSource &lt; 2 同精神）。
+    /// 单源范围不动，照原顺序返回——已验收的单源轮播不能因为这个改动变样。
+    /// 按顺序取前 8 条会全落在第一个有海报的库里，「全部源」看着只有一个库。
+    /// </summary>
+    private static IEnumerable<T> HeroSpread<T>(
+        IReadOnlyList<T> items, Func<T, string?> sourceOf, Func<T, string?> titleOf)
+    {
+        if (AppServices.Instance.Settings.LastSourceId != MainWindow.ScopeAll)
+        {
+            return items;
+        }
+
+        const int perSource = 2;
+        var groups = items
+            .GroupBy(item => sourceOf(item) ?? "")
+            .Select(g => g.Take(perSource).ToList())
+            .ToList();
+
+        var rounds = groups.Count == 0 ? 0 : groups.Max(g => g.Count);
+        var spread = new List<T>(items.Count);
+        for (var round = 0; round < rounds; round++)
+        {
+            foreach (var group in groups)
+            {
+                if (round < group.Count)
+                {
+                    spread.Add(group[round]);
+                }
+            }
+        }
+
+        // 轮流取之后同标题可能又被拉到一起，去重放在最后。
+        return spread
+            .GroupBy(item => HeroTitleKey(titleOf(item)))
+            .Select(g => g.First())
+            .ToList();
+    }
+
+    /// <summary>条目 id 形如「源id:内部 id」，取前面的源 id；取不到就返回 null。</summary>
+    private static string? LibrarySourceOf(string? itemId)
+    {
+        var colon = (itemId ?? "").IndexOf(':');
+        return colon > 0 ? itemId![..colon] : null;
     }
 
     /// <summary>标题归一化键：跨源的同名条目（空格/大小写/标点差异）算一个。</summary>
@@ -816,9 +868,17 @@ public partial class LibrariesPage : Page
             return;
         }
 
-        var ids = pages
-            .SelectMany(p => p.Items)
-            .Where(item => !string.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase))
+        // 候选必须「有图」，且「全部源」下按来源轮流取（每来源两条）：全部源下
+        // 列表第一页可能是本地样片（一个海报都没有），按顺序取前 6 条会把池子换
+        // 成空的——横幅停在用竖版海报硬撑的那一帧，左右箭头点了也没反应（用户报
+        // 「全部源 hero 不对」）。
+        var ids = HeroSpread(
+                pages.SelectMany(p => p.Items
+                        .Where(item => !string.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase))
+                        .Where(item => !string.IsNullOrWhiteSpace(item.PosterPath)))
+                    .ToList(),
+                item => item.SourceId,
+                item => item.Title)
             .Select(item => item.Id)
             .Distinct()
             .Take(6)
@@ -862,14 +922,33 @@ public partial class LibrariesPage : Page
 
         Trace("hero 详情补齐");
 
-        var currentId = _heroPool.Count > 0
-            ? _heroPool[Math.Clamp(_heroIndex, 0, _heroPool.Count - 1)].Id
+        var previous = _heroPool.ToList();
+        var currentId = previous.Count > 0
+            ? previous[Math.Clamp(_heroIndex, 0, previous.Count - 1)].Id
             : null;
 
         ApplyHeroPool(list, pages);
         if (_heroPool.Count == 0)
         {
+            // 详情全都没有图（本地样片就是这种）：保留原来那池海报版，
+            // 别把横幅清空——清了之后箭头 / 圆点全废。
+            _heroPool.AddRange(previous);
             return;
+        }
+
+        // mac 是 merge 不是 replace：详情补齐只是把候选换成高清版，
+        // 原来那些还能用的留在后面凑圆点。
+        foreach (var hero in previous)
+        {
+            if (_heroPool.Count >= 8)
+            {
+                break;
+            }
+
+            if (_heroPool.All(h => h.Id != hero.Id))
+            {
+                _heroPool.Add(hero);
+            }
         }
 
         // 同一条目就原地换成横版高清图，圆点位置尽量不动。
@@ -1302,6 +1381,19 @@ public partial class LibrariesPage : Page
     private void OnHeroPrev(object sender, RoutedEventArgs e) => StepHero(-1);
 
     private void OnHeroNext(object sender, RoutedEventArgs e) => StepHero(1);
+
+    /// <summary>
+    /// 截图巡检用：走「点右箭头」同一条路径翻一帧，返回当前帧标题与池子大小。
+    /// 回归：全部源下详情补齐把池子换空，箭头点了没反应。
+    /// </summary>
+    public string StepHeroForShot(int delta = 1)
+    {
+        StepHero(delta);
+        var title = _heroPool.Count > 0
+            ? _heroPool[Math.Clamp(_heroIndex, 0, _heroPool.Count - 1)].Title
+            : "(empty)";
+        return $"pool={_heroPool.Count} index={_heroIndex} title={title}";
+    }
 
     private void OnHeroEnter(object sender, MouseEventArgs e)
     {

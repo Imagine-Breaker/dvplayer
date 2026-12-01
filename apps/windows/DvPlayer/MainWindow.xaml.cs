@@ -1992,6 +1992,19 @@ public partial class MainWindow : FluentWindow
                 await Task.Delay(400);
             }
 
+            // --hero-next N：走「点右箭头」同一条路径翻 N 帧，每帧存一张。
+            // 回归：全部源下详情补齐把 hero 池换空，箭头点了没反应（用户报）。
+            if (tag == "libraries" && ContentFrame.Content is LibrariesPage stepPage &&
+                int.TryParse(ArgumentAfter("--hero-next"), out var steps) && steps > 0)
+            {
+                for (var step = 1; step <= steps; step++)
+                {
+                    Trace.Write($"hero step {step} {stepPage.StepHeroForShot()}");
+                    await Task.Delay(1800);
+                    UiCapture.Save(this, Path.Combine(dir, $"libraries-hero{step}.png"));
+                }
+            }
+
             // --scroll <像素>：把服务器首页往下滚，检查横幅下面的分组行。
             if (int.TryParse(ArgumentAfter("--scroll"), out var offset) && offset > 0 &&
                 ContentFrame.Content is LibrariesPage scrollPage)
