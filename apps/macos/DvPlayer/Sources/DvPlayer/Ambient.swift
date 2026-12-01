@@ -154,24 +154,36 @@ struct AmbientArtwork: View {
     var corner: CGFloat = 10
     /// 完全没图时的字母垫底（每日推荐可能连海报都没有）。
     var fallbackText: String = ""
+    /// 只画模糊氛围层，不叠完整图（Hero 横幅底：海报卡已经负责露出整张图了）。
+    var blurOnly: Bool = false
     @State private var image: NSImage?
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 if let image {
-                    // 环境层：同源放大裁切 + 高斯模糊。
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .blur(radius: 48, opaque: true)
-                        .opacity(0.85)
-                    // 主体：完整图居中，不裁切。
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: geo.size.width, height: geo.size.height)
+                    if blurOnly {
+                        // 只铺氛围：放大裁切 + 高斯模糊。
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .blur(radius: 48, opaque: true)
+                            .opacity(0.85)
+                    } else {
+                        // 环境层：同源放大裁切 + 高斯模糊。
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .blur(radius: 48, opaque: true)
+                            .opacity(0.85)
+                        // 主体：完整图居中，不裁切。
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                    }
                 } else {
                     Palette.gradient(for: url ?? fallbackText)
                     if !fallbackText.isEmpty {

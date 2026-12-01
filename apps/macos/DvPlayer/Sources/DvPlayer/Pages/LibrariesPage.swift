@@ -30,6 +30,8 @@ struct HeroItem: Identifiable {
     let kind: String
     let sourceId: String
     let sourceName: String
+    /// 原名（《Coward》这种）：参考图版式里副标题位置显示。
+    var originalTitle: String?
     /// 只用于排序（有横版图 > 评分高），界面上不显示。
     var rating: Double = 0
     /// 未看完的记录（不在「继续观看」行里的那些旧进度）：主按钮变「继续观看 · 第 N 集」。
@@ -264,79 +266,98 @@ struct LibrariesPage: View {
 
     // MARK: - 聚焦横幅
 
+    /// 版式（2026-12-01 用户给的参考图）：**左竖版海报卡 + 右侧文字**，
+    /// 整块横幅用横版图虚化铺底。
+    ///
+    /// 以前是「整张横版图铺满 + 文字压左下角」：横幅 2.87:1、横版图 16:9，
+    /// 横图铺满要上下裁一截；没有横版图时只有竖海报，被裁成一条竖直窄图，
+    /// 每帧都显得怪。海报卡露出来之后，竖图有地方好好显示，横图只管氛围。
     private func heroBanner(_ item: HeroItem, height: CGFloat) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            bannerArt(item)
+        // 海报卡高度跟着横幅走，留出上下边距。
+        let posterH = min(height - 56, 300)
+        let posterW = (posterH / 1.5).rounded()
 
-            // 左下文案压暗（§1.3 BannerScrim）：横向 70→35→0 + 底部收底 0→55。
-            LinearGradient(stops: [
-                .init(color: Color(hex: 0x0A0A0E, alpha: 0.70), location: 0),
-                .init(color: Color(hex: 0x0A0A0E, alpha: 0.35), location: 0.45),
-                .init(color: Color(hex: 0x0A0A0E, alpha: 0), location: 0.78),
-            ], startPoint: .leading, endPoint: .trailing)
+        return ZStack(alignment: .bottomLeading) {
+            bannerBackdrop(item)
 
-            LinearGradient(colors: [.clear, Color(hex: 0x0A0A0E, alpha: 0.55)],
-                           startPoint: .top, endPoint: .bottom)
+            // 文字压在左半边：海报卡占住左边，文字整体右移。
+            HStack(alignment: .center, spacing: 24) {
+                heroPosterCard(item, width: posterW, height: posterH)
 
-            VStack(alignment: .leading, spacing: 10) {
-                // kicker：跨源轮播时标注这一帧来自哪台服务器。单源不标（同 Windows）。
-                if isAll, !item.sourceName.isEmpty {
-                    Text("\(item.sourceName) · 今日主推")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .tracking(1)
-                        .foregroundStyle(Theme.onImageFaint)
-                }
-
-                Text(item.title)
-                    .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(Theme.onImageText)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-
-                if !item.meta.isEmpty {
-                    Text(item.meta)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.onImageSecondary)
-                }
-
-                if !item.chips.isEmpty {
-                    HStack(spacing: 8) {
-                        ForEach(item.chips, id: \.self) { chip in
-                            bannerChip(chip)
-                        }
+                VStack(alignment: .leading, spacing: 9) {
+                    // kicker：跨源轮播时标注这一帧来自哪台服务器。单源不标（同 Windows）。
+                    if isAll, !item.sourceName.isEmpty {
+                        Text(item.sourceName)
+                            .font(.system(size: 11, weight: .semibold))
+                            .tracking(0.8)
+                            .foregroundStyle(Theme.onAccent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 5))
                     }
-                }
 
-                if let overview = item.overview, !overview.isEmpty {
-                    Text(overview)
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(Theme.onImageSecondary)
+                    Text(item.title)
+                        .font(.system(size: 32, weight: .semibold))
+                        .foregroundStyle(Theme.onImageText)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                        .frame(maxWidth: 620, alignment: .leading)
-                }
 
-                HStack(spacing: 10) {
-                    heroPrimaryButton(item)
-
-                    Button {
-                        openHero()
-                    } label: {
-                        Text("详情")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(Theme.onImageText)
-                            .padding(.horizontal, 16)
-                            .frame(height: 38)
-                            .background(Theme.onImagePillBg, in: Capsule())
-                            .overlay(Capsule().stroke(Theme.onImageStroke, lineWidth: 1))
+                    if let original = item.originalTitle,
+                       !original.isEmpty,
+                       original.caseInsensitiveCompare(item.title) != .orderedSame {
+                        Text(original)
+                            .font(.system(size: 15))
+                            .foregroundStyle(Theme.onImageSecondary)
+                            .lineLimit(1)
                     }
-                    .buttonStyle(.plain)
+
+                    if !item.meta.isEmpty {
+                        Text(item.meta)
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.onImageSecondary)
+                    }
+
+                    if !item.chips.isEmpty {
+                        HStack(spacing: 8) {
+                            ForEach(item.chips, id: \.self) { chip in
+                                bannerChip(chip)
+                            }
+                        }
+                    }
+
+                    if let overview = item.overview, !overview.isEmpty {
+                        Text(overview)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.onImageSecondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: 560, alignment: .leading)
+                    }
+
+                    HStack(spacing: 10) {
+                        heroPrimaryButton(item)
+
+                        Button {
+                            openHero()
+                        } label: {
+                            Text("详情")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(Theme.onImageText)
+                                .padding(.horizontal, 16)
+                                .frame(height: 38)
+                                .background(Theme.onImagePillBg, in: Capsule())
+                                .overlay(Capsule().stroke(Theme.onImageStroke, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.top, 6)
                 }
-                .padding(.top, 4)
+                .frame(maxWidth: 640, alignment: .leading)
+
+                Spacer(minLength: 0)
             }
-            .padding(28)
-            // 让开右侧轮播圆点那一角。
-            .padding(.trailing, 60)
+            .padding(.horizontal, 32)
+            .padding(.vertical, 28)
 
             if heroes.count > 1 {
                 HStack(spacing: 0) {
@@ -378,11 +399,42 @@ struct LibrariesPage: View {
         .animation(.easeInOut(duration: 0.45), value: heroIndex)
     }
 
-    /// v3（§6.9）：有横版图整图按宽适配、不左右裁；只有海报 = 海报居中 + 同源模糊铺底。
-    private func bannerArt(_ item: HeroItem) -> some View {
-        AmbientArtwork(url: item.backdrop ?? item.poster,
-                       corner: 0,
-                       fallbackText: item.title)
+    /// 左侧竖版海报卡：整张海报等比装进，不裁切（参考图的做法）。
+    private func heroPosterCard(_ item: HeroItem, width: CGFloat, height: CGFloat) -> some View {
+        ZStack {
+            if let poster = item.poster, !poster.isEmpty {
+                AmbientArtwork(url: poster, corner: 10, fallbackText: item.title)
+            } else {
+                Palette.gradient(for: item.title)
+                Text(Palette.initial(for: item.title))
+                    .font(.system(size: 40, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.18))
+            }
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
+    }
+
+    /// 横幅底：横版图虚化铺满 + 左侧压暗（文字 / 海报卡那一半要能读清）。
+    /// 用 `blurOnly`：整张完整图由左侧海报卡负责露出，底图只当氛围。
+    private func bannerBackdrop(_ item: HeroItem) -> some View {
+        ZStack {
+            AmbientArtwork(url: item.backdrop ?? item.poster,
+                           corner: 0,
+                           fallbackText: item.title,
+                           blurOnly: true)
+
+            // 左侧压暗：文字区从 78% 降到中间 30%，右边留出画面。
+            LinearGradient(stops: [
+                .init(color: Color(hex: 0x0A0A0E, alpha: 0.86), location: 0),
+                .init(color: Color(hex: 0x0A0A0E, alpha: 0.55), location: 0.42),
+                .init(color: Color(hex: 0x0A0A0E, alpha: 0.12), location: 0.75),
+            ], startPoint: .leading, endPoint: .trailing)
+
+            LinearGradient(colors: [.clear, Color(hex: 0x0A0A0E, alpha: 0.35)],
+                           startPoint: .top, endPoint: .bottom)
+        }
     }
 
     private func bannerChip(_ text: String) -> some View {
@@ -820,6 +872,7 @@ struct LibrariesPage: View {
             kind: detail.kind,
             sourceId: sourceId,
             sourceName: sourceName(for: sourceId),
+            originalTitle: detail.originalTitle,
             rating: detail.rating ?? 0
         )
     }
@@ -836,6 +889,7 @@ struct LibrariesPage: View {
             kind: item.kind,
             sourceId: item.sourceId,
             sourceName: sourceName(for: item.sourceId),
+            originalTitle: nil,
             rating: item.rating ?? 0
         )
     }
@@ -872,6 +926,7 @@ struct LibrariesPage: View {
             kind: detail.kind.isEmpty ? base.kind : detail.kind,
             sourceId: base.sourceId,
             sourceName: base.sourceName,
+            originalTitle: detail.originalTitle ?? base.originalTitle,
             rating: detail.rating ?? base.rating,
             resume: base.resume
         )
@@ -906,6 +961,9 @@ struct LibrariesPage: View {
         }
 
         guard !Task.isCancelled, loadedScopeKey == scopeKey, !sampled.isEmpty else { return }
+
+        let withBackdrop = sampled.filter { !($0.backdropPath ?? "").isEmpty }
+        NSLog("[HeroSample] sampled=%ld withBackdrop=%ld", sampled.count, withBackdrop.count)
 
         let shown = shownRecordIds()
         var incoming: [HeroItem] = []
@@ -959,6 +1017,36 @@ struct LibrariesPage: View {
             }
         }
         heroes = Array(pool.prefix(heroPoolSize))
+        restoreHeroIndex(currentId)
+
+        // 补进来的占位条目还没取过详情，只有竖版海报——横幅里会被裁成一条
+        // 竖直的窄图（用户报「每个都怪怪的」）。这里再补一次详情，把它们
+        // 换成横版图；取不到横版图的保持原样，不影响轮播。
+        await upgradeMissingBackdrops(core: core, scopeKey: scopeKey)
+    }
+
+    /// 给池子里还没有横版图的条目补一次详情（最多 8 条，串行跑）。
+    private func upgradeMissingBackdrops(core: Core, scopeKey: String) async {
+        let missing = heroes.filter { ($0.backdrop ?? "").isEmpty }.map(\.id)
+        guard !missing.isEmpty else { return }
+
+        var fixed: [String: HeroItem] = [:]
+        for id in missing {
+            guard !Task.isCancelled, loadedScopeKey == scopeKey else { return }
+            guard let detail = try? await core.detail(id) else { continue }
+            guard !(detail.backdropPath ?? "").isEmpty else { continue }
+            let base = heroes.first(where: { $0.id == id })
+            var hero = mergeHero(base ?? heroFromDetail(detail), detail)
+            hero.resume = base?.resume
+            fixed[id] = hero
+        }
+
+        guard !Task.isCancelled, loadedScopeKey == scopeKey, !fixed.isEmpty else { return }
+        NSLog("[HeroBackdrop] 补到横版图 %ld / %ld", fixed.count, missing.count)
+
+        // 原地换：圆点位置不动，正在看的那一帧也不跳。
+        let currentId = currentHero?.id
+        heroes = heroes.map { fixed[$0.id] ?? $0 }
         restoreHeroIndex(currentId)
     }
 
