@@ -1069,7 +1069,9 @@
 
   <!-- 带图标的搜索框：Grid 里放图标 + TextBox + 占位文字 -->
   <Style x:Key="SearchBoxBorder" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <!-- 玻璃底（同 ☰ 胶囊 / mac 的 Theme.glassPanel），让氛围底透一点进来；
+         实色 SurfaceBrush 会在氛围页上切出一块死板深色。 -->
+    <Setter Property="Background" Value="{DynamicResource GlassPanelBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="10" />

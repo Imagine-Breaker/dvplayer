@@ -220,6 +220,9 @@ merge `Themes/Palette.Dark.xaml`，macOS 给播放窗设 `darkAqua`。
   不要再用 `{x:Null}` 把交互控件的焦点提示一起去掉；
 - **搜索框**：`SearchBoxBorder` + `SearchBoxInput` + `SearchBoxPlaceholder`，
   整块挂 `controls:SearchBoxFocus.Enabled="True"`（点图标 / 内边距也能开始输入）；
+  **底用 `GlassPanelBrush`（玻璃，mac `Theme.glassPanel` 同源），不要用实色
+  `SurfaceBrush`**——实色在氛围页上切出一块中性深色，用户 2026-12-01 要求
+  「搜索框加点透明度」（顶栏全局搜索 + 媒体库页内搜索都改）；
   搜索页**不再放页内搜索框**（2026-12-01）：查询词只有一个来源——顶栏全局
   搜索框，页内只留标题 / 最近搜索 / 结果，切到搜索页时把落盘的词回填顶栏框
   （不触发二次搜索），点历史标签同样回填；
