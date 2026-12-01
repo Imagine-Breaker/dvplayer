@@ -49,7 +49,7 @@ public static class AmbientTint
         // 页边带的观感问题不在强度（halving 会连氛围一起砍没，走过弯路），
         // 在采样主色过亮——封顶见 Sample 末尾。
         double high = ThemeService.IsLight ? 0.12 : 0.16;
-        double low = ThemeService.IsLight ? 0.07 : 0.08;
+        double low = ThemeService.IsLight ? 0.07 : 0.09;
         var brush = new LinearGradientBrush
         {
             StartPoint = new Point(0, 0),
@@ -57,7 +57,13 @@ public static class AmbientTint
         };
         brush.GradientStops.Add(new GradientStop(WithAlpha(c, high), 0));
         brush.GradientStops.Add(new GradientStop(WithAlpha(c, low), 0.5));
-        brush.GradientStops.Add(new GradientStop(Colors.Transparent, 1));
+        // 深色不渐隐到透明：mac 红主色低 alpha 下仍读得出红光，Windows 的
+        // 琥珀主色淡到透明后页底 / 右侧露大片中性黑，被用户点名「左边有
+        // 氛围光右边全黑」（2026-12-01 第三轮）——整页恒留一层氛围底色。
+        // 浅色白底没有黑区问题，保持渐隐。
+        brush.GradientStops.Add(ThemeService.IsLight
+            ? new GradientStop(Colors.Transparent, 1)
+            : new GradientStop(WithAlpha(c, low * 0.85), 1));
         brush.Freeze();
         return brush;
     }
@@ -128,20 +134,21 @@ public static class AmbientTint
                        primary.Item2 * 0.55 + accent.Item2 * 0.45,
                        primary.Item3 * 0.55 + accent.Item3 * 0.45);
         }
-        // 页边带的观感账（用户两轮反馈）：过亮 → 发灰「底色带」（报障1），
-        // 压太暗 → hero 四周显黑框（报障2）。mac 红 hero 天然「低亮度大色差」
-        // 所以怎么调都像氛围光；黄 / 白 hero 通道差小，要先把色差拉开
-        // （饱和度×2），再封顶亮度 0.50——带子读作暖光而非灰底或黑框。
+        // 页边带的观感账（用户三轮反馈）：过亮 → 发灰「底色带」（报障1），
+        // 压太暗 → hero 四周显黑框（报障2），淡到透明 → 页底大黑区（报障3）。
+        // mac 红 hero 天然「低亮度大色差」怎么调都像氛围光；黄 / 白 hero
+        // 通道差小，先把色差拉开（饱和度×2），亮度封顶放宽到 0.60——
+        // B 通道已压到 0，亮起来也是琥珀光不会再发灰（灰的根源是三通道齐亮）。
         // mac 侧不动（用户以 mac 现状为基线）。
         double lum = 0.2126 * primary.Item1 + 0.7152 * primary.Item2
                    + 0.0722 * primary.Item3;
-        double Sat(double c) => Math.Clamp(lum + (c - lum) * 2.0, 0, 1);
+        double Sat(double v) => Math.Clamp(lum + (v - lum) * 2.0, 0, 1);
         primary = (Sat(primary.Item1), Sat(primary.Item2), Sat(primary.Item3));
         lum = 0.2126 * primary.Item1 + 0.7152 * primary.Item2
             + 0.0722 * primary.Item3;
-        if (lum > 0.50)
+        if (lum > 0.60)
         {
-            double k = 0.50 / lum;
+            double k = 0.60 / lum;
             primary = (primary.Item1 * k, primary.Item2 * k, primary.Item3 * k);
         }
         return Color.FromRgb((byte)(primary.Item1 * 255),
