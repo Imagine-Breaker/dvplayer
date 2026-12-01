@@ -3019,8 +3019,6 @@ public partial class MainWindow : FluentWindow
             if (_mirrorSource is not null)
             {
                 _mirrorSource.HeroBackdropChanged -= OnHeroBackdrop;
-                // v3 氛围底跟首页 Hero 走：离开首页就清掉（对齐 macOS）。
-                AmbientTint.Apply(null);
             }
 
             _mirrorSource = page;
@@ -3030,6 +3028,13 @@ public partial class MainWindow : FluentWindow
                 ApplyRailMirror(page.CurrentHeroBackdrop);
                 AmbientTint.Apply(page.CurrentHeroBackdrop);
             }
+            else if (e.Content is not (SeriesPage or PersonPage or DailyDetailPage))
+            {
+                // 非详情页（搜索 / 记录 / 设置…）：离开首页清掉氛围底。
+                AmbientTint.Apply(null);
+            }
+            // 详情页保留刚离开的首页 Hero 氛围（mac 详情盖在首页上，tint
+            // 从不清；用户 2026-12-01 报「详情顶部的氛围色没有了」）。
         }
     }
 
