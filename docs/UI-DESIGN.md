@@ -399,6 +399,14 @@ merge `Themes/Palette.Dark.xaml`，macOS 给播放窗设 `darkAqua`。
   尺寸计算；`ScrollViewer` 里要给网格套一层 `StackPanel`（或在模板里撑满），
   否则 `ActualWidth` 可能停在内容自己的期望宽度，算少一列；
 - **图片**：海报按容器解码，不放大低分辨率图；Hero 优先横版图。
+- **macOS 点击命中三坑**（v3.1 用户报「点返回没反应」，实为整条左缘 224 宽死区）：
+  `clipped()` 只裁绘制**不改命中区**——rail 收起态面板滑出屏幕后，224×全高那块
+  仍截走正文左缘所有真实点击，滑出层必须配 `.allowsHitTesting(open)`；
+  铺在 `background` 上的 AppKit 探针（`ScrollStyleProbe`）默认 `hitTest` 返回
+  自己，透明铺满整页会吃掉底下全部 SwiftUI 点击，要 override 成返回 `nil`；
+  裸 `Image(systemName:)` 的 `Button` 命中区只有字形那一小块，`frame` 定出的
+  方块要补 `.contentShape(...)` 才整颗可点。验证要走 HID 真实点击
+  （`CGEventPost`），AXPress 走 action、绕开命中测试，测不出这三类问题。
 
 ## 4. 回归
 

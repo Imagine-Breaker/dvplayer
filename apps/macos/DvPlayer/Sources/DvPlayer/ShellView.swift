@@ -136,6 +136,9 @@ private struct RailView: View {
             panel
                 // 收起 = 整块面板滑进左缘裁剪窗口外（不是裁剩一条）。
                 .offset(x: open ? 0 : -Theme.railExpandedWidth)
+                // `clipped` 只裁绘制不改命中：滑出去了，224×全高那块还会
+                // 截走正文左缘（返回按钮、最左分类 tab）的真实点击。
+                .allowsHitTesting(open)
                 .animation(Theme.navSpring, value: open)
             // 展开时胶囊淡掉：面板头部自带窗口按钮，别出现两套红绿灯。
             pill
