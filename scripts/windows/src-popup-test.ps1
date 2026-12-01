@@ -8,6 +8,7 @@ Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class U32 {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 }
 "@
 
@@ -39,12 +40,19 @@ $auto = [System.Windows.Automation.AutomationElement]
 $cond = New-Object System.Windows.Automation.PropertyCondition($auto::AutomationIdProperty, "SourcePillButton")
 $el = $auto::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
 if ($null -eq $el) { Log "uia MISSING SourcePillButton"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; exit 1 }
+
+# hover 态：鼠标移到胶囊中心，描边只允许一圈（曾出现错位双框，用户报）
+$rect = $el.Current.BoundingRectangle
+[U32]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2)) | Out-Null
+Start-Sleep -m 700
+Shot "k1-hover-pill"
+
 try {
     $pat = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
     $pat.Invoke()
     Log "popup opened"
 } catch { Log "invoke fail: $_"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; exit 1 }
 Start-Sleep -m 1500
-Shot "k1-source-popup"
+Shot "k2-source-popup"
 Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 Log "DONE"

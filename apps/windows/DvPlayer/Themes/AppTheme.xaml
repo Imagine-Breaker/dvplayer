@@ -1261,17 +1261,19 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Border x:Name="Bd" Background="{DynamicResource SurfaceBrush}"
-                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
-                  CornerRadius="16" Padding="12,0,10,0">
-            <Grid>
-              <!-- hover 提亮：叠一圈半透明前景描边（色板没有现成的 strong line） -->
-              <Border x:Name="Hl" CornerRadius="15" BorderThickness="1"
-                      BorderBrush="{DynamicResource HairlineStrongBrush}"
-                      Visibility="Collapsed" />
-              <ContentPresenter VerticalAlignment="Center" />
-            </Grid>
-          </Border>
+          <!-- hover 高亮环必须和外框同心：以前 Hl 画在外框 Padding 里，被
+               12/10 收窄一圈，hover 时看到两个错位胶囊（用户报）。改成外框
+               同级覆盖层，padding 挪到 ContentPresenter 上。 -->
+          <Grid>
+            <Border x:Name="Bd" Background="{DynamicResource SurfaceBrush}"
+                    BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                    CornerRadius="16">
+              <ContentPresenter VerticalAlignment="Center" Margin="12,0,10,0" />
+            </Border>
+            <Border x:Name="Hl" CornerRadius="16" BorderThickness="1"
+                    BorderBrush="{DynamicResource HairlineStrongBrush}"
+                    Visibility="Collapsed" IsHitTestVisible="False" />
+          </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Hl" Property="Visibility" Value="Visible" />

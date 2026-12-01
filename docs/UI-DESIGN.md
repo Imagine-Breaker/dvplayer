@@ -411,6 +411,10 @@ merge `Themes/Palette.Dark.xaml`，macOS 给播放窗设 `darkAqua`。
   （`GlassPanelBrush` 这类「靠 Mica 垫底」的玻璃色）放进 Popup 就是真透视，
   页面文字会穿进弹窗看成重影、图标像叠了两个（v3.1 用户报）。
   Popup 底色一律用实色（`SurfaceBrush`，与取色器 / ComboBox 下拉一致）。
+- **hover 高亮环不能画在外框 `Padding` 里**：环会被 padding 收窄一圈，
+  hover 时看到两个错位胶囊（v3.1 源胶囊，用户报）。环要做外框的**同级
+  覆盖层**（同 CornerRadius、`IsHitTestVisible=False`），padding 挪到
+  `ContentPresenter` 上；验证用 UIA `BoundingRectangle` 定位后悬停截屏。
 
 ## 4. 回归
 
