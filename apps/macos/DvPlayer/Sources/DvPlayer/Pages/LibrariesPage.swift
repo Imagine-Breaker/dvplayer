@@ -36,7 +36,7 @@ struct HeroItem: Identifiable {
     var resume: PlayRecord?
 }
 
-/// 首页（docs/UI-DESIGN.md §6.3）：继续观看（恒跨源）→ 聚焦横幅 → 每库一行。
+/// 首页（docs/UI-DESIGN.md §6.3）：继续观看（当前源范围，「全部源」才跨源）→ 聚焦横幅 → 每库一行。
 /// 源范围由 `AppState.scope` 决定：「全部源」跨源聚合，选中单源只看该源；
 /// 卡片进详情 / 库网格都在这个页面里换路由，和 Windows 一样不另开窗口。
 struct LibrariesPage: View {
@@ -67,9 +67,11 @@ struct LibrariesPage: View {
 
     private var isAll: Bool { state.isAllScope }
 
-    /// 继续观看：**恒跨源聚合**，不受源选择影响（§6.3）。
+    /// 继续观看：源范围只显示当前源的记录（选了「飞牛影视」还混进 SMB 的记录
+    /// 很怪，用户反馈）；「全部源」时才跨源聚合（§6.3，与 Windows 一致）。
     private var continueRecords: [PlayRecord] {
         state.records
+            .filter { isAll || $0.sourceId == state.scope }
             .filter { $0.durationSeconds <= 0 || Double($0.positionSeconds) < Double($0.durationSeconds) * 0.98 }
             .sorted { ($0.lastPlayed ?? 0) > ($1.lastPlayed ?? 0) }
             .prefix(20)
