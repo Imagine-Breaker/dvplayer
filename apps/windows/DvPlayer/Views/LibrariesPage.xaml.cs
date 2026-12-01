@@ -146,7 +146,11 @@ public partial class LibrariesPage : Page
         UpdateSortIcon();
         _heroTimer.Tick += (_, _) => _ = ShowHeroAsync(_heroIndex + 1);
         // Hero 高度 ≈ 视口 52%，夹在 320–520（§6.4，同 mac heroHeight）。
-        SizeChanged += (_, _) => HeroShell.Height = Math.Clamp(ActualHeight * 0.52, 320, 520);
+        SizeChanged += (_, _) =>
+        {
+            HeroShell.Height = Math.Clamp(ActualHeight * 0.52, 320, 520);
+            UpdateHeroPosterSize();
+        };
         // 首帧还没数据时别露动作按钮（各空态分支同样会收掉）。
         HeroActions.Visibility = Visibility.Collapsed;
         Loaded += OnLoaded;
@@ -387,7 +391,7 @@ public partial class LibrariesPage : Page
                 HeroDots.Visibility = Visibility.Collapsed;
                 HeroPrev.Visibility = Visibility.Collapsed;
                 HeroNext.Visibility = Visibility.Collapsed;
-                HeroKicker.Visibility = Visibility.Collapsed;
+                HideHeroExtras();
                 HeroActions.Visibility = Visibility.Collapsed;
                 _heroTimer.Stop();
             }
@@ -427,7 +431,7 @@ public partial class LibrariesPage : Page
                 HeroDots.Visibility = Visibility.Collapsed;
                 HeroPrev.Visibility = Visibility.Collapsed;
                 HeroNext.Visibility = Visibility.Collapsed;
-                HeroKicker.Visibility = Visibility.Collapsed;
+                HideHeroExtras();
                 HeroActions.Visibility = Visibility.Collapsed;
                 Services.Trace.Write($"home source connecting v={version} source={sourceName}");
                 return;
@@ -447,8 +451,7 @@ public partial class LibrariesPage : Page
             HeroDots.Visibility = Visibility.Collapsed;
             HeroPrev.Visibility = Visibility.Collapsed;
             HeroNext.Visibility = Visibility.Collapsed;
-            HeroKicker.Visibility = Visibility.Collapsed;
-            HeroActions.Visibility = Visibility.Collapsed;
+            HideHeroExtras();
             Services.Trace.Write($"home core offline v={version} source={sourceName}");
             return;
         }
@@ -563,8 +566,7 @@ public partial class LibrariesPage : Page
             HeroTitle.Text = _libraries[0].Title;
             HeroMeta.Text = "";
             HeroOverview.Text = "这个库里还没有条目。";
-            HeroKicker.Visibility = Visibility.Collapsed;
-            HeroActions.Visibility = Visibility.Collapsed;
+            HideHeroExtras();
         }
 
         // 详情补齐横版图和简介，不挡首屏。
@@ -648,11 +650,43 @@ public partial class LibrariesPage : Page
     }
 
     /// <summary>
-    /// Hero 候选：有详情就用详情（横版图 + 简介），没有就用列表里的海报顶一下。
+    /// 详情转 Hero，详情里缺海报时回落到列表接口那一份。
+    /// 飞牛有些剧集的 `/item/&lt;guid&gt;` 详情 `posters` 是空的，只按详情建池会把
+    /// 海报弄丢，海报卡只剩渐变占位（用户报）。
     /// </summary>
+    private static HeroItem HeroFromDetail(
+        MediaDetailDto detail, IReadOnlyDictionary<string, string> listPosters)
+    {
+        var hero = ToHero(detail);
+        return string.IsNullOrWhiteSpace(hero.PosterPath) &&
+               listPosters.TryGetValue(hero.Id, out var poster)
+            ? hero with { PosterPath = poster }
+            : hero;
+    }
+
+    /// <summary>列表里各条目的海报（详情缺海报时回落用）。</summary>
+    private static Dictionary<string, string> ListPosters(
+        IReadOnlyList<LibrarySnapshot> pages)
+    {
+        var map = new Dictionary<string, string>();
+        foreach (var item in pages.SelectMany(p => p.Items))
+        {
+            if (!string.IsNullOrWhiteSpace(item.PosterPath))
+            {
+                map[item.Id] = item.PosterPath;
+            }
+        }
+
+        return map;
+    }
+
     private void ApplyHeroPool(IReadOnlyList<MediaDetailDto>? details, IReadOnlyList<LibrarySnapshot> pages)
     {
         _heroPool.Clear();
+
+        // 列表接口给的海报：飞牛有些剧集的详情里 `posters` 是空的（实测「良辰入清欢」
+        // 「辩词与心跳」），只按详情建池会把海报丢掉，海报卡只剩渐变占位（用户报）。
+        var listPosters = ListPosters(pages);
 
         if (details is { Count: > 0 })
         {
@@ -670,7 +704,7 @@ public partial class LibrariesPage : Page
                 d => d.Title,
                 HeroPoolSize);
 
-            _heroPool.AddRange(picked.Select(ToHero));
+            _heroPool.AddRange(picked.Select(d => HeroFromDetail(d, listPosters)));
             return;
         }
 
@@ -872,8 +906,19 @@ public partial class LibrariesPage : Page
                 return null;
             }
 
-            return System.Text.Json.JsonSerializer.Deserialize<HomeSnapshot>(
+            var snapshot = System.Text.Json.JsonSerializer.Deserialize<HomeSnapshot>(
                 File.ReadAllText(file), SnapshotJson);
+
+            // Hero 快照里 `posterPath` / `backdropPath` 的语义在 2026-12-01 改过：
+            // 以前两者都存横版图（海报卡还没出现），现在海报卡只认 poster。
+            // 旧快照的 Hero 读回来会把横版图塞进 2:3 的竖卡，留出大片黑边；
+            // 只丢 Hero，库列表和播放记录还能用来铺首屏。
+            if (snapshot is not null && snapshot.HeroFormat < HomeSnapshot.HeroFormatCurrent)
+            {
+                snapshot.Heroes = new List<MediaDetailDto>();
+            }
+
+            return snapshot;
         }
         catch
         {
@@ -893,12 +938,16 @@ public partial class LibrariesPage : Page
                 Pages = pages.ToList(),
                 Records = records?.ToList() ?? ReadSnapshot(sourceId)?.Records ?? new List<PlayRecordDto>(),
                 SavedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                HeroFormat = HomeSnapshot.HeroFormatCurrent,
             };
 
             // Hero 只存详情形式的条目才有简介；占位海报也一样能画，存下来省一趟网络。
+            // 位置对应 MediaDetailDto：Id, Title, Kind, OriginalTitle, Overview,
+            // PosterPath, BackdropPath, ...（海报卡要 PosterPath，底图要 BackdropPath）。
             snapshot.Heroes = heroes
                 .Select(h => new MediaDetailDto(
-                    h.Id, h.Title, h.Kind, null, h.Overview, h.BackdropPath, h.BackdropPath,
+                    h.Id, h.Title, h.Kind, h.OriginalTitle, h.Overview,
+                    h.PosterPath, h.BackdropPath,
                     null, null, null, null, null, null, null, null, null, null, null, null,
                     null, null, null, null, null, null))
                 .ToList();
@@ -932,6 +981,7 @@ public partial class LibrariesPage : Page
         // 的前 12 条，全部源下命中的总是那几个刚入库的本地样片（一个海报都没有），
         // 圆点凑不满、氛围取错。随机翻页后每库机会均等。
         var previous = _heroPool.ToList();
+        var listPosters = ListPosters(pages);
 
         // 最多两轮：第一轮随机页没有横版图（本地样片就是这种）再换一页碰运气。
         // 两轮结果合并后统一处理，别在第二轮把池子整份换掉。
@@ -980,7 +1030,7 @@ public partial class LibrariesPage : Page
             {
                 if (byId.TryGetValue(_heroPool[i].Id, out var detail))
                 {
-                    _heroPool[i] = ToHero(detail);
+                    _heroPool[i] = MergeHero(_heroPool[i], detail);
                     merged++;
                 }
             }
@@ -995,7 +1045,7 @@ public partial class LibrariesPage : Page
 
                 if (_heroPool.All(h => h.Id != detail.Id))
                 {
-                    _heroPool.Add(ToHero(detail));
+                    _heroPool.Add(HeroFromDetail(detail, listPosters));
                     merged++;
                 }
             }
@@ -1043,12 +1093,79 @@ public partial class LibrariesPage : Page
             _heroTimer.Start();
         }
 
+        // 补进来的占位条目还没取过详情，只有竖版海报——底图只能拿海报虚化，
+        // 虽然不再裁成竖直窄图，但氛围会糊成一片。这里再补一次详情换成横版图；
+        // 取不到横版图的保持原样，不影响轮播（同 mac upgradeMissingBackdrops）。
+        await UpgradeMissingBackdropsAsync(core, sourceId, version, poolVersion)
+            .ConfigureAwait(true);
+
         // Hero 详情写回快照，下次启动直接就是横版图。
         WriteSnapshot(sourceId, pages, _heroPool, null);
     }
 
+    /// <summary>给池子里还没有横版图的条目补一次详情（最多 8 条，串行跑）。</summary>
+    private async Task UpgradeMissingBackdropsAsync(
+        MediaCore core, string? sourceId, int version, int poolVersion)
+    {
+        var missing = _heroPool.Where(h => string.IsNullOrWhiteSpace(h.BackdropPath))
+            .Select(h => h.Id)
+            .ToList();
+        if (missing.Count == 0)
+        {
+            return;
+        }
+
+        var fixedCount = 0;
+        for (var i = 0; i < _heroPool.Count; i++)
+        {
+            if (version != _loadVersion || poolVersion != _heroPoolVersion || !IsVisible)
+            {
+                return;
+            }
+
+            var hero = _heroPool[i];
+            // backdrop 现在只存真正的横版图（不再拿海报兜底），判空就够。
+            if (!string.IsNullOrWhiteSpace(hero.BackdropPath))
+            {
+                continue;
+            }
+
+            var result = await Task.Run(() => core.ItemDetail(hero.Id)).ConfigureAwait(true);
+            if (!result.Ok || result.Data is null)
+            {
+                continue;
+            }
+
+            // 详情里没有横版图：保持原样，别把海报也弄丢。
+            if (!HasBackdrop(result.Data))
+            {
+                continue;
+            }
+
+            // 原地换：圆点位置不动，正在看的那一帧也不跳。
+            // 用合并而不是整条替换：详情可能没有 poster（飞牛剧集），
+            // 整条换会把列表里的海报弄丢，海报卡只剩渐变。
+            _heroPool[i] = MergeHero(hero, result.Data);
+            fixedCount++;
+        }
+
+        if (fixedCount == 0 || version != _loadVersion || poolVersion != _heroPoolVersion ||
+            !IsVisible)
+        {
+            return;
+        }
+
+        Trace($"hero 补横版图 {fixedCount}/{missing.Count}");
+        await ShowHeroAsync(_heroIndex).ConfigureAwait(true);
+        if (_heroPool.Count > 1)
+        {
+            _heroTimer.Start();
+        }
+    }
+
+    /// <summary>详情里有没有真正的横版图（同 mac：只看 backdrop 是否为空）。</summary>
     private static bool HasBackdrop(MediaDetailDto detail) =>
-        !string.IsNullOrWhiteSpace(detail.BackdropPath) && detail.BackdropPath != detail.PosterPath;
+        !string.IsNullOrWhiteSpace(detail.BackdropPath);
 
     /// <summary>
     /// 每库随机翻一页，挑几条有海报的非目录条目取详情，凑成 Hero 候选。
@@ -1123,16 +1240,47 @@ public partial class LibrariesPage : Page
         Meta = MediaText.Describe(item),
         Overview = "",
         Chips = new List<string>(),
-        BackdropPath = item.PosterPath,
+        PosterPath = item.PosterPath,
+        // 列表接口没有横版图（飞牛实测）：底图先空着，渲染时回退到海报虚化。
+        // 留空也是给 UpgradeMissingBackdropsAsync 的信号：这条还没取过详情。
+        BackdropPath = null,
     };
 
     // —— Hero 轮播 ——
+
+    /// <summary>
+    /// 详情回来后的合并（同 mac 的 `mergeHero`）：换横版图 / 简介 / 评分，
+    /// 但**保留 base 已有的海报和原名**。
+    ///
+    /// 不能直接整条替换：飞牛有些剧集的 `/item/&lt;guid&gt;` 详情里 `poster` 是空的，
+    /// 整条换掉就把列表里拿到的海报弄丢了，海报卡只剩渐变占位（用户报）。
+    /// </summary>
+    private static HeroItem MergeHero(HeroItem prior, MediaDetailDto detail)
+    {
+        var hero = ToHero(detail);
+        return new HeroItem
+        {
+            Id = prior.Id,
+            Kind = string.IsNullOrWhiteSpace(hero.Kind) ? prior.Kind : hero.Kind,
+            Title = string.IsNullOrWhiteSpace(detail.Title) ? prior.Title : hero.Title,
+            OriginalTitle = hero.OriginalTitle ?? prior.OriginalTitle,
+            Meta = string.IsNullOrWhiteSpace(hero.Meta) ? prior.Meta : hero.Meta,
+            Overview = string.IsNullOrWhiteSpace(hero.Overview) ? prior.Overview : hero.Overview,
+            Chips = hero.Chips.Count > 0 ? hero.Chips : prior.Chips,
+            PosterPath = string.IsNullOrWhiteSpace(hero.PosterPath) ? prior.PosterPath : hero.PosterPath,
+            // 详情没横版图时退回 prior：占位条目的 backdrop 是海报，虚化后至少还有氛围。
+            BackdropPath = string.IsNullOrWhiteSpace(hero.BackdropPath)
+                ? prior.BackdropPath
+                : hero.BackdropPath,
+        };
+    }
 
     private static HeroItem ToHero(MediaDetailDto item) => new()
     {
         Id = item.Id,
         Kind = item.Kind,
         Title = MediaText.Clean(item.Title),
+        OriginalTitle = OriginalTitleOf(item),
         Meta = BuildMeta(item),
         Overview = Collapse(item.Overview),
         Chips = new[] { item.Resolution, item.ColorRange, item.AudioType }
@@ -1140,8 +1288,33 @@ public partial class LibrariesPage : Page
             .Select(v => v!.Trim())
             .Distinct()
             .ToList(),
-        BackdropPath = item.BackdropPath ?? item.PosterPath,
+        // 海报卡只认海报：没有海报就显示渐变 + 首字母。别退回横版图——
+        // 横图装进 2:3 的竖卡会留出大片黑边（mac 同样只用 poster）。
+        PosterPath = item.PosterPath,
+        // backdrop 只存**真正的横版图**，不拿海报兜底（同 mac 的 heroFromDetail）：
+        // 兜底会让「这条有没有横版图」的信息丢掉，upgradeMissingBackdrops 就再
+        // 也补不上横图，底图只能一直糊一张竖海报。渲染时才回退到海报。
+        BackdropPath = item.BackdropPath,
     };
+
+    /// <summary>
+    /// 原名只在真的不一样时才给：飞牛常把 `original_title` 写成同一个中文标题，
+    /// 副标题位置就会和片名重复一遍（mac 同样处理）。
+    /// 注意先判空再 Clean——`Clean` 会把空串变成「(未命名)」。
+    /// </summary>
+    private static string? OriginalTitleOf(MediaDetailDto item)
+    {
+        if (string.IsNullOrWhiteSpace(item.OriginalTitle))
+        {
+            return null;
+        }
+
+        var original = MediaText.Clean(item.OriginalTitle);
+        return string.Equals(original, MediaText.Clean(item.Title),
+            StringComparison.OrdinalIgnoreCase)
+            ? null
+            : original;
+    }
 
     /// <summary>简介里的换行和空行压成空格，免得三行文字被拆成两段。</summary>
     private static string Collapse(string? text) =>
@@ -1190,10 +1363,15 @@ public partial class LibrariesPage : Page
 
         var hero = _heroPool[_heroIndex];
         HeroTitle.Text = hero.Title;
+        // 原名副标题：与片名不同才显示（见 OriginalTitleOf）。
+        HeroOriginal.Text = hero.OriginalTitle ?? "";
+        HeroOriginal.Visibility = string.IsNullOrWhiteSpace(hero.OriginalTitle)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
         // 跨源轮播：kicker 标注这一帧来自哪台服务器（单源不标，同 mac）。
         var sourceName = HeroSourceName(hero.Id);
-        HeroKicker.Text = sourceName is null ? "" : sourceName + " · 今日主推";
-        HeroKicker.Visibility = sourceName is null ? Visibility.Collapsed : Visibility.Visible;
+        HeroKicker.Text = sourceName ?? "";
+        HeroKickerPill.Visibility = sourceName is null ? Visibility.Collapsed : Visibility.Visible;
         HeroMeta.Text = hero.Meta;
         HeroOverview.Text = hero.Overview;
         HeroChips.ItemsSource = hero.Chips;
@@ -1204,14 +1382,23 @@ public partial class LibrariesPage : Page
         HeroPrev.IsEnabled = count > 1;
         HeroNext.IsEnabled = count > 1;
 
+        // 海报卡跟着换（竖版海报，整张装进不裁切）。
+        UpdateHeroPoster(hero);
+
+        // 底图用横版图；没有横版图时退回海报（同 mac 的 `backdrop ?? poster`），
+        // 虚化后至少还有氛围，不会是一块纯色。
+        var artPath = hero.BackdropPath ?? hero.PosterPath;
+        var hasBackdrop = !string.IsNullOrWhiteSpace(hero.BackdropPath);
+
         // 同一张图已经在背景上了，就不必再淡入一次（实时数据回来时会走这里）。
-        if (hero.Id == _shownHeroId && hero.BackdropPath == _shownHeroPath &&
-            HeroFit.Background is ImageBrush)
+        // 也要看当前落在哪一层：图换了角色（海报 → 横版图）时必须重画。
+        var shownOnFit = HeroFit.Visibility == Visibility.Visible;
+        if (hero.Id == _shownHeroId && artPath == _shownHeroPath &&
+            HeroBlur.Background is ImageBrush && shownOnFit == hasBackdrop)
         {
             return;
         }
-
-        var bitmap = await PosterLoader.LoadAsync(hero.BackdropPath, 1280).ConfigureAwait(true);
+        var bitmap = await PosterLoader.LoadAsync(artPath, 1280).ConfigureAwait(true);
         if (version != _heroVersion)
         {
             return;
@@ -1223,15 +1410,21 @@ public partial class LibrariesPage : Page
             return;
         }
 
-        // 两层（同 mac AmbientArtwork）：底层放大模糊铺满，上层完整图居中不裁切。
-        // 单层 UniformToFill 会把 16:9 的横版图按宽度撑满 2.87:1 的横幅，
-        // 上下各裁掉一截，看起来就是「图被放大了」。
+        // 底图分两种（用户 2026-12-01 定）：
+        // · 有横版图 → 完整大图 UniformToFill 铺满，左右各裁一点，但图本身是清晰的
+        //   （之前只留模糊层，整块横幅一片糊，用户报「正常的大图都被模糊了」）。
+        // · 只有竖版海报（没刮到横图）→ 海报铺满会被裁成一条窄图，这时才用模糊氛围，
+        //   反正完整海报已经在左边卡片里露出来了。
         var blur = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
         blur.Freeze();
-        var fit = new ImageBrush(bitmap) { Stretch = Stretch.Uniform };
+        var fit = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
         fit.Freeze();
 
-        HeroFade.Background = fit;
+        HeroFadeBlur.Background = blur;
+        HeroFadeBlur.Visibility = hasBackdrop ? Visibility.Collapsed : Visibility.Visible;
+        HeroFadeFit.Background = fit;
+        HeroFadeFit.Visibility = hasBackdrop ? Visibility.Visible : Visibility.Collapsed;
+        HeroFade.Visibility = Visibility.Visible;
         HeroFade.BeginAnimation(OpacityProperty,
             new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(320))
             {
@@ -1246,17 +1439,56 @@ public partial class LibrariesPage : Page
 
         // 动画结束把图落到下层，下一次还能从 0 淡入。
         HeroBlur.Background = blur;
-        HeroBlur.Visibility = Visibility.Visible;
+        HeroBlur.Visibility = hasBackdrop ? Visibility.Collapsed : Visibility.Visible;
         HeroFit.Background = fit;
-        HeroFit.Visibility = Visibility.Visible;
+        HeroFit.Visibility = hasBackdrop ? Visibility.Visible : Visibility.Collapsed;
         _shownHeroId = hero.Id;
-        _shownHeroPath = hero.BackdropPath;
+        _shownHeroPath = artPath;
         HeroFade.BeginAnimation(OpacityProperty, null);
         HeroFade.Opacity = 0;
+        HeroFade.Visibility = Visibility.Collapsed;
 
         // rail 镜像玻璃跟同一帧。
         CurrentHeroBackdrop = bitmap;
         HeroBackdropChanged?.Invoke(bitmap);
+    }
+
+    /// <summary>左侧竖版海报卡：整张海报等比装进、不裁切（参考图的做法）。</summary>
+    private async void UpdateHeroPoster(HeroItem hero)
+    {
+        var version = _heroVersion;
+        // 没海报时给一块渐变色 + 首字母垫底（同 mac 的 Palette.gradient + initial）。
+        HeroPosterHost.Background = Palette.GradientFor(hero.Title);
+        HeroPosterInitial.Text = Palette.InitialOf(hero.Title);
+        HeroPoster.Background = null;
+        HeroPoster.Visibility = Visibility.Collapsed;
+        HeroPosterHost.Visibility = Visibility.Visible;
+
+        var bitmap = await PosterLoader.LoadAsync(hero.PosterPath, 400).ConfigureAwait(true);
+        if (version != _heroVersion)
+        {
+            return;
+        }
+
+        if (bitmap is null)
+        {
+            return;
+        }
+
+        var brush = new ImageBrush(bitmap) { Stretch = Stretch.Uniform };
+        brush.Freeze();
+        HeroPoster.Background = brush;
+        HeroPoster.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>海报卡尺寸跟着横幅走：高度留上下边距，宽度按 2:3 竖版海报算。</summary>
+    private void UpdateHeroPosterSize()
+    {
+        var height = Math.Max(160, Math.Min(HeroShell.Height - 56, 300));
+        var width = Math.Round(height / 1.5);
+        HeroPosterHost.Width = width;
+        HeroPosterHost.Height = height;
+        HeroPosterClip.Rect = new Rect(0, 0, width, height);
     }
 
     /// <summary>「源名 · 今日主推」kicker 的源名：只在「全部源」范围里出现。hub 条目 id 带「源id:」前缀。</summary>
@@ -1277,6 +1509,21 @@ public partial class LibrariesPage : Page
         var name = AppServices.Instance.Connections.FirstOrDefault(c => c.Id == sourceId)?.Name
                    ?? AppServices.Instance.Settings.Sources.FirstOrDefault(s => s.Id == sourceId)?.Name;
         return string.IsNullOrEmpty(name) ? null : name;
+    }
+
+    /// <summary>
+    /// 空态 / 无条目时收掉海报卡、原名、kicker 和动作按钮。
+    /// 这些是 2026-12-01 版式新增的元素，各空态分支必须自己收，
+    /// 否则冷启动走过空态就会留着一张上一帧的海报。
+    /// </summary>
+    private void HideHeroExtras()
+    {
+        HeroPosterHost.Visibility = Visibility.Collapsed;
+        HeroPoster.Background = null;
+        HeroOriginal.Visibility = Visibility.Collapsed;
+        HeroKickerPill.Visibility = Visibility.Collapsed;
+        HeroKicker.Text = "";
+        HeroActions.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>Hero 主按钮：有观看进度就「继续观看 · 第 N 集」，否则「播放」（同 mac）。</summary>
@@ -2834,14 +3081,20 @@ public partial class LibrariesPage : Page
         public string? Path { get; init; }
     }
 
-    private sealed class HeroItem
+    /// <summary>Hero 轮播的一条。record：补海报时用 `with` 改单个字段。</summary>
+    private sealed record HeroItem
     {
         public string Id { get; init; } = "";
         public string Kind { get; init; } = "";
         public string Title { get; init; } = "";
+        /// <summary>原名（《Coward》这种）：参考图版式里副标题位置显示。</summary>
+        public string? OriginalTitle { get; init; }
         public string Meta { get; init; } = "";
         public string Overview { get; init; } = "";
         public List<string> Chips { get; init; } = new();
+        /// <summary>左侧竖版海报卡用的海报。</summary>
+        public string? PosterPath { get; init; }
+        /// <summary>横幅氛围底用的横版图；没有就渲染时回退到海报虚化。</summary>
         public string? BackdropPath { get; init; }
     }
 
@@ -2861,6 +3114,14 @@ public partial class LibrariesPage : Page
         public List<MediaDetailDto> Heroes { get; set; } = new();
         public List<PlayRecordDto> Records { get; set; } = new();
         public long SavedAt { get; set; }
+
+        /// <summary>
+        /// Hero 字段语义的版本。改 Hero 的存法就要 +1，旧快照直接丢：
+        /// 2（2026-12-01）posterPath 只存海报（以前存的是横版图）；
+        /// 3（2026-12-01）详情补齐改成合并，之前写下的快照里海报可能已被弄丢。
+        /// </summary>
+        public int HeroFormat { get; set; }
+        public const int HeroFormatCurrent = 3;
     }
 
     private sealed class LibrarySnapshot
