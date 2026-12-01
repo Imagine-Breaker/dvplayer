@@ -18,7 +18,20 @@ namespace DvPlayer.Views;
 /// </summary>
 public partial class LibrariesPage : Page
 {
+    /// <summary>Hero 轮播池上限：8 个圆点是 mac 的规格，别改。</summary>
+    private const int HeroPoolSize = 8;
+
     private const int PreviewPerLibrary = 12;
+
+    /// <summary>Hero 随机取样时每库挑几条候选。</summary>
+    private const int HeroItemsPerLibrary = 6;
+
+    /// <summary>一轮随机取样最多取多少条详情：库多时别把详情请求打成几十个。</summary>
+    private const int HeroSampleBudget = 32;
+
+    /// <summary>随机翻页时的页大小，越大一页里可挑的越多。</summary>
+    private const int SamplePageSize = 100;
+
     private const double ScrollStep = 262;
 
     /// <summary>库网格最多挂多少张卡：Grid 用的是 WrapPanel，没有虚拟化。</summary>
@@ -36,6 +49,13 @@ public partial class LibrariesPage : Page
     private readonly List<HeroItem> _heroPool = new();
     private int _heroIndex;
     private int _heroVersion;
+
+    /// <summary>Hero 补齐任务的序号：冷启动会连着跑两次（连上前 + 连上后），
+    /// 只让最后那次改池子，否则后完成的会把用户翻到的位置顶回去。</summary>
+    private int _heroPoolVersion;
+
+    /// <summary>用户手动点过箭头 / 圆点。之后补齐只能原地合并，不能重排池子。</summary>
+    private bool _heroStepped;
 
     /// <summary>已经落到背景上的那一张，避免重复淡入同一张图。</summary>
     private string? _shownHeroId;
@@ -435,6 +455,7 @@ public partial class LibrariesPage : Page
 
         _heroTimer.Stop();
         _heroPool.Clear();
+        _heroStepped = false;
 
         // 先用上次的数据把首屏铺满（海报有磁盘缓存，秒开），再去拉实时数据。
         _snapshot = ReadSnapshot(sourceId);
@@ -532,7 +553,9 @@ public partial class LibrariesPage : Page
 
         if (_heroPool.Count > 0)
         {
-            await ShowHeroAsync(0).ConfigureAwait(true);
+            // 池子可能是缓存 / 上一轮补齐留下的，用户也许已经翻到某帧：
+            // 只有刚用列表海报建池（_heroIndex 还停在 0）才跳回第一帧。
+            await ShowHeroAsync(_heroPool.Count > 1 ? _heroIndex : 0).ConfigureAwait(true);
             Trace("hero 首帧（列表海报）");
         }
         else if (_libraries.Count > 0)
@@ -642,65 +665,94 @@ public partial class LibrariesPage : Page
                     .ThenByDescending(d => HeroQuality(d.Title))
                     .ThenBy(d => string.IsNullOrWhiteSpace(d.Overview) ? 1 : 0)
                     .ThenByDescending(d => d.Rating ?? 0)
-                    // 同标题跨源去重：排序已把高清顶在前面，留第一条。
-                    .GroupBy(d => HeroTitleKey(d.Title))
-                    .Select(g => g.First())
                     .ToList(),
                 d => LibrarySourceOf(d.Id),
-                d => d.Title);
+                d => d.Title,
+                HeroPoolSize);
 
-            _heroPool.AddRange(picked.Take(8).Select(ToHero));
+            _heroPool.AddRange(picked.Select(ToHero));
             return;
         }
 
+        // 首帧兜底也用随机顺序：列表行按「最近添加」排，但 Hero 不该总从最新入库的那几个开始。
         _heroPool.AddRange(HeroSpread(
                 pages.SelectMany(p => p.Items
                         .Where(item => !string.IsNullOrWhiteSpace(item.PosterPath)))
+                    .OrderBy(_ => Random.Shared.Next())
                     .ToList(),
                 item => item.SourceId,
-                item => item.Title)
-            .Take(8)
+                item => item.Title,
+                HeroPoolSize)
             .Select(ToHeroFromItem));
     }
 
     /// <summary>
-    /// 「全部源」下让各库都有机会进 Hero：按来源轮流取、每来源最多两条
-    /// （mac `buildHeroPool` 的 perSource &lt; 2 同精神）。
-    /// 单源范围不动，照原顺序返回——已验收的单源轮播不能因为这个改动变样。
-    /// 按顺序取前 8 条会全落在第一个有海报的库里，「全部源」看着只有一个库。
+    /// 「全部源」下让各源都有机会进 Hero：先按**源**轮流各露一条（保证每个源都出现），
+    /// 再按传入顺序补满 <paramref name="target"/> 条。
+    /// 不设「每源 N 条」的硬上限：库里只有一个源有海报（或只有一个库）时，
+    /// 硬上限会把圆点压成两三个——用户 2026-12-01 明确否掉了这个做法。
+    /// 单源范围走独立分支：照原顺序、同标题去重、收到 <paramref name="target"/> 条为止
+    /// ——已验收的单源轮播不能因为这个改动变样。
     /// </summary>
-    private static IEnumerable<T> HeroSpread<T>(
-        IReadOnlyList<T> items, Func<T, string?> sourceOf, Func<T, string?> titleOf)
+    private static List<T> HeroSpread<T>(
+        IReadOnlyList<T> items, Func<T, string?> sourceOf, Func<T, string?> titleOf, int target)
     {
+        var seen = new HashSet<string>();
+
+        // 单源：照原顺序取，不按源轮流（只有一个源），只做同标题去重并收到 8 条。
         if (AppServices.Instance.Settings.LastSourceId != MainWindow.ScopeAll)
         {
-            return items;
+            var solo = new List<T>(Math.Min(target, items.Count));
+            foreach (var item in items)
+            {
+                if (solo.Count >= target)
+                {
+                    break;
+                }
+
+                if (seen.Add(HeroTitleKey(titleOf(item))))
+                {
+                    solo.Add(item);
+                }
+            }
+
+            return solo;
         }
 
-        const int perSource = 2;
-        var groups = items
-            .GroupBy(item => sourceOf(item) ?? "")
-            .Select(g => g.Take(perSource).ToList())
-            .ToList();
+        var spread = new List<T>(Math.Min(target, items.Count));
 
-        var rounds = groups.Count == 0 ? 0 : groups.Max(g => g.Count);
-        var spread = new List<T>(items.Count);
-        for (var round = 0; round < rounds; round++)
+        void Take(T item)
         {
-            foreach (var group in groups)
+            if (spread.Count >= target)
             {
-                if (round < group.Count)
-                {
-                    spread.Add(group[round]);
-                }
+                return;
+            }
+
+            // 同标题跨源去重：重复的跳过，继续往后取，别让去重把圆点变少。
+            if (seen.Add(HeroTitleKey(titleOf(item))))
+            {
+                spread.Add(item);
             }
         }
 
-        // 轮流取之后同标题可能又被拉到一起，去重放在最后。
-        return spread
-            .GroupBy(item => HeroTitleKey(titleOf(item)))
-            .Select(g => g.First())
-            .ToList();
+        // 第一轮：每个源先露一条，顺序按源在列表里出现的先后。
+        foreach (var group in items.GroupBy(item => sourceOf(item) ?? ""))
+        {
+            Take(group.First());
+        }
+
+        // 补满：按传入顺序往后取，直到够 target 条或者取完。
+        foreach (var item in items)
+        {
+            if (spread.Count >= target)
+            {
+                break;
+            }
+
+            Take(item);
+        }
+
+        return spread;
     }
 
     /// <summary>条目 id 形如「源id:内部 id」，取前面的源 id；取不到就返回 null。</summary>
@@ -775,10 +827,16 @@ public partial class LibrariesPage : Page
         Sections.ItemsSource = BuildSections(snapshot.Pages);
         StatusText.Text = "";
 
+        // 用户在重载前已经翻到某帧：按 id 找回那一帧，别拉回第一张。
+        var keepId = _heroPool.Count > 0
+            ? _heroPool[Math.Clamp(_heroIndex, 0, _heroPool.Count - 1)].Id
+            : null;
+
         ApplyHeroPool(snapshot.Heroes, snapshot.Pages);
         if (_heroPool.Count > 0)
         {
-            _ = ShowHeroAsync(0);
+            var index = keepId is null ? 0 : _heroPool.FindIndex(h => h.Id == keepId);
+            _ = ShowHeroAsync(index < 0 ? 0 : index);
         }
 
         ApplyRecords(snapshot.Records, snapshot.SourceId, sourceOk: true);
@@ -868,162 +926,115 @@ public partial class LibrariesPage : Page
             return;
         }
 
-        // 候选必须「有图」，且「全部源」下按来源轮流取（每来源两条）：全部源下
-        // 列表第一页可能是本地样片（一个海报都没有），按顺序取前 6 条会把池子换
-        // 成空的——横幅停在用竖版海报硬撑的那一帧，左右箭头点了也没反应（用户报
-        // 「全部源 hero 不对」）。
-        var ids = HeroSpread(
-                pages.SelectMany(p => p.Items
-                        .Where(item => !string.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase))
-                        .Where(item => !string.IsNullOrWhiteSpace(item.PosterPath)))
-                    .ToList(),
-                item => item.SourceId,
-                item => item.Title)
-            .Select(item => item.Id)
-            .Distinct()
-            .Take(6)
-            .ToList();
+        var poolVersion = ++_heroPoolVersion;
 
-        if (ids.Count == 0)
+        // 取数口径是「库内随机」（用户 2026-12-01）：以前取每库第一页（最近添加）
+        // 的前 12 条，全部源下命中的总是那几个刚入库的本地样片（一个海报都没有），
+        // 圆点凑不满、氛围取错。随机翻页后每库机会均等。
+        var previous = _heroPool.ToList();
+
+        // 最多两轮：第一轮随机页没有横版图（本地样片就是这种）再换一页碰运气。
+        // 两轮结果合并后统一处理，别在第二轮把池子整份换掉。
+        var list = new List<MediaDetailDto>();
+        for (var round = 0; round < 2; round++)
         {
-            // 第一页全是未刮削目录，直接去随机页碰运气。
-            _ = ResampleHeroAsync(pages, sourceId, version);
-            return;
+            var sampled = await SampleHeroDetailsAsync(core, pages).ConfigureAwait(true);
+            if (version != _loadVersion || poolVersion != _heroPoolVersion || !IsVisible)
+            {
+                return;
+            }
+
+            foreach (var detail in sampled)
+            {
+                if (!string.IsNullOrWhiteSpace(detail.BackdropPath) ||
+                    !string.IsNullOrWhiteSpace(detail.PosterPath))
+                {
+                    if (list.All(d => d.Id != detail.Id))
+                    {
+                        list.Add(detail);
+                    }
+                }
+            }
+
+            // 够凑满一轮圆点就收手；不够就再随机翻一轮（本地样片库常见）。
+            if (list.Count(d => HasBackdrop(d)) >= HeroPoolSize)
+            {
+                break;
+            }
         }
 
-        using var gate = new SemaphoreSlim(6);
-        var details = await Task.WhenAll(ids.Select(async id =>
-        {
-            await gate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                return await Task.Run(() => core.ItemDetail(id)).ConfigureAwait(false);
-            }
-            finally
-            {
-                gate.Release();
-            }
-        })).ConfigureAwait(true);
-
-        if (version != _loadVersion || !IsVisible)
-        {
-            return;
-        }
-
-        var list = details
-            .Where(d => d.Ok && d.Data is not null)
-            .Select(d => d.Data!)
-            .ToList();
-
-        if (list.Count == 0)
+        if (list.Count == 0 || version != _loadVersion || poolVersion != _heroPoolVersion || !IsVisible)
         {
             return;
         }
 
         Trace("hero 详情补齐");
 
-        var previous = _heroPool.ToList();
-        var currentId = previous.Count > 0
-            ? previous[Math.Clamp(_heroIndex, 0, previous.Count - 1)].Id
-            : null;
+        // 用户已经在翻页：只把详情原地合并回同一个位置，绝不重排。
+        // 重排会把正看着的那一帧挪走——点了下一张又跳回来。
+        if (previous.Count > 0 && _heroStepped)
+        {
+            var byId = list.ToDictionary(d => d.Id);
+            var merged = 0;
+            for (var i = 0; i < _heroPool.Count; i++)
+            {
+                if (byId.TryGetValue(_heroPool[i].Id, out var detail))
+                {
+                    _heroPool[i] = ToHero(detail);
+                    merged++;
+                }
+            }
 
+            // 详情里还有池子没覆盖到的（首帧只有列表海报）：补在后面凑圆点。
+            foreach (var detail in list)
+            {
+                if (_heroPool.Count >= HeroPoolSize)
+                {
+                    break;
+                }
+
+                if (_heroPool.All(h => h.Id != detail.Id))
+                {
+                    _heroPool.Add(ToHero(detail));
+                    merged++;
+                }
+            }
+
+            if (merged == 0)
+            {
+                return;
+            }
+
+            // 当前帧原地刷新（换成横版图 / 补简介），圆点位置不动。
+            await ShowHeroAsync(_heroIndex).ConfigureAwait(true);
+            if (_heroPool.Count > 1)
+            {
+                _heroTimer.Start();
+            }
+
+            WriteSnapshot(sourceId, pages, _heroPool, null);
+            return;
+        }
+
+        // 还没人翻过页：首帧那池列表海报只是占位，换成随机取样的详情池；
+        // 详情不够 8 条时用原来那些有图的补满，别让圆点缩水。
         ApplyHeroPool(list, pages);
+        foreach (var hero in previous)
+        {
+            if (_heroPool.Count >= HeroPoolSize)
+            {
+                break;
+            }
+
+            if (_heroPool.All(h => h.Id != hero.Id))
+            {
+                _heroPool.Add(hero);
+            }
+        }
+
         if (_heroPool.Count == 0)
         {
-            // 详情全都没有图（本地样片就是这种）：保留原来那池海报版，
-            // 别把横幅清空——清了之后箭头 / 圆点全废。
-            _heroPool.AddRange(previous);
             return;
-        }
-
-        // mac 是 merge 不是 replace：详情补齐只是把候选换成高清版，
-        // 原来那些还能用的留在后面凑圆点。
-        foreach (var hero in previous)
-        {
-            if (_heroPool.Count >= 8)
-            {
-                break;
-            }
-
-            if (_heroPool.All(h => h.Id != hero.Id))
-            {
-                _heroPool.Add(hero);
-            }
-        }
-
-        // 同一条目就原地换成横版高清图，圆点位置尽量不动。
-        var target = currentId is null ? 0 : _heroPool.FindIndex(h => h.Id == currentId);
-        if (target < 0)
-        {
-            target = 0;
-        }
-
-        await ShowHeroAsync(target).ConfigureAwait(true);
-        if (_heroPool.Count > 1)
-        {
-            _heroTimer.Start();
-        }
-
-        // Hero 详情写回快照，下次启动直接就是横版图。
-        WriteSnapshot(sourceId, pages, _heroPool, null);
-
-        // 第一页大多是没刮削的目录，只有竖版海报。后台再随机翻一页找横版图，
-        // 慢一点没关系，横幅已经能看了。
-        var hasBackdrop = list.Any(d =>
-            !string.IsNullOrWhiteSpace(d.BackdropPath) && d.BackdropPath != d.PosterPath);
-        if (!hasBackdrop)
-        {
-            _ = ResampleHeroAsync(pages, sourceId, version);
-        }
-    }
-
-    /// <summary>随机翻页找有横版图的条目，找到了再把 Hero 换过去。</summary>
-    private async Task ResampleHeroAsync(
-        IReadOnlyList<LibrarySnapshot> pages, string? sourceId, int version)
-    {
-        var core = AppServices.Instance.Core;
-        if (core is null)
-        {
-            return;
-        }
-
-        var details = new List<MediaDetailDto>();
-        foreach (var page in pages)
-        {
-            details.AddRange(await SampleRandomPageDetailsAsync(
-                core, page.Library.Id, page.Total, 12).ConfigureAwait(true));
-        }
-
-        if (version != _loadVersion || !IsVisible)
-        {
-            return;
-        }
-
-        var picked = details
-            .Where(d => !string.IsNullOrWhiteSpace(d.BackdropPath) && d.BackdropPath != d.PosterPath)
-            .ToList();
-
-        if (picked.Count == 0)
-        {
-            return;
-        }
-
-        Trace("hero 换到横版图");
-
-        // 全部详情都留着：有横版图的排前面，其余当后备，别让圆点只剩一个。
-        var previous = _heroPool.ToList();
-        ApplyHeroPool(details, pages);
-        foreach (var hero in previous)
-        {
-            if (_heroPool.Count >= 8)
-            {
-                break;
-            }
-
-            if (_heroPool.All(h => h.Id != hero.Id))
-            {
-                _heroPool.Add(hero);
-            }
         }
 
         await ShowHeroAsync(0).ConfigureAwait(true);
@@ -1032,35 +1043,51 @@ public partial class LibrariesPage : Page
             _heroTimer.Start();
         }
 
+        // Hero 详情写回快照，下次启动直接就是横版图。
         WriteSnapshot(sourceId, pages, _heroPool, null);
     }
 
-    /// <summary>随机翻一页，挑几条非目录条目取详情。</summary>
-    private static async Task<List<MediaDetailDto>> SampleRandomPageDetailsAsync(
-        MediaCore core, string libraryId, int total, int take)
+    private static bool HasBackdrop(MediaDetailDto detail) =>
+        !string.IsNullOrWhiteSpace(detail.BackdropPath) && detail.BackdropPath != detail.PosterPath;
+
+    /// <summary>
+    /// 每库随机翻一页，挑几条有海报的非目录条目取详情，凑成 Hero 候选。
+    /// 只挑有海报的：详情页没刮削的条目就算取回来也撑不起横幅。
+    /// </summary>
+    private static async Task<List<MediaDetailDto>> SampleHeroDetailsAsync(
+        MediaCore core, IReadOnlyList<LibrarySnapshot> pages)
     {
-        const int pageSize = 100;
-        var pages = Math.Max(1, (total + pageSize - 1) / pageSize);
-        var page = pages > 1 ? Random.Shared.Next(2, pages + 1) : 1;
-
-        var result = await Task.Run(() => core.Items(libraryId, page, pageSize)).ConfigureAwait(true);
-        if (!result.Ok || result.Data is null)
+        var picked = await Task.WhenAll(pages.Select(async page =>
         {
-            return new List<MediaDetailDto>();
-        }
+            var result = await Task.Run(() =>
+                core.Items(page.Library.Id, RandomPageOf(page.Total), SamplePageSize))
+                .ConfigureAwait(false);
+            if (!result.Ok || result.Data is null)
+            {
+                return new List<string>();
+            }
 
-        var ids = result.Data.Items
-            .Where(item => !string.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase))
+            return result.Data.Items
+                .Where(item => !string.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase))
+                .Where(item => !string.IsNullOrWhiteSpace(item.PosterPath))
+                .OrderBy(_ => Random.Shared.Next())
+                .Take(HeroItemsPerLibrary)
+                .Select(item => item.Id)
+                .ToList();
+        })).ConfigureAwait(true);
+
+        var ids = picked
+            .SelectMany(x => x)
+            .Distinct()
             .OrderBy(_ => Random.Shared.Next())
-            .Take(take)
-            .Select(item => item.Id)
+            .Take(HeroSampleBudget)
             .ToList();
-
         if (ids.Count == 0)
         {
             return new List<MediaDetailDto>();
         }
 
+        // 全库共用一个闸门：每库各自开闸会把并发打到几十个请求。
         using var gate = new SemaphoreSlim(6);
         var details = await Task.WhenAll(ids.Select(async id =>
         {
@@ -1079,6 +1106,13 @@ public partial class LibrariesPage : Page
             .Where(d => d.Ok && d.Data is not null)
             .Select(d => d.Data!)
             .ToList();
+    }
+
+    /// <summary>库内随机页号（1 起）；条目数未知时就在第一页取。</summary>
+    private static int RandomPageOf(int total)
+    {
+        var pages = Math.Max(1, (total + SamplePageSize - 1) / SamplePageSize);
+        return pages > 1 ? Random.Shared.Next(1, pages + 1) : 1;
     }
 
     private static HeroItem ToHeroFromItem(MediaItemDto item) => new()
@@ -1257,6 +1291,13 @@ public partial class LibrariesPage : Page
         HeroDots.ItemsSource = _heroPool
             .Select((_, i) => new HeroDot(i == _heroIndex))
             .ToList();
+
+        // 空态分支（正在连接 / 源没连上）会把圆点和箭头收起来，
+        // 数据回来后必须自己恢复可见，否则冷启动走过空态就再也看不到。
+        var hasPool = _heroPool.Count > 0;
+        HeroDots.Visibility = hasPool ? Visibility.Visible : Visibility.Collapsed;
+        HeroPrev.Visibility = hasPool ? Visibility.Visible : Visibility.Collapsed;
+        HeroNext.Visibility = hasPool ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>截图巡检用：切到「搜索」分段并填好关键词。</summary>
@@ -1368,6 +1409,7 @@ public partial class LibrariesPage : Page
 
     private void StepHero(int delta)
     {
+        _heroStepped = true;
         _ = ShowHeroAsync(_heroIndex + delta);
 
         // 手动翻页后重新计时，别刚看完就自动跳走。
@@ -1392,6 +1434,30 @@ public partial class LibrariesPage : Page
         var title = _heroPool.Count > 0
             ? _heroPool[Math.Clamp(_heroIndex, 0, _heroPool.Count - 1)].Title
             : "(empty)";
+        return $"pool={_heroPool.Count} index={_heroIndex} title={title}";
+    }
+
+    /// <summary>
+    /// 截图巡检用：翻一帧并等背景图真正落定再返回。
+    /// 同步版只换了文字，背景图要等下载 + 320ms 淡入，截图间隔不够就会拍到上一张。
+    /// </summary>
+    public async Task<string> StepHeroForShotAsync(int delta = 1)
+    {
+        if (_heroPool.Count == 0)
+        {
+            return "pool=0 index=0 title=(empty)";
+        }
+
+        // 走「点箭头」同一条路径，补齐只能原地合并（_heroStepped 由 StepHero 置位）。
+        var count = _heroPool.Count;
+        var target = (((_heroIndex + delta) % count) + count) % count;
+
+        // 图片下载可能要十几秒，8 秒自动轮播会在等待期间自己往后跳，
+        // 截图就对不上「点了 N 次」的预期。巡检期间停掉计时器。
+        _heroTimer.Stop();
+        await ShowHeroAsync(target).ConfigureAwait(true);
+
+        var title = _heroPool[Math.Clamp(_heroIndex, 0, _heroPool.Count - 1)].Title;
         return $"pool={_heroPool.Count} index={_heroIndex} title={title}";
     }
 

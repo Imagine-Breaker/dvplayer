@@ -1999,8 +1999,9 @@ public partial class MainWindow : FluentWindow
             {
                 for (var step = 1; step <= steps; step++)
                 {
-                    Trace.Write($"hero step {step} {stepPage.StepHeroForShot()}");
-                    await Task.Delay(1800);
+                    // 等背景图下载 + 淡入完成再截图，否则拍到的是上一张。
+                    Trace.Write($"hero step {step} {await stepPage.StepHeroForShotAsync()}");
+                    await Task.Delay(600);
                     UiCapture.Save(this, Path.Combine(dir, $"libraries-hero{step}.png"));
                 }
             }
