@@ -23,7 +23,6 @@ struct BrowseView: View {
     @State private var descending = true
     @State private var genres: [Genre] = []
     @State private var genre: String?
-    @State private var filter = ""
     /// 列表请求的世代号：切排序 / 分类后，旧请求晚到的结果不能落到界面上。
     @State private var loadVersion = 0
 
@@ -49,12 +48,6 @@ struct BrowseView: View {
         self.onOpen = onOpen
     }
 
-    private var visible: [MediaItem] {
-        guard !filter.isEmpty else { return items }
-        let keyword = filter.lowercased()
-        return items.filter { $0.title.lowercased().contains(keyword) }
-    }
-
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: 160, maximum: 240), spacing: 16, alignment: .top)]
     }
@@ -64,7 +57,9 @@ struct BrowseView: View {
             header
                 .padding(.leading, state.contentLeading)
                 .padding(.trailing, 32)
-                .padding(.top, 40)
+                // 正文已经从顶栏（52）下方起排，这里只留和首页一致的行距；
+                // 以前的 40 是叠了两层，标题和顶栏之间空出一大条。
+                .padding(.top, 12)
 
             controls
                 .padding(.leading, state.contentLeading)
@@ -74,7 +69,7 @@ struct BrowseView: View {
             // 网格页要能看出「还能往下滚」，这里把纵向滚动条常显出来。
             PageScroll(showsScroller: true) {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
-                    ForEach(visible) { item in
+                    ForEach(items) { item in
                         PosterCard(item: item, width: 168) { onOpen(item.id) }
                             .onAppear { autoLoadMore(after: item) }
                     }
@@ -97,7 +92,7 @@ struct BrowseView: View {
                 } else if !loading && items.isEmpty {
                     EmptyState(icon: "rectangle.on.rectangle.slash",
                                title: "没有内容",
-                               hint: "换个类别或者清空搜索看看")
+                               hint: "换个类别看看")
                 }
             }
         }
@@ -126,14 +121,15 @@ struct BrowseView: View {
                     .foregroundStyle(Theme.muted)
                     .frame(width: 32, height: 32)
                     .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
+                    // 裸 SF Symbol 的命中区只有字形那一小块：不加 contentShape
+                    // 时整颗按钮几乎点不中（用户报「点返回没反应」即此）。
+                    .contentShape(RoundedRectangle(cornerRadius: 9))
             }
             .buttonStyle(.plain)
 
             PageTitle(text: title, size: 21)
 
-            Spacer()
-
-            SearchField(placeholder: "在这个库里查找", text: $filter, width: 240)
+            Spacer(minLength: 0)
         }
     }
 
@@ -182,6 +178,7 @@ struct BrowseView: View {
                         .foregroundStyle(Theme.muted)
                         .frame(width: 30, height: 28)
                         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
+                        .contentShape(RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(.plain)
 
@@ -246,10 +243,6 @@ struct BrowseView: View {
     }
 
     /// 滚到已加载的最后一页末尾就自动续页，不用再点「加载更多」。
-    ///
-    /// 只认 `items` 的最后一条：本地搜索只过滤已加载的条目，拿 `visible` 的
-    /// 最后一张当触发点会在过滤结果末尾继续拉页，窄过滤词下容易连续请求。
-    /// 代价是过滤状态下不自动续页，用底部按钮继续取页。
     private func autoLoadMore(after item: MediaItem) {
         guard item.id == items.last?.id, !loading, items.count < total else { return }
         Task { await load(reset: false) }
