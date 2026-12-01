@@ -3028,13 +3028,10 @@ public partial class MainWindow : FluentWindow
                 ApplyRailMirror(page.CurrentHeroBackdrop);
                 AmbientTint.Apply(page.CurrentHeroBackdrop);
             }
-            else if (e.Content is not (SeriesPage or PersonPage or DailyDetailPage))
-            {
-                // 非详情页（搜索 / 记录 / 设置…）：离开首页清掉氛围底。
-                AmbientTint.Apply(null);
-            }
-            // 详情页保留刚离开的首页 Hero 氛围（mac 详情盖在首页上，tint
-            // 从不清；用户 2026-12-01 报「详情顶部的氛围色没有了」）。
+            // 其他页面一律保留最近一次首页 Hero 的氛围底——mac 的整页
+            // 渐变在所有页面一直在（用户 2026-12-01「其他页面也应该保持
+            // 氛围，而不是只有详情页」）。首页 Hero 为空时由 LibrariesPage
+            // 侧 Apply(null) 兜底。
         }
     }
 
