@@ -16,10 +16,11 @@ namespace DvPlayer.Views;
 public partial class SearchPage : Page
 {
 
-    private readonly DispatcherTimer _debounce = new() { Interval = TimeSpan.FromMilliseconds(280) };
-
     /// <summary>多个源同时连上时，每次都重搜一遍会把同一个查询打 4 次；合并成一次。</summary>
     private readonly DispatcherTimer _reconnectDebounce = new() { Interval = TimeSpan.FromMilliseconds(500) };
+
+    /// <summary>当前查询词：唯一来源是顶栏全局搜索框（页内不再有输入框）。</summary>
+    private string _query = "";
 
     /// <summary>连点输入时只认最后一次查询的结果。</summary>
     private int _version;
@@ -33,15 +34,13 @@ public partial class SearchPage : Page
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
-        _debounce.Tick += OnDebounceTick;
         _reconnectDebounce.Tick += OnReconnectDebounceTick;
 
         // 上次的查询词：切页 / 重启后回来还在，OnLoaded 会接着搜一次。
         var saved = AppServices.Instance.Settings.SearchKeyword;
         if (!string.IsNullOrWhiteSpace(saved))
         {
-            SearchBox.Text = saved;
-            _debounce.Stop();
+            _query = saved;
         }
 
         // 截图回归：--search-text <关键词> 直接带一个查询进来。
@@ -49,8 +48,9 @@ public partial class SearchPage : Page
         var index = Array.IndexOf(args, "--search-text");
         if (index >= 0 && index + 1 < args.Length)
         {
-            SearchBox.Text = args[index + 1];
-            _debounce.Stop();
+            _query = args[index + 1];
+            // 顶栏框是唯一入口：截图路径也要让框里显示同一个词。
+            AppServices.Instance.Settings.SearchKeyword = _query;
         }
 
         // 截图回归：--search-history-pick <词> 走「点历史标签」同一条路径；
@@ -72,22 +72,20 @@ public partial class SearchPage : Page
         AppServices.Instance.ConnectionChanged -= OnConnectionChanged;
         AppServices.Instance.ConnectionChanged += OnConnectionChanged;
 
-        UpdatePlaceholder();
         RefreshHistory();
-        if (!string.IsNullOrWhiteSpace(SearchBox.Text))
+        if (!string.IsNullOrWhiteSpace(_query))
         {
-            _ = RunSearchAsync(SearchBox.Text);
+            _ = RunSearchAsync(_query);
         }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         AppServices.Instance.ConnectionChanged -= OnConnectionChanged;
-        _debounce.Stop();
         _reconnectDebounce.Stop();
 
         // 还没等到防抖就切页：把输入框里现在的词也留下。
-        SaveKeyword(SearchBox.Text.Trim());
+        SaveKeyword(_query.Trim());
     }
 
     /// <summary>源重连后索引整个作废，下一次搜索重新拉。</summary>
@@ -102,29 +100,11 @@ public partial class SearchPage : Page
     private void OnReconnectDebounceTick(object? sender, EventArgs e)
     {
         _reconnectDebounce.Stop();
-        if (!string.IsNullOrWhiteSpace(SearchBox.Text))
+        if (!string.IsNullOrWhiteSpace(_query))
         {
-            _ = RunSearchAsync(SearchBox.Text);
+            _ = RunSearchAsync(_query);
         }
     }
-
-    private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
-    {
-        UpdatePlaceholder();
-        _debounce.Stop();
-        _debounce.Start();
-    }
-
-    private void OnDebounceTick(object? sender, EventArgs e)
-    {
-        _debounce.Stop();
-        _ = RunSearchAsync(SearchBox.Text);
-    }
-
-    private void UpdatePlaceholder() =>
-        SearchPlaceholder.Visibility = string.IsNullOrEmpty(SearchBox.Text)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
 
     /// <summary>查询词落盘：切页 / 重启后搜索框和结果都能接着上次。</summary>
     private static void SaveKeyword(string query)
@@ -209,17 +189,20 @@ public partial class SearchPage : Page
             return;
         }
 
-        SearchBox.Text = word;
-        _debounce.Stop();
+        _query = word;
+        // 查询词只有顶栏搜索框一个入口：点历史标签也要把它回填过去。
+        if (Window.GetWindow(this) is MainWindow main)
+        {
+            main.SetGlobalSearchText(word);
+        }
         _ = RunSearchAsync(word);
     }
 
-    /// <summary>顶栏全局搜索在本页已打开时转来的词：填进页内输入框并直接搜（空词也要清结果）。</summary>
+    /// <summary>顶栏全局搜索在本页已打开时转来的词：直接搜（空词也要清结果）。</summary>
     public void ApplyExternalQuery(string query)
     {
-        SearchBox.Text = query ?? "";
-        _debounce.Stop();
-        _ = RunSearchAsync(query ?? "");
+        _query = query ?? "";
+        _ = RunSearchAsync(_query);
     }
 
     private void OnClearHistory(object sender, MouseButtonEventArgs e) => ClearHistory();

@@ -4,7 +4,7 @@
       xmlns:controls="clr-namespace:DvPlayer.Controls"
       Background="Transparent">
 
-  <Grid Margin="32,40,32,0">
+  <Grid Margin="32,18,32,0">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />

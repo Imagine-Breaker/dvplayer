@@ -2857,6 +2857,17 @@ public partial class MainWindow : FluentWindow
     /// <summary>全局搜索逐字防抖：输入即搜，但别每个字符打一遍源。</summary>
     private readonly DispatcherTimer _globalSearchTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
 
+    /// <summary>程序性回填顶栏搜索框（切到搜索页 / 点历史标签）时不触发搜索防抖。</summary>
+    private bool _suppressGlobalSearch;
+
+    /// <summary>把查询词回填顶栏搜索框，不触发二次搜索（搜索页自己会跑）。</summary>
+    public void SetGlobalSearchText(string text)
+    {
+        _suppressGlobalSearch = true;
+        GlobalSearchBox.Text = text;
+        _suppressGlobalSearch = false;
+    }
+
     /// <summary>顶栏源胶囊的跨源范围：正文不传源，核心聚合所有已连接源。</summary>
     public const string ScopeAll = "all";
 
@@ -3012,6 +3023,13 @@ public partial class MainWindow : FluentWindow
         }
         ApplyShellLayout();
 
+        // 搜索页的查询词只有一个来源：顶栏搜索框。切回搜索页时把落盘的词
+        // 填回框里（页面 OnLoaded 自己会搜一次，这里别再触发一轮）。
+        if (e.Content is SearchPage)
+        {
+            SetGlobalSearchText(AppServices.Instance.Settings.SearchKeyword ?? "");
+        }
+
         // rail 镜像只跟当前首页实例要帧；离开首页保留最后一帧。
         var page = e.Content as LibrariesPage;
         if (!ReferenceEquals(_mirrorSource, page))
@@ -3123,7 +3141,11 @@ public partial class MainWindow : FluentWindow
 
     private void OnGlobalSearchChanged(object sender, TextChangedEventArgs e)
     {
-        // 和搜索页页内输入框共用 SearchKeyword：词先进设置对象，页面落地时自己读。
+        if (_suppressGlobalSearch)
+        {
+            return;
+        }
+        // 和搜索页共用 SearchKeyword：词先进设置对象，页面落地时自己读。
         AppServices.Instance.Settings.SearchKeyword = GlobalSearchBox.Text.Trim();
         _globalSearchTimer.Stop();
         _globalSearchTimer.Start();

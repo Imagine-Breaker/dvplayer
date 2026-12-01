@@ -191,8 +191,9 @@ merge `Themes/Palette.Dark.xaml`，macOS 给播放窗设 `darkAqua`。
   内容从窗口最顶上开始，最小化 / 最大化 / 关闭自己画在
   右上角（`CaptionButton` / `CloseCaptionButton`，46×32，悬停 `#2B2B35`、
   关闭悬停 `#C42B1C`）。顶部 36px 当标题栏用：拖动移窗、双击最大化。
-  页面工具条因此从 40px 起，右上角的控件（首页刷新、记录页分段、搜索框、
-  服务器页按钮）要给三个按钮让出位置，别让它们压在按钮底下；
+  页面工具条因此从 **18px** 起（mac 同值；2026-12-01 从 40 收到 18，
+  用户报「除首页外其他页面离顶部太高」），右上角的控件（首页刷新、记录页
+  分段、搜索框、服务器页按钮）要给三个按钮让出位置，别让它们压在按钮底下；
 - **侧栏服务器列表**：每行前面一个 6px 状态点——连上绿（`SuccessBrush`）、
   没连上红（`DangerBrush`），和 macOS 一致；这个点取代原来行首的服务器图标，
   状态一眼能看出来，不用再读文字；
@@ -219,6 +220,9 @@ merge `Themes/Palette.Dark.xaml`，macOS 给播放窗设 `darkAqua`。
   不要再用 `{x:Null}` 把交互控件的焦点提示一起去掉；
 - **搜索框**：`SearchBoxBorder` + `SearchBoxInput` + `SearchBoxPlaceholder`，
   整块挂 `controls:SearchBoxFocus.Enabled="True"`（点图标 / 内边距也能开始输入）；
+  搜索页**不再放页内搜索框**（2026-12-01）：查询词只有一个来源——顶栏全局
+  搜索框，页内只留标题 / 最近搜索 / 结果，切到搜索页时把落盘的词回填顶栏框
+  （不触发二次搜索），点历史标签同样回填；
   `SearchBoxInput` 的模板里 **不要再给 `PART_ContentHost` 加
   `Margin="{TemplateBinding Padding}"`**——TextBox 引擎已经套过一次 `Padding`，
   双重内边距会把文本挤出可视区，只剩一根光标（看起来像字体颜色不对）；
