@@ -197,7 +197,7 @@ struct SourcesPage: View {
 
                 Spacer(minLength: 20)
             }
-            .padding(.leading, Theme.contentLeading)
+            .padding(.leading, state.contentLeading)
             .padding(.trailing, 32)
             .padding(.top, 18)
             .padding(.bottom, 32)

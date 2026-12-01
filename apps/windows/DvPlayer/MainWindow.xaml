@@ -10,135 +10,326 @@
                  WindowBackdropType="Mica"
                  ExtendsContentIntoTitleBar="True"
                  StateChanged="OnWindowStateChanged"
+                 PreviewKeyDown="OnShellPreviewKeyDown"
                  PreviewMouseLeftButtonDown="OnWindowMouseDown">
 
-  <!-- 没有标题栏：内容从窗口最顶上开始，
-       最小化 / 最大化 / 关闭三个按钮自己画在右上角。 -->
+  <!-- v3 外壳（docs/UI-DESIGN.md §8）：全部浮层叠在一个 Grid 上，
+       正文（ContentFrame）用代码调左边距：收起 0（左右间隔都由页面
+       自身 28 padding 管，用户报「左间隔太大按右边走」2026-12-01），
+       展开推挤到 224。
+       层级：底色(垫底) → 氛围 wash → 正文 → 顶栏(20) → 导航胶囊/面板(31/32)
+       → 窗口按钮(60)。整窗 BgBrush 垫底 + AmbientWashBrush 全窗铺：
+       页边的带必须是「Hero 映出的氛围光」——灰白底色带是采样主色过亮
+       导致的，封顶在 AmbientTint.cs（2026-12-01 用户拍板，mac 不动）。 -->
   <Grid>
-    <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="216" />
-      <ColumnDefinition Width="*" />
-    </Grid.ColumnDefinitions>
 
-    <!-- 侧栏：品牌 / 导航 / 连接状态，入口平铺。
-         底色是半透明的 WindowGlassBrush，Win11 上让 Mica 的壁纸色透出来；
-         不支持 Mica 的机器由 ThemeService 把它换成实色（见 ApplyGlassFallback）。 -->
-    <Border Grid.Column="0" Background="{DynamicResource WindowGlassBrush}"
-            BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0">
+    <!-- v3：页面底色整窗垫底。左边距露出的 Mica 条在关了壁纸 / 透明效果、
+         远程桌面的机器上是纯黑一条（浅色模式尤其刺眼），不再赌系统 backdrop。
+         导航面板自己的玻璃色不受影响（WindowGlassBrush 自带 tint）。 -->
+    <Border Background="{DynamicResource BgBrush}" />
+
+    <!-- v3 氛围页底：Hero 主色自上而下渐隐，整窗铺（含顶栏条和页边距条）。
+         由 Services/AmbientTint.cs 运行时写入，离开首页自动清空。 -->
+    <Border Background="{DynamicResource AmbientWashBrush}" IsHitTestVisible="False" />
+
+    <!-- 内容区：底色透明让根层氛围透过来（页面自己不再铺底）。 -->
+    <Frame x:Name="ContentFrame" NavigationUIVisibility="Hidden"
+           Margin="0,52,0,0"
+           Background="Transparent"
+           Navigated="OnContentNavigated" />
+
+    <!-- 顶栏 52 浮层：源胶囊 + 刷新，右对齐全局搜索。
+         右边距 150 躲开右上角自绘的窗口按钮。左缘跟正文对齐（代码调）。 -->
+    <Grid x:Name="TopBar" Height="52" VerticalAlignment="Top"
+          Margin="72,0,150,0" Panel.ZIndex="20">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
+        <Button x:Name="SourcePillButton" Style="{StaticResource SourcePillButton}"
+                Click="OnSourcePillClick" ToolTip="切换媒体源">
+          <StackPanel Orientation="Horizontal">
+            <Ellipse x:Name="SourcePillDot" Width="7" Height="7" VerticalAlignment="Center"
+                     Fill="{DynamicResource FaintBrush}" />
+            <TextBlock x:Name="SourcePillText" Text="媒体库" FontSize="13" Margin="8,0,0,0"
+                       VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"
+                       TextTrimming="CharacterEllipsis" MaxWidth="200" />
+            <TextBlock Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9"
+                       Margin="8,2,0,0" VerticalAlignment="Center"
+                       Foreground="{DynamicResource MutedBrush}" />
+          </StackPanel>
+        </Button>
+
+        <Button x:Name="RefreshTopButton" Style="{StaticResource TopCircleButton}"
+                Margin="8,0,0,0" Click="OnTopRefreshClick" ToolTip="换一批推荐"
+                Visibility="Collapsed">
+          <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="13" />
+        </Button>
+      </StackPanel>
+
+      <!-- 全局搜索：输入即搜，落到搜索页（页内输入框保留，两边共用 SearchKeyword） -->
+      <Border Style="{StaticResource SearchBoxBorder}" Width="260" HorizontalAlignment="Right">
+        <Grid>
+          <TextBlock Text="&#xE721;" Style="{StaticResource SearchBoxIcon}" />
+          <TextBlock Text="搜索全部媒体库">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock" BasedOn="{StaticResource SearchBoxPlaceholder}">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding Text, ElementName=GlobalSearchBox}" Value="">
+                    <Setter Property="Visibility" Value="Visible" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+          <TextBox x:Name="GlobalSearchBox" Style="{StaticResource SearchBoxInput}"
+                   TextChanged="OnGlobalSearchChanged" />
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- v3.1：收起态左上角只剩一颗 ☰ 玻璃胶囊（窗口按钮在右上角，不并进来）。
+         纯点击开合：点胶囊展开，展开态用面板头部的 ☰ 收回，悬停不做任何事。 -->
+    <Button x:Name="NavPillButton" Width="32" Height="32"
+            HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,10,0,0"
+            Panel.ZIndex="33" Click="OnNavPillClick"
+            ToolTip="展开导航栏（Ctrl+B）"
+            AutomationProperties.Name="展开导航栏">
+      <Button.Template>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Bd" CornerRadius="16"
+                  Background="{DynamicResource GlassPanelBrush}"
+                  BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1">
+            <TextBlock Text="&#xE700;" FontFamily="{StaticResource IconFont}" FontSize="15"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{DynamicResource MutedBrush}" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Bd" Property="Background"
+                      Value="{DynamicResource NavHoverBrush}" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Button.Template>
+    </Button>
+
+    <!-- v3 导航面板 224：展开是推挤（正文左缘同曲线让位），收起整块滑进
+         左缘外面（ClipToBounds 裁掉，不留细条）。玻璃三层：Hero 镜像 →
+         窗口玻璃 → tint；镜像跟首页换帧（ApplyRailMirror）。
+         v3.1：开合只认点击（收起态 ☰ 胶囊 / 面板头部 ☰），悬停不触发。 -->
+    <Border x:Name="RailPanel" Width="224" HorizontalAlignment="Left"
+            Panel.ZIndex="32" Visibility="Collapsed" ClipToBounds="True">
+      <Border.RenderTransform>
+        <TranslateTransform x:Name="RailPanelShift" X="-224" />
+      </Border.RenderTransform>
+      <Grid>
+        <!-- rail 镜像玻璃：把首页聚焦横幅的当前帧映到面板底（对齐 macOS）。
+             高斯模糊 + 低透明度（深色 0.22 / 浅色 0.14，代码里跟外观调）；
+             离开首页保留最后一帧，玻璃颜色不突断。 -->
+        <Border x:Name="RailMirrorHost" Visibility="Collapsed" IsHitTestVisible="False">
+          <Image x:Name="RailMirror" Stretch="UniformToFill">
+            <Image.Effect>
+              <BlurEffect Radius="32" />
+            </Image.Effect>
+          </Image>
+        </Border>
+
+        <Border Background="{DynamicResource WindowGlassBrush}"
+                BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0">
       <Grid>
         <!-- 侧栏底部的强调色光晕：换主题色时跟着变，给玻璃一点景深 -->
         <Border Height="220" VerticalAlignment="Bottom" IsHitTestVisible="False"
                 Background="{DynamicResource AccentGlowBrush}" />
-      <DockPanel>
+        <DockPanel>
 
-        <StackPanel DockPanel.Dock="Top" Margin="18,20,18,16">
-          <StackPanel Orientation="Horizontal">
-            <!-- 品牌图和 exe 图标是同一份位图（scripts/make-icon.py 生成） -->
-            <Image Source="Assets/DvPlayer-256.png" Width="32" Height="32"
-                   RenderOptions.BitmapScalingMode="HighQuality" />
-            <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
-              <TextBlock Text="DV Player" FontFamily="{StaticResource DisplayFont}"
-                         FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
-              <TextBlock Text="媒体库" FontSize="12.5" Foreground="{DynamicResource FaintBrush}" Margin="0,1,0,0" />
+          <!-- 头部：品牌区 + 右侧 ☰ 折叠钮（v3.1：展开态唯一的鼠标收回入口）。 -->
+          <Grid DockPanel.Dock="Top" Margin="18,20,18,16">
+            <StackPanel Orientation="Horizontal">
+              <Image Source="Assets/DvPlayer-256.png" Width="32" Height="32"
+                     RenderOptions.BitmapScalingMode="HighQuality" />
+              <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
+                <TextBlock Text="DV Player" FontFamily="{StaticResource DisplayFont}"
+                           FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                <TextBlock Text="媒体库" FontSize="12.5" Foreground="{DynamicResource FaintBrush}" Margin="0,1,0,0" />
+              </StackPanel>
             </StackPanel>
+            <Button x:Name="RailCollapseButton" Style="{StaticResource RailCollapseButton}"
+                    HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Click="OnRailCollapseClick" ToolTip="收起导航栏（Ctrl+B）"
+                    AutomationProperties.Name="收起导航栏" />
+          </Grid>
+
+          <!-- 底部版本：连接状态看服务器列表前面的状态点；
+               有新版本时在版本号下面加一行可点的提示 -->
+          <StackPanel DockPanel.Dock="Bottom" Margin="20,0,18,8">
+            <TextBlock x:Name="VersionText" Text="版本"
+                       FontSize="11.5" Foreground="{DynamicResource FaintBrush}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="UpdateHintText" Text="" Visibility="Collapsed"
+                       FontSize="11.5" FontWeight="SemiBold"
+                       Foreground="{DynamicResource AccentInkBrush}"
+                       Cursor="Hand" TextTrimming="CharacterEllipsis"
+                       MouseLeftButtonUp="OnVersionHintClick" />
           </StackPanel>
-        </StackPanel>
 
-        <!-- 底部只留版本：连接状态看服务器列表前面的状态点；
-             有新版本时在版本号下面加一行可点的提示 -->
-        <StackPanel DockPanel.Dock="Bottom" Margin="20,0,18,18">
-          <TextBlock x:Name="VersionText" Text="版本"
-                     FontSize="11.5" Foreground="{DynamicResource FaintBrush}"
-                     TextTrimming="CharacterEllipsis" />
-          <TextBlock x:Name="UpdateHintText" Text="" Visibility="Collapsed"
-                     FontSize="11.5" FontWeight="SemiBold"
-                     Foreground="{DynamicResource AccentInkBrush}"
-                     Cursor="Hand" TextTrimming="CharacterEllipsis"
-                     MouseLeftButtonUp="OnVersionHintClick" />
-        </StackPanel>
+          <!-- 源多了侧栏要能滚：之前是固定 StackPanel，超出窗口就点不到下面的源 -->
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+              <ListBox x:Name="Nav"
+                       Background="Transparent"
+                       BorderThickness="0"
+                       Margin="0,2,0,0"
+                       ItemContainerStyle="{StaticResource NavItem}"
+                       PreviewMouseLeftButtonDown="OnNavPreviewMouseDown"
+                       SelectionChanged="OnNavSelectionChanged">
 
-        <!-- 源多了侧栏要能滚：之前是固定 StackPanel，超出窗口就点不到下面的源 -->
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel>
-          <ListBox x:Name="Nav"
-                   Background="Transparent"
-                   BorderThickness="0"
-                   Margin="0,2,0,0"
-                   ItemContainerStyle="{StaticResource NavItem}"
-                   PreviewMouseLeftButtonDown="OnNavPreviewMouseDown"
-                   SelectionChanged="OnNavSelectionChanged">
+                <!-- 首页 = 当前源范围的媒体首页（范围由顶栏胶囊决定，这里只负责回首页）。
+                     和 mac 一致放在第一项：没有它，侧栏收起后就回不到首页了。 -->
+                <ListBoxItem Tag="libraries">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE80F;" FontFamily="{StaticResource IconFont}" FontSize="14"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="首页" FontSize="14" Margin="12,0,0,0" VerticalAlignment="Center" />
+                  </StackPanel>
+                </ListBoxItem>
 
-            <ListBoxItem Tag="sources">
+                <ListBoxItem Tag="sources">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="14"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="服务器" FontSize="14" Margin="12,0,0,0" VerticalAlignment="Center" />
+                  </StackPanel>
+                </ListBoxItem>
+
+                <ListBoxItem Tag="daily">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE734;" FontFamily="{StaticResource IconFont}" FontSize="14"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="每日推荐" FontSize="14" Margin="12,0,0,0" VerticalAlignment="Center" />
+                  </StackPanel>
+                </ListBoxItem>
+
+                <ListBoxItem Tag="records">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE81C;" FontFamily="{StaticResource IconFont}" FontSize="14"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="记录" FontSize="14" Margin="12,0,0,0" VerticalAlignment="Center" />
+                  </StackPanel>
+                </ListBoxItem>
+
+                <ListBoxItem Tag="search">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="14"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="搜索" FontSize="14" Margin="12,0,0,0" VerticalAlignment="Center" />
+                  </StackPanel>
+                </ListBoxItem>
+
+                <ListBoxItem Tag="settings">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE713;" FontFamily="{StaticResource IconFont}" FontSize="14"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="设置" FontSize="14" Margin="12,0,0,0" VerticalAlignment="Center" />
+                  </StackPanel>
+                </ListBoxItem>
+              </ListBox>
+
+              <!-- 服务器：点一项直接进这个源的首页 -->
+              <TextBlock Text="服务器" FontSize="11.5" Foreground="{DynamicResource FaintBrush}"
+                         Margin="22,20,0,6" />
+              <ListBox x:Name="SourceNav"
+                       Background="Transparent"
+                       BorderThickness="0"
+                       Margin="0,0,0,8"
+                       ItemContainerStyle="{StaticResource NavItem}"
+                       PreviewMouseLeftButtonDown="OnSourceNavPreviewMouseDown"
+                       PreviewMouseMove="OnSourceNavPreviewMouseMove"
+                       PreviewMouseLeftButtonUp="OnSourceNavPreviewMouseUp"
+                       LostMouseCapture="OnSourceNavLostMouseCapture"
+                       SelectionChanged="OnSourceSelectionChanged">
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <Grid Tag="{Binding Id}" Cursor="Hand">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                      </Grid.ColumnDefinitions>
+
+                      <!-- 名字左边是服务器自己的图标；连没连上用小状态点叠在图标右下角 -->
+                      <Grid Grid.Column="0" Width="22" Height="20">
+                        <Image Width="18" Height="18" Source="{Binding IconPath}"
+                               HorizontalAlignment="Left" VerticalAlignment="Center"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+
+                        <Ellipse Width="7" Height="7" HorizontalAlignment="Right"
+                                 VerticalAlignment="Bottom" Margin="0,0,0,-1"
+                                 Stroke="{DynamicResource SidebarBrush}" StrokeThickness="1.5">
+                          <Ellipse.Style>
+                            <Style TargetType="Ellipse">
+                              <Setter Property="Fill" Value="{DynamicResource DangerBrush}" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding Ok}" Value="True">
+                                  <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
+                                </DataTrigger>
+                                <!-- 还在建连：灰点，别让人以为已经失败。 -->
+                                <DataTrigger Binding="{Binding Pending}" Value="True">
+                                  <Setter Property="Fill" Value="{DynamicResource FaintBrush}" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Ellipse.Style>
+                        </Ellipse>
+                      </Grid>
+
+                      <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="13.5" Margin="12,0,0,0"
+                                 VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
+      </Grid>
+        </Border>
+      </Grid>
+    </Border>
+
+    <!-- 源胶囊弹层：点胶囊列出所有服务器，点一项直接进那个源的首页。 -->
+    <Popup x:Name="SourcePopup" PlacementTarget="{Binding ElementName=SourcePillButton}"
+           Placement="Bottom" VerticalOffset="6" Width="248"
+           StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+      <!-- 底色必须是完全实色：Popup 是独立顶层窗口，Mica 只在主窗口背后，
+           半透明在这里就是真透视，页面文字会穿进弹窗看成重影（用户报）。
+           和取色器 / ComboBox 下拉一致用 SurfaceBrush。 -->
+      <Border Background="{DynamicResource SurfaceBrush}"
+              BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1"
+              CornerRadius="12" Padding="6"
+              ClipToBounds="True">
+        <Border.Effect>
+          <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.35" Color="#000000" />
+        </Border.Effect>
+        <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto">
+          <StackPanel>
+            <!-- 跨源首页：正文不传源，核心把已连接源的库聚合成一份 -->
+            <Border CornerRadius="8" Padding="10,7" Cursor="Hand"
+                    MouseLeftButtonUp="OnSourcePopupItemClick" Tag="all">
               <StackPanel Orientation="Horizontal">
                 <TextBlock Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="14"
-                           VerticalAlignment="Center" />
-                <TextBlock Text="服务器" FontSize="14" Margin="12,0,0,0" VerticalAlignment="Center" />
+                           Width="18" TextAlignment="Center" VerticalAlignment="Center"
+                           Foreground="{DynamicResource MutedBrush}" />
+                <TextBlock Text="全部源" FontSize="13.5" Margin="10,0,0,0"
+                           VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" />
               </StackPanel>
-            </ListBoxItem>
-
-            <ListBoxItem Tag="daily">
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="&#xE734;" FontFamily="{StaticResource IconFont}" FontSize="14"
-                           VerticalAlignment="Center" />
-                <TextBlock Text="每日推荐" FontSize="14" Margin="12,0,0,0" VerticalAlignment="Center" />
-              </StackPanel>
-            </ListBoxItem>
-
-            <ListBoxItem Tag="records">
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="&#xE81C;" FontFamily="{StaticResource IconFont}" FontSize="14"
-                           VerticalAlignment="Center" />
-                <TextBlock Text="记录" FontSize="14" Margin="12,0,0,0" VerticalAlignment="Center" />
-              </StackPanel>
-            </ListBoxItem>
-
-            <ListBoxItem Tag="search">
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="14"
-                           VerticalAlignment="Center" />
-                <TextBlock Text="搜索" FontSize="14" Margin="12,0,0,0" VerticalAlignment="Center" />
-              </StackPanel>
-            </ListBoxItem>
-
-            <ListBoxItem Tag="settings">
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="&#xE713;" FontFamily="{StaticResource IconFont}" FontSize="14"
-                           VerticalAlignment="Center" />
-                <TextBlock Text="设置" FontSize="14" Margin="12,0,0,0" VerticalAlignment="Center" />
-              </StackPanel>
-            </ListBoxItem>
-          </ListBox>
-
-          <!-- 服务器：点一项直接进这个源的首页 -->
-          <TextBlock Text="服务器" FontSize="11.5" Foreground="{DynamicResource FaintBrush}"
-                     Margin="22,20,0,6" />
-          <ListBox x:Name="SourceNav"
-                   Background="Transparent"
-                   BorderThickness="0"
-                   Margin="0,0,0,8"
-                   ItemContainerStyle="{StaticResource NavItem}"
-                   PreviewMouseLeftButtonDown="OnSourceNavPreviewMouseDown"
-                   PreviewMouseMove="OnSourceNavPreviewMouseMove"
-                   PreviewMouseLeftButtonUp="OnSourceNavPreviewMouseUp"
-                   LostMouseCapture="OnSourceNavLostMouseCapture"
-                   SelectionChanged="OnSourceSelectionChanged">
-            <ListBox.ItemTemplate>
+            </Border>
+          <ItemsControl x:Name="SourcePopupList">
+            <ItemsControl.ItemTemplate>
               <DataTemplate>
-                <Grid Tag="{Binding Id}" Cursor="Hand">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                  </Grid.ColumnDefinitions>
-
-                  <!-- 名字左边是服务器自己的图标；连没连上用小状态点叠在图标右下角 -->
-                  <Grid Grid.Column="0" Width="22" Height="20">
+                <Border Background="Transparent" CornerRadius="8" Padding="10,7"
+                        Cursor="Hand" MouseLeftButtonUp="OnSourcePopupItemClick" Tag="{Binding Id}">
+                  <StackPanel Orientation="Horizontal">
                     <Image Width="18" Height="18" Source="{Binding IconPath}"
-                           HorizontalAlignment="Left" VerticalAlignment="Center"
                            RenderOptions.BitmapScalingMode="HighQuality" />
-
-                    <Ellipse Width="7" Height="7" HorizontalAlignment="Right"
-                             VerticalAlignment="Bottom" Margin="0,0,0,-1"
-                             Stroke="{DynamicResource SidebarBrush}" StrokeThickness="1.5">
+                    <Ellipse Width="7" Height="7" Margin="6,0,0,0" VerticalAlignment="Center">
                       <Ellipse.Style>
                         <Style TargetType="Ellipse">
                           <Setter Property="Fill" Value="{DynamicResource DangerBrush}" />
@@ -146,7 +337,6 @@
                             <DataTrigger Binding="{Binding Ok}" Value="True">
                               <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
                             </DataTrigger>
-                            <!-- 还在建连：灰点，别让人以为已经失败。 -->
                             <DataTrigger Binding="{Binding Pending}" Value="True">
                               <Setter Property="Fill" Value="{DynamicResource FaintBrush}" />
                             </DataTrigger>
@@ -154,29 +344,25 @@
                         </Style>
                       </Ellipse.Style>
                     </Ellipse>
-                  </Grid>
-
-                  <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="13.5" Margin="12,0,0,0"
-                             VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                </Grid>
+                    <TextBlock Text="{Binding Name}" FontSize="13.5" Margin="10,0,0,0"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource TextBrush}" />
+                  </StackPanel>
+                </Border>
               </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
-        </StackPanel>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          </StackPanel>
         </ScrollViewer>
-      </DockPanel>
-      </Grid>
-    </Border>
+      </Border>
+    </Popup>
 
-    <!-- 内容区 -->
-    <Frame x:Name="ContentFrame" Grid.Column="1" NavigationUIVisibility="Hidden"
-           Background="{DynamicResource BgBrush}" />
-
-    <!-- 窗口按钮：无标题栏时自己画，46×32 和系统字幕按钮同尺寸 -->
-    <StackPanel x:Name="CaptionButtons" Grid.Column="1"
+    <!-- 窗口按钮：无标题栏时自己画。行高 52 = 顶栏行高（docs §8），
+         字形垂直居中后和 ☰ 胶囊 / 源胶囊同一中线，悬停亮满整条。 -->
+    <StackPanel x:Name="CaptionButtons"
                 Orientation="Horizontal"
                 HorizontalAlignment="Right" VerticalAlignment="Top"
-                Panel.ZIndex="50">
+                Panel.ZIndex="60">
       <Button x:Name="MinimizeButton" Style="{StaticResource CaptionButton}"
               Click="OnMinimizeClick" ToolTip="最小化">
         <TextBlock Text="&#xE921;" FontFamily="{StaticResource IconFont}" FontSize="10" />

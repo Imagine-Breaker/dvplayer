@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Navigation;
 using System.Windows.Shell;
 using System.Windows.Threading;
 using DvPlayer.Controls;
@@ -44,6 +45,23 @@ public partial class MainWindow : FluentWindow
         // 工作区只有 1000×600 多 DIP，窗口按原尺寸居中就会顶出屏幕上方，
         // 标题区和右上角的窗口按钮都点不到。启动时先收一次。
         FitToWorkArea();
+
+        // v3.1 外壳：开合只认点击（☰ 胶囊 / 面板头部 ☰ / Ctrl+B），
+        // 悬停不做预览展开——展开态一旦可被悬停收回，用户就找不到收回入口。
+        _globalSearchTimer.Tick += OnGlobalSearchDebounceTick;
+        // 上次退出是展开的：首帧直接摆成展开态，不放滑入动画。
+        if (RailPinned)
+        {
+            _railExpanded = true;
+            RailPanelShift.X = 0;
+            RailPanel.Visibility = Visibility.Visible;
+            NavPillButton.Opacity = 0;
+            NavPillButton.IsHitTestVisible = false;
+        }
+        ApplyShellLayout();
+        ThemeService.Changed += () => Dispatcher.BeginInvoke(() =>
+            RailMirror.Opacity = ThemeService.IsLight ? 0.14 : 0.22);
+        RailMirror.Opacity = ThemeService.IsLight ? 0.14 : 0.22;
 
         Loaded += OnLoaded;
 
@@ -1606,12 +1624,16 @@ public partial class MainWindow : FluentWindow
     private static string StartTag()
     {
         var page = AppServices.Instance.Settings.StartPage;
-        // 老配置里的 "libraries"（服务器首页）现在统一落到「服务器」页：
-        // 菜单选中哪一项，右边就该是哪一页，不能选中「服务器」却显示某个源的首页。
-        // 「上次打开的媒体库」没有对应菜单项，交给 SelectNav 直接开源首页。
+        // 「上次打开的媒体库」= 上次的源范围首页，落到「首页」项。
         if (page == "lastLibrary")
         {
             return "last";
+        }
+
+        // 老配置里的 "libraries"（服务器首页）现在就是「首页」项。
+        if (page == "libraries")
+        {
+            return "libraries";
         }
 
         return page is "daily" or "records" or "search" or "settings" ? page : "sources";
@@ -1974,6 +1996,20 @@ public partial class MainWindow : FluentWindow
                 await Task.Delay(400);
             }
 
+            // --hero-next N：走「点右箭头」同一条路径翻 N 帧，每帧存一张。
+            // 回归：全部源下详情补齐把 hero 池换空，箭头点了没反应（用户报）。
+            if (tag == "libraries" && ContentFrame.Content is LibrariesPage stepPage &&
+                int.TryParse(ArgumentAfter("--hero-next"), out var steps) && steps > 0)
+            {
+                for (var step = 1; step <= steps; step++)
+                {
+                    // 等背景图下载 + 淡入完成再截图，否则拍到的是上一张。
+                    Trace.Write($"hero step {step} {await stepPage.StepHeroForShotAsync()}");
+                    await Task.Delay(600);
+                    UiCapture.Save(this, Path.Combine(dir, $"libraries-hero{step}.png"));
+                }
+            }
+
             // --scroll <像素>：把服务器首页往下滚，检查横幅下面的分组行。
             if (int.TryParse(ArgumentAfter("--scroll"), out var offset) && offset > 0 &&
                 ContentFrame.Content is LibrariesPage scrollPage)
@@ -2125,6 +2161,12 @@ public partial class MainWindow : FluentWindow
         {
             var settings = AppServices.Instance.Settings;
             var last = settings.LastSourceId;
+            if (last == ScopeAll)
+            {
+                OpenSource(ScopeAll);
+                return;
+            }
+
             if (!string.IsNullOrEmpty(last) &&
                 settings.Sources.Any(source => source.Id == last))
             {
@@ -2136,13 +2178,6 @@ public partial class MainWindow : FluentWindow
             }
 
             return;
-        }
-
-        // 源首页没有菜单项，截图巡检直接开页面。
-        if (tag == "libraries")
-        {
-            Nav.SelectedItem = null;
-            Navigate("libraries");
         }
     }
 
@@ -2250,7 +2285,7 @@ public partial class MainWindow : FluentWindow
             .ToList();
 
         var selected = selectId ?? settings.LastSourceId;
-        if (items.All(i => i.Id != selected))
+        if (selected != ScopeAll && items.All(i => i.Id != selected))
         {
             // 记的源被删了或从没选过：退到第一个连上的。
             selected = (items.FirstOrDefault(i => i.Ok) ?? items.FirstOrDefault())?.Id;
@@ -2270,6 +2305,49 @@ public partial class MainWindow : FluentWindow
             ? items.FirstOrDefault(i => i.Id == selected)
             : null;
         _syncingSources = false;
+
+        UpdateSourcePill();
+    }
+
+    /// <summary>
+    /// 左栏主菜单的高亮跟当前页对齐（页面换完之后调用）。
+    /// 「首页」和服务器项是两个维度：前者是「在哪页」，后者是「哪个源」，
+    /// 首页上两者同时亮是正常的。
+    /// </summary>
+    private void SyncNavHighlight()
+    {
+        if (Nav?.Items is null || _syncingNav)
+        {
+            return;
+        }
+
+        var tag = ContentFrame?.Content switch
+        {
+            LibrariesPage => "libraries",
+            SourcesPage => "sources",
+            DailyPage => "daily",
+            RecordsPage => "records",
+            SearchPage => "search",
+            SettingsPage => "settings",
+            _ => null,
+        };
+
+        // 详情页不改菜单高亮：它盖在下面那层页面上，高亮应该还是底层页。
+        if (tag is null)
+        {
+            return;
+        }
+
+        var target = Nav.Items.OfType<ListBoxItem>()
+            .FirstOrDefault(item => (item.Tag as string) == tag);
+        if (target is null || ReferenceEquals(Nav.SelectedItem, target))
+        {
+            return;
+        }
+
+        _syncingNav = true;
+        Nav.SelectedItem = target;
+        _syncingNav = false;
     }
 
     /// <summary>
@@ -2302,6 +2380,8 @@ public partial class MainWindow : FluentWindow
 
         Trace.Write("nav status " + string.Join("; ", items.Select(i =>
             i.Name + "=" + (i.Pending ? "connecting" : i.Ok ? "ok" : "fail"))));
+
+        UpdateSourcePill();
     }
 
     /// <summary>清掉服务器列表的选中，不触发切换源。</summary>
@@ -2681,11 +2761,35 @@ public partial class MainWindow : FluentWindow
     {
         var settings = AppServices.Instance.Settings;
 
+        // 「全部源」：LastSourceId 写 "all"，首页认它就不做单源过滤，
+        // 库/海报/Hero 直接聚合所有已连接的源（核心本来就是跨源的）。
+        if (id == ScopeAll)
+        {
+            if (settings.LastSourceId == ScopeAll && ContentFrame.Content is LibrariesPage allPage)
+            {
+                allPage.SelectMediaTab();
+                SelectHomeNav();
+                RefreshSourceNav(null);
+                return;
+            }
+
+            settings.LastSourceId = ScopeAll;
+            settings.Save();
+            Trace.Write("open source id=all");
+            // 首页是菜单第一项：高亮落在「首页」上，不是把菜单清空。
+            // 服务器项另有自己的高亮（表示当前范围），两者分工不冲突。
+            SelectHomeNav();
+            ContentFrame.Navigate(new LibrariesPage());
+            RefreshSourceNav(null);
+            return;
+        }
+
         // 已经在看这个源了：也许停在「收藏」或库内网格，回到媒体首页就行。
         if (settings.LastSourceId == id && ContentFrame.Content is LibrariesPage page)
         {
             page.SelectMediaTab();
             // 点了已经打开的源：选中态也要补上，别只在鼠标悬停时好看。
+            SelectHomeNav();
             RefreshSourceNav(id);
             return;
         }
@@ -2694,12 +2798,33 @@ public partial class MainWindow : FluentWindow
         settings.Save();
         Trace.Write("open source id=" + id);
 
-        // 源首页不是导航项：清掉菜单高亮，侧栏只留这个源点亮。
-        // 先换页面再刷新侧栏：RefreshSourceNav 靠当前页是不是源首页来决定高亮。
-        Nav.SelectedItem = null;
+        // 首页高亮「首页」，服务器列表高亮这个源：前者是「在哪页」，
+        // 后者是「哪个源是当前范围」。先换页面再刷新侧栏：
+        // RefreshSourceNav 靠当前页是不是源首页来决定高亮。
+        SelectHomeNav();
         ContentFrame.Navigate(new LibrariesPage());
         // 导航是异步落地的：这里直接点名要高亮哪个源，别等 Content 更新。
         RefreshSourceNav(id);
+    }
+
+    /// <summary>把左栏高亮落到「首页」项（不触发导航，页面已经换过了）。</summary>
+    private void SelectHomeNav()
+    {
+        if (Nav?.Items is null)
+        {
+            return;
+        }
+
+        foreach (var item in Nav.Items.OfType<ListBoxItem>())
+        {
+            if ((item.Tag as string) == "libraries")
+            {
+                _syncingNav = true;
+                Nav.SelectedItem = item;
+                _syncingNav = false;
+                return;
+            }
+        }
     }
 
     private sealed class SourceNavItem : INotifyPropertyChanged
@@ -2758,10 +2883,19 @@ public partial class MainWindow : FluentWindow
         public event PropertyChangedEventHandler? PropertyChanged;
     }
 
+    /// <summary>程序性设置菜单选中（不触发导航）：页面已经由调用方换过了。</summary>
+    private bool _syncingNav;
+
     private void OnNavSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         // XAML 里第一个项 IsSelected="True"，会在 ContentFrame 构造之前触发一次。
         if (ContentFrame is null)
+        {
+            return;
+        }
+
+        // 代码里补高亮（OpenSource 换完页再点亮「首页」）不该再触发一轮导航。
+        if (_syncingNav)
         {
             return;
         }
@@ -2801,12 +2935,347 @@ public partial class MainWindow : FluentWindow
         ContentFrame.Navigate(page);
     }
 
+    // ── v3 外壳：导航面板 / 顶栏 ────────────────────────────────────────────
+    // 正文左边距跟展开态走：收起 40，展开推挤到 224。开合只认点击
+    // （☰ 胶囊展开 / 面板头部 ☰ 收回 / Ctrl+B 切换）。详情页隐藏顶栏浮层，
+    // 正文顶到窗口最上。
+
+    /// <summary>全局搜索逐字防抖：输入即搜，但别每个字符打一遍源。</summary>
+    private readonly DispatcherTimer _globalSearchTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
+
+    /// <summary>程序性回填顶栏搜索框（切到搜索页 / 点历史标签）时不触发搜索防抖。</summary>
+    private bool _suppressGlobalSearch;
+
+    /// <summary>把查询词回填顶栏搜索框，不触发二次搜索（搜索页自己会跑）。</summary>
+    public void SetGlobalSearchText(string text)
+    {
+        _suppressGlobalSearch = true;
+        GlobalSearchBox.Text = text;
+        _suppressGlobalSearch = false;
+    }
+
+    /// <summary>顶栏源胶囊的跨源范围：正文不传源，核心聚合所有已连接源。</summary>
+    public const string ScopeAll = "all";
+
+    /// <summary>镜像跟片的首页：Hero 换帧时把新图映到 rail 玻璃底。</summary>
+    private LibrariesPage? _mirrorSource;
+
+    /// <summary>导航栏展开态是否持久化（Settings.RailPinned，字段名沿用：v3.1 起
+    /// 语义 = 上次开合结果，不再是「钉住 vs 悬停预览」的钉住）。快捷键 Ctrl+B。</summary>
+    private static bool RailPinned
+    {
+        get => AppServices.Instance.Settings.RailPinned;
+        set
+        {
+            var settings = AppServices.Instance.Settings;
+            if (settings.RailPinned == value)
+            {
+                return;
+            }
+
+            settings.RailPinned = value;
+            settings.Save();
+        }
+    }
+
+    /// <summary>按展开态和当前页摆正文 / 顶栏边距（展开推挤 224，收起只剩页边距）。</summary>
+    private void ApplyShellLayout()
+    {
+        if (ContentFrame is null || TopBar is null)
+        {
+            return;
+        }
+
+        // 详情页保留全局顶栏（用户以 mac 截图为准：详情页上源胶囊 / 刷新 /
+        // 搜索都在，返回钮落在顶栏下方的正文左上）。正文从顶栏下方开始，
+        // 页内返回钮 (40,16) 不会再和左上 ☰ 浮层叠住。
+        var detail = ContentFrame.Content is SeriesPage or PersonPage or DailyDetailPage;
+        TopBar.Visibility = Visibility.Visible;
+        // 切页直接摆值（可能正停在开合动画中途，按当前态对齐）；
+        // 先把推挤动画的 hold 释放掉，不然 SetValue 会被动画值盖住。
+        ReleaseInsetAnimations();
+        ContentFrame.Margin = new Thickness(_railExpanded ? 224 : 0, 52, 0, 0);
+        // 顶栏 68 = 躲左上 ☰（12+32+余量），与正文左缘不再对齐（正文 0+页面 padding 28）。
+        TopBar.Margin = new Thickness(_railExpanded ? 240 : 68, 0, 150, 0);
+        // 刷新 = 换一批推荐，mac 规则是「底层页是首页才出现」——详情从首页
+        // 进来时显示，从搜索 / 记录页进来的详情不显示。
+        var onHome = detail
+            ? _lastNonDetailContent is LibrariesPage
+            : ContentFrame.Content is LibrariesPage;
+        RefreshTopButton.Visibility = onHome ? Visibility.Visible : Visibility.Collapsed;
+
+        // 源胶囊只在首页出现：每日推荐 / 记录 / 搜索 / 服务器 / 设置都不读
+        // 当前源（它们是跨源全量），胶囊留在那里显示的「当前范围」并不生效，
+        // 用户会以为这些页面也跟着源过滤（2026-12-01 用户报「左栏和顶栏逻辑冲突」）。
+        // 范围只在它真起作用的地方显示。
+        SourcePillButton.Visibility = onHome ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSourcePill();
+    }
+
+    private void ReleaseInsetAnimations()
+    {
+        ContentFrame.BeginAnimation(FrameworkElement.MarginProperty, null);
+        TopBar.BeginAnimation(FrameworkElement.MarginProperty, null);
+    }
+
+    private bool _railExpanded;
+
+    /// <summary>最近一次非详情页的实例（详情页顶栏刷新钮判断底层页用）。</summary>
+    private object? _lastNonDetailContent;
+
+    /// <summary>展开 / 收起动画：面板滑入 + 正文推挤走同一条三点曲线
+    /// （72% 处过冲、回稳，近似 mac 的 cubic-bezier(.34,1.28,.5,1)）。</summary>
+    private static readonly Duration RailAnim = new(TimeSpan.FromMilliseconds(420));
+
+    private void SetRailExpanded(bool expanded)
+    {
+        if (RailPanel is null || expanded == _railExpanded)
+        {
+            return;
+        }
+
+        _railExpanded = expanded;
+        RailPinned = expanded;
+
+        // 展开时胶囊淡掉（面板头部自带品牌区）；收起淡回。
+        NavPillButton.BeginAnimation(UIElement.OpacityProperty,
+            new DoubleAnimation(expanded ? 0 : 1, TimeSpan.FromMilliseconds(180)));
+        NavPillButton.IsHitTestVisible = !expanded;
+
+        if (ContentFrame is not null && TopBar is not null)
+        {
+            AnimateLeftPush(ContentFrame, expanded ? 224 : 0);
+            AnimateLeftPush(TopBar, expanded ? 240 : 68);
+        }
+
+        if (!expanded)
+        {
+            // 收回：滑出后再藏（收起也要有动画，不是瞬间消失）。
+            var outAnim = new DoubleAnimationUsingKeyFrames();
+            outAnim.KeyFrames.Add(new LinearDoubleKeyFrame(RailPanelShift.X, KeyTime.FromPercent(0)));
+            outAnim.KeyFrames.Add(new LinearDoubleKeyFrame(-224, KeyTime.FromPercent(1)));
+            outAnim.Duration = new Duration(TimeSpan.FromMilliseconds(220));
+            outAnim.Completed += (_, _) => RailPanel.Visibility = Visibility.Collapsed;
+            RailPanelShift.BeginAnimation(TranslateTransform.XProperty, outAnim);
+            return;
+        }
+
+        RailPanel.Visibility = Visibility.Visible;
+        var inAnim = new DoubleAnimationUsingKeyFrames { Duration = RailAnim };
+        inAnim.KeyFrames.Add(new LinearDoubleKeyFrame(-224, KeyTime.FromPercent(0)));
+        inAnim.KeyFrames.Add(new LinearDoubleKeyFrame(8, KeyTime.FromPercent(0.72)));
+        inAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+        RailPanelShift.BeginAnimation(TranslateTransform.XProperty, inAnim);
+    }
+
+    /// <summary>推挤正文 / 顶栏左边距：和面板同一条三点曲线（过冲 8px 回稳）。</summary>
+    private static void AnimateLeftPush(FrameworkElement el, double to)
+    {
+        var cur = el.Margin;
+        var mid = to + (to >= cur.Left ? 8 : -8);
+        var anim = new ThicknessAnimationUsingKeyFrames { Duration = RailAnim };
+        anim.KeyFrames.Add(new LinearThicknessKeyFrame(cur, KeyTime.FromPercent(0)));
+        anim.KeyFrames.Add(new LinearThicknessKeyFrame(
+            new Thickness(mid, cur.Top, cur.Right, cur.Bottom), KeyTime.FromPercent(0.72)));
+        anim.KeyFrames.Add(new LinearThicknessKeyFrame(
+            new Thickness(to, cur.Top, cur.Right, cur.Bottom), KeyTime.FromPercent(1)));
+        el.BeginAnimation(FrameworkElement.MarginProperty, anim);
+    }
+
+    /// <summary>☰ 胶囊（收起态唯一的导航入口）：点一下展开，状态写回设置。</summary>
+    private void OnNavPillClick(object sender, RoutedEventArgs e)
+    {
+        SetRailExpanded(true);
+    }
+
+    /// <summary>面板头部 ☰（展开态的鼠标收回入口）：点一下收起。</summary>
+    private void OnRailCollapseClick(object sender, RoutedEventArgs e)
+    {
+        SetRailExpanded(false);
+    }
+
+    private void OnShellPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        // Ctrl+B 为主：Ctrl+. 被微软拼音全局占用为中英文标点切换，中文
+        // 输入法环境下按键到不了应用，只作英文键盘的兼容通道保留。
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)
+            && (e.Key == Key.B || e.Key == Key.OemPeriod))
+        {
+            SetRailExpanded(!_railExpanded);
+            e.Handled = true;
+        }
+    }
+
+    private void OnContentNavigated(object sender, NavigationEventArgs e)
+    {
+        // 记下最近一次非详情页：详情页顶栏刷新钮按 mac 规则「底层页是首页
+        // 才出现」（详情盖在搜索 / 记录页上时不显示）。
+        if (ContentFrame.Content is not (SeriesPage or PersonPage or DailyDetailPage))
+        {
+            _lastNonDetailContent = ContentFrame.Content;
+        }
+        ApplyShellLayout();
+        // 菜单高亮跟当前页对齐：从源胶囊 / 详情页返回 / 设置页跳转回来时，
+        // 高亮不能还停在上一页。首页上「首页」和服务器项同时亮（两个维度）。
+        SyncNavHighlight();
+        if (ContentFrame.Content is LibrariesPage)
+        {
+            RefreshSourceNav();
+        }
+        else if (ContentFrame.Content is not (SeriesPage or PersonPage or DailyDetailPage))
+        {
+            // 非首页、非详情：服务器列表不该还留着选中态。
+            ClearSourceSelection();
+        }
+
+        // 搜索页的查询词只有一个来源：顶栏搜索框。切回搜索页时把落盘的词
+        // 填回框里（页面 OnLoaded 自己会搜一次，这里别再触发一轮）。
+        if (e.Content is SearchPage)
+        {
+            SetGlobalSearchText(AppServices.Instance.Settings.SearchKeyword ?? "");
+        }
+
+        // rail 镜像只跟当前首页实例要帧；离开首页保留最后一帧。
+        var page = e.Content as LibrariesPage;
+        if (!ReferenceEquals(_mirrorSource, page))
+        {
+            if (_mirrorSource is not null)
+            {
+                _mirrorSource.HeroBackdropChanged -= OnHeroBackdrop;
+            }
+
+            _mirrorSource = page;
+            if (page is not null)
+            {
+                page.HeroBackdropChanged += OnHeroBackdrop;
+                ApplyRailMirror(page.CurrentHeroBackdrop);
+                AmbientTint.Apply(page.CurrentHeroBackdrop);
+            }
+            // 其他页面一律保留最近一次首页 Hero 的氛围底——mac 的整页
+            // 渐变在所有页面一直在（用户 2026-12-01「其他页面也应该保持
+            // 氛围，而不是只有详情页」）。首页 Hero 为空时由 LibrariesPage
+            // 侧 Apply(null) 兜底。
+        }
+    }
+
+    private void OnHeroBackdrop(System.Windows.Media.Imaging.BitmapSource? bitmap) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            ApplyRailMirror(bitmap);
+            AmbientTint.Apply(bitmap);
+        });
+
+    /// <summary>rail 镜像玻璃换帧；图没下来（null）留着上一张。</summary>
+    private void ApplyRailMirror(System.Windows.Media.Imaging.BitmapSource? bitmap)
+    {
+        if (bitmap is not null)
+        {
+            RailMirror.Source = bitmap;
+            RailMirrorHost.Visibility = Visibility.Visible;
+        }
+    }
+
+    // —— 顶栏：源胶囊 / 刷新 / 全局搜索 ——
+
+    private void OnSourcePillClick(object sender, RoutedEventArgs e)
+    {
+        // 弹层和浮出面板的服务器列表用同一份数据（含状态点）。
+        SourcePopupList.ItemsSource = SourceNav.ItemsSource;
+        SourcePopup.IsOpen = true;
+    }
+
+    private void OnSourcePopupItemClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string id })
+        {
+            return;
+        }
+
+        SourcePopup.IsOpen = false;
+        OpenSource(id);
+    }
+
+    /// <summary>顶栏胶囊的文字和状态点：跟着 LastSourceId 走，与服务器列表同源。</summary>
+    private void UpdateSourcePill()
+    {
+        if (SourcePillText is null)
+        {
+            return;
+        }
+
+        var services = AppServices.Instance;
+        var source = services.Settings.Sources.FirstOrDefault(s => s.Id == services.Settings.LastSourceId);
+        if (services.Settings.LastSourceId == ScopeAll)
+        {
+            SourcePillText.Text = "全部源";
+            SourcePillDot.Fill = services.Connections.Any(c => c.Ok)
+                ? FindBrush("SuccessBrush")
+                : FindBrush("FaintBrush");
+            return;
+        }
+
+        if (source is null)
+        {
+            SourcePillText.Text = services.Settings.Sources.Count > 0 ? "媒体源" : "未添加源";
+            SourcePillDot.Fill = FindBrush("FaintBrush");
+            return;
+        }
+
+        SourcePillText.Text = source.Name;
+        var connection = services.Connections.FirstOrDefault(c => c.Id == source.Id);
+        SourcePillDot.Fill = connection switch
+        {
+            { Ok: true } => FindBrush("SuccessBrush"),
+            { Connecting: true } => FindBrush("FaintBrush"),
+            null => FindBrush("FaintBrush"),
+            _ => FindBrush("DangerBrush"),
+        };
+    }
+
+    private static Brush FindBrush(string key) =>
+        Application.Current.TryFindResource(key) as Brush ?? Brushes.Gray;
+
+    private void OnTopRefreshClick(object sender, RoutedEventArgs e)
+    {
+        // 详情页保留顶栏后刷新钮也在（mac 详情盖在首页上时同样可点）：
+        // 用导航时记下的首页实例换一批推荐。
+        var home = ContentFrame.Content as LibrariesPage
+            ?? _lastNonDetailContent as LibrariesPage;
+        home?.RefreshHome();
+    }
+
+    private void OnGlobalSearchChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressGlobalSearch)
+        {
+            return;
+        }
+        // 和搜索页共用 SearchKeyword：词先进设置对象，页面落地时自己读。
+        AppServices.Instance.Settings.SearchKeyword = GlobalSearchBox.Text.Trim();
+        _globalSearchTimer.Stop();
+        _globalSearchTimer.Start();
+    }
+
+    private void OnGlobalSearchDebounceTick(object? sender, EventArgs e)
+    {
+        _globalSearchTimer.Stop();
+        var query = GlobalSearchBox.Text;
+        if (ContentFrame.Content is SearchPage page)
+        {
+            page.ApplyExternalQuery(query);
+        }
+        else if (!string.IsNullOrWhiteSpace(query))
+        {
+            SelectNav("search");
+        }
+    }
+
     // ── 无标题栏窗口 ────────────────────────────────────────────────────────
     // 没有标题栏：内容从窗口最顶上开始，右上角只浮三个
-    // 自绘按钮（最小化 / 最大化 / 关闭）。拖动和双击缩放落在最上面一条上，
-    // 和系统标题栏的手感一致。
+    // 自绘按钮（最小化 / 最大化 / 关闭）。拖动和双击缩放落在顶栏 52 整条上，
+    // 和源胶囊 / ☰ 胶囊同一行高，跟系统标题栏的手感一致。
 
-    private const double CaptionDragHeight = 36;
+    private const double CaptionDragHeight = 52;
 
     /// <summary>
     /// 无标题栏靠 WindowChrome：把整块客户区铺满窗口，系统只留 4px 的缩放边。

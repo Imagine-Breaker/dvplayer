@@ -31,7 +31,7 @@ struct DailyPage: View {
     }
 
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 16, alignment: .top)]
+        [GridItem(.adaptive(minimum: 200, maximum: 280), spacing: 18, alignment: .top)]
     }
 
     var body: some View {
@@ -74,7 +74,7 @@ struct DailyPage: View {
                         footer
                     }
                 }
-                .padding(.leading, Theme.contentLeading)
+                .padding(.leading, state.contentLeading)
                 .padding(.trailing, 32)
                 .padding(.top, 18)
                 .padding(.bottom, 32)
@@ -131,7 +131,7 @@ struct DailyPage: View {
             .buttonStyle(SecondaryButtonStyle())
             .disabled(store.loading)
         }
-        .padding(.leading, Theme.contentLeading)
+        .padding(.leading, state.contentLeading)
         .padding(.trailing, 32)
         .padding(.top, 18)
     }
@@ -167,7 +167,7 @@ struct DailyPage: View {
             }
             .padding(2)
             .background(Theme.surfaceHover, in: RoundedRectangle(cornerRadius: 9))
-            .padding(.leading, Theme.contentLeading)
+            .padding(.leading, state.contentLeading)
             .padding(.top, 14)
         }
     }
@@ -284,6 +284,9 @@ private struct DailyCard: View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack {
+                    // 竖版海报卡：按 2:3 裁切铺满，不留模糊边。
+                    // （v3 P4 曾改成 16:9 横卡 + 图居中 + 同源模糊铺底，
+                    // 竖海报两侧只剩糊图，用户 2026-12-01 要求改回。）
                     DailyPoster(url: item.poster, title: item.title)
 
                     // hover 时压暗，给中间的行动图标腾出对比。
@@ -300,23 +303,29 @@ private struct DailyCard: View {
                 }
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .overlay(alignment: .topTrailing) {
+                    // 评分角标：图上玻璃白字 + 星标（撤品牌黄，同 v3）。
                     if let badge {
-                        Text(badge)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(Theme.onAccent)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 5))
+                        HStack(spacing: 3) {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 8.5))
+                            Text(badge)
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundStyle(Theme.onImageText)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Theme.onImageBadgeBg,
+                                    in: RoundedRectangle(cornerRadius: 5))
                             .padding(8)
                     }
                 }
                 .overlay(alignment: .topLeading) {
                     Text(item.trend)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(Color.white.opacity(0.85))
+                        .foregroundStyle(Theme.onImageSecondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.black.opacity(0.45),
+                        .background(Theme.onImagePillBg,
                                     in: RoundedRectangle(cornerRadius: 5))
                         .padding(8)
                 }
@@ -330,7 +339,7 @@ private struct DailyCard: View {
                         }
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Color.black.opacity(0.5),
+                        .background(Theme.onImageBadgeBg,
                                     in: RoundedRectangle(cornerRadius: 5))
                         .padding(8)
                     }

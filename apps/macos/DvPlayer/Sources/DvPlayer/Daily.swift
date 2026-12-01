@@ -14,6 +14,8 @@ struct DailyItem: Codable, Identifiable, Hashable, Sendable {
     var kind: String
     var rating: Double?
     var poster: String?
+    /// TMDB 横版图（w1280）。列表接口顺手带回来的，卡片优先用它做氛围卡；豆瓣源没有。
+    var backdrop: String? = nil
     var overview: String?
     /// 只有 TMDB 条目有，订阅时优先用它。
     var tmdbId: Int?
@@ -133,6 +135,9 @@ enum DailyAPI {
                 kind: mediaType,
                 rating: (result["vote_average"] as? NSNumber)?.doubleValue,
                 poster: posterPath.map { "https://image.tmdb.org/t/p/w500\($0)" },
+                backdrop: (result["backdrop_path"] as? String).flatMap {
+                    $0.isEmpty ? nil : "https://image.tmdb.org/t/p/w1280\($0)"
+                },
                 overview: result["overview"] as? String,
                 tmdbId: id,
                 trend: "TMDB",
@@ -891,6 +896,9 @@ actor DailyImageCache {
     }
 }
 
+/// 每日推荐的竖版海报（2:3 裁切铺满）。
+/// v3 P4 曾删掉它改用 `AmbientArtwork` 的 16:9 居中版式，但竖海报在横卡里
+/// 两侧只剩糊图（用户 2026-12-01 报「图片铺不满」），恢复成裁切铺满。
 struct DailyPoster: View {
     @EnvironmentObject private var state: AppState
 

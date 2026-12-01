@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace DvPlayer.Services;
 
@@ -39,6 +40,39 @@ public abstract class CardVisual : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// v3 氛围卡的宽高比（宽 / 高）：图居中不裁切 + 同源模糊铺底，
+    /// 继续观看 / 每日推荐这类横卡用。null = 裁切铺满（媒体库竖版海报）。
+    /// </summary>
+    protected virtual double? AmbientAspect => null;
+
+    private BitmapSource? _ambientTile;
+    private BitmapSource? _ambientFull;
+
+    /// <summary>氛围卡铺底层：32px 低清图，模板里 Stretch=Fill 线性放大 = 模糊。</summary>
+    [JsonIgnore]
+    public BitmapSource? AmbientTile
+    {
+        get => _ambientTile;
+        private set
+        {
+            _ambientTile = value;
+            Raise(nameof(AmbientTile));
+        }
+    }
+
+    /// <summary>氛围卡主体层：原图，模板里 Stretch=Uniform 居中。</summary>
+    [JsonIgnore]
+    public BitmapSource? AmbientFull
+    {
+        get => _ambientFull;
+        private set
+        {
+            _ambientFull = value;
+            Raise(nameof(AmbientFull));
+        }
+    }
+
     public void UseGradient(string key) => Background = Palette.GradientFor(key);
 
     /// <summary>派生类改了绑定属性后叫一声。</summary>
@@ -58,9 +92,25 @@ public abstract class CardVisual : INotifyPropertyChanged
             return;
         }
 
-        var brush = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
-        brush.Freeze();
-        Background = brush;
+        ApplyBitmap(bitmap);
+    }
+
+    /// <summary>图已拿到（走自己的下载器时用），按 AmbientAspect 决定画面风格。</summary>
+    protected void ApplyBitmap(BitmapSource bitmap)
+    {
+        if (AmbientAspect is not null)
+        {
+            // 两层 Image 方案（同 mac AmbientArtwork）：低清铺底 + 原图居中。
+            AmbientTile = AmbientCard.Tile(bitmap);
+            AmbientFull = bitmap;
+        }
+        else
+        {
+            var brush = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
+            brush.Freeze();
+            Background = brush;
+        }
+
         PlaceholderVisibility = Visibility.Collapsed;
     }
 }

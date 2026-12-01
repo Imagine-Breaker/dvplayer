@@ -57,6 +57,29 @@ public static class PosterLoader
     private static readonly Dictionary<string, Task<BitmapSource?>> Pending = new();
     private static readonly object Gate = new();
 
+    /// <summary>
+    /// 每个磁盘缓存文件一把锁。同一张海报会被不同解码宽度同时请求
+    /// （Hero 底图 1280 + 海报卡 400），<see cref="Pending"/> 的 key 带宽度挡不住，
+    /// 两个下载会抢同一个 <c>.img.part</c>，后到的那个报
+    /// 「being used by another process」直接失败，图就丢了。
+    /// 磁盘上只有一份原图，读写串行化即可。
+    /// </summary>
+    private static readonly Dictionary<string, SemaphoreSlim> FileGates = new();
+
+    private static SemaphoreSlim GateFor(string file)
+    {
+        lock (Gate)
+        {
+            if (!FileGates.TryGetValue(file, out var gate))
+            {
+                gate = new SemaphoreSlim(1, 1);
+                FileGates[file] = gate;
+            }
+
+            return gate;
+        }
+    }
+
     /// <summary>内存里最多留多少张：翻几十页也不会一直涨。</summary>
     private const int MemoryLimit = 240;
 
@@ -278,33 +301,42 @@ public static class PosterLoader
 
             var file = Path.Combine(CacheDir, Hash(source.Data.Url) + ".img");
             byte[] bytes;
-            if (File.Exists(file))
+            var fileGate = GateFor(file);
+            await fileGate.WaitAsync().ConfigureAwait(false);
+            try
             {
-                bytes = await File.ReadAllBytesAsync(file).ConfigureAwait(false);
+                if (File.Exists(file))
+                {
+                    bytes = await File.ReadAllBytesAsync(file).ConfigureAwait(false);
+                }
+                else
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Get, source.Data.Url);
+                    foreach (var header in source.Data.Headers)
+                    {
+                        request.Headers.TryAddWithoutValidation(header.Name, header.Value);
+                    }
+
+                    using var response = await ClientFor(source.Data.Proxy)
+                        .SendAsync(request).ConfigureAwait(false);
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        Trace.Write($"poster http {(int)response.StatusCode} {posterPath}");
+                        return null;
+                    }
+
+                    bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+
+                    // 原子写：半截文件会被下一次 File.Exists 当成有效图，
+                    // 解码失败后这张海报就永久空白。
+                    var temp = file + ".part";
+                    await File.WriteAllBytesAsync(temp, bytes).ConfigureAwait(false);
+                    File.Move(temp, file, overwrite: true);
+                }
             }
-            else
+            finally
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, source.Data.Url);
-                foreach (var header in source.Data.Headers)
-                {
-                    request.Headers.TryAddWithoutValidation(header.Name, header.Value);
-                }
-
-                using var response = await ClientFor(source.Data.Proxy)
-                    .SendAsync(request).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
-                {
-                    Trace.Write($"poster http {(int)response.StatusCode} {posterPath}");
-                    return null;
-                }
-
-                bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
-
-                // 原子写：半截文件会被下一次 File.Exists 当成有效图，
-                // 解码失败后这张海报就永久空白。
-                var temp = file + ".part";
-                await File.WriteAllBytesAsync(temp, bytes).ConfigureAwait(false);
-                File.Move(temp, file, overwrite: true);
+                fileGate.Release();
             }
 
             var bitmap = Decode(bytes, width);

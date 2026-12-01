@@ -67,6 +67,11 @@ struct ScrollStyler: NSViewRepresentable {
 private final class ScrollStyleProbe: NSView {
     weak var metrics: ScrollMetrics?
 
+    /// 只是背景探针，不参与命中测试：它被 `background` 拉到整页大小，
+    /// 默认实现会返回自己，把底下所有 SwiftUI 控件（返回按钮、首页的
+    /// 「数量 ›」、海报卡）的点击全部吃掉。
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         scheduleConfigure()

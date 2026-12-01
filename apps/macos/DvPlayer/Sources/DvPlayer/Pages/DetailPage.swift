@@ -290,7 +290,7 @@ struct DetailPage: View {
                                     }
                                 }
                             }
-                            .padding(.leading, Theme.contentLeading)
+                            .padding(.leading, state.contentLeadingTop)
                             .padding(.trailing, 32)
                             .padding(.top, 26)
                             .padding(.bottom, 40)
@@ -309,7 +309,7 @@ struct DetailPage: View {
                     .background(Color.black.opacity(0.4), in: Circle())
             }
             .buttonStyle(.plain)
-            .padding(.leading, Theme.sidebarWidth + 24)
+            .padding(.leading, state.contentLeadingTop)
             .padding(.top, 20)
         }
         .task(id: itemId) { await load() }
@@ -374,7 +374,11 @@ struct DetailPage: View {
                 if !chips.isEmpty {
                     HStack(spacing: 8) {
                         ForEach(chips, id: \.self) { chip in
-                            Chip(text: chip, tint: hasBackdrop ? Color.white.opacity(0.2) : Theme.chip)
+                            // 白半透明底 + 灰字铺在大图上会被洗白看不清；
+                            // 有大图时用「加入收藏」同一配方（半透黑底 + 亮字）。
+                            Chip(text: chip,
+                                 tint: hasBackdrop ? Theme.surface.opacity(0.55) : Theme.chip,
+                                 ink: hasBackdrop ? Theme.text : Theme.muted)
                         }
                     }
                 }
@@ -390,7 +394,7 @@ struct DetailPage: View {
                 actions
                     .padding(.top, 4)
             }
-            .padding(.leading, Theme.contentLeading)
+            .padding(.leading, state.contentLeadingTop)
             .padding(.trailing, 32)
             .padding(.bottom, 26)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .bottomLeading)
@@ -1761,6 +1765,8 @@ private struct PersonWorks {
 }
 
 private struct PersonWorksPanel: View {
+    @EnvironmentObject private var state: AppState
+
     let works: PersonWorks
     let onBack: () -> Void
     let onOpen: (String) -> Void
@@ -1795,7 +1801,7 @@ private struct PersonWorksPanel: View {
 
                         Caption(text: "\(works.items.count) 部作品", size: 12)
                     }
-                    .padding(.leading, Theme.contentLeading)
+                    .padding(.leading, state.contentLeadingTop)
                     .padding(.trailing, 32)
                     .padding(.top, 40)
 
@@ -1806,7 +1812,7 @@ private struct PersonWorksPanel: View {
                             }
                         }
                     }
-                    .padding(.leading, Theme.contentLeading)
+                    .padding(.leading, state.contentLeadingTop)
                     .padding(.trailing, 32)
                     .padding(.top, 22)
                     .padding(.bottom, 40)

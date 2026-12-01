@@ -39,10 +39,10 @@ enum Theme {
         for sub in view.subviews { markDirty(sub) }
     }
 
-    static let bg = dyn(0x141419, 0xF4F5F7)
+    static let bg = dyn(0x0B0B0D, 0xF2F1EC)
     static let sidebar = dyn(0x17171D, 0xFBFBFD)
-    static let surface = dyn(0x1F1F27, 0xFFFFFF)
-    static let surfaceHover = dyn(0x2B2B35, 0xECEFF4)
+    static let surface = dyn(0x15151A, 0xFCFBF7)
+    static let surfaceHover = dyn(0x1F1F26, 0xEFEEE7)
     static let line = dyn(0x3B3B49, 0xD7DBE2)
     static let text = dyn(0xF5F5F8, 0x171A20)
     static let muted = dyn(0xBDBDCB, 0x4B5361)
@@ -53,6 +53,9 @@ enum Theme {
     static let accentInk = accentColor { fill, light in AccentPalette.ink(fill, light: light) }
     /// 强调色**填充上的文字**（按钮 / 徽章）：深字 / 白字取对比度更高的那个。
     static let onAccent = accentColor { fill, _ in AccentPalette.onFill(fill) }
+    /// v3 主按钮：深色外观白底黑字、浅色外观黑底白字（克制风，品牌黄只留进度/选中）。
+    static let inkButton = dyn(0xFFFFFF, 0x171A20)
+    static let inkButtonFg = dyn(0x171A20, 0xFAFAFC)
     static let danger = dyn(0xFF6B6B, 0xC8261B)
     static let success = dyn(0x4ADE80, 0x15803D)
     /// 压在图上用的绿（「在库」角标）：底是半透明黑，浅色的深绿读不清，
@@ -86,13 +89,56 @@ enum Theme {
     /// 顶栏 / 侧栏上的图标默认色（比 faint 再低一档）。
     static let iconIdle = dyn(0x4A4A52, 0xB3B8C2)
 
-    static let radiusCard: CGFloat = 12
-    static let radiusControl: CGFloat = 9
-    static let sidebarWidth: CGFloat = 216
+    // MARK: - v2 令牌（2026-11-30 UI 重设计，见 docs/UI-DESIGN.md v2）
 
-    /// 侧栏是浮在内容上的毛玻璃层（Hero 大图从窗口最左边铺到底），
-    /// 正文要躲开它：左内边距 = 侧栏宽 + 常规留白。
-    static let contentLeading: CGFloat = sidebarWidth + 32
+    /// 「悬浮功能层」（图标导航栏、钉住展开面板、源切换弹层）压在同源镜像
+    /// 副本上的色调。深色 58% / 浅色 78%，对应 Windows `GlassBrush`。
+    /// 透出内容靠背景延展层（等价 macOS 26 的镜像模糊）；
+    /// 系统关闭透明效果时回退 `sidebar` 实色。
+    static let glass = dyn(0x17171D, 0xFBFBFD, darkAlpha: 0.58, lightAlpha: 0.86)
+    /// 玻璃层的 1px 发丝亮边（深色白 10% / 浅色黑 7%）。
+    static let glassStroke = dyn(0xFFFFFF, 0x000000, darkAlpha: 0.10, lightAlpha: 0.07)
+
+    /// 压在海报 / 大图 / 播放器上的文字、角标、遮罩、轨道：双外观同值，
+    /// 不跟主题走（规范 §1「压在图上的东西固定白色」）。对应 Windows `OnImage*Brush`。
+    static let onImageText = Color(hex: 0xFFFFFF, alpha: 0.95)
+    static let onImageSecondary = Color(hex: 0xFFFFFF, alpha: 0.80)
+    static let onImageFaint = Color(hex: 0xFFFFFF, alpha: 0.62)
+    static let onImageBadgeBg = Color(hex: 0x000000, alpha: 0.66)
+    static let onImagePillBg = Color(hex: 0x000000, alpha: 0.40)
+    /// 播放器右侧面板底（原先三处硬编码 0x141419@0.96 收进这里）。
+    static let onImagePanelBg = Color(hex: 0x141419, alpha: 0.96)
+    static let onImageHover = Color(hex: 0xFFFFFF, alpha: 0.14)
+    static let onImageStroke = Color(hex: 0xFFFFFF, alpha: 0.18)
+    /// 进度条三层：未观看轨道 / 已缓冲（65% 是两端统一值）。
+    static let onImageTrack = Color(hex: 0xFFFFFF, alpha: 0.24)
+    static let onImageBuffer = Color(hex: 0xFFFFFF, alpha: 0.65)
+
+    // 圆角四档（清缴目标：代码里不再出现 7 / 8 / 4 / 2 / 1.5）。
+    /// 大卡片：设置面板、服务器卡、聚焦横幅。v2 从 12 提到 14。
+    static let radiusCard: CGFloat = 14
+    /// 海报 / 封面缩略图。v2 从 10 提到 12。
+    static let radiusPoster: CGFloat = 12
+    /// 按钮 / 输入框 / 下拉 / 分段。
+    static let radiusControl: CGFloat = 9
+    /// 小角标（时长、在库、4K）。v2 从 5 提到 6。
+    static let radiusBadge: CGFloat = 6
+
+    // 结构与间距（v3：默认收起的导航 + ☰ 胶囊）。
+    /// 展开面板宽度（v3：216 → 224，8pt 网格）。
+    static let railExpandedWidth: CGFloat = 224
+    /// 顶栏 / 沉浸页第一行在收起态给导航胶囊让出的左边距。
+    static let pillReservedLeading: CGFloat = 144
+    /// 导航展开 / 收起的 spring（1.28 轻微过冲，推挤有弹性）。
+    static let navSpring: Animation = .timingCurve(0.34, 1.28, 0.5, 1, duration: 0.42)
+    /// 页面左右边距（v2：32 → 40，8pt 网格）。
+    static let pageMargin: CGFloat = 40
+    /// 区块之间距离（v2：24 → 32）。
+    static let sectionGap: CGFloat = 32
+    /// 顶栏高度（源胶囊 + 全局搜索所在的一行）。
+    static let topBarHeight: CGFloat = 52
+    // 正文左内边距不再是常量：展开 / 收起两种状态不一样，
+    // 走 `AppState.contentLeading`（展开 = 224 + pageMargin，收起 = pageMargin）。
 }
 
 extension NSColor {
@@ -184,11 +230,13 @@ struct Caption: View {
 struct Chip: View {
     let text: String
     var tint: Color = Theme.chip
+    /// 前景色：铺在沉浸大图上时要传亮色，默认是普通页面上的灰。
+    var ink: Color = Theme.muted
 
     var body: some View {
         Text(text)
             .font(.system(size: 12.5))
-            .foregroundStyle(Theme.muted)
+            .foregroundStyle(ink)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(tint, in: RoundedRectangle(cornerRadius: 5))

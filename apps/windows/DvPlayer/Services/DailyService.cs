@@ -254,6 +254,10 @@ public static class DailyService
                                  && poster.ValueKind == JsonValueKind.String
                     ? poster.GetString()
                     : null;
+                var backdropPath = result.TryGetProperty("backdrop_path", out var backdrop)
+                                   && backdrop.ValueKind == JsonValueKind.String
+                    ? backdrop.GetString()
+                    : null;
 
                 items.Add(new DailyItem
                 {
@@ -265,6 +269,9 @@ public static class DailyService
                               && vote.TryGetDouble(out var score) ? score : null,
                     PosterUrl = posterPath is { Length: > 0 }
                         ? "https://image.tmdb.org/t/p/w500" + posterPath
+                        : null,
+                    BackdropUrl = backdropPath is { Length: > 0 }
+                        ? "https://image.tmdb.org/t/p/w1280" + backdropPath
                         : null,
                     Overview = result.TryGetProperty("overview", out var overview)
                         ? overview.GetString()
@@ -957,7 +964,7 @@ public static class DailyService
         // 并发几张就够：一张张下完 60 张太慢，全放出去又会把带宽挤满。
         using var gate = new SemaphoreSlim(6);
         var tasks = Items
-            .Where(item => item.PosterUrl is { Length: > 0 })
+            .Where(item => (item.BackdropUrl ?? item.PosterUrl) is { Length: > 0 })
             .Select(async item =>
             {
                 await gate.WaitAsync();
@@ -1007,6 +1014,26 @@ public static class DailyService
     /// <summary>推荐海报：豆瓣必须带 Referer，否则 418。</summary>
     internal static async Task<BitmapSource?> LoadImageAsync(string url)
     {
+        // 豆瓣 feed 的 cover 是 s_ratio 小图（约 140px 宽）：16:9 卡上主体糊，
+        // 换同路径的 l 大图（约 1080px）；个别图没有 l 时回退原地址。
+        var upgraded = UpgradeDouban(url);
+        var bitmap = await FetchImageAsync(upgraded);
+        if (bitmap is null && upgraded != url)
+        {
+            bitmap = await FetchImageAsync(url);
+        }
+
+        return bitmap;
+    }
+
+    private static string UpgradeDouban(string url) =>
+        url.Contains("douban", StringComparison.OrdinalIgnoreCase)
+            ? url.Replace("/view/photo/s_ratio_poster/", "/view/photo/l/",
+                          StringComparison.OrdinalIgnoreCase)
+            : url;
+
+    private static async Task<BitmapSource?> FetchImageAsync(string url)
+    {
         lock (ImageGate)
         {
             if (ImageCache.TryGetValue(url, out var cached))
@@ -1050,6 +1077,9 @@ public static class DailyService
             var image = new BitmapImage();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
+            // 豆瓣 l 原图 1080 宽，卡片最多 400px：解码时就限宽，
+            // 60 张全尺寸解码内存吃不消。
+            image.DecodePixelWidth = 480;
             image.StreamSource = stream;
             image.EndInit();
             image.Freeze();
@@ -1131,6 +1161,8 @@ public sealed class DailyItem : CardVisual
     public string Kind { get; set; } = "movie";
     public double? Rating { get; set; }
     public string? PosterUrl { get; set; }
+    /// <summary>TMDB 横图（w1280）；卡片画面优先用它。</summary>
+    public string? BackdropUrl { get; set; }
     public string? Overview { get; set; }
     /// <summary>只有 TMDB 条目有，订阅时优先用它。</summary>
     public int? TmdbId { get; set; }
@@ -1196,16 +1228,21 @@ public sealed class DailyItem : CardVisual
 
     public async Task LoadPosterAsync()
     {
-        var bitmap = await DailyService.LoadImageAsync(PosterUrl!);
+        // 竖版海报裁切铺满（2:3 卡）。v3 P4 曾改成「横图优先 + 模糊铺底」的
+        // 16:9 卡，竖海报两侧只剩糊图，用户 2026-12-01 要求改回。
+        var url = PosterUrl ?? BackdropUrl;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        var bitmap = await DailyService.LoadImageAsync(url);
         if (bitmap is null)
         {
             return;
         }
 
-        var brush = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
-        brush.Freeze();
-        Background = brush;
-        PlaceholderVisibility = System.Windows.Visibility.Collapsed;
+        ApplyBitmap(bitmap);
     }
 }
 
