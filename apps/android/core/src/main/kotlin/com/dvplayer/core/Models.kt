@@ -39,7 +39,36 @@ data class SourceConfig(
     /** 本地源的进度 / 缓存放这里。 */
     val dataDir: String = "",
     val proxy: String = "",
-)
+    /**
+     * 网络源的备用线路；[base] 是当前正在使用的那条。
+     *
+     * 连不上时核心按 `base` → `lines` 逐条重试（见核心的
+     * `SourceConfig::line_candidates`），用上哪条就把哪条写回 `base`。
+     * 只有 fnos / emby / jellyfin 这类 HTTP 源参与多线路，本地目录、
+     * SMB / NFS / WebDAV 永远只用 [base]。
+     */
+    val lines: List<String> = emptyList(),
+) {
+    /** 所有线路：当前地址在前，其余按保存顺序，去空去重。 */
+    val allLines: List<String>
+        get() {
+            val out = mutableListOf<String>()
+            fun add(line: String?) {
+                val text = line?.trim().orEmpty()
+                if (text.isNotEmpty() && text !in out) out += text
+            }
+            add(base)
+            lines.forEach { add(it) }
+            return out
+        }
+
+    /** 换一条当前线路：选中的放进 [base]，其余按原顺序留作备用。 */
+    fun withActiveLine(line: String): SourceConfig {
+        val active = line.trim()
+        val rest = allLines.filter { it != active }
+        return copy(base = active, lines = rest)
+    }
+}
 
 /** 已连接的源。 */
 @Serializable
@@ -61,6 +90,8 @@ data class SourceConnection(
     val ms: Long = 0,
     /** 网络往返延迟；本地目录与探测失败时没有。 */
     val latencyMs: Long? = null,
+    /** 这次实际连上的线路（多线路源自动换过之后就是新线路）。 */
+    val base: String? = null,
 )
 
 @Serializable

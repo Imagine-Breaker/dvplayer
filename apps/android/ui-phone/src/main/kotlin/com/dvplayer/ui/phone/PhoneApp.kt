@@ -301,6 +301,13 @@ private fun MediaHost(
             onAddSource = onAddSource,
             onEditSource = onEditSource,
             onDeleteSource = onDeleteSource,
+            // 手动换线路：写回设置后重连这一条。下一轮连接会用上新的 base，
+            // 万一还是连不上，核心会继续按备用线路往下试。
+            onSwitchLine = { config, line ->
+                if (repo.switchLine(config.id, line)) {
+                    scope.launch { repo.reconnect(config.id) }
+                }
+            },
         )
 
         is PhoneRoute.SourceHome -> SourceHomeScreen(

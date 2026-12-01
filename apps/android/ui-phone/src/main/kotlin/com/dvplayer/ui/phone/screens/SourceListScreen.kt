@@ -70,6 +70,7 @@ import com.dvplayer.ui.phone.data.LibraryPrefs
 import com.dvplayer.ui.phone.data.LibrarySort
 import com.dvplayer.ui.phone.data.LibraryView
 import com.dvplayer.ui.phone.data.PhoneRepository
+import com.dvplayer.ui.phone.data.SourceAddress
 import com.dvplayer.ui.phone.data.SourceMetrics
 import com.dvplayer.ui.phone.data.SourceState
 import com.dvplayer.ui.phone.data.friendlyError
@@ -99,6 +100,8 @@ fun SourceListScreen(
     onAddSource: () -> Unit,
     onEditSource: (SourceConfig) -> Unit,
     onDeleteSource: (SourceConfig) -> Unit,
+    /** 手动切换某条源的线路。null 表示不支持（设置页里的旧列表）。 */
+    onSwitchLine: ((SourceConfig, String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val p = DvTheme.palette
@@ -144,6 +147,7 @@ fun SourceListScreen(
                 onReconnect = onReconnect,
                 onEditSource = onEditSource,
                 onDeleteSource = onDeleteSource,
+                onSwitchLine = onSwitchLine,
                 modifier = Modifier.weight(1f),
             )
 
@@ -155,6 +159,7 @@ fun SourceListScreen(
                 onReconnect = onReconnect,
                 onEditSource = onEditSource,
                 onDeleteSource = onDeleteSource,
+                onSwitchLine = onSwitchLine,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -378,6 +383,7 @@ private fun LibraryGrid(
     onReconnect: (String) -> Unit,
     onEditSource: (SourceConfig) -> Unit,
     onDeleteSource: (SourceConfig) -> Unit,
+    onSwitchLine: ((SourceConfig, String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val window = LocalDvWindow.current
@@ -413,6 +419,10 @@ private fun LibraryGrid(
                 onReconnect = { onReconnect(config.id) },
                 onEdit = { onEditSource(config) },
                 onDelete = { onDeleteSource(config) },
+                lines = if (SourceAddress.supportsLines(config.kind)) config.allLines else emptyList(),
+                onSwitchLine = onSwitchLine?.let { cb ->
+                    { line: String -> cb(config, line) }
+                },
             )
         }
     }
@@ -427,6 +437,7 @@ private fun LibraryList(
     onReconnect: (String) -> Unit,
     onEditSource: (SourceConfig) -> Unit,
     onDeleteSource: (SourceConfig) -> Unit,
+    onSwitchLine: ((SourceConfig, String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -453,6 +464,10 @@ private fun LibraryList(
                 onReconnect = { onReconnect(config.id) },
                 onEdit = { onEditSource(config) },
                 onDelete = { onDeleteSource(config) },
+                lines = if (SourceAddress.supportsLines(config.kind)) config.allLines else emptyList(),
+                onSwitchLine = onSwitchLine?.let { cb ->
+                    { line: String -> cb(config, line) }
+                },
             )
         }
     }
@@ -475,6 +490,8 @@ private fun SourceGridCard(
     onReconnect: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    lines: List<String> = emptyList(),
+    onSwitchLine: ((String) -> Unit)? = null,
 ) {
     val p = DvTheme.palette
     val state = sourceState(conn, busy)
@@ -530,6 +547,8 @@ private fun SourceGridCard(
                 onReconnect = onReconnect,
                 onEdit = onEdit,
                 onDelete = onDelete,
+                lines = lines,
+                onSwitchLine = onSwitchLine,
             )
         }
 
@@ -569,6 +588,8 @@ private fun SourceListRow(
     onReconnect: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    lines: List<String> = emptyList(),
+    onSwitchLine: ((String) -> Unit)? = null,
 ) {
     val p = DvTheme.palette
     val state = sourceState(conn, busy)
@@ -648,6 +669,8 @@ private fun SourceListRow(
             onReconnect = onReconnect,
             onEdit = onEdit,
             onDelete = onDelete,
+            lines = lines,
+            onSwitchLine = onSwitchLine,
         )
     }
 }
@@ -808,6 +831,9 @@ private fun SourceMenu(
     onReconnect: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    /** 所有线路（含当前那条）；多于一条时才显示「切换线路」。 */
+    lines: List<String> = emptyList(),
+    onSwitchLine: ((String) -> Unit)? = null,
 ) {
     val p = DvTheme.palette
     var expanded by remember { mutableStateOf(false) }
@@ -830,6 +856,27 @@ private fun SourceMenu(
                 expanded = false
                 onReconnect()
             }
+            // 多线路：和桌面一样，手动挑一条当主线路，选完重新连接。
+            if (onSwitchLine != null && lines.size > 1) {
+                MenuDivider()
+                Text(
+                    "切换线路",
+                    style = DvType.Micro,
+                    color = p.faint,
+                    modifier = Modifier.padding(start = 14.dp, top = 8.dp, bottom = 4.dp),
+                )
+                // `lines` 里第一个是当前线路，其余是备用。
+                lines.forEachIndexed { index, line ->
+                    MenuRow(
+                        label = if (index == 0) "$line（当前）" else line,
+                        checked = false,
+                    ) {
+                        expanded = false
+                        onSwitchLine(line)
+                    }
+                }
+            }
+            MenuDivider()
             MenuRow("编辑", checked = false) {
                 expanded = false
                 onEdit()

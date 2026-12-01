@@ -60,6 +60,7 @@ import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.design.pressScale
+import com.dvplayer.ui.phone.data.SourceAddress
 import com.dvplayer.ui.phone.data.sourceKindLabel
 import com.dvplayer.ui.phone.ui.DvPill
 import kotlinx.coroutines.launch
@@ -99,7 +100,23 @@ fun AddSourceSheet(
     val initialKind = initial?.kind?.let { if (it.equals("feiniu", true)) "fnos" else it.lowercase() }
     var kind by remember { mutableStateOf(initialKind ?: "emby") }
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
-    var base by remember { mutableStateOf(initial?.base.orEmpty()) }
+    // 地址拆成「协议 / 主机 / 端口」三栏：手机上敲 `http://` 很费劲，而且从
+    // 别处复制来的地址通常已经带了协议，粘进主机栏也能自动拆开。
+    val initialParts = remember { SourceAddress.parse(initial?.base.orEmpty()) }
+    var scheme by remember {
+        mutableStateOf(initialParts?.scheme ?: "http")
+    }
+    var host by remember { mutableStateOf(initialParts?.host.orEmpty()) }
+    var portText by remember {
+        mutableStateOf(initialParts?.port?.toString().orEmpty())
+    }
+    // 上一次地址栏里的文本。用来区分「逐字符输入」和「整段粘贴」：只有粘贴
+    // （一次跳变很多）才拆进三栏，逐字符输入时拆会把后面的字符接到错的地方。
+    var lastHostTyped by remember { mutableStateOf(host) }
+    // 网络源的备用线路：一行一个地址，保存时拼成 `lines`。
+    var extraLines by remember {
+        mutableStateOf(initial?.lines.orEmpty())
+    }
     // 本地源的多目录：第一行就是 `base`，第二个起放这里；保存时多目录再拼成
     // `paths`（和桌面一致：单目录只写 base，paths 留空）。
     var moreDirs by remember { mutableStateOf(initial?.paths?.drop(1).orEmpty()) }
@@ -117,8 +134,25 @@ fun AddSourceSheet(
     }
 
     val isLocal = kind == "local"
-    val addressError = if (isLocal) null else checkAddress(base)
-    val canSubmit = name.isNotBlank() && base.isNotBlank() && addressError == null
+    // 拼成核心要的完整 URL；本地源直接用目录原文。
+    //
+    // 新建时端口留空按类型补默认端口（Emby 8096、FnOS 8005）；编辑已有源时
+    // 不补，免得把原来不带端口的老配置（80 / 443 反代）改成别的端口。
+    val base = if (isLocal) {
+        host
+    } else {
+        SourceAddress.compose(
+            scheme = scheme,
+            host = host,
+            portText = portText,
+            fallbackPort = if (editing) null else SourceAddress.defaultPort(kind),
+        )
+    }
+    val addressError = if (isLocal) null else SourceAddress.validate(host, portText)
+    // 备用线路同样要能解析；任何一条不合法就不让提交。
+    val lineErrors = extraLines.map { SourceAddress.validate(it, "") }
+    val canSubmit = name.isNotBlank() && host.isNotBlank() &&
+        addressError == null && lineErrors.all { it == null }
 
     val scope = rememberCoroutineScope()
     // 0 = 完全收起，1 = 完全展开。拖动时直接改这个值，面板位置和蒙层透明度都跟着走。
@@ -156,6 +190,14 @@ fun AddSourceSheet(
                 password = if (editing && pass.isEmpty()) initial!!.password else pass,
                 dataDir = initial?.dataDir.orEmpty(),
                 proxy = proxy.trim(),
+                // 备用线路也统一拼成完整 URL，去掉和主线路重复的。
+                lines = if (isLocal) {
+                    emptyList()
+                } else {
+                    extraLines.mapNotNull { SourceAddress.parse(it)?.toUrl() }
+                        .filter { it.isNotBlank() && it != base.trim() }
+                        .distinct()
+                },
             ),
         )
     }
@@ -316,12 +358,40 @@ fun AddSourceSheet(
                     }
 
                     Field("名称", name, { name = it }, "客厅 Emby")
-                    Field(
-                        if (isLocal) "目录" else "地址",
-                        base,
-                        { base = it },
-                        if (isLocal) "/sdcard/Movies" else "http://192.168.1.10:8096",
-                    )
+                    if (isLocal) {
+                        Field("目录", host, { host = it }, "/sdcard/Movies")
+                    } else {
+                        // 地址拆成「协议 / 主机 / 端口」：
+                        // - 主机栏可以只写 `192.168.1.10`，也可以整段粘
+                        //   `https://media.example.com:8096/web`，自动拆开；
+                        // - 端口留空就用该协议的默认端口。
+                        AddressFields(
+                            scheme = scheme,
+                            host = host,
+                            port = portText,
+                            kind = kind,
+                            error = addressError,
+                            onScheme = { scheme = it },
+                            onHost = { value ->
+                                // 整段粘进来的完整地址（`https://host:port/path`）或
+                                // 「主机:端口」写法，拆进三栏，省得用户自己删协议和端口。
+                                // 逐字符输入不拆：中途拆走端口，后面的字符会继续接在
+                                // 主机栏里（`192.168.1.1` + `:8` 之后又接 `096`）。
+                                val pasted = value.length > lastHostTyped.length + 1 ||
+                                    !value.startsWith(lastHostTyped)
+                                val parsed = SourceAddress.parse(value)
+                                if (parsed != null && pasted && SourceAddress.shouldSplit(value)) {
+                                    scheme = parsed.scheme
+                                    host = parsed.host
+                                    portText = parsed.port?.toString().orEmpty()
+                                } else {
+                                    host = value
+                                }
+                                lastHostTyped = host
+                            },
+                            onPort = { portText = it.filter(Char::isDigit) },
+                        )
+                    }
                     if (isLocal) {
                         // 第二个目录起：一行一个，右侧「删除」。第一个目录（上面
                         // 那一栏）不能删，它是这个源的主目录。
@@ -365,6 +435,51 @@ fun AddSourceSheet(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(9.dp))
                                 .clickableNoRipple { moreDirs = moreDirs + "" }
+                                .padding(vertical = 6.dp, horizontal = 2.dp),
+                        )
+                    }
+                    if (!isLocal) {
+                        // 备用线路：和桌面一样，连不上主线路就按顺序往下试。
+                        extraLines.forEachIndexed { index, line ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.weight(1f)) {
+                                    Field(
+                                        "备用线路 ${index + 1}",
+                                        line,
+                                        { value ->
+                                            extraLines = extraLines.toMutableList().also {
+                                                it[index] = value
+                                            }
+                                        },
+                                        "https://备用的域名或 IP:端口",
+                                    )
+                                }
+                                Text(
+                                    "删除",
+                                    style = DvType.Micro,
+                                    color = p.muted,
+                                    modifier = Modifier
+                                        .padding(start = 4.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickableNoRipple {
+                                            extraLines = extraLines.toMutableList().also {
+                                                it.removeAt(index)
+                                            }
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            "＋ 添加备用线路",
+                            style = DvType.Micro,
+                            color = p.accentInk,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .clickableNoRipple { extraLines = extraLines + "" }
                                 .padding(vertical = 6.dp, horizontal = 2.dp),
                         )
                     }
@@ -444,37 +559,84 @@ fun AddSourceSheet(
 }
 
 /**
- * 检查用户填的服务器地址。
+ * 服务器地址三栏：协议切换 + 主机 + 端口。
  *
- * 只拦「一定连不上」的写法：没有 scheme、IP 段越界、端口越界。
- * 不做 DNS / 连通性检查——那是点「添加」之后的事。
+ * 手机上敲 `http://` 太费劲，所以协议做成一个小切换；主机栏也接受整段粘贴
+ * （`https://media.example.com:8096/web`），由调用方拆进三栏。
  */
-private fun checkAddress(raw: String): String? {
-    val text = raw.trim()
-    if (text.isEmpty()) return null
-    val hasScheme = text.startsWith("http://", ignoreCase = true) ||
-        text.startsWith("https://", ignoreCase = true)
-    if (!hasScheme) return "地址要以 http:// 或 https:// 开头"
-
-    val authority = text.substringAfter("://").substringBefore('/').substringBefore('?')
-    if (authority.isBlank()) return "地址里没有主机名"
-
-    val hostPart = authority.substringBeforeLast(':', authority)
-    val portPart = authority.substringAfterLast(':', "")
-
-    // 四段数字按 IP 校验，其余当主机名放行。
-    val ipLike = Regex("^\\d+(\\.\\d+){3}$")
-    if (ipLike.matches(hostPart)) {
-        val octets = hostPart.split('.').map { it.toIntOrNull() }
-        if (octets.size != 4 || octets.any { it == null || it !in 0..255 }) {
-            return "IP 地址不合法，检查是不是少写了一段"
+@Composable
+private fun AddressFields(
+    scheme: String,
+    host: String,
+    port: String,
+    kind: String,
+    error: String?,
+    onScheme: (String) -> Unit,
+    onHost: (String) -> Unit,
+    onPort: (String) -> Unit,
+) {
+    val p = DvTheme.palette
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            // 协议：两个小胶囊，比下拉顺手。
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("http", "https").forEach { value ->
+                    DvPill(
+                        value,
+                        selected = scheme == value,
+                        onClick = { onScheme(value) },
+                    )
+                }
+            }
+            Box(Modifier.weight(1f)) {
+                OutlinedTextField(
+                    value = host,
+                    onValueChange = onHost,
+                    singleLine = true,
+                    isError = error != null,
+                    label = { Text("服务器地址", style = DvType.Micro, color = p.faint) },
+                    placeholder = {
+                        Text(
+                            "192.168.1.10",
+                            style = DvType.Caption,
+                            color = p.faint,
+                        )
+                    },
+                    textStyle = DvType.Caption.copy(color = p.text),
+                    shape = RoundedCornerShape(9.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            OutlinedTextField(
+                value = port,
+                onValueChange = onPort,
+                singleLine = true,
+                label = { Text("端口", style = DvType.Micro, color = p.faint) },
+                placeholder = {
+                    Text(
+                        SourceAddress.portHint(kind),
+                        style = DvType.Caption,
+                        color = p.faint,
+                    )
+                },
+                textStyle = DvType.Caption.copy(color = p.text),
+                shape = RoundedCornerShape(9.dp),
+                modifier = Modifier.width(92.dp),
+            )
         }
+        Text(
+            buildString {
+                append("只填域名或 IP 就行，协议和端口在上面选；从浏览器复制的完整地址直接粘贴也会自动拆开。")
+                SourceAddress.defaultPort(kind)?.let { append("端口留空就用 $it。") }
+            },
+            style = DvType.Micro,
+            color = p.faint,
+        )
     }
-    if (portPart.isNotEmpty()) {
-        val port = portPart.toIntOrNull() ?: return "端口必须是数字"
-        if (port !in 1..65535) return "端口超出 1–65535"
-    }
-    return null
 }
 
 @Composable

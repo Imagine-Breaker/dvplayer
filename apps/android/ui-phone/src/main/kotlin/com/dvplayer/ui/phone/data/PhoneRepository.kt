@@ -97,6 +97,9 @@ class PhoneRepository(context: Context) {
             ready = true
             return
         }
+        // 这一轮开始时每个源的主线路：用户中途手动切过线的源不再写回，
+        // 否则旧轮次的结果会把刚选的线路盖回去（桌面端用同样的快照）。
+        val attemptedBase = loaded.associate { it.id to it.base }
         connecting = true
         lastError = null
         try {
@@ -107,7 +110,7 @@ class PhoneRepository(context: Context) {
             val padded = loaded.map {
                 if (it.dataDir.isBlank()) it.copy(dataDir = appContext.filesDir.absolutePath) else it
             }
-            withContext(Dispatchers.IO) {
+            val results = withContext(Dispatchers.IO) {
                 val result = runCatching { h.addMany(padded) }
                 val list = result.getOrElse { err ->
                     lastError = err.message ?: err.toString()
@@ -127,7 +130,10 @@ class PhoneRepository(context: Context) {
                 }
                 libraries = runCatching { h.libraries() }.getOrDefault(emptyList())
                 counts = loadCounts(h, libraries, connections)
+                list
             }
+            // 多线路源自动换过线路：把真正连上的那条记下来，下次启动先试它。
+            adoptActiveLines(results, attemptedBase)
         } finally {
             connecting = false
             ready = true
@@ -139,23 +145,68 @@ class PhoneRepository(context: Context) {
         val cfg = configs.firstOrNull { it.id == sourceId } ?: return
         val h = ensureHub() ?: return
         reconnecting = reconnecting + sourceId
+        val attemptedBase = mapOf(cfg.id to cfg.base)
         try {
             withContext(Dispatchers.IO) {
-                val result = runCatching { h.add(cfg.copy(dataDir = cfg.dataDir.ifBlank { appContext.filesDir.absolutePath })) }
-                connections[sourceId] = result.fold(
-                    onSuccess = { SourceConnection(sourceId, cfg.name, cfg.kind, ok = true) },
+                val padded = cfg.copy(dataDir = cfg.dataDir.ifBlank { appContext.filesDir.absolutePath })
+                // 用 addMany 而不是 add：多线路源要拿回这次实际连上的线路（`base`），
+                // 单条 add 只回 id / name / kind，没法把新线路写回设置。
+                val conn = runCatching { h.addMany(listOf(padded)).firstOrNull() }.fold(
+                    onSuccess = {
+                        it ?: SourceConnection(
+                            id = sourceId,
+                            name = cfg.name,
+                            kind = cfg.kind,
+                            ok = false,
+                            error = "未返回连接结果",
+                        )
+                    },
                     onFailure = { err ->
                         // 界面只显示一句人话，原始错误留给 logcat 排查。
                         Log.w("DvSource", "重连 ${cfg.name} 失败", err)
                         SourceConnection(sourceId, cfg.name, cfg.kind, ok = false, error = err.message)
                     },
                 )
+                connections[sourceId] = conn
                 libraries = runCatching { h.libraries() }.getOrDefault(emptyList())
                 counts = loadCounts(h, libraries, connections)
             }
+            // 自动换过线路就把新线路写回设置，下次启动优先试它。
+            connections[sourceId]?.let { adoptActiveLines(listOf(it), attemptedBase) }
         } finally {
             reconnecting = reconnecting - sourceId
         }
+    }
+
+    /**
+     * 核心回报了这次实际连上的线路时，把它写回 `base`（下次启动先试它）。
+     *
+     * [attemptedBase] 是这一轮开始时每个源的主线路。用户在这一轮里手动切过线的
+     * 源不再写回，否则旧轮次的结果会把用户刚选的线路盖回去。
+     *
+     * 只在「HTTP 服务器源 + 新线路确实在候选里 + 与当前 base 不同」时落盘，
+     * 本地目录、SMB / NFS / WebDAV 不参与多线路。
+     */
+    private fun adoptActiveLines(
+        results: List<SourceConnection>,
+        attemptedBase: Map<String, String>,
+    ) {
+        if (results.isEmpty()) return
+        // 重新读一遍：这一轮连接期间用户可能已经改过设置（手动切线路、编辑源）。
+        val latest = store.load()
+        var changed = false
+        for (conn in results) {
+            val active = conn.base?.trim().orEmpty()
+            if (!conn.ok || active.isEmpty()) continue
+            val current = latest.firstOrNull { it.id == conn.id } ?: continue
+            if (!SourceAddress.supportsLines(current.kind)) continue
+            if (attemptedBase[conn.id] != current.base) continue
+            if (current.base == active) continue
+            if (active !in current.allLines) continue
+            store.upsert(current.withActiveLine(active))
+            changed = true
+        }
+        if (changed) configs = store.load().sortedBy { it.name }
     }
 
     private fun loadCounts(
@@ -187,6 +238,21 @@ class PhoneRepository(context: Context) {
     fun addSource(config: SourceConfig) {
         store.upsert(config)
         configs = store.load().sortedBy { it.name }
+    }
+
+    /**
+     * 换一条当前线路：选中的放进 `base`，其余按原顺序留作备用。
+     *
+     * 只改设置，重连由调用方发起（页面要显示「正在切换线路…」）。返回 false
+     * 表示这条线路不可切（不在候选里 / 和当前一样 / 不是 HTTP 源）。
+     */
+    fun switchLine(id: String, line: String): Boolean {
+        val config = configs.firstOrNull { it.id == id } ?: return false
+        if (!SourceAddress.supportsLines(config.kind)) return false
+        if (line.trim() == config.base || line.trim() !in config.allLines) return false
+        store.upsert(config.withActiveLine(line))
+        configs = store.load().sortedBy { it.name }
+        return true
     }
 
     fun removeSource(id: String) {
