@@ -469,7 +469,13 @@ private struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            sourcePill
+            // 源胶囊只在首页出现：每日推荐 / 记录 / 搜索 / 服务器 / 设置都不读
+            // `scope`（它们是跨源全量），胶囊留在那里显示的「当前范围」并不生效，
+            // 用户会以为这些页面也跟着源过滤（2026-12-01 用户报「左栏和顶栏逻辑冲突」）。
+            // 范围只在它真起作用的地方显示。
+            if state.page == .home {
+                sourcePill
+            }
 
             // 刷新：只重拉首页（今日主推换盐重排），不是重新连接。
             if state.page == .home {

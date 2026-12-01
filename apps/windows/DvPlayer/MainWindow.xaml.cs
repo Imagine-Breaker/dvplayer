@@ -1624,12 +1624,16 @@ public partial class MainWindow : FluentWindow
     private static string StartTag()
     {
         var page = AppServices.Instance.Settings.StartPage;
-        // 老配置里的 "libraries"（服务器首页）现在统一落到「服务器」页：
-        // 菜单选中哪一项，右边就该是哪一页，不能选中「服务器」却显示某个源的首页。
-        // 「上次打开的媒体库」没有对应菜单项，交给 SelectNav 直接开源首页。
+        // 「上次打开的媒体库」= 上次的源范围首页，落到「首页」项。
         if (page == "lastLibrary")
         {
             return "last";
+        }
+
+        // 老配置里的 "libraries"（服务器首页）现在就是「首页」项。
+        if (page == "libraries")
+        {
+            return "libraries";
         }
 
         return page is "daily" or "records" or "search" or "settings" ? page : "sources";
@@ -2175,13 +2179,6 @@ public partial class MainWindow : FluentWindow
 
             return;
         }
-
-        // 源首页没有菜单项，截图巡检直接开页面。
-        if (tag == "libraries")
-        {
-            Nav.SelectedItem = null;
-            Navigate("libraries");
-        }
     }
 
     private async Task TryAutoConnectAsync()
@@ -2310,6 +2307,47 @@ public partial class MainWindow : FluentWindow
         _syncingSources = false;
 
         UpdateSourcePill();
+    }
+
+    /// <summary>
+    /// 左栏主菜单的高亮跟当前页对齐（页面换完之后调用）。
+    /// 「首页」和服务器项是两个维度：前者是「在哪页」，后者是「哪个源」，
+    /// 首页上两者同时亮是正常的。
+    /// </summary>
+    private void SyncNavHighlight()
+    {
+        if (Nav?.Items is null || _syncingNav)
+        {
+            return;
+        }
+
+        var tag = ContentFrame?.Content switch
+        {
+            LibrariesPage => "libraries",
+            SourcesPage => "sources",
+            DailyPage => "daily",
+            RecordsPage => "records",
+            SearchPage => "search",
+            SettingsPage => "settings",
+            _ => null,
+        };
+
+        // 详情页不改菜单高亮：它盖在下面那层页面上，高亮应该还是底层页。
+        if (tag is null)
+        {
+            return;
+        }
+
+        var target = Nav.Items.OfType<ListBoxItem>()
+            .FirstOrDefault(item => (item.Tag as string) == tag);
+        if (target is null || ReferenceEquals(Nav.SelectedItem, target))
+        {
+            return;
+        }
+
+        _syncingNav = true;
+        Nav.SelectedItem = target;
+        _syncingNav = false;
     }
 
     /// <summary>
@@ -2730,6 +2768,7 @@ public partial class MainWindow : FluentWindow
             if (settings.LastSourceId == ScopeAll && ContentFrame.Content is LibrariesPage allPage)
             {
                 allPage.SelectMediaTab();
+                SelectHomeNav();
                 RefreshSourceNav(null);
                 return;
             }
@@ -2737,7 +2776,9 @@ public partial class MainWindow : FluentWindow
             settings.LastSourceId = ScopeAll;
             settings.Save();
             Trace.Write("open source id=all");
-            Nav.SelectedItem = null;
+            // 首页是菜单第一项：高亮落在「首页」上，不是把菜单清空。
+            // 服务器项另有自己的高亮（表示当前范围），两者分工不冲突。
+            SelectHomeNav();
             ContentFrame.Navigate(new LibrariesPage());
             RefreshSourceNav(null);
             return;
@@ -2748,6 +2789,7 @@ public partial class MainWindow : FluentWindow
         {
             page.SelectMediaTab();
             // 点了已经打开的源：选中态也要补上，别只在鼠标悬停时好看。
+            SelectHomeNav();
             RefreshSourceNav(id);
             return;
         }
@@ -2756,12 +2798,33 @@ public partial class MainWindow : FluentWindow
         settings.Save();
         Trace.Write("open source id=" + id);
 
-        // 源首页不是导航项：清掉菜单高亮，侧栏只留这个源点亮。
-        // 先换页面再刷新侧栏：RefreshSourceNav 靠当前页是不是源首页来决定高亮。
-        Nav.SelectedItem = null;
+        // 首页高亮「首页」，服务器列表高亮这个源：前者是「在哪页」，
+        // 后者是「哪个源是当前范围」。先换页面再刷新侧栏：
+        // RefreshSourceNav 靠当前页是不是源首页来决定高亮。
+        SelectHomeNav();
         ContentFrame.Navigate(new LibrariesPage());
         // 导航是异步落地的：这里直接点名要高亮哪个源，别等 Content 更新。
         RefreshSourceNav(id);
+    }
+
+    /// <summary>把左栏高亮落到「首页」项（不触发导航，页面已经换过了）。</summary>
+    private void SelectHomeNav()
+    {
+        if (Nav?.Items is null)
+        {
+            return;
+        }
+
+        foreach (var item in Nav.Items.OfType<ListBoxItem>())
+        {
+            if ((item.Tag as string) == "libraries")
+            {
+                _syncingNav = true;
+                Nav.SelectedItem = item;
+                _syncingNav = false;
+                return;
+            }
+        }
     }
 
     private sealed class SourceNavItem : INotifyPropertyChanged
@@ -2820,10 +2883,19 @@ public partial class MainWindow : FluentWindow
         public event PropertyChangedEventHandler? PropertyChanged;
     }
 
+    /// <summary>程序性设置菜单选中（不触发导航）：页面已经由调用方换过了。</summary>
+    private bool _syncingNav;
+
     private void OnNavSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         // XAML 里第一个项 IsSelected="True"，会在 ContentFrame 构造之前触发一次。
         if (ContentFrame is null)
+        {
+            return;
+        }
+
+        // 代码里补高亮（OpenSource 换完页再点亮「首页」）不该再触发一轮导航。
+        if (_syncingNav)
         {
             return;
         }
@@ -2931,6 +3003,13 @@ public partial class MainWindow : FluentWindow
             ? _lastNonDetailContent is LibrariesPage
             : ContentFrame.Content is LibrariesPage;
         RefreshTopButton.Visibility = onHome ? Visibility.Visible : Visibility.Collapsed;
+
+        // 源胶囊只在首页出现：每日推荐 / 记录 / 搜索 / 服务器 / 设置都不读
+        // 当前源（它们是跨源全量），胶囊留在那里显示的「当前范围」并不生效，
+        // 用户会以为这些页面也跟着源过滤（2026-12-01 用户报「左栏和顶栏逻辑冲突」）。
+        // 范围只在它真起作用的地方显示。
+        SourcePillButton.Visibility = onHome ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSourcePill();
     }
 
     private void ReleaseInsetAnimations()
@@ -3036,6 +3115,18 @@ public partial class MainWindow : FluentWindow
             _lastNonDetailContent = ContentFrame.Content;
         }
         ApplyShellLayout();
+        // 菜单高亮跟当前页对齐：从源胶囊 / 详情页返回 / 设置页跳转回来时，
+        // 高亮不能还停在上一页。首页上「首页」和服务器项同时亮（两个维度）。
+        SyncNavHighlight();
+        if (ContentFrame.Content is LibrariesPage)
+        {
+            RefreshSourceNav();
+        }
+        else if (ContentFrame.Content is not (SeriesPage or PersonPage or DailyDetailPage))
+        {
+            // 非首页、非详情：服务器列表不该还留着选中态。
+            ClearSourceSelection();
+        }
 
         // 搜索页的查询词只有一个来源：顶栏搜索框。切回搜索页时把落盘的词
         // 填回框里（页面 OnLoaded 自己会搜一次，这里别再触发一轮）。
