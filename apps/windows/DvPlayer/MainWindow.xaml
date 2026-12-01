@@ -14,7 +14,9 @@
                  PreviewMouseLeftButtonDown="OnWindowMouseDown">
 
   <!-- v3 外壳（docs/UI-DESIGN.md §8）：全部浮层叠在一个 Grid 上，
-       正文（ContentFrame）用代码调左边距：收起 40，展开推挤到 224。
+       正文（ContentFrame）用代码调左边距：收起 0（左右间隔都由页面
+       自身 28 padding 管，用户报「左间隔太大按右边走」2026-12-01），
+       展开推挤到 224。
        层级：底色(垫底) → 氛围 wash → 正文 → 顶栏(20) → 导航胶囊/面板(31/32)
        → 窗口按钮(60)。整窗 BgBrush 垫底 + AmbientWashBrush 全窗铺：
        页边的带必须是「Hero 映出的氛围光」——灰白底色带是采样主色过亮
@@ -32,7 +34,7 @@
 
     <!-- 内容区：底色透明让根层氛围透过来（页面自己不再铺底）。 -->
     <Frame x:Name="ContentFrame" NavigationUIVisibility="Hidden"
-           Margin="40,52,0,0"
+           Margin="0,52,0,0"
            Background="Transparent"
            Navigated="OnContentNavigated" />
 

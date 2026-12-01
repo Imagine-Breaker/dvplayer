@@ -2895,7 +2895,8 @@ public partial class MainWindow : FluentWindow
         // 切页直接摆值（可能正停在开合动画中途，按当前态对齐）；
         // 先把推挤动画的 hold 释放掉，不然 SetValue 会被动画值盖住。
         ReleaseInsetAnimations();
-        ContentFrame.Margin = new Thickness(_railExpanded ? 224 : 40, detail ? 0 : 52, 0, 0);
+        ContentFrame.Margin = new Thickness(_railExpanded ? 224 : 0, detail ? 0 : 52, 0, 0);
+        // 顶栏 68 = 躲左上 ☰（12+32+余量），与正文左缘不再对齐（正文 0+页面 padding 28）。
         TopBar.Margin = new Thickness(_railExpanded ? 240 : 68, 0, 150, 0);
         RefreshTopButton.Visibility = ContentFrame.Content is LibrariesPage
             ? Visibility.Visible
@@ -2931,7 +2932,7 @@ public partial class MainWindow : FluentWindow
 
         if (ContentFrame is not null && TopBar is not null)
         {
-            AnimateLeftPush(ContentFrame, expanded ? 224 : 40);
+            AnimateLeftPush(ContentFrame, expanded ? 224 : 0);
             AnimateLeftPush(TopBar, expanded ? 240 : 68);
         }
 
