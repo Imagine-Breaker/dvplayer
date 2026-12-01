@@ -128,14 +128,20 @@ public static class AmbientTint
                        primary.Item2 * 0.55 + accent.Item2 * 0.45,
                        primary.Item3 * 0.55 + accent.Item3 * 0.45);
         }
-        // 主色过亮（大面积亮黄天空 / 白底海报，如 ACME）时，16% 压黑出来是
-        // 发灰的底色带而不是氛围光；亮度封顶 0.40 把带子压回深色氛围。
-        // mac 侧同场景理论上也会发亮，但用户以 mac 现状为基线，仅 Windows 改。
+        // 页边带的观感账（用户两轮反馈）：过亮 → 发灰「底色带」（报障1），
+        // 压太暗 → hero 四周显黑框（报障2）。mac 红 hero 天然「低亮度大色差」
+        // 所以怎么调都像氛围光；黄 / 白 hero 通道差小，要先把色差拉开
+        // （饱和度×2），再封顶亮度 0.50——带子读作暖光而非灰底或黑框。
+        // mac 侧不动（用户以 mac 现状为基线）。
         double lum = 0.2126 * primary.Item1 + 0.7152 * primary.Item2
                    + 0.0722 * primary.Item3;
-        if (lum > 0.40)
+        double Sat(double c) => Math.Clamp(lum + (c - lum) * 2.0, 0, 1);
+        primary = (Sat(primary.Item1), Sat(primary.Item2), Sat(primary.Item3));
+        lum = 0.2126 * primary.Item1 + 0.7152 * primary.Item2
+            + 0.0722 * primary.Item3;
+        if (lum > 0.50)
         {
-            double k = 0.40 / lum;
+            double k = 0.50 / lum;
             primary = (primary.Item1 * k, primary.Item2 * k, primary.Item3 * k);
         }
         return Color.FromRgb((byte)(primary.Item1 * 255),
