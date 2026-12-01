@@ -1700,7 +1700,6 @@ public partial class LibrariesPage : Page
         _libraryTitle = library.Title;
         BrowseTitle.Text = library.Title;
         _stack.Clear();
-        FilterBox.Text = string.Empty;
         _genres.Clear();
         _activeGenre = null;
         GenreBar.ItemsSource = null;
@@ -1735,7 +1734,6 @@ public partial class LibrariesPage : Page
         _libraryTitle = active?.Title ?? "";
         BrowseTitle.Text = _libraryTitle;
         _stack.Clear();
-        FilterBox.Text = string.Empty;
         _genres.Clear();
         _activeGenre = null;
         GenreBar.ItemsSource = null;
@@ -2142,7 +2140,7 @@ public partial class LibrariesPage : Page
             _allCards.AddRange(cards);
 
             // 卡片不虚拟化（WrapPanel）：上千个按钮和图片全留在可视化树里，
-            // 翻几十页后滚动会越来越慢。到上限就停，剩下的让用户用页内搜索找。
+            // 翻几十页后滚动会越来越慢。到上限就停，剩下的让用户用顶栏搜索找。
             _hasMore = cards.Count > 0 &&
                        _allCards.Count < _total &&
                        _allCards.Count < MaxBrowseCards;
@@ -2152,7 +2150,7 @@ public partial class LibrariesPage : Page
             BrowseFooter.Text = _hasMore
                 ? ""
                 : _total > MaxBrowseCards && _allCards.Count >= MaxBrowseCards
-                    ? $"已显示前 {MaxBrowseCards} 条，用页内搜索定位其余内容"
+                    ? $"已显示前 {MaxBrowseCards} 条，其余内容用顶栏搜索查找"
                     : _total > 0 ? "已全部加载" : "";
 
             await FillMissingPostersAsync(cards).ConfigureAwait(true);
@@ -2297,28 +2295,9 @@ public partial class LibrariesPage : Page
             .Select(c => c.ApplyPosterAsync(c.PosterPath)));
     }
 
-    /// <summary>顶栏搜索：只在已取到的条目里过滤，滚到底仍然会继续取下一页。</summary>
-    private void ApplyFilter()
-    {
-        var query = FilterBox?.Text?.Trim() ?? "";
-        _visible.Clear();
-        foreach (var card in _allCards.Where(c => Matches(c, query)))
-        {
-            _visible.Add(card);
-        }
-
-        UpdateBrowseStatus();
-    }
-
-    private static bool Matches(ItemCard card, string query) =>
-        string.IsNullOrEmpty(query) ||
-        card.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-        card.Sub.Contains(query, StringComparison.OrdinalIgnoreCase);
-
     private void AppendVisible(IEnumerable<ItemCard> cards)
     {
-        var query = FilterBox?.Text?.Trim() ?? "";
-        foreach (var card in cards.Where(c => Matches(c, query)))
+        foreach (var card in cards)
         {
             _visible.Add(card);
         }
@@ -2326,26 +2305,8 @@ public partial class LibrariesPage : Page
 
     private void UpdateBrowseStatus()
     {
-        var query = FilterBox?.Text?.Trim() ?? "";
-        BrowseStatus.Text = string.IsNullOrEmpty(query)
-            ? $"{_libraryTitle} · 共 {_total} 条" +
-              (_allCards.Count < _total ? $" · 已加载 {_allCards.Count}" : "")
-            : $"{_libraryTitle} · 筛出 {_visible.Count} 条（已加载 {_allCards.Count} 条）";
-    }
-
-    private void OnFilterChanged(object sender, TextChangedEventArgs e)
-    {
-        if (FilterPlaceholder is not null)
-        {
-            FilterPlaceholder.Visibility = string.IsNullOrEmpty(FilterBox.Text)
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-        }
-
-        if (BrowseRoot.Visibility == Visibility.Visible)
-        {
-            ApplyFilter();
-        }
+        BrowseStatus.Text = $"{_libraryTitle} · 共 {_total} 条" +
+                            (_allCards.Count < _total ? $" · 已加载 {_allCards.Count}" : "");
     }
 
     // —— 类别 / 排序 / 风格 ——
