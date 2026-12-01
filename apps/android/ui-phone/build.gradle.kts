@@ -1,6 +1,8 @@
 plugins {
     id("dvplayer.android.library")
     id("dvplayer.android.compose")
+    // GitHub Releases 的 JSON 直接映射成模型（更新检查）。
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -11,6 +13,7 @@ dependencies {
     implementation(project(":design"))
     implementation(project(":core"))
     implementation(libs.androidx.activity.compose)
+    implementation(libs.kotlinx.serialization.json)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

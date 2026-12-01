@@ -1117,10 +1117,11 @@ adb shell am start -n com.dvplayer.app/.PlaybackActivity \
 | `:player` | 路由顺序（非本地 → 原盘 → DV → HDR10+）、帧率匹配（整数倍 / 25p / 23.976）、DV 配置记录解析、续播与回退、切内核 |
 | `:core` | HTTP Range 解析（后缀 / 越界 / 416）、凭据作用域与脱敏 |
 | `:player-media3` | `.sup` 分段切分（90kHz→us、截断段、垃圾字节） |
+| `:ui-phone` | 音轨 / 字幕标签、源地址解析、更新检查（挑版本、挑 ABI、比版本号）、更新对话框的正文行解析 |
 
 ```bash
 ./gradlew :player:testDebugUnitTest :core:testDebugUnitTest \
-          :player-media3:testDebugUnitTest
+          :player-media3:testDebugUnitTest :ui-phone:testDebugUnitTest
 ```
 
 为了让这些逻辑脱离平台跑，拆了四处：
@@ -1133,7 +1134,7 @@ adb shell am start -n com.dvplayer.app/.PlaybackActivity \
 
 | job | 内容 |
 | --- | --- |
-| `unit-test` | JDK 17 + SDK 36，跑上面三个模块的单测 |
+| `unit-test` | JDK 17 + SDK 36，跑上面四个模块的单测 |
 | `apk` | 装 NDK r28 + Rust + `cargo-ndk`、还原/编译 libmpv、编 `arm64-v8a` 核心、编 `:app-phone` + `:app-tv`、`check-apk.sh` 校验 APK（打标签时跳过） |
 | `release` | 只在 `android-phone-v*` / `android-tv-v*` 上跑：签名后出对应端的发版 APK，附到同名 Release |
 
@@ -1152,7 +1153,7 @@ TV 界面还没做完，可以一直停在自己的 0.1.x。
 | 标签 | `android-phone-v0.1.1` / `android-tv-v0.1.0` 各发各的；标签上只跑 `release`，不出 debug 包 |
 | 覆盖 | 标签里的版本用 `-Pdvplayer.<app>.versionName` / `.versionCode` 覆盖进对应模块的 APK，打完用 `aapt2 dump badging` 核对 |
 | 签名 | 两端共用一套密钥；Secrets：`DVPLAYER_ANDROID_KEYSTORE_BASE64` / `_STORE_PASSWORD` / `_KEY_ALIAS` / `_KEY_PASSWORD`，用 `scripts/android/make-keystore.sh` 生成。缺密钥时 job 直接失败——debug 签名每次不同，用户没法覆盖安装 |
-| 产物 | `DVPlayer-Phone-<版本>.apk` / `DVPlayer-TV-<版本>.apk`，各自附到同名 Release（标 prerelease、不抢 latest），正文在 `.github/release-notes-android-{phone,tv}.md` |
+| 产物 | 按 ABI 拆成 `DVPlayer-Phone-<版本>-<abi>.apk` / `DVPlayer-TV-<版本>-<abi>.apk`（约定见 `dv-release` §8.1；当前 CI 仍只出一个包，检测两种名字都认），各自附到同名 Release（标 prerelease、不抢 latest），正文在 `.github/release-notes-android-{phone,tv}.md` |
 
 本机出签名包：设好那四个 `DVPLAYER_ANDROID_*` 变量后
 `./gradlew :app-phone:assembleRelease`（TV 换成 `:app-tv`）；不设就退回 debug
@@ -1199,6 +1200,71 @@ SMB_LIVE=1 SMB_USER=... SMB_PASS=... \
 ```
 
 `SmbVfs` 的认证失败日志打印 user / domain / 密码长度 / 异常类型，不打印密码。
+
+### 7.11 应用内更新（检查 → 下载 → 系统安装器）
+
+`ui-phone` 的 `UpdateChecker` / `ApkUpdater` 加上设置页「关于」里的
+「检查更新」行（`UpdateRow` / `UpdateDialog`）。
+
+**为什么不能查 `/releases/latest`**：Android 的 Release 用
+`android-phone-v*` / `android-tv-v*` 标签，桌面端那条 `v*` 才是 latest（当前 CI
+对两端都标 `prerelease: true` + `make_latest: false`，不抢桌面端的 latest；
+`dv-release` §8.1 计划让手机端转正式版，那是 CI 的事，这里的检测只看 tag）。
+所以列 `/releases?per_page=50`，自己筛 tag、跳过 draft、按数字段取最大版本；
+版本号比较和挑版本是纯函数（`normalize` / `compareVersions` / `parseLatest`），
+`UpdateCheckerTest` 用真实响应结构覆盖：0.1.10 > 0.1.9、预发布算数、无 `.apk`
+资产退回上一版、坏 JSON 不崩。
+
+**端与 ABI**：发版产物是 `DVPlayer-Phone-<版本>-<abi>.apk` /
+`DVPlayer-TV-<版本>-<abi>.apk`，一个 Release 只出一端，但同一版按 ABI 拆成多个
+资产，挑包规则是：
+
+1. tag 过滤（手机只认 `android-phone-v*`）；
+2. 资产名里的 `Phone` / `TV` 必须与端一致——就算哪天误附了另一端的包也装不上；
+3. 按 `Build.SUPPORTED_ABIS` 的顺序挑对应的 ABI（`arm64` 与
+   `arm64-v8a` 两种写法都认，`x86_64` 先于 `x86`）；
+4. 没有匹配 ABI 时退到不带 ABI 后缀的通用包（拆包前的老 Release 才有）；
+5. 两步都没有 → 这一版装不上，跳过它退到更旧但装得上的版本，不能当成「可更新」。
+
+**流程**：
+
+| 环节 | 做法 |
+| --- | --- |
+| 检查 | 进设置页自动查一次，点行 / 「检查更新」走 `force`；成功结果（含「暂无更新」）在进程内缓存 10 分钟（键含版本、ABI、端），失败不缓存（断网、限流可立刻重试） |
+| 提示 | 自动查到的版本只在行里写「发现新版本 x」；手动 `force` 查到才弹对话框。对话框是自绘的（不是 Material AlertDialog）：顶部图标 + 版本号，一行当前版本 / 安装包大小，中间是可滚动的说明（正文前 40 行，去掉重复的「更新内容」总标题，分组标题用强调色、列表项带圆点，缩进的软换行并回上一条，超出高度时底部渐隐），底部一颗实心「下载并安装」+「下载页 / 稍后」两个次要按钮。宽度上限 420dp（平板上不铺满）；窗口不够高时说明卡收缩，按钮始终在屏内 |
+| 下载中 | 同一个对话框显示进度条、已下载 / 总大小与百分比，主按钮变灰写「下载中…」，返回键与「稍后」都不响应（别让人以为下载停了） |
+| 下载 | `cacheDir/updates/` 下就用资产原名（`DVPlayer-Phone-0.1.2-arm64-v8a.apk`，同版多 ABI 不撞名），先写 `.part`，大小与 Release 记录的 `size` 一致才改名；同文件同大小直接复用 |
+| 安装 | Android 8+ 先查 `canRequestPackageInstalls()`，没授权就 `ACTION_MANAGE_UNKNOWN_APP_SOURCES` 跳授权页并 Toast；`FileProvider`（authority `${applicationId}.updates`）只暴露 `updates/`，交系统安装器覆盖安装 |
+| 兜底 | 对话框保留「下载页」，打不开安装器时手动去 GitHub 下 |
+
+**真机验证**（HBY 5502，debug 0.1.0，48.0 MB）：
+
+1. 进设置页自动查到 `android-phone-v0.1.1`（还没拆包，只有通用包），行显示
+   「发现新版本 0.1.1」，没弹窗；点行弹对话框：当前版本、安装包 48.0 MB、
+   更新内容、「下载页 / 稍后 / 下载并安装」；
+2. 首次点下载跳「安装未知应用」授权页并提示，授权返回后对话框还在；
+3. 再点下载：进度按 512 KB 回调（「正在下载 512 KB / 48.0 MB」、1%）；
+4. 把完整 APK 放进 `cache/updates/` 再点下载，立刻复用并弹出系统安装器
+   「是否为这一现有应用安装更新？」——FileProvider 与 intent 都通；
+5. 拆包后的 `android-phone-v0.1.2`（资产 `DVPlayer-Phone-0.1.2-arm64-v8a.apk`）
+   在本机（`ro.product.cpu.abilist` = `arm64-v8a,armeabi-v7a,armeabi`）
+   上正确挑中 arm64 包，缓存里的文件名与资产原名一致（`.part` 也是这个名字）。
+   多 ABI 并存、装不上退版本、TV 包不混入这几种情况由单测覆盖。
+6. 窗口高度压到 443dp（`wm size 720x704`，相当于小屏横屏）时，说明卡收缩、
+   主按钮与「下载页 / 稍后」仍在屏内；手机主界面 `MainActivity` 锁定竖屏，
+   设置页本身不会出现横屏，平板宽度由 420dp 上限兜住。
+
+最后一步点「安装」报「应用未安装」，原因是 debug 包与 Release 包签名不同
+（`adb install` 同样返回 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`），不是代码
+问题；真实用户从 Release 装的包同签名，这一跳要走签名一致的包才能端到端验。
+
+**已知**：GitHub 直连在这边很慢（实测约 17 KB/s，48 MB 要几十分钟），应用内
+下载适合小版本或网络好的环境；慢的时候「下载页」兜底可用。下载中对话框
+不允许关闭（返回键与「稍后」都禁用），避免让人以为下载停了；进程被杀会留下
+`.part`，下次同版本重新下（暂未做断点续传）。下载中页面销毁（配置重建 / 退出）
+会取消协程，`.part` 留在缓存里、下次下载会截断重写（不在这里删除，避免老协程
+醒来删掉重建后新一次下载正在写的文件）；这条只在代码里走过，没有在真机上专门
+制造一次配置重建来验。
 
 ## 8. 设备与验证
 
@@ -1279,7 +1345,7 @@ adb logcat -s DvPlayer:D DvMpv:D DvCaps:D
 | Android 16 本地网络访问 | 权限声明待 SDK 文档确认 |
 | 播放器搬进前台服务 | 现在只有通知与 Surface 在前台服务；Activity 被回收时播放会停（§7.9 的边界） |
 | NFS 非匿名导出 | uid / gid 只能构造时传，源配置里没暴露（§7.8） |
-| 发布 | 侧载 APK 已接（手机 / TV 各自打标签出包，§7.10）；还差两个 applicationId 的商店条目、手机侧下载是否 v1 必做 |
+| 发布 | 侧载 APK 已接（手机 / TV 各自打标签出包，§7.10），手机端应用内更新已做（检查 → 下载 → 系统安装器，§7.11）；还差两个 applicationId 的商店条目 |
 
 **待验**：
 

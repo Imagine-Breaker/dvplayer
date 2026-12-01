@@ -1,5 +1,9 @@
 package com.dvplayer.ui.phone.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +31,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,12 +56,18 @@ import com.dvplayer.design.DvType
 import com.dvplayer.design.TabReserve
 import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.core.SourceConfig
+import com.dvplayer.ui.phone.data.ApkUpdater
 import com.dvplayer.ui.phone.data.AppearanceMode
 import com.dvplayer.ui.phone.data.AppearancePrefs
 import com.dvplayer.ui.phone.data.PhoneRepository
 import com.dvplayer.ui.phone.data.PlaybackPrefs
+import com.dvplayer.ui.phone.data.UpdateChecker
 import com.dvplayer.ui.phone.data.sourceSubtitle
 import com.dvplayer.ui.phone.ui.SourceIcon
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -77,6 +89,61 @@ fun SettingsScreen(
     }
     var hdrSwitch by remember { mutableStateOf(true) }
     var autoNext by remember { mutableStateOf(false) }
+
+    // 更新检查：进设置页自动查一次（命中缓存就是瞬时的），点「检查更新」走 force。
+    val scope = rememberCoroutineScope()
+    var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
+    var updateDialog by remember { mutableStateOf<UpdateChecker.Release?>(null) }
+
+    fun checkUpdate(force: Boolean) {
+        if (updateState is UpdateUiState.Checking || updateState is UpdateUiState.Downloading) return
+        updateState = UpdateUiState.Checking
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                // 拆包后同一版有多个 APK，传设备 ABI 让检查挑能装的那个。
+                UpdateChecker.check(
+                    currentVersion = version,
+                    abis = Build.SUPPORTED_ABIS.toList(),
+                    force = force,
+                )
+            }
+            updateState = result.toUiState()
+            // 手动检查才发现新版就弹窗；自动检查只把状态写在行里，不打断用户。
+            (updateState as? UpdateUiState.Available)?.let { if (force) updateDialog = it.release }
+        }
+    }
+
+    fun downloadAndInstall(release: UpdateChecker.Release) {
+        if (updateState is UpdateUiState.Downloading) return
+        // Android 8+ 装 APK 要用户单独授权；没授权先跳授权页，回来再点一次。
+        if (!ApkUpdater.canInstall(context)) {
+            Toast.makeText(context, "请先允许 DVPlayer 安装未知应用", Toast.LENGTH_LONG).show()
+            ApkUpdater.openInstallPermission(context)
+            return
+        }
+        updateState = UpdateUiState.Downloading(release, 0, release.sizeBytes)
+        scope.launch {
+            try {
+                val apk = withContext(Dispatchers.IO) {
+                    ApkUpdater.prune(context, release)
+                    ApkUpdater.download(context, release) { done, total ->
+                        updateState = UpdateUiState.Downloading(release, done, total)
+                    }
+                }
+                updateState = UpdateUiState.Available(release)
+                updateDialog = null
+                ApkUpdater.install(context, apk)
+            } catch (err: CancellationException) {
+                // 页面销毁 / 重建时协程被取消：下载已停，别弹一个假的「下载失败」。
+                throw err
+            } catch (err: Exception) {
+                updateState = UpdateUiState.Available(release)
+                Toast.makeText(context, err.message ?: "下载失败", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { checkUpdate(force = false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -197,11 +264,35 @@ fun SettingsScreen(
         item { GroupLabel("关于") }
         item {
             CardBox {
-                SettingRow(DvGlyph.Star, "版本", version, showDivider = false)
+                SettingRow(DvGlyph.Star, "版本", version, showDivider = true)
+                UpdateRow(updateState) {
+                    when (val state = updateState) {
+                        is UpdateUiState.Available -> updateDialog = state.release
+                        is UpdateUiState.Checking, is UpdateUiState.Downloading -> Unit
+                        else -> checkUpdate(force = true)
+                    }
+                }
             }
         }
 
         item { Spacer(Modifier.height(12.dp)) }
+    }
+
+    updateDialog?.let { release ->
+        UpdateDialog(
+            currentVersion = version,
+            release = release,
+            downloading = updateState as? UpdateUiState.Downloading,
+            onDismiss = { if (updateState !is UpdateUiState.Downloading) updateDialog = null },
+            onOpenPage = {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.pageUrl)))
+                }.onFailure {
+                    Toast.makeText(context, "没有可用的浏览器", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDownload = { downloadAndInstall(release) },
+        )
     }
 }
 
