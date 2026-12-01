@@ -45,9 +45,10 @@ public static class AmbientTint
             empty.Freeze();
             return empty;
         }
-        // 深色 16%/8% 压进黑、浅色 12%/7% 衬暖白（对齐 macOS pageGradient）。
-        double high = ThemeService.IsLight ? 0.12 : 0.16;
-        double low = ThemeService.IsLight ? 0.07 : 0.08;
+        // 深色 8%/4%、浅色 6%/3.5%：用户反馈页边露出的氛围带太抢眼，
+        // 从 16%/8% 整版调淡一半（macOS Ambient.swift pageGradient 同步）。
+        double high = ThemeService.IsLight ? 0.06 : 0.08;
+        double low = ThemeService.IsLight ? 0.035 : 0.04;
         var brush = new LinearGradientBrush
         {
             StartPoint = new Point(0, 0),

@@ -85,14 +85,14 @@
 
     <!-- v3.1：收起态左上角只剩一颗 ☰ 玻璃胶囊（窗口按钮在右上角，不并进来）。
          纯点击开合：点胶囊展开，展开态用面板头部的 ☰ 收回，悬停不做任何事。 -->
-    <Button x:Name="NavPillButton" Width="44" Height="36"
+    <Button x:Name="NavPillButton" Width="32" Height="32"
             HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,10,0,0"
             Panel.ZIndex="33" Click="OnNavPillClick"
             ToolTip="展开导航栏（Ctrl+B）"
             AutomationProperties.Name="展开导航栏">
       <Button.Template>
         <ControlTemplate TargetType="Button">
-          <Border x:Name="Bd" CornerRadius="18"
+          <Border x:Name="Bd" CornerRadius="16"
                   Background="{DynamicResource GlassPanelBrush}"
                   BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1">
             <TextBlock Text="&#xE700;" FontFamily="{StaticResource IconFont}" FontSize="15"
