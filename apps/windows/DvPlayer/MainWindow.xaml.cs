@@ -46,21 +46,10 @@ public partial class MainWindow : FluentWindow
         // 标题区和右上角的窗口按钮都点不到。启动时先收一次。
         FitToWorkArea();
 
-        // v3 外壳：钉住状态恢复（Ctrl+. / ☰ 胶囊），贴边悬停 400ms 预览、
-        // 移出 320ms 宽限收回，顶栏全局搜索的输入防抖。
-        _railCollapseTimer.Tick += (_, _) =>
-        {
-            _railCollapseTimer.Stop();
-            SetRailExpanded(RailPinned);
-        };
-        _railPreviewTimer.Tick += (_, _) =>
-        {
-            _railPreviewTimer.Stop();
-            SetRailExpanded(true);
-        };
+        // v3.1 外壳：开合只认点击（☰ 胶囊 / 面板头部 ☰ / Ctrl+B），
+        // 悬停不做预览展开——展开态一旦可被悬停收回，用户就找不到收回入口。
         _globalSearchTimer.Tick += OnGlobalSearchDebounceTick;
-        RailPinButton.IsChecked = RailPinned;
-        // 上次退出是钉住的：首帧直接摆成展开态，不放滑入动画。
+        // 上次退出是展开的：首帧直接摆成展开态，不放滑入动画。
         if (RailPinned)
         {
             _railExpanded = true;
@@ -2860,15 +2849,10 @@ public partial class MainWindow : FluentWindow
         ContentFrame.Navigate(page);
     }
 
-    // ── v2 外壳：图标导航栏 / 顶栏 ──────────────────────────────────────────
-    // 正文躲 56 图标栏，钉住展开时躲 216；悬停浮出的面板盖在图标栏上面，
-    // 不挤压正文（布局只认钉住态）。详情页隐藏顶栏浮层，正文顶到窗口最上。
-
-    /// <summary>离开导航栏后的停留缓冲：给「图标栏 → 浮出面板」的斜向移动留时间。</summary>
-    private readonly DispatcherTimer _railCollapseTimer = new() { Interval = TimeSpan.FromMilliseconds(320) };
-
-    /// <summary>v3：鼠标在贴边条 / 胶囊上驻留 400ms 才预览展开导航。</summary>
-    private readonly DispatcherTimer _railPreviewTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    // ── v3 外壳：导航面板 / 顶栏 ────────────────────────────────────────────
+    // 正文左边距跟展开态走：收起 40，展开推挤到 224。开合只认点击
+    // （☰ 胶囊展开 / 面板头部 ☰ 收回 / Ctrl+B 切换）。详情页隐藏顶栏浮层，
+    // 正文顶到窗口最上。
 
     /// <summary>全局搜索逐字防抖：输入即搜，但别每个字符打一遍源。</summary>
     private readonly DispatcherTimer _globalSearchTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
@@ -2879,7 +2863,8 @@ public partial class MainWindow : FluentWindow
     /// <summary>镜像跟片的首页：Hero 换帧时把新图映到 rail 玻璃底。</summary>
     private LibrariesPage? _mirrorSource;
 
-    /// <summary>导航栏是否常驻展开（Settings.RailPinned，快捷键 Ctrl+.）。</summary>
+    /// <summary>导航栏展开态是否持久化（Settings.RailPinned，字段名沿用：v3.1 起
+    /// 语义 = 上次开合结果，不再是「钉住 vs 悬停预览」的钉住）。快捷键 Ctrl+B。</summary>
     private static bool RailPinned
     {
         get => AppServices.Instance.Settings.RailPinned;
@@ -2907,7 +2892,7 @@ public partial class MainWindow : FluentWindow
         // 详情页族自己铺到顶：顶栏让位，正文上边距归零。
         var detail = ContentFrame.Content is SeriesPage or PersonPage or DailyDetailPage;
         TopBar.Visibility = detail ? Visibility.Collapsed : Visibility.Visible;
-        // 切页直接摆值（导航时可能正停在预览展开上，按当前态对齐）；
+        // 切页直接摆值（可能正停在开合动画中途，按当前态对齐）；
         // 先把推挤动画的 hold 释放掉，不然 SetValue 会被动画值盖住。
         ReleaseInsetAnimations();
         ContentFrame.Margin = new Thickness(_railExpanded ? 224 : 40, detail ? 0 : 52, 0, 0);
@@ -2931,13 +2916,13 @@ public partial class MainWindow : FluentWindow
 
     private void SetRailExpanded(bool expanded)
     {
-        expanded |= RailPinned;
         if (RailPanel is null || expanded == _railExpanded)
         {
             return;
         }
 
         _railExpanded = expanded;
+        RailPinned = expanded;
 
         // 展开时胶囊淡掉（面板头部自带品牌区）；收起淡回。
         NavPillButton.BeginAnimation(UIElement.OpacityProperty,
@@ -2984,70 +2969,26 @@ public partial class MainWindow : FluentWindow
         el.BeginAnimation(FrameworkElement.MarginProperty, anim);
     }
 
-    /// <summary>贴边条 / 胶囊悬停：撤收回计时，驻留 400ms 预览展开。</summary>
-    private void OnRailEdgeMouseEnter(object sender, MouseEventArgs e)
-    {
-        _railCollapseTimer.Stop();
-        if (!RailPinned && !_railExpanded)
-        {
-            _railPreviewTimer.Start();
-        }
-    }
-
-    /// <summary>鼠标滑进面板：只是取消预览 / 收起计时，移开由面板 MouseLeave 管。</summary>
-    private void OnRailPanelMouseEnter(object sender, MouseEventArgs e)
-    {
-        _railPreviewTimer.Stop();
-        _railCollapseTimer.Stop();
-    }
-
-    /// <summary>☰ 胶囊：常驻开合（收起态唯一的导航入口），写回设置。</summary>
+    /// <summary>☰ 胶囊（收起态唯一的导航入口）：点一下展开，状态写回设置。</summary>
     private void OnNavPillClick(object sender, RoutedEventArgs e)
     {
-        _railPreviewTimer.Stop();
-        _railCollapseTimer.Stop();
-        RailPinned = RailPinned != true;
-        RailPinButton.IsChecked = RailPinned;
-        SetRailExpanded(RailPinned);
+        SetRailExpanded(true);
     }
 
-    /// <summary>移出任一导航区：320ms 宽限后收回（挪进相邻区会被取消）。</summary>
-    private void OnRailMouseLeave(object sender, MouseEventArgs e)
+    /// <summary>面板头部 ☰（展开态的鼠标收回入口）：点一下收起。</summary>
+    private void OnRailCollapseClick(object sender, RoutedEventArgs e)
     {
-        _railPreviewTimer.Stop();
-        _railCollapseTimer.Stop();
-        _railCollapseTimer.Start();
-    }
-
-    private void OnRailPinChanged(object sender, RoutedEventArgs e)
-    {
-        if (RailPanel is null)
-        {
-            return;
-        }
-
-        RailPinned = RailPinButton.IsChecked == true;
-        if (RailPinned)
-        {
-            _railPreviewTimer.Stop();
-            _railCollapseTimer.Stop();
-            SetRailExpanded(true);
-        }
-        else
-        {
-            // 解钉的鼠标就悬在面板里：转成预览继续开着，鼠标移出再收回。
-            _railPreviewTimer.Stop();
-            _railCollapseTimer.Stop();
-            _railCollapseTimer.Start();
-        }
-        ApplyShellLayout();
+        SetRailExpanded(false);
     }
 
     private void OnShellPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.OemPeriod && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        // Ctrl+B 为主：Ctrl+. 被微软拼音全局占用为中英文标点切换，中文
+        // 输入法环境下按键到不了应用，只作英文键盘的兼容通道保留。
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)
+            && (e.Key == Key.B || e.Key == Key.OemPeriod))
         {
-            RailPinButton.IsChecked = RailPinButton.IsChecked != true;
+            SetRailExpanded(!_railExpanded);
             e.Handled = true;
         }
     }

@@ -34,7 +34,8 @@ public sealed class AppSettings
     /// <summary>启动后先打开哪一页：sources / daily / records / search / settings。</summary>
     public string StartPage { get; set; } = "sources";
 
-    /// <summary>图标导航栏常驻展开（钉住）：悬停浮出的面板保持打开，正文让出 216。</summary>
+    /// <summary>导航面板开合态（v3.1 纯点击模型：☰ 胶囊展开 / 面板 ☰ 收回，
+    /// 记住上次结果，下次启动恢复）。字段名沿用，避免动老配置。</summary>
     public bool RailPinned { get; set; }
 
     /// <summary>

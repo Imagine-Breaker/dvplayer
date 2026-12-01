@@ -83,19 +83,12 @@
       </Border>
     </Grid>
 
-    <!-- v3：收起态贴左缘的悬停触发条（24px）。整列 136 宽的命中区会把
-         Hero 左半的按钮点击吞掉，所以只留贴边一条；胶囊和面板各自 hover。 -->
-    <Border x:Name="RailHoverZone" Width="24" HorizontalAlignment="Left"
-            Panel.ZIndex="29" Background="Transparent"
-            MouseEnter="OnRailEdgeMouseEnter" MouseLeave="OnRailMouseLeave" />
-
-    <!-- v3 收起态：左上角只剩一颗 ☰ 玻璃胶囊（窗口按钮在右上角，不并进来）。
-         点 = 常驻展开（Ctrl+. 同效），悬停驻留同样触发预览。 -->
+    <!-- v3.1：收起态左上角只剩一颗 ☰ 玻璃胶囊（窗口按钮在右上角，不并进来）。
+         纯点击开合：点胶囊展开，展开态用面板头部的 ☰ 收回，悬停不做任何事。 -->
     <Button x:Name="NavPillButton" Width="44" Height="36"
             HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,10,0,0"
             Panel.ZIndex="33" Click="OnNavPillClick"
-            MouseEnter="OnRailEdgeMouseEnter" MouseLeave="OnRailMouseLeave"
-            ToolTip="展开导航栏（Ctrl+.）"
+            ToolTip="展开导航栏（Ctrl+B）"
             AutomationProperties.Name="展开导航栏">
       <Button.Template>
         <ControlTemplate TargetType="Button">
@@ -118,10 +111,10 @@
 
     <!-- v3 导航面板 224：展开是推挤（正文左缘同曲线让位），收起整块滑进
          左缘外面（ClipToBounds 裁掉，不留细条）。玻璃三层：Hero 镜像 →
-         窗口玻璃 → tint；镜像跟首页换帧（ApplyRailMirror）。 -->
+         窗口玻璃 → tint；镜像跟首页换帧（ApplyRailMirror）。
+         v3.1：开合只认点击（收起态 ☰ 胶囊 / 面板头部 ☰），悬停不触发。 -->
     <Border x:Name="RailPanel" Width="224" HorizontalAlignment="Left"
-            Panel.ZIndex="32" Visibility="Collapsed" ClipToBounds="True"
-            MouseEnter="OnRailPanelMouseEnter" MouseLeave="OnRailMouseLeave">
+            Panel.ZIndex="32" Visibility="Collapsed" ClipToBounds="True">
       <Border.RenderTransform>
         <TranslateTransform x:Name="RailPanelShift" X="-224" />
       </Border.RenderTransform>
@@ -145,7 +138,8 @@
                 Background="{DynamicResource AccentGlowBrush}" />
         <DockPanel>
 
-          <StackPanel DockPanel.Dock="Top" Margin="18,20,18,16">
+          <!-- 头部：品牌区 + 右侧 ☰ 折叠钮（v3.1：展开态唯一的鼠标收回入口）。 -->
+          <Grid DockPanel.Dock="Top" Margin="18,20,18,16">
             <StackPanel Orientation="Horizontal">
               <Image Source="Assets/DvPlayer-256.png" Width="32" Height="32"
                      RenderOptions.BitmapScalingMode="HighQuality" />
@@ -155,12 +149,11 @@
                 <TextBlock Text="媒体库" FontSize="12.5" Foreground="{DynamicResource FaintBrush}" Margin="0,1,0,0" />
               </StackPanel>
             </StackPanel>
-          </StackPanel>
-
-          <!-- 钉住：面板常驻展开（Ctrl+.），写回设置。 -->
-          <ToggleButton x:Name="RailPinButton" DockPanel.Dock="Bottom"
-                        Style="{StaticResource RailPinButton}" Margin="10,0,8,10"
-                        Checked="OnRailPinChanged" Unchecked="OnRailPinChanged" />
+            <Button x:Name="RailCollapseButton" Style="{StaticResource RailCollapseButton}"
+                    HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Click="OnRailCollapseClick" ToolTip="收起导航栏（Ctrl+B）"
+                    AutomationProperties.Name="收起导航栏" />
+          </Grid>
 
           <!-- 底部版本：连接状态看服务器列表前面的状态点；
                有新版本时在版本号下面加一行可点的提示 -->
