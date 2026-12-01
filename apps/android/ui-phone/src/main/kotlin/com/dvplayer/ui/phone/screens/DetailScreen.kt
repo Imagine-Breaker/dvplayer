@@ -77,8 +77,8 @@ import com.dvplayer.design.TabReserve
 import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.design.pressScale
 import com.dvplayer.ui.phone.data.PhoneRepository
+import com.dvplayer.ui.phone.data.TrackLabels
 import com.dvplayer.ui.phone.data.TrackPrefs
-import com.dvplayer.ui.phone.ui.GlassTail
 import com.dvplayer.ui.phone.ui.HeroBackdrop
 import com.dvplayer.ui.phone.ui.runtimeLabel
 import com.dvplayer.ui.phone.ui.cleanTitle
@@ -169,7 +169,18 @@ private fun DetailBody(
                 people = repo.people(d.id)
 
                 // 媒体信息走源的真实轨道接口（视频/音频/字幕），不再用详情里那几个摘要字段拼。
-                mediaInfo = repo.mediaInfo(d.playItemId ?: d.id)
+                val info = repo.mediaInfo(d.playItemId ?: d.id)
+                mediaInfo = info
+                // 有字幕就默认选中文：没手动选过时按「简体 → 繁体 → 任意中文 →
+                // 服务器默认」挑一条（和桌面版 TrackPrefs.resolveSubtitle 一致）。
+                // 只改界面上的选中态，不写回 TrackPrefs——用户没表态，换一部片
+                // 还要按同一规则重新挑，不能把这部片的下标粘到下一部片上。
+                if (info != null) {
+                    subtitleChoice = TrackLabels.resolveSubtitle(
+                        saved = TrackPrefs.subtitleIndex(context),
+                        subtitles = info.subtitles,
+                    )
+                }
 
                 // 续播点：剧集看有进度的那一集，电影看自己的播放记录。
                 val records = runCatching { repo.records() }.getOrDefault(emptyList())
@@ -206,15 +217,21 @@ private fun DetailBody(
     } ?: true
     val textTopPadding = when {
         twoColumn -> 0.dp
-        backdropImageHeight > 0.dp -> backdropImageHeight + 30.dp
-        hasHero -> 240.dp
+        // 图片底边已经渐隐到页面底色，文字紧贴着排即可——中间留白会断开
+        // 「图 → 文字」的连贯性（用户看到的那块空白就是它）。
+        backdropImageHeight > 0.dp -> backdropImageHeight + 8.dp
+        hasHero -> 248.dp
         else -> 30.dp
     }
-    // 手机：信息层是一张压在图上沿的板子——从图下沿往上盖 56dp、顶角 22dp，
+    // 手机：信息层是一张压在图上沿的板子——从图下沿往上盖 [sheetOverlap]，
     // 图的下边缘收在板子后面，不再是一条「渐变刚好走完」的直线。
     // 平板是双栏、文字本来就压在模糊图上，不套这层。
-    val sheetOverlap = 56.dp
-    val sheetTop = if (twoColumn) 0.dp else (textTopPadding - 30.dp - sheetOverlap).coerceAtLeast(0.dp)
+    //
+    // [sheetOverlap] 只用来「收边」：压在图上那一小段是为了让图的下沿不要
+    // 硬切，不能大——压得越多，图上的人/物就被雾化得越高，看着像被拉长了。
+    // 过渡带的高度交给 [GlassTail] 那条模糊尾带，它在图片下方，不碰图片本身。
+    val sheetOverlap = 24.dp
+    val sheetTop = if (twoColumn) 0.dp else (textTopPadding - 8.dp - sheetOverlap).coerceAtLeast(0.dp)
 
     val d = detail
     val playTarget = d?.playItemId ?: d?.singleChildId ?: itemId
@@ -255,15 +272,16 @@ private fun DetailBody(
                         glassTail = true,
                     )
                 }
-                // 内容整块往上提 sheetOverlap，顶角切圆并铺页面底色 = 一张压在
-                // 图上的板子；圆角外侧露出一点图，边缘才有厚度。
+                // 内容整块往上提 sheetOverlap，压在图上 = 一张信息板。
                 //
-                // 板子不是一块纯色：顶部 1dp 高光 + 一层半透明渐变（从「几乎全透」
-                // 压到页面底色）+ 一小段强调色冷光。渐变的头 56dp 压在剧照上
-                // （图被压暗但还看得见），后面压的是 HeroBackdrop 接在图下面的
-                // 模糊尾带，所以颜色从图里一路流进页面底色——这才是「玻璃」，
-                // 而不是一条把图切开的实心板。
-                val sheetShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+                // 板子不是一块纯色：一层半透明渐变（从「全透」压到页面底色）
+                // + 一小段强调色冷光。渐变的头 56dp 压在剧照上（图被压暗但还
+                // 看得见），后面压的是 HeroBackdrop 接在图下面的模糊尾带，所以
+                // 颜色从图里一路流进页面底色——这才是「玻璃」，而不是一条把图
+                // 切开的实心板。
+                //
+                // 这里**不能**给板子裁圆角：圆角会把渐变也裁掉，于是圆角处的
+                // 压暗突然消失，看起来就像板子在图上投了一道弧形阴影。
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -274,56 +292,10 @@ private fun DetailBody(
                                 // 凭空多一道高光线。
                                 Modifier
                             } else {
+                                // 颜色延续带已经在 HeroBackdrop 的位图里渐变到页面
+                                // 底色了（图片 → 底边色 → 背景色），这里再压一层
+                                // 半透明渐变只会把过渡带重复压暗一次，反而更脏。
                                 Modifier
-                                    .clip(sheetShape)
-                                    .drawBehind {
-                                        // 半透明玻璃：0 → 56dp（板子压在图上那一段）
-                                        // → 尾带结束，一路压到页面底色。
-                                        val scrimH = (sheetOverlap + GlassTail).toPx()
-                                            .coerceAtMost(size.height)
-                                        if (scrimH > 0f) {
-                                            val overlapPx = sheetOverlap.toPx() / scrimH
-                                            val tailPx = (sheetOverlap + GlassTail * 0.42f).toPx() / scrimH
-                                            drawRect(
-                                                brush = Brush.verticalGradient(
-                                                    0f to p.background.copy(alpha = 0.04f),
-                                                    overlapPx to p.background.copy(alpha = 0.62f),
-                                                    tailPx to p.background.copy(alpha = 0.93f),
-                                                    1f to p.background,
-                                                    startY = 0f,
-                                                    endY = scrimH,
-                                                ),
-                                                size = Size(size.width, scrimH),
-                                            )
-                                        }
-                                        // 强调色冷光：只铺 240dp。从 0 渐入，不然板子上沿
-                                        // 会多出一道蓝边（等于把图又切了一刀）。
-                                        val tintH = 240.dp.toPx().coerceAtMost(size.height)
-                                        if (tintH > 0f) {
-                                            drawRect(
-                                                brush = Brush.verticalGradient(
-                                                    0f to Color.Transparent,
-                                                    0.18f to p.accent.copy(alpha = if (p.isDark) 0.10f else 0.05f),
-                                                    1f to Color.Transparent,
-                                                    startY = 0f,
-                                                    endY = tintH,
-                                                ),
-                                                size = Size(size.width, tintH),
-                                            )
-                                        }
-                                        // 顶边 1dp 高光：中间亮、两头淡，像玻璃的棱。
-                                        drawRect(
-                                            brush = Brush.horizontalGradient(
-                                                listOf(
-                                                    Color.Transparent,
-                                                    if (p.isDark) Color.White.copy(alpha = 0.16f)
-                                                    else Color.Black.copy(alpha = 0.06f),
-                                                    Color.Transparent,
-                                                ),
-                                            ),
-                                            size = Size(size.width, 1.dp.toPx()),
-                                        )
-                                    }
                             },
                         ),
                 ) {
@@ -334,7 +306,7 @@ private fun DetailBody(
                             .fillMaxWidth()
                             .padding(
                                 start = if (twoColumn) 32.dp else 0.dp,
-                                top = if (twoColumn) 88.dp else sheetOverlap + 30.dp,
+                                top = if (twoColumn) 88.dp else sheetOverlap + 8.dp,
                             ),
                         horizontalArrangement = Arrangement.spacedBy(if (twoColumn) 28.dp else 0.dp),
                         verticalAlignment = Alignment.Top,
@@ -685,7 +657,7 @@ private fun DetailBody(
             TrackPickerDialog(
                 title = "选择音轨",
                 options = mediaInfo?.audios.orEmpty().mapIndexed { index, audio ->
-                    index to (audio.title ?: languageLabel(audio.language) ?: "音轨 ${index + 1}")
+                    index to TrackLabels.audioName(audio.language, audio.title, audio.codec)
                 },
                 selected = audioChoice,
                 onPick = {
@@ -698,12 +670,17 @@ private fun DetailBody(
         }
 
         if (pickingSubtitle) {
+            val subtitleOptions = mediaInfo?.subtitles.orEmpty()
+            // 同名轨补序号（`中文 1` / `中文 2`），和播放页字幕面板一致。
+            val labels = TrackLabels.subtitleLabels(
+                subtitleOptions.map { it.language to it.title },
+            )
             TrackPickerDialog(
                 title = "选择字幕",
                 options = buildList {
                     add(TrackPrefs.SUBTITLE_OFF to "关闭字幕")
-                    mediaInfo?.subtitles.orEmpty().forEachIndexed { index, sub ->
-                        add(index to (sub.title ?: languageLabel(sub.language) ?: "字幕 ${index + 1}"))
+                    subtitleOptions.forEachIndexed { index, sub ->
+                        add(index to labels[index])
                     }
                 },
                 selected = if (subtitleChoice < 0) TrackPrefs.SUBTITLE_OFF else subtitleChoice,
@@ -791,7 +768,7 @@ private fun RoundAction(
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(48.dp)
                 .clip(RoundedCornerShape(percent = 50))
                 .background(
                     when {
@@ -813,7 +790,7 @@ private fun RoundAction(
                 // 这几个按钮压在照片上，不能用调色板里的灰（浅色主题下几乎看不见），
                 // 统一走白色 alpha，和 GlassAction 一致。
                 tint = if (active) p.accent else if (onLightPage()) p.text else DvOnImage.Icon,
-                sizeDp = 18,
+                sizeDp = 22,
                 strokeWidth = if (active) 0.085f else 0.07f,
             )
         }
@@ -1337,24 +1314,6 @@ private fun TrackPickerDialog(
         },
         containerColor = p.surface,
     )
-}
-
-/** `zh` / `chi` 这类语言码转中文名，认不出就原样返回。 */
-private fun languageLabel(code: String?): String? {
-    val raw = code?.trim().orEmpty()
-    if (raw.isEmpty()) return null
-    return when (raw.lowercase()) {
-        "zh", "chi", "zho", "zh-cn", "zh-hans" -> "中文"
-        "zh-tw", "zh-hant" -> "繁体中文"
-        "en", "eng" -> "英语"
-        "ja", "jpn" -> "日语"
-        "ko", "kor" -> "韩语"
-        "fr", "fra", "fre" -> "法语"
-        "de", "deu", "ger" -> "德语"
-        "es", "spa" -> "西班牙语"
-        "ru", "rus" -> "俄语"
-        else -> raw
-    }
 }
 
 /** 秒 → `H:MM:SS` / `M:SS`，和桌面的 MediaText.duration 一样。 */

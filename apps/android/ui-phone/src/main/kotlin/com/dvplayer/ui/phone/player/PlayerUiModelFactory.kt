@@ -3,6 +3,7 @@ package com.dvplayer.ui.phone.player
 import com.dvplayer.core.MediaDetail
 import com.dvplayer.core.MediaInfo
 import com.dvplayer.core.PlaySource
+import com.dvplayer.ui.phone.data.TrackLabels
 
 /**
  * 把共享核心的 [MediaDetail] / [PlaySource] / [MediaInfo] 映射成播放页的展示模型。
@@ -147,9 +148,7 @@ object PlayerUiModelFactory {
                 .let { if (it >= 0) it else 0 }
             return detailed.mapIndexed { index, track ->
                 PlayerTrack(
-                    title = languageLabel(track.language)
-                        ?: track.title?.ifBlank { null }
-                        ?: "音轨 ${index + 1}",
+                    title = TrackLabels.audioName(track.language, null, track.codec),
                     detail = listOfNotNull(
                         track.codec,
                         track.profile,
@@ -166,7 +165,7 @@ object PlayerUiModelFactory {
         val chosen = play.audioGuid
         return streams.mapIndexed { index, track ->
             PlayerTrack(
-                title = languageLabel(track.language) ?: "音轨 ${index + 1}",
+                title = TrackLabels.audioName(track.language, null, track.codec),
                 detail = listOfNotNull(
                     track.codec,
                     track.profile,
@@ -184,11 +183,14 @@ object PlayerUiModelFactory {
         val detailed = info?.subtitles.orEmpty()
         val tracks = if (detailed.isNotEmpty()) {
             val defaultIndex = detailed.indexOfFirst { it.isDefault }
+            // 同名轨补序号（`中文 1` / `中文 2`）：奥德赛 9 条字幕里 4 条都是
+            // `chi` + `HDMV PGS_SUBTITLE`，不补序号在面板里就是 4 行一样的「中文」。
+            val labels = TrackLabels.subtitleLabels(
+                detailed.map { it.language to it.title },
+            )
             detailed.mapIndexed { index, track ->
                 PlayerTrack(
-                    title = languageLabel(track.language)
-                        ?: track.title?.ifBlank { null }
-                        ?: "字幕 ${index + 1}",
+                    title = labels[index],
                     detail = subtitleDetail(track.format, track.codec, track.isBitmap, track.isExternal),
                     selected = index == defaultIndex,
                 )
@@ -196,9 +198,12 @@ object PlayerUiModelFactory {
         } else {
             val streams = play.subtitleStreams
             val chosen = play.subtitleGuid
+            val labels = TrackLabels.subtitleLabels(
+                streams.map { it.language to null },
+            )
             streams.mapIndexed { index, track ->
                 PlayerTrack(
-                    title = languageLabel(track.language) ?: "字幕 ${index + 1}",
+                    title = labels[index],
                     detail = subtitleDetail(track.format, track.codec, track.isBitmap, track.isExternal),
                     selected = chosen != null && track.guid == chosen,
                 )
@@ -228,21 +233,4 @@ object PlayerUiModelFactory {
         else -> "${channels}ch"
     }
 
-    private fun languageLabel(code: String?): String? {
-        val key = code?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
-        return when (key.take(3)) {
-            "chi", "zho", "zhs", "zht" -> "中文"
-            "eng" -> "英语"
-            "jpn" -> "日语"
-            "kor" -> "韩语"
-            "fra", "fre" -> "法语"
-            "deu", "ger" -> "德语"
-            "spa" -> "西班牙语"
-            "rus" -> "俄语"
-            "ita" -> "意大利语"
-            "por" -> "葡萄牙语"
-            "und" -> null
-            else -> code
-        }
-    }
 }

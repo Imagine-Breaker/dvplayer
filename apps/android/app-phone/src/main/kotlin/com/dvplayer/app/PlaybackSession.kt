@@ -15,6 +15,7 @@ import com.dvplayer.player.TrackInfo
 import com.dvplayer.player.TrackKind
 import com.dvplayer.player.media3.Media3Player
 import com.dvplayer.player.mpv.MpvPlayer
+import com.dvplayer.ui.phone.data.TrackLabels
 import com.dvplayer.ui.phone.data.TrackPrefs
 import com.dvplayer.ui.phone.player.PlayerAspect
 import com.dvplayer.ui.phone.player.PlayerPlaybackState
@@ -43,13 +44,27 @@ class PlaybackSession(
     private val proxy: String = "",
     /** 播放缓冲上限（MB），跟设置里的「播放缓冲」一个值。 */
     private val bufferSizeMb: Int = 512,
+    /**
+     * 服务器的媒体信息（ffprobe 读到的轨道表）。
+     *
+     * 原盘 remux 的 mpv 轨常常只有容器标题、`lang` 为空，光看内核轨认不出中文。
+     * 桌面端 `PlayerSession` 用这份表按轨序补语言、并按它决定默认选哪条字幕，
+     * 这里照同一套逻辑。
+     */
+    private val serverInfo: com.dvplayer.core.MediaInfo? = null,
 ) : AutoCloseable {
 
     private companion object {
         const val TAG = "DvTracks"
     }
 
-    private val memory = PlaybackMemory(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val memory = PlaybackMemory(appContext)
+
+    /** 挂起 / 回滚时 [PlaybackHolder] 要按原样把这些挂回去。 */
+    val sourceUrl: String get() = source.url
+    val sourceTitle: String get() = source.title
+    val proxyValue: String get() = proxy
 
     /**
      * 音频焦点 + 耳机拔出。播放页通常已经持有一个，这里默认自己建一个，
@@ -111,23 +126,13 @@ class PlaybackSession(
     /** 详情页的音轨 / 字幕偏好只在第一次拿到轨道列表时应用。 */
     private var appliedPreferredTracks = false
 
-    /** 语言码 / 标题里能不能认出中文（各家服务器给 zh / chi / zho / 简体中文 都有）。 */
-    private fun isChinese(language: String?, title: String?): Boolean {
-        val code = language.orEmpty().trim().lowercase()
-        if (code.startsWith("zh") || code in setOf("chi", "zho", "chs", "cht")) return true
-        val text = title.orEmpty()
-        return text.contains("中文") || text.contains("简体") || text.contains("繁体") ||
-            text.contains("Chinese", ignoreCase = true)
-    }
+    /** 语言码 / 标题里能不能认出中文。判定逻辑和桌面版共用 [TrackLabels]。 */
+    private fun isChinese(language: String?, title: String?): Boolean =
+        TrackLabels.isChinese(language, title)
 
     /** 简中优先：zh-CN / chs / 简体 / 简英双语 这类。 */
-    private fun isSimplified(track: TrackInfo): Boolean {
-        val code = track.language.orEmpty().lowercase()
-        val text = track.title
-        if (code in setOf("zh-tw", "zh-hk", "zh-hant") || code == "cht") return false
-        if (text.contains("繁")) return false
-        return true
-    }
+    private fun isSimplified(track: TrackInfo): Boolean =
+        TrackLabels.isSimplified(track.language, track.title)
 
     /** 按详情页存的序号取轨道；音轨越界时退回第一条（保证有声音），字幕越界就不选。 */
     private fun pickPreferred(tracks: List<TrackInfo>, index: Int, fallbackFirst: Boolean): TrackInfo? {
@@ -145,6 +150,20 @@ class PlaybackSession(
             engine.setProperty("keep-open", "yes")
             // 缓冲上限要在 load 之前设：mpv 打开流时才读 demuxer 缓存选项。
             engine.setCacheSizeMb(bufferSizeMb)
+            // 屏幕峰值：判断 HDR10 直出靠不靠谱（手机屏 500–1000 nit，母版按
+            // 1000–4000 nit 制作，直出会暗部死黑）。
+            //
+            // 只能走 DisplayManager：`context.display` 在非 visual Context 上
+            // 不是返回 null 而是抛 UnsupportedOperationException（真机实测
+            // 播放页直接闪退回首页）。这里的 context 可能是 applicationContext，
+            // 所以连读都不读它。
+            val displayManager = context.getSystemService(Context.DISPLAY_SERVICE)
+                as? android.hardware.display.DisplayManager
+            val display = runCatching {
+                displayManager?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+            }.getOrNull()
+            engine.displayHdrPeakNits = display?.hdrCapabilities
+                ?.desiredMaxLuminance?.toFloat() ?: -1f
             // DV：P5 软解（IPTPQc2 少了 RPU 发绿紫），P7 / P8 硬解，见 MpvPlayer。
             engine.setDolbyVisionProfile(dvProfile)
 
@@ -303,9 +322,28 @@ class PlaybackSession(
             }
 
             is PlayerEvent.Tracks -> {
-                val audios = event.tracks.filter { it.kind == TrackKind.AUDIO }
-                val subtitles = event.tracks.filter { it.kind == TrackKind.SUB }
                 val video = event.tracks.firstOrNull { it.kind == TrackKind.VIDEO }
+
+                // 音轨 / 字幕：先按轨序用服务器表补上内核缺的语言 / 标题，再谈选哪条。
+                //
+                // 原盘 remux 的 mpv 轨只有容器标题（`DTS`、`HDMV PGS_SUBTITLE`），
+                // `lang` 是空的，光看内核轨分不出英语 / 西班牙语 / 法语。桌面端
+                // `refreshSubtitleLabels` 做的就是「按轨序、只补缺的」，这里照搬，
+                // 音轨和字幕都要补（以前只补了字幕，音轨就全显示成「音轨 1」）。
+                val serverAudios = serverInfo?.audios.orEmpty()
+                val audios: List<TrackInfo> = event.tracks
+                    .filter { it.kind == TrackKind.AUDIO }
+                    .mapIndexed { index, track ->
+                        val server = serverAudios.getOrNull(index)
+                        track.withServerLabels(server?.language, null)
+                    }
+                val serverSubs = serverInfo?.subtitles.orEmpty()
+                val subtitles: List<TrackInfo> = event.tracks
+                    .filter { it.kind == TrackKind.SUB }
+                    .mapIndexed { index, track ->
+                        val server = serverSubs.getOrNull(index)
+                        track.withServerLabels(server?.language, server?.title)
+                    }
 
                 // 详情页里选的音轨 / 字幕：拿到轨道后自动套上，只做一次。
                 // 先按序号取；序号对不上（外挂轨看得到但播放器没列）再按语言找同一条。
@@ -314,10 +352,8 @@ class PlaybackSession(
                     val audio = pickPreferred(audios, preferredAudioIndex, fallbackFirst = true)
                     // -2 = 详情页里选了「关闭字幕」，起播就明确关掉（MPV 的 sid=no）。
                     val subtitlesOff = preferredSubtitleIndex == TrackPrefs.SUBTITLE_OFF
-                    // 没在详情页选过时：多字幕的片自动挑中文字幕（简中优先于繁中）。
-                    val autoSubtitle = if (preferredSubtitleIndex == -1 && subtitles.size > 1) {
-                        subtitles.firstOrNull { isChinese(it.language, it.title) && isSimplified(it) }
-                            ?: subtitles.firstOrNull { isChinese(it.language, it.title) }
+                    val autoSubtitle = if (preferredSubtitleIndex == -1) {
+                        resolveAutoSubtitle(subtitles)
                     } else {
                         null
                     }
@@ -345,9 +381,19 @@ class PlaybackSession(
                     }
                 }
 
+                // 字幕标签：「语言 · 标题」，重名的补序号（`中文 1` / `中文 2`）。
+                val subLabels = TrackLabels.subtitleLabels(
+                    subtitles.map { it.language to it.title },
+                )
                 _state.value = _state.value.copy(
-                    audios = audios.map { it.toUi("音轨 ${it.id}") },
-                    subtitles = subtitles.map { it.toUi("字幕 ${it.id}") },
+                    audios = audios.map { it.toUi("音轨 ${it.id}", TrackKind.AUDIO) },
+                    subtitles = subtitles.mapIndexed { index, track ->
+                        track.toUi(
+                            fallback = "字幕 ${index + 1}",
+                            kind = TrackKind.SUB,
+                            label = subLabels.getOrNull(index),
+                        )
+                    },
                     videoCodec = video?.codec ?: _state.value.videoCodec,
                 )
                 // 新文件已打开（起播 / 换集 / 重试都会重新报一次轨道）。
@@ -367,6 +413,79 @@ class PlaybackSession(
             }
             is PlayerEvent.Log -> Unit
         }
+    }
+
+    /**
+     * 用服务器的轨道表补内核缺的语言 / 标题（按轨序，只补缺的）。
+     *
+     * 原盘 remux 的 mpv 轨只有容器标题（`DTS`、`HDMV PGS_SUBTITLE`），`lang`
+     * 是空的，光看内核轨分不出英语 / 西班牙语 / 法语。桌面端
+     * `refreshSubtitleLabels` 做的就是这件事，音轨和字幕同一套规则。
+     *
+     * [server] 为 null（服务器没这条轨 / 表比内核短）时原样返回。
+     */
+    private fun TrackInfo.withServerLabels(
+        serverLanguage: String?,
+        serverTitle: String?,
+    ): TrackInfo {
+        if (serverLanguage == null && serverTitle == null) return this
+        return copy(
+            language = if (TrackLabels.languageName(language) == null) {
+                serverLanguage
+            } else {
+                language
+            },
+            // 内核常把编码当标题（`DTS`、`HDMV PGS_SUBTITLE`），那不是真标题。
+            title = if (TrackLabels.isCodecLabel(title)) {
+                serverTitle ?: title
+            } else {
+                title
+            },
+        )
+    }
+
+    /**
+     * 没手动选过时自动挑一条字幕。
+     *
+     * 照桌面端 `PlayerSession.applyTrackPrefsIfNeeded` 的顺序：
+     * 1. mpv 轨上有语言 / 标题时，直接按轨判断（简体 → 繁体 → 中文 → 服务器默认）；
+     * 2. 原盘 remux 的轨只有 `HDMV PGS_SUBTITLE`、`lang` 为空，按轨根本认不出中文，
+     *    这时借服务器的字幕表（和详情页同一套规则）算出下标，再取同一轨的 id。
+     */
+    private fun resolveAutoSubtitle(subtitles: List<TrackInfo>): TrackInfo? {
+        if (subtitles.isEmpty()) return null
+
+        val hasLanguage = subtitles.any {
+            !it.language.isNullOrBlank() || !it.title.isNullOrBlank()
+        }
+        if (hasLanguage) {
+            var simplified: TrackInfo? = null
+            var traditional: TrackInfo? = null
+            var chinese: TrackInfo? = null
+            for (track in subtitles) {
+                if (chinese == null && isChinese(track.language, track.title)) chinese = track
+                if (simplified == null && isSimplified(track)) simplified = track
+                if (traditional == null &&
+                    TrackLabels.isTraditional(track.language, track.title)
+                ) {
+                    traditional = track
+                }
+            }
+            val chosen = simplified ?: traditional ?: chinese
+            if (chosen != null) return chosen
+        }
+
+        // 轨上认不出语言：借服务器字幕表。轨序和服务器表一致（都是容器里的顺序）。
+        val server = serverInfo?.subtitles.orEmpty()
+        if (server.isNotEmpty()) {
+            val index = TrackLabels.resolveSubtitle(
+                saved = TrackPrefs.subtitleIndex(appContext),
+                subtitles = server,
+            )
+            return subtitles.getOrNull(index)
+        }
+
+        return subtitles.firstOrNull { isChinese(it.language, it.title) }
     }
 
     /**
@@ -406,22 +525,44 @@ class PlaybackSession(
         }
     }
 
-    private fun TrackInfo.toUi(fallback: String): PlayerTrack = PlayerTrack(
-        title = languageName(language) ?: title.ifBlank { fallback },
-        detail = listOfNotNull(codec, if (external) "外挂" else null)
-            .distinct()
-            .joinToString(" ")
-            .ifBlank { "未提供" },
-        selected = selected,
-        id = id,
-    )
-
-    private fun languageName(code: String?): String? = when (code?.lowercase()) {
-        "chi", "zh", "zho", "chs", "cht" -> "中文"
-        "eng", "en" -> "英语"
-        "jpn", "ja" -> "日语"
-        "kor", "ko" -> "韩语"
-        "und", null -> null
-        else -> code
+    /**
+     * 内核轨道 → 界面轨道。
+     *
+     * 字幕名走 `语言 · 标题`（`中文 · 简体`），音轨走 [TrackLabels.audioName]，
+     * 和桌面版一致。以前一律 `语言名 ?: 标题`，奥德赛那 4 条 `chi` + `HDMV
+     * PGS_SUBTITLE` 就全显示成「中文」，根本分不出哪条是哪条。
+     *
+     * [ordinal] 只在字幕里用：同名的按序号补 `中文 1` / `中文 2`。
+     */
+    private fun TrackInfo.toUi(
+        fallback: String,
+        kind: TrackKind,
+        label: String? = null,
+    ): PlayerTrack {
+        val name = label
+            ?: if (kind == TrackKind.SUB) {
+                TrackLabels.subtitleLabel(language, title)
+            } else {
+                TrackLabels.audioName(language, title, codec)
+            }
+        // 副标题照桌面端：
+        // - 字幕名里已经写了「语言 · 标题」，再补 `hdmv_pgs_subtitle` 只是噪音，
+        //   只标「外部」；
+        // - 音轨写「语言 · 编码」，编码（DTS-HD MA / AAC）是选音轨的关键信息。
+        val detail = if (kind == TrackKind.SUB) {
+            if (external) "外部" else ""
+        } else {
+            // 音轨标题已经是语言名（`英语`），副标题再写一遍语言就是重复，
+            // 这里只留编码 + 外部标记。
+            listOfNotNull(codec, if (external) "外部" else null)
+                .distinct()
+                .joinToString(" · ")
+        }
+        return PlayerTrack(
+            title = name.ifBlank { fallback },
+            detail = detail,
+            selected = selected,
+            id = id,
+        )
     }
 }
