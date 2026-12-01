@@ -285,7 +285,10 @@
     <Popup x:Name="SourcePopup" PlacementTarget="{Binding ElementName=SourcePillButton}"
            Placement="Bottom" VerticalOffset="6" Width="248"
            StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
-      <Border Background="{DynamicResource GlassPanelBrush}"
+      <!-- 底色必须是完全实色：Popup 是独立顶层窗口，Mica 只在主窗口背后，
+           半透明在这里就是真透视，页面文字会穿进弹窗看成重影（用户报）。
+           和取色器 / ComboBox 下拉一致用 SurfaceBrush。 -->
+      <Border Background="{DynamicResource SurfaceBrush}"
               BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1"
               CornerRadius="12" Padding="6"
               ClipToBounds="True">

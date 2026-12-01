@@ -407,6 +407,10 @@ merge `Themes/Palette.Dark.xaml`，macOS 给播放窗设 `darkAqua`。
   裸 `Image(systemName:)` 的 `Button` 命中区只有字形那一小块，`frame` 定出的
   方块要补 `.contentShape(...)` 才整颗可点。验证要走 HID 真实点击
   （`CGEventPost`），AXPress 走 action、绕开命中测试，测不出这三类问题。
+- **WPF `Popup` 是独立顶层窗口**：Mica 只画在主窗口背后，半透明底色
+  （`GlassPanelBrush` 这类「靠 Mica 垫底」的玻璃色）放进 Popup 就是真透视，
+  页面文字会穿进弹窗看成重影、图标像叠了两个（v3.1 用户报）。
+  Popup 底色一律用实色（`SurfaceBrush`，与取色器 / ComboBox 下拉一致）。
 
 ## 4. 回归
 
