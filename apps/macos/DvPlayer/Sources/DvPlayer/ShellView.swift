@@ -183,7 +183,8 @@ private struct RailView: View {
             }
             .padding(.leading, 18)
             .padding(.trailing, 12)
-            .padding(.top, 18)
+            // 头部行 30 高：11 + 15 = 26 = 顶栏中线，红绿灯与源胶囊同线。
+            .padding(.top, 11)
 
             nav
                 .padding(.horizontal, 10)
@@ -276,7 +277,8 @@ private struct RailView: View {
         }
         .clipShape(Capsule())
         .padding(.leading, 14)
-        .padding(.top, 14)
+        // 中心 y = 8 + 36/2 = 26 = 顶栏 52 的中线，和源胶囊 / 搜索框同线。
+        .padding(.top, 8)
         // 展开后胶囊的活干完了：别让一颗隐形的按钮挡在面板头部前面。
         .allowsHitTesting(!open)
     }
