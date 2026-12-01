@@ -1,6 +1,7 @@
 package com.dvplayer.design
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
@@ -32,10 +34,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
@@ -46,6 +50,9 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -60,6 +67,19 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.graphicsLayer
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -80,7 +100,7 @@ private const val BackdropIntervalMs = 800L
  * 几百毫秒后整条 tab 就糊成一片死白，背后什么颜色都没有。所以内容单独放在一个
  * `GraphicsLayer` 里，抓的是这一层。
  *
- * Android 10 以下没有 `RenderEffect`，模糊自己做：先 4 倍降采样（盒式平均），再两趟
+ * Android 12 以下没有 `RenderEffect`，模糊自己做：先 4 倍降采样（盒式平均），再两趟
  * 盒式模糊。降采样本身已经丢掉细节，糊一次就是参考图那种磨砂感。
  */
 @Composable
@@ -92,7 +112,7 @@ private fun rememberGlassBackdrop(
     var backdrop by remember { mutableStateOf<ImageBitmap?>(null) }
 
     LaunchedEffect(layer, enabled, resetKey) {
-        // 换页面时先清掉：否则要等下一张抓图，中间那 650ms 玻璃里还是上一页的颜色。
+        // 换页面时先清掉：否则要等下一张抓图，中间那 800ms 玻璃里还是上一页的颜色。
         backdrop = null
         if (layer == null || !enabled) {
             return@LaunchedEffect
@@ -202,8 +222,18 @@ private fun blurAxis(
  * 浮空玻璃 tab 条。
  *
  * 造型照参考图：一条悬浮胶囊 + 右侧一个独立的圆形按钮（分离出来的 tab）。
- * 玻璃背景是抓取内容后真模糊出来的位图，按各自在窗口里的位置采样；
- * 上面再压一层雾化底色，外加细边和一档柔和阴影，让它浮在内容上。
+ *
+ * 玻璃背景走 AndroidLiquidGlass（`io.github.kyant0:backdrop`）：内容层用
+ * `Modifier.layerBackdrop` 录进图层，胶囊用 `drawBackdrop` 实时取景，叠
+ * vibrancy + blur + lens。
+ *
+ * 点击动态照 demo 的做法：选中项上面压一块跟随它的透镜指示器。tab 内容另有
+ * 一份隐藏副本录进 [rememberLayerBackdrop]，指示器用 `rememberCombinedBackdrop`
+ * 同时取「页面」和「图标」两层——所以按下时图标会被放大、边缘折射出色散，
+ * 指示器本身再鼓一下并浮出内阴影/高光，松手回落。整条胶囊本身不缩放。
+ *
+ * Android 12 以下没有 `RenderEffect`，库的 blur / lens 会静默跳过，这时退回
+ * 原来的降采样位图模糊（[backdropBitmap]），保证老设备不会变成一块实色。
  */
 @Composable
 fun DvGlassTabBar(
@@ -211,15 +241,56 @@ fun DvGlassTabBar(
     selected: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    backdrop: ImageBitmap? = null,
+    /** Android 12+ 的实时玻璃；null 时用 [backdropBitmap]。 */
+    backdrop: Backdrop? = null,
+    /** 低版本的位图玻璃底（4 倍降采样 + 两趟盒式模糊）。 */
+    backdropBitmap: ImageBitmap? = null,
     /** 这个下标的 tab 不放在胶囊里，单独做成右侧的圆形按钮（参考图的搜索）。 */
     detached: Int? = null,
 ) {
     val p = DvTheme.palette
     val shape = RoundedCornerShape(percent = 50)
-    // 雾化层：浅色压白、深色压暗，让文字在任何海报上都读得清，同时保留背后颜色的形状。
-    val fog = if (p.isDark) p.surfaceAlt.copy(alpha = 0.80f) else Color.White.copy(alpha = 0.74f)
+    val liquid = backdrop != null
+    // 雾化层：浅色压白、深色压暗。实时玻璃（Android 12+）用更淡的一层，
+    // 否则 blur / vibrancy 被盖住，静止态和旧位图方案几乎一样。
+    val fog = when {
+        p.isDark -> p.surfaceAlt.copy(alpha = if (liquid) 0.45f else 0.80f)
+        else -> Color.White.copy(alpha = if (liquid) 0.42f else 0.74f)
+    }
     val edge = if (p.isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.85f)
+
+    // 点击动画：照搬 Kyant0/AndroidLiquidGlass 的 DampedDragAnimation。
+    //
+    // 之前是自己写的「press 脉冲 + 指示器弹簧」两条独立动画，问题在于：
+    // 1. 指示器位置用 spring(1f, 1000f) 在 60Hz 上不到 100ms 就走完，肉眼
+    //    只看到它「已经在终点」，没有「从原位置滑过去」的过程；
+    // 2. 浅色主题下胶囊是 White 0.72 叠在 White 0.42 的条上，对比度 1.4%，
+    //    就算真的在滑，也看不见。
+    //
+    // DampedDragAnimation 的时序是「鼓起 → 滑到位 → 快到位才缩回」，滑动全程
+    // 胶囊是放大状态，所以位移一定看得见。
+    val scope = rememberCoroutineScope()
+    val visibleIndices = remember(tabs, detached) { tabs.indices.filter { it != detached } }
+    val count = visibleIndices.size.coerceAtLeast(1)
+    val indicatorTarget = visibleIndices.indexOf(selected).coerceAtLeast(0).toFloat()
+    val drag = remember(count) {
+        DampedDragAnimation(
+            animationScope = scope,
+            initialValue = visibleIndices.indexOf(selected).coerceAtLeast(0).toFloat(),
+            valueRange = 0f..(count - 1).toFloat(),
+            visibilityThreshold = 0.001f,
+            initialScale = 1f,
+            // 参考实现是 78/56。这里条高 60dp、胶囊上下留 4dp 即 52dp，
+            // 78/52 才是「鼓起来正好顶到条边」的比例，所以按实际高度折算。
+            pressedScale = DvSpace.TabHeight.value / (DvSpace.TabHeight.value - 8f),
+        )
+    }
+    LaunchedEffect(indicatorTarget) {
+        drag.animateToValue(indicatorTarget)
+    }
+
+    // 页签内容另录一层，供指示器取景：这样按下时图标会被放大、折射。
+    val tabsBackdrop = if (liquid) rememberLayerBackdrop() else null
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -227,34 +298,35 @@ fun DvGlassTabBar(
     ) {
         GlassPill(
             backdrop = backdrop,
+            backdropBitmap = backdropBitmap,
             fog = fog,
             edge = edge,
             shape = shape,
+            press = { drag.pressProgress },
             modifier = Modifier.weight(1f).height(DvSpace.TabHeight),
         ) {
-            Row(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                tabs.forEachIndexed { index, tab ->
-                    if (index == detached) return@forEachIndexed
-                    TabItem(
-                        tab = tab,
-                        selected = index == selected,
-                        onClick = { onSelect(index) },
-                        modifier = Modifier.weight(1f).fillMaxSize(),
-                    )
-                }
-            }
+            TabStrip(
+                tabs = tabs,
+                visible = visibleIndices,
+                selected = selected,
+                onSelect = onSelect,
+                detached = detached,
+                drag = drag,
+                pageBackdrop = backdrop,
+                tabsBackdrop = tabsBackdrop,
+            )
         }
 
         if (detached != null) {
             Spacer(Modifier.width(9.dp))
             GlassPill(
                 backdrop = backdrop,
+                backdropBitmap = backdropBitmap,
                 fog = fog,
                 edge = edge,
                 shape = CircleShape,
+                // 只让页签胶囊有脉冲：搜索按钮是独立入口，跟着鼓不对应。
+                press = { 0f },
                 modifier = Modifier.size(DvSpace.TabHeight),
             ) {
                 TabItem(
@@ -269,21 +341,202 @@ fun DvGlassTabBar(
     }
 }
 
-/** 一块「玻璃」：模糊背景 + 雾 + 细边 + 阴影，胶囊和圆钮共用。 */
+/**
+ * 页签内容 + 跟随选中项的透镜指示器。
+ *
+ * 结构照 demo 的 `LiquidBottomTabs`：
+ * 1. 先放一份 `alpha(0)` 的副本，用 `layerBackdrop` 把图标录进 [tabsBackdrop]；
+ * 2. 正常画一遍页签（可见、可点）；
+ * 3. 最上面压指示器，用 `rememberCombinedBackdrop(页面, 图标层)` 取景，
+ *    所以镜片里是放大、带色散的图标，而不是一块纯色。
+ *
+ * 指示器位置、放大比例、按压进度全部来自 [DampedDragAnimation]，和参考实现
+ * 同一个状态机——所以「点下去 → 鼓起来 → 滑到目标 → 缩回」的时序也一致。
+ */
+@Composable
+private fun TabStrip(
+    tabs: List<DvTab>,
+    visible: List<Int>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    detached: Int?,
+    drag: DampedDragAnimation,
+    pageBackdrop: Backdrop?,
+    tabsBackdrop: LayerBackdrop?,
+) {
+    val p = DvTheme.palette
+    val gap = 2.dp
+    val padH = 5.dp
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val count = visible.size.coerceAtLeast(1)
+        val itemWidth = ((maxWidth - padH * 2 - gap * (count - 1)) / count).coerceAtLeast(1.dp)
+        // 图标按下时放大：参考实现是 lerp(1, 1.2, pressProgress)。
+        val iconScale: () -> Float =
+            if (tabsBackdrop != null) {
+                ({ 1f + 0.20f * drag.pressProgress })
+            } else {
+                ({ 1f })
+            }
+
+        // 水波纹：整条淡淡提亮 + 选中项中心一团径向光晕，随按压进度涨落。
+        //
+        // 照搬 Kyant0/AndroidLiquidGlass 的 InteractiveHighlight：
+        //   1. 整条铺一层 White 8%，按下去整条一起「亮一下」；
+        //   2. 选中项中心再叠一团 White 16% 的光斑，半径 = 条高 × 1.5，
+        //      半径一半以内满强度、到半径处淡出。
+        //
+        // **必须在选中胶囊之前画**（也就是在它下层）。参考实现里高光挂在容器
+        // Row 上、指示器是最后叠上去的那一个，所以高光在指示器下面。
+        //
+        // 之前顺序反了：高光用 `BlendMode.Plus` 叠在胶囊上层，按压峰值把
+        // `Black 14%` 的灰胶囊提亮到接近纯白，而滑动恰好发生在按压最亮的
+        // 时刻——于是肉眼看到的是「胶囊在起点消失、然后在终点出现」，中间
+        // 那 300ms 的位移被白光吃掉了。
+        if (tabsBackdrop != null) {
+            val density = LocalDensity.current
+            val padPx = with(density) { padH.toPx() }
+            val itemPx = with(density) { itemWidth.toPx() }
+            val stepPx = with(density) { (itemWidth + gap).toPx() }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        val prog = drag.pressProgress
+                        if (prog > 0.001f && selected != detached) {
+                            // 整条一起提亮。
+                            drawRect(
+                                Color.White.copy(alpha = 0.08f * prog),
+                                blendMode = BlendMode.Plus,
+                            )
+                            // 选中项中心的光斑。
+                            val cx = padPx + drag.value * stepPx + itemPx / 2f
+                            val center = Offset(cx, size.height / 2f)
+                            val radius = size.height * 1.5f
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    0f to Color.White.copy(alpha = 0.16f * prog),
+                                    0.5f to Color.White.copy(alpha = 0.16f * prog),
+                                    1f to Color.Transparent,
+                                    center = center,
+                                    radius = radius,
+                                ),
+                                radius = radius,
+                                center = center,
+                                blendMode = BlendMode.Plus,
+                            )
+                        }
+                        drawContent()
+                    },
+            )
+        }
+
+        // 选中高亮：一枚胶囊，画在图标下面、水波纹上面。
+        //
+        // 颜色照参考实现：浅色主题 Black 10%、深色主题 White 10%。之前用的是
+        // White 72% 叠在 White 42% 的条上，对比度只有 1.4%——胶囊滑过去时根本
+        // 看不出在动，只看到它「突然出现在终点」。
+        //
+        // 参考实现里这 10% 是叠在 `drawBackdrop` 的实时模糊上的（模糊过的背景
+        // 本身有明暗），所以 10% 就够。我们的雾是 `White 42%` 近乎纯白，同样的
+        // 10% 会淡得看不清，所以这里按实际底色调到 14%（深色 16%），既保持
+        // 「半透明玻璃上的浅色片」的观感，又能看清它在滑。
+        //
+        // 高度留出上下各 4dp 的余量（和 demo 的「64dp 条 / 56dp 胶囊」同比例），
+        // 不能 fillMaxHeight 直接顶满——那样胶囊会顶到 tabbar 的上下边缘。
+        if (pageBackdrop != null && selected != detached) {
+            val density = LocalDensity.current
+            val stepPx = with(density) { (itemWidth + gap).toPx() }
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = padH, vertical = 4.dp)
+                    .offset {
+                        IntOffset(x = (drag.value * stepPx).roundToInt(), y = 0)
+                    }
+                    .width(itemWidth)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        // 滑动全程保持放大（这是参考实现的关键）：胶囊鼓着滑过去，
+                        // 到了才缩回，所以位移看得见，还带一点「被按下去」的手感。
+                        scaleX = drag.scaleX
+                        scaleY = drag.scaleY
+                    }
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(
+                        if (p.isDark) Color.White.copy(alpha = 0.16f)
+                        else Color.Black.copy(alpha = 0.14f),
+                    ),
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = padH),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            visible.forEach { index ->
+                TabItem(
+                    tab = tabs[index],
+                    selected = index == selected,
+                    onClick = { onSelect(index) },
+                    scale = iconScale,
+                    modifier = Modifier.weight(1f).fillMaxSize(),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 一块「玻璃」，胶囊和圆钮共用。
+ *
+ * [backdrop] 非空走库的 `drawBackdrop`（实时 blur / lens）；否则退回位图路径：
+ * 按自己在窗口里的位置从 [backdropBitmap] 采样，再压一层雾。
+ */
 @Composable
 private fun GlassPill(
-    backdrop: ImageBitmap?,
+    backdrop: Backdrop?,
+    backdropBitmap: ImageBitmap?,
     fog: Color,
     edge: Color,
     shape: Shape,
+    press: () -> Float,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val p = DvTheme.palette
     val view = LocalView.current
     var windowOffset by remember { mutableStateOf(Offset.Zero) }
 
-    Box(
-        modifier = modifier
+    val glassModifier = if (backdrop != null) {
+        modifier.drawBackdrop(
+            backdrop = backdrop,
+            shape = { shape },
+            effects = {
+                val progress = press()
+                vibrancy()
+                blur(8.dp.toPx())
+                // 按压时折射更强：边缘轻微弯曲，像一块被按下去的玻璃。
+                lens(
+                    refractionHeight = 6.dp.toPx() + 10.dp.toPx() * progress,
+                    refractionAmount = 6.dp.toPx() + 18.dp.toPx() * progress,
+                    chromaticAberration = progress > 0.01f,
+                )
+            },
+            layerBlock = {
+                // 固定增量而不是百分比：平板 / 横屏的宽胶囊不会放大过头；
+                // 12dp（单边 6dp）给右侧圆钮留出余量，峰值不会贴上去。
+                val scale = 1f + 12.dp.toPx() / size.width.coerceAtLeast(1f) * press()
+                scaleX = scale
+                scaleY = scale
+            },
+            // 对齐旧实现的浮起感：18dp、偏深一点的投影。
+            shadow = { Shadow(radius = 18.dp, color = Color.Black.copy(alpha = 0.22f)) },
+            // 细边：深色下很淡，浅色下明显，和低版本的 border 同一个观感。
+            highlight = { Highlight(width = 1.dp, alpha = if (p.isDark) 0.30f else 0.85f) },
+            onDrawSurface = { drawRect(fog) },
+        )
+    } else {
+        modifier
             .shadow(
                 elevation = 18.dp,
                 shape = shape,
@@ -296,7 +549,7 @@ private fun GlassPill(
             }
             .clip(shape)
             .drawBehind {
-                val bitmap = backdrop
+                val bitmap = backdropBitmap
                 val windowWidth = view.width
                 if (bitmap != null && windowWidth > 0) {
                     val ratio = bitmap.width.toFloat() / windowWidth
@@ -317,9 +570,10 @@ private fun GlassPill(
                 }
                 drawRect(fog)
             }
-            .border(1.dp, edge, shape),
-        content = content,
-    )
+            .border(1.dp, edge, shape)
+    }
+
+    Box(modifier = glassModifier, content = content)
 }
 
 @Composable
@@ -329,6 +583,7 @@ private fun TabItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     iconOnly: Boolean = false,
+    scale: () -> Float = { 1f },
 ) {
     val p = DvTheme.palette
     // 雾是浅色时用正文色：未选中的图标 / 文字要压得住，不能灰成一团。
@@ -340,6 +595,11 @@ private fun TabItem(
         contentAlignment = Alignment.Center,
     ) {
         Column(
+            modifier = Modifier.graphicsLayer {
+                val s = scale()
+                scaleX = s
+                scaleY = s
+            },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
@@ -368,6 +628,58 @@ fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier = this.composed {
     this.clickable(interactionSource = source, indication = null, onClick = onClick)
 }
 
+/**
+ * 一块独立的浮空玻璃面板：给播放页的弹出层（音轨 / 字幕 / 选集 / 齿轮菜单 /
+ * 媒体信息）用，压在视频上时透出底下模糊的画面，而不是一块实心色把画面盖死。
+ *
+ * 取景走 AndroidLiquidGlass：[backdrop] 由调用方的 `Modifier.layerBackdrop` 录制
+ * （播放页录的是视频层 + 控制层），这里 `drawBackdrop` 实时取景，叠 vibrancy + blur。
+ * 和 tab 胶囊的 [GlassPill] 是同一套画法，只是没有按压折射。
+ *
+ * [fallback] 给 Android 12 以下：没有 RenderEffect 时库会静默跳过 blur，只剩
+ * [onDrawSurface] 的那层雾——所以低版本直接退回半透明底色，不做取景。
+ */
+@Composable
+fun DvGlassSurface(
+    backdrop: Backdrop?,
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    /** 压在玻璃上的雾：深色面板用深雾、浅色用白雾，alpha 越大越不透。 */
+    fog: Color,
+    /** 边缘高光，和 tab 胶囊同一个语言。 */
+    edge: Color = Color.White.copy(alpha = 0.30f),
+    /** 没有实时玻璃时的底色（低版本回退）。 */
+    fallback: Color,
+    blurRadius: Dp = 12.dp,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    if (backdrop != null) {
+        Box(
+            modifier = modifier.drawBackdrop(
+                backdrop = backdrop,
+                shape = { shape },
+                effects = {
+                    vibrancy()
+                    blur(blurRadius.toPx())
+                },
+                shadow = { Shadow(radius = 18.dp, color = Color.Black.copy(alpha = 0.22f)) },
+                highlight = { Highlight(width = 1.dp, alpha = edge.alpha) },
+                onDrawSurface = { drawRect(fog) },
+            ),
+            content = content,
+        )
+    } else {
+        Box(
+            modifier = modifier
+                .shadow(elevation = 12.dp, shape = shape, clip = false)
+                .clip(shape)
+                .background(fallback)
+                .border(1.dp, edge, shape),
+            content = content,
+        )
+    }
+}
+
 /** 同上，但由调用方持有 [interaction]，好让 [pressScale] 观察按压态。 */
 fun Modifier.clickableNoRipple(
     interaction: MutableInteractionSource,
@@ -382,7 +694,8 @@ fun Modifier.clickableNoRipple(
  * 内容页骨架：背景 + 内容 + 浮空 tab。
  *
  * tab 悬浮在内容之上（不占布局高度），所以内容要自己留出底部空间。
- * 内容层每 650ms 被抓一张小图给 tab 当玻璃背景；tab 收起时停止抓，省电。
+ * Android 12+ 的玻璃由 AndroidLiquidGlass 实时取景；更老的系统退回
+ * 「每 800ms 抓一张小图 + 降采样模糊」的位图方案，tab 收起时停止抓，省电。
  */
 @Composable
 fun DvScaffold(
@@ -391,7 +704,7 @@ fun DvScaffold(
     onTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
     showTab: Boolean = true,
-    /** 页面标识：变了就清一次玻璃底，避免切页瞬间残留上一页的颜色。 */
+    /** 页面标识：变了就清一次位图玻璃底。只对 Android 12 以下的回退路径有效。 */
     backdropKey: Any? = null,
     /** 顶部呼吸空间。有大图 hero 的页面要传 false，让图从屏幕最顶上开始铺。 */
     topInset: Boolean = true,
@@ -408,12 +721,24 @@ fun DvScaffold(
         safeTop > 0.dp -> safeTop
         else -> 12.dp
     }
-    val contentLayer = rememberGraphicsLayer()
-    val backdrop = rememberGlassBackdrop(
-        layer = contentLayer,
-        enabled = showTab,
-        resetKey = backdropKey,
-    )
+    // Android 12+ 用 AndroidLiquidGlass 的实时取景；更老的系统没有 RenderEffect，
+    // 库的 blur / lens 会静默跳过，这时退回原来的位图模糊。
+    val liquidBackdrop = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        rememberLayerBackdrop()
+    } else {
+        null
+    }
+    // 高版本不需要位图层；只有低版本回退路径才建这个 GraphicsLayer。
+    val contentLayer = if (liquidBackdrop == null) rememberGraphicsLayer() else null
+    val bitmapBackdrop = if (liquidBackdrop == null) {
+        rememberGlassBackdrop(
+            layer = contentLayer,
+            enabled = showTab,
+            resetKey = backdropKey,
+        )
+    } else {
+        null
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         // 断点只认窗口宽度：分屏、折叠屏展开、桌面窗口拖动都会重新量。
@@ -426,14 +751,30 @@ fun DvScaffold(
                     .padding(top = topPad),
             ) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawWithContent {
-                            contentLayer.record {
-                                this@drawWithContent.drawContent()
-                            }
-                            drawLayer(contentLayer)
-                        },
+                    modifier = when {
+                        liquidBackdrop != null && showTab -> Modifier
+                            .fillMaxSize()
+                            // layerBackdrop 要在 background 外层：它录的是自己的
+                            // drawContent()，背景色只有在这之前才会被一起录进去，
+                            // 否则玻璃取景是透明的。
+                            .layerBackdrop(liquidBackdrop)
+                            .background(p.background)
+                        // tab 收起时没人取景，摘掉录制，别每帧做一次全屏离屏层。
+                        liquidBackdrop != null -> Modifier
+                            .fillMaxSize()
+                            .background(p.background)
+                        else -> {
+                            val layer = requireNotNull(contentLayer)
+                            Modifier
+                                .fillMaxSize()
+                                .drawWithContent {
+                                    layer.record {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    drawLayer(layer)
+                                }
+                        }
+                    },
                 ) {
                     content()
                 }
@@ -442,7 +783,8 @@ fun DvScaffold(
                         tabs = tabs,
                         selected = selectedTab,
                         onSelect = onTab,
-                        backdrop = backdrop,
+                        backdrop = liquidBackdrop,
+                        backdropBitmap = bitmapBackdrop,
                         detached = detachedTab,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)

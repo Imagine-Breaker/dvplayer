@@ -14,6 +14,9 @@ serialization = "1.9.0"
 media3 = "1.11.1"
 okhttp = "4.12.0"
 smbj = "0.13.0"
+# Liquid Glass（毛玻璃 tabbar）。2.0.x 用 Kotlin 2.4 编译，2.2 的编译器读不了；
+# 1.0.2 是最后一条用 Kotlin 2.2.21 编译的版本，与当前工具链一致。
+backdrop = "1.0.2"
 junit = "4.13.2"
 
 [libraries]
@@ -36,6 +39,7 @@ androidx-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", versi
 androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 smbj = { module = "com.hierynomus:smbj", version.ref = "smbj" }
+kyant-backdrop = { module = "io.github.kyant0:backdrop", version.ref = "backdrop" }
 
 # 纯 JVM 单测（local unit test），不依赖设备
 junit = { module = "junit:junit", version.ref = "junit" }
