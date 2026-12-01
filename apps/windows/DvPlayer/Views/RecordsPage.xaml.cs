@@ -643,6 +643,9 @@ public partial class RecordsPage : Page
 
     private sealed class RecordCard : CardVisual
     {
+        /// <summary>248×140 横卡：v3 图居中 + 模糊铺底（同 mac ContinueCard）。</summary>
+        protected override double? AmbientAspect => 248.0 / 140;
+
         public string ItemId { get; init; } = "";
         public string Title { get; init; } = "";
         public string Sub { get; init; } = "";

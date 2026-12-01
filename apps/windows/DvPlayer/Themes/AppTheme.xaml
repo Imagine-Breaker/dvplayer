@@ -358,6 +358,59 @@
     <Setter Property="Padding" Value="20,10" />
   </Style>
 
+  <!--
+    v3 Hero 动作按钮（§6.4，对齐 macOS heroPrimaryButton）：主按钮是墨色胶囊
+    （深色外观白底黑字 / 浅色反相，InkButtonBrush 跟外观），副按钮是压在图上
+    的玻璃胶囊（固定深色，OnImage 一族）。
+  -->
+  <Style x:Key="HeroInkPill" TargetType="Button">
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Height" Value="38" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Background" Value="{DynamicResource InkButtonBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource InkButtonFgBrush}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Bd" CornerRadius="19" Background="{TemplateBinding Background}">
+            <ContentPresenter Margin="18,0" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter Property="Opacity" Value="0.88" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="HeroGlassPill" TargetType="Button">
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Height" Value="38" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Foreground" Value="{DynamicResource OnImageTextBrush}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Bd" CornerRadius="19" Background="{DynamicResource OnImagePillBrush}"
+                  BorderBrush="{DynamicResource OnImageStrokeBrush}" BorderThickness="1">
+            <Grid>
+              <Border x:Name="Glow" Background="{DynamicResource OnImageHoverBrush}"
+                      CornerRadius="19" Opacity="0" />
+              <ContentPresenter Margin="16,0" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Glow" Property="Opacity" Value="1" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <!-- 横向行两端的翻页箭头：平时藏起来，鼠标移到这一行才浮出来 -->
   <Style x:Key="RowArrowButton" TargetType="Button">
     <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
@@ -636,7 +689,7 @@
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     <Setter Property="Width" Value="46" />
-    <Setter Property="Height" Value="32" />
+    <Setter Property="Height" Value="52" />
     <Setter Property="SnapsToDevicePixels" Value="True" />
     <Setter Property="Template">
       <Setter.Value>
@@ -664,7 +717,7 @@
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     <Setter Property="Width" Value="46" />
-    <Setter Property="Height" Value="32" />
+    <Setter Property="Height" Value="52" />
     <Setter Property="SnapsToDevicePixels" Value="True" />
     <Setter Property="Template">
       <Setter.Value>
@@ -1016,7 +1069,9 @@
 
   <!-- 带图标的搜索框：Grid 里放图标 + TextBox + 占位文字 -->
   <Style x:Key="SearchBoxBorder" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <!-- 玻璃底（同 ☰ 胶囊 / mac 的 Theme.glassPanel），让氛围底透一点进来；
+         实色 SurfaceBrush 会在氛围页上切出一块死板深色。 -->
+    <Setter Property="Background" Value="{DynamicResource GlassPanelBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="10" />
@@ -1196,6 +1251,98 @@
     <Setter Property="HorizontalAlignment" Value="Center" />
     <Setter Property="Margin" Value="0,14,0,0" />
     <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
+  <!-- ══ v3 外壳（docs/UI-DESIGN.md §6.10）：顶栏源胶囊 ══ -->
+
+  <!-- 顶栏源胶囊：状态点 + 源名 + ⌄。点它弹层切源（和展开栏的服务器列表同源）。 -->
+  <Style x:Key="SourcePillButton" TargetType="Button">
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Height" Value="32" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <!-- hover 高亮环必须和外框同心：以前 Hl 画在外框 Padding 里，被
+               12/10 收窄一圈，hover 时看到两个错位胶囊（用户报）。改成外框
+               同级覆盖层，padding 挪到 ContentPresenter 上。 -->
+          <Grid>
+            <Border x:Name="Bd" Background="{DynamicResource SurfaceBrush}"
+                    BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                    CornerRadius="16">
+              <ContentPresenter VerticalAlignment="Center" Margin="12,0,10,0" />
+            </Border>
+            <Border x:Name="Hl" CornerRadius="16" BorderThickness="1"
+                    BorderBrush="{DynamicResource HairlineStrongBrush}"
+                    Visibility="Collapsed" IsHitTestVisible="False" />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Hl" Property="Visibility" Value="Visible" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- 顶栏圆形小按钮（刷新）：32×32，和胶囊同高。 -->
+  <Style x:Key="TopCircleButton" TargetType="Button">
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Width" Value="32" />
+    <Setter Property="Height" Value="32" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Bd" Background="{DynamicResource SurfaceBrush}"
+                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                  CornerRadius="16">
+            <Grid>
+              <Border x:Name="Hl" CornerRadius="15" BorderThickness="1"
+                      BorderBrush="{DynamicResource HairlineStrongBrush}"
+                      Visibility="Collapsed" />
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Hl" Property="Visibility" Value="Visible" />
+              <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- 面板头部 ☰ 折叠钮（v3.1 纯点击开合）：展开态点它收回导航栏。 -->
+  <Style x:Key="RailCollapseButton" TargetType="Button">
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Width" Value="30" />
+    <Setter Property="Height" Value="30" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Bd" CornerRadius="8" Background="{TemplateBinding Background}">
+            <TextBlock Text="&#xE700;" FontFamily="{StaticResource IconFont}" FontSize="14"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{DynamicResource MutedBrush}" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavHoverBrush}" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource LineBrush}" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
 
 </ResourceDictionary>

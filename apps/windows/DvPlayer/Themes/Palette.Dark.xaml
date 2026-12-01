@@ -5,10 +5,10 @@
     深色影院色板。和 Palette.Light.xaml 是同一套 key，切换时整本字典替换
     （见 Services/ThemeService.cs），所以这里不要放具体控件样式。
 
-    对比度（WCAG，相对背景 #141419 / 卡片 #1F1F27）：
-      正文 F5F5F8  ≈ 16.9 / 15.0
-      次级 BDBDCB  ≈  9.9 /  8.8
-      弱化 9696A4  ≈  6.3 /  5.6（小字也过 AA 4.5）
+    对比度（WCAG，相对背景 #0B0B0D / 卡片 #15151A）：
+      正文 F5F5F8  ≈ 18.6 / 16.6
+      次级 BDBDCB  ≈ 10.9 /  9.7
+      弱化 9696A4  ≈  6.9 /  6.2（小字也过 AA 4.5）
 
     两套色板的规则：
     - AccentBrush 只做**填充**（进度条、播放按钮、开关轨道）；
@@ -20,10 +20,10 @@
     - 播放窗固定深色：PlayWindow 自己 merge 这本 Dark 字典，不跟主题走。
   -->
 
-  <Color x:Key="BgColor">#141419</Color>
+  <Color x:Key="BgColor">#0B0B0D</Color>
   <Color x:Key="SidebarColor">#17171D</Color>
-  <Color x:Key="SurfaceColor">#1F1F27</Color>
-  <Color x:Key="SurfaceHoverColor">#2B2B35</Color>
+  <Color x:Key="SurfaceColor">#15151A</Color>
+  <Color x:Key="SurfaceHoverColor">#1F1F26</Color>
   <Color x:Key="LineColor">#3B3B49</Color>
   <Color x:Key="TextColor">#F5F5F8</Color>
   <Color x:Key="MutedColor">#BDBDCB</Color>
@@ -33,7 +33,7 @@
   <Color x:Key="AccentInkColor">#F4AD2B</Color>
   <Color x:Key="DangerColor">#FF6B6B</Color>
   <Color x:Key="SuccessColor">#4ADE80</Color>
-  <Color x:Key="HeroFadeColor">#141419</Color>
+  <Color x:Key="HeroFadeColor">#0B0B0D</Color>
 
   <SolidColorBrush x:Key="BgBrush" Color="{StaticResource BgColor}" />
   <SolidColorBrush x:Key="SidebarBrush" Color="{StaticResource SidebarColor}" />
@@ -53,9 +53,15 @@
   <SolidColorBrush x:Key="SuccessOnImageBrush" Color="#4ADE80" />
   <SolidColorBrush x:Key="NavHoverBrush" Color="#0FFFFFFF" />
 
+  <!-- v3 主按钮（克制风）：深色外观白底黑字；品牌黄只留进度 / 选中。 -->
+  <SolidColorBrush x:Key="InkButtonBrush" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="InkButtonFgBrush" Color="#171A20" />
+
   <!-- 选中块（分段 / 下拉项）、发丝描边 -->
   <SolidColorBrush x:Key="ChipBrush" Color="#2EFFFFFF" />
   <SolidColorBrush x:Key="HairlineBrush" Color="#0FFFFFFF" />
+  <!-- hover 提亮描边（顶栏胶囊 / 圆钮）：比 Hairline 更亮一档 -->
+  <SolidColorBrush x:Key="HairlineStrongBrush" Color="#33FFFFFF" />
 
   <!--
     玻璃分层。Win11 的 Mica 画在窗口背景下面，只有半透明的地方才透得出来，
@@ -139,15 +145,8 @@
     <GradientStop Color="#00141419" Offset="0.68" />
   </LinearGradientBrush>
 
-  <!-- 媒体库首页的 Hero 轮播：下沿 340px 淡到页面底色 -->
-  <LinearGradientBrush x:Key="OverviewFadeBrush" StartPoint="0,0" EndPoint="0,1">
-    <GradientStop Color="#00141419" Offset="0" />
-    <GradientStop Color="#3D141419" Offset="0.3" />
-    <GradientStop Color="#8C141419" Offset="0.55" />
-    <GradientStop Color="#C7141419" Offset="0.75" />
-    <GradientStop Color="#EB141419" Offset="0.88" />
-    <GradientStop Color="#FF141419" Offset="1" />
-  </LinearGradientBrush>
+  <!-- v3：Hero 改悬浮圆角卡后，「淡到页面底色」的 OverviewFadeBrush 已删
+       （压暗改用固定色 BannerScrim 两层，写在 LibrariesPage Hero 里）。 -->
 
   <!-- 顶栏浮在大图上时压暗，滚动后叠一层更浓的 -->
   <LinearGradientBrush x:Key="TopBarScrimBrush" StartPoint="0,0" EndPoint="0,1">
@@ -159,6 +158,45 @@
   <LinearGradientBrush x:Key="TopBarScrimStrongBrush" StartPoint="0,0" EndPoint="0,1">
     <GradientStop Color="#D9000000" Offset="0" />
     <GradientStop Color="#8C000000" Offset="0.5" />
+    <GradientStop Color="#00000000" Offset="1" />
+  </LinearGradientBrush>
+
+  <!--
+    ===== v2（2026-11-30 UI 重设计）：OnImage 一族 =====
+
+    v3 起图标导航栏已删（导航 = ☰ 胶囊 + 224 推挤面板，玻璃走 WindowGlassBrush），
+    旧的 GlassBrush / GlassStrokeBrush 随之移除。
+
+    OnImage* 一族两端同值、不跟外观走：压在海报 / 大图 / 播放器上的文字、
+    角标、遮罩、进度轨道（规范 §1「压在图上的东西固定白色」）。
+    页面里再出现 #XXFFFFFF / #XX000000 这类内联叠层都算失守。
+  -->
+  <SolidColorBrush x:Key="OnImageTextBrush" Color="#F2FFFFFF" />
+  <SolidColorBrush x:Key="OnImageSecondaryBrush" Color="#CCFFFFFF" />
+  <SolidColorBrush x:Key="OnImageFaintBrush" Color="#9EFFFFFF" />
+  <SolidColorBrush x:Key="OnImageBadgeBgBrush" Color="#A8000000" />
+  <SolidColorBrush x:Key="OnImagePillBrush" Color="#66000000" />
+  <SolidColorBrush x:Key="OnImagePanelBrush" Color="#F5141419" />
+  <SolidColorBrush x:Key="OnImageHoverBrush" Color="#24FFFFFF" />
+  <SolidColorBrush x:Key="OnImageStrokeBrush" Color="#2EFFFFFF" />
+  <SolidColorBrush x:Key="OnImageTrackBrush" Color="#3DFFFFFF" />
+  <SolidColorBrush x:Key="OnImageBufferBrush" Color="#A6FFFFFF" />
+
+  <!-- 聚焦横幅（首页圆角 Hero）左下文案的压暗：横向为主 + 底部收底 -->
+  <LinearGradientBrush x:Key="BannerScrimBrush" StartPoint="0,0" EndPoint="1,0">
+    <GradientStop Color="#B30A0A0E" Offset="0" />
+    <GradientStop Color="#590A0A0E" Offset="0.45" />
+    <GradientStop Color="#000A0A0E" Offset="0.78" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="BannerBottomScrimBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#000A0A0E" Offset="0.35" />
+    <GradientStop Color="#8C0A0A0E" Offset="1" />
+  </LinearGradientBrush>
+
+  <!-- v3 氛围页底：默认全透明，运行时由 Services/AmbientTint.cs 写入 Hero 主色。 -->
+  <LinearGradientBrush x:Key="AmbientWashBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#00000000" Offset="0" />
+    <GradientStop Color="#00000000" Offset="0.5" />
     <GradientStop Color="#00000000" Offset="1" />
   </LinearGradientBrush>
 

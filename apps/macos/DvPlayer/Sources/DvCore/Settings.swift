@@ -16,6 +16,8 @@ public struct AppSettings: Codable, Sendable {
     public var resumePlayback: Bool = true
     /// 剧集快播完时预加载下一集（提前取地址 + 预热连接）。
     public var prefetchNextEpisode: Bool = true
+    /// 图标导航栏是否钉住展开（v2：56px 紧凑 ↔ 216px 常驻展开）。
+    public var railPinned: Bool = false
 
     /// 播放缓冲上限（MB）。默认 512，设置页可选 256 / 512 / 1024 / 2048 / 4096。
     /// 用可选值是为了老配置（没有这个键）能直接解出来，读的时候用 `?? 512`。
@@ -91,6 +93,7 @@ public struct AppSettings: Codable, Sendable {
         showResolution = try c.decodeIfPresent(Bool.self, forKey: .showResolution) ?? true
         resumePlayback = try c.decodeIfPresent(Bool.self, forKey: .resumePlayback) ?? true
         prefetchNextEpisode = try c.decodeIfPresent(Bool.self, forKey: .prefetchNextEpisode) ?? true
+        railPinned = try c.decodeIfPresent(Bool.self, forKey: .railPinned) ?? false
         bufferSizeMb = try c.decodeIfPresent(Int.self, forKey: .bufferSizeMb)
         videoAspect = try c.decodeIfPresent(String.self, forKey: .videoAspect)
         audioDevice = try c.decodeIfPresent(String.self, forKey: .audioDevice)

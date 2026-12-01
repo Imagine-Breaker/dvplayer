@@ -55,7 +55,7 @@ actor PosterStore {
         }
     }
 
-    func image(path: String?, core: Core?) async -> NSImage? {
+    func image(path: String?, core: Core?, proxy: String? = nil) async -> NSImage? {
         guard let path, !path.isEmpty else { return nil }
 
         if let cached = memory.object(forKey: path as NSString) {
@@ -71,28 +71,56 @@ actor PosterStore {
                 return disk
             }
 
-            guard let core else { return nil }
-            do {
-                let source = try await core.imageSource(path)
-                guard var request = URL(string: source.url).map({ URLRequest(url: $0) }) else {
-                    return nil
-                }
-                for header in source.headers {
-                    request.setValue(header.value, forHTTPHeaderField: header.name)
-                }
-                let (data, response) = try await session(for: source.proxy).data(for: request)
-                guard (response as? HTTPURLResponse)?.statusCode ?? 200 < 300,
-                      let image = NSImage(data: data) else {
-                    return nil
-                }
-                // 先写临时文件再改名：下载中断不会留下半张坏图（一直空白）。
-                try? data.write(to: directory.appendingPathComponent(Self.fileName(path)),
-                                options: .atomic)
-                return image
-            } catch {
-                NSLog("[DvPlayer] 海报加载失败 \(path)：\(error.localizedDescription)")
-                return nil
+            // 完整 URL（每日推荐的 TMDB 图）：不经核心寻址，直接下载，
+            // 代理用设置里的 TMDB 代理（对齐 Windows 的 DailyService.LoadImageAsync）。
+            let direct = path.hasPrefix("https://") || path.hasPrefix("http://")
+            // 豆瓣封面是 s_ratio 小图（约 140px 宽），16:9 卡上主体糊：
+            // 换同路径的 l 大图（约 1080px），没有 l 时回退原地址
+            // （与 Windows DailyService.LoadImageAsync 一致）。
+            var candidates = [path]
+            if direct, path.contains("/view/photo/s_ratio_poster/") {
+                candidates.insert(path.replacingOccurrences(
+                    of: "/view/photo/s_ratio_poster/", with: "/view/photo/l/"), at: 0)
             }
+            for candidate in candidates {
+                do {
+                    let request: URLRequest
+                    var proxyAddress: String?
+                    if direct {
+                        guard let url = URL(string: candidate) else { continue }
+                        var req = URLRequest(url: url)
+                        // 豆瓣图有防盗链：UA + Referer 才拿得到（头与 DailyImageCache 一致）。
+                        req.setValue(DailyAPI.userAgent, forHTTPHeaderField: "User-Agent")
+                        if url.host?.contains("douban") == true {
+                            req.setValue("https://movie.douban.com/", forHTTPHeaderField: "Referer")
+                        }
+                        request = req
+                        proxyAddress = proxy
+                    } else {
+                        guard let core, let source = try? await core.imageSource(path),
+                              var req = URL(string: source.url).map({ URLRequest(url: $0) }) else {
+                            return nil
+                        }
+                        for header in source.headers {
+                            req.setValue(header.value, forHTTPHeaderField: header.name)
+                        }
+                        request = req
+                        proxyAddress = source.proxy
+                    }
+                    let (data, response) = try await session(for: proxyAddress).data(for: request)
+                    guard (response as? HTTPURLResponse)?.statusCode ?? 200 < 300,
+                          let image = NSImage(data: data) else {
+                        continue
+                    }
+                    // 先写临时文件再改名：下载中断不会留下半张坏图（一直空白）。
+                    try? data.write(to: directory.appendingPathComponent(Self.fileName(path)),
+                                    options: .atomic)
+                    return image
+                } catch {
+                    NSLog("[DvPlayer] 海报加载失败 \(path)：\(error.localizedDescription)")
+                }
+            }
+            return nil
         }
 
         inflight[path] = task

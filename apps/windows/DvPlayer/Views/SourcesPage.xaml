@@ -2,9 +2,9 @@
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       xmlns:controls="clr-namespace:DvPlayer.Controls"
-      Background="{DynamicResource BgBrush}">
+      Background="Transparent">
 
-  <Grid Margin="32,40,32,0">
+  <Grid Margin="32,18,32,0">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />

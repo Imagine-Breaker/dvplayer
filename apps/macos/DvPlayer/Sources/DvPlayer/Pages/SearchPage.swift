@@ -6,7 +6,13 @@ import DvCore
 struct SearchPage: View {
     @EnvironmentObject private var state: AppState
 
-    @State private var keyword = ""
+    /// 查询词住在顶栏全局搜索框（`AppState.searchText`）：
+    /// 页面读写同一个值，切页 / 重启都接得上。
+    private var keyword: String {
+        get { state.searchText }
+        nonmutating set { state.searchText = newValue }
+    }
+
     @State private var results: [MediaItem] = []
     @State private var failures: [SourceFailure] = []
     /// 所有源都失败时的错误（单源失败走 failures）。
@@ -28,19 +34,17 @@ struct SearchPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                PageTitle(text: "搜索")
-                Spacer()
-                SearchField(placeholder: "片名、剧名或关键词", text: $keyword, width: 320)
-            }
-            .padding(.leading, Theme.contentLeading)
-            .padding(.trailing, 32)
-            .padding(.top, 18)
+            // 查询框挪到顶栏了（v2 全局搜索），这里只剩「最近搜索」。
+            // 页头那一行不再要：顶栏已经有搜索框，重复一个只会把结果往下推。
+            PageTitle(text: "搜索")
+                .padding(.leading, state.contentLeading)
+                .padding(.trailing, 32)
+                .padding(.top, 18)
 
             // 输入框为空时把「最近搜索」放在标题下面，点一下就能重搜。
             if showIdle && !history.isEmpty {
                 historyPanel
-                    .padding(.leading, Theme.contentLeading)
+                    .padding(.leading, state.contentLeading)
                     .padding(.trailing, 32)
                     .padding(.top, 14)
             }
@@ -80,7 +84,7 @@ struct SearchPage: View {
                         }
                     }
                 }
-                .padding(.leading, Theme.contentLeading)
+                .padding(.leading, state.contentLeading)
                 .padding(.trailing, 32)
                 .padding(.top, 20)
                 .padding(.bottom, 40)
@@ -112,10 +116,8 @@ struct SearchPage: View {
                 clearHistory()
             }
         }
-        .onSubmit(of: .text) {
-            searchTask?.cancel()
-            Task { await search() }
-        }
+        // 提交（回车）由顶栏搜索框处理，它不在本页视图树里，`.onSubmit` 收不到；
+        // 词是同一个状态，`onChange` 里的防抖足够把敲字变成查询。
         .onChange(of: keyword) { _ in
             searchTask?.cancel()
             searchTask = Task {
@@ -274,7 +276,7 @@ struct SettingsPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageTitle(text: "设置")
-                .padding(.leading, Theme.contentLeading)
+                .padding(.leading, state.contentLeading)
                 .padding(.trailing, 32)
                 .padding(.top, 18)
 
@@ -369,10 +371,7 @@ struct SettingsPage: View {
                                 .toggleStyle(DvSwitchStyle())
                                 .help("本集快播完时提前取好下一集的地址并预热连接，连播时衔接更快")
 
-                            Toggle("卡片上显示分辨率角标", isOn: $state.settings.showResolution)
-                                .font(.system(size: 14))
-                                .foregroundStyle(Theme.text)
-                                .toggleStyle(DvSwitchStyle())
+                            // v3：分辨率角标全线撤掉，设置项一并移除（旧配置字段仍兼容读取）。
 
                             Toggle("启动时自动连接所有源", isOn: $state.settings.autoConnect)
                                 .font(.system(size: 14))
@@ -599,7 +598,7 @@ struct SettingsPage: View {
 
                     Spacer(minLength: 20)
                 }
-                .padding(.leading, Theme.contentLeading)
+                .padding(.leading, state.contentLeading)
                 .padding(.trailing, 32)
                 .padding(.top, 20)
                 .padding(.bottom, 32)

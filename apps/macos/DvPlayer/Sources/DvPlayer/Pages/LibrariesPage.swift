@@ -1,33 +1,14 @@
+import Foundation
 import SwiftUI
 import DvCore
 
-/// 一个媒体库的首页数据：库本身 + 第一页条目（用来铺横向行和库卡片拼图）。
+/// 一个媒体库的首页数据：库本身 + 第一页条目（用来铺横向行）。
 struct LibrarySection: Identifiable {
     let library: MediaLibrary
     var items: [MediaItem]
     /// 库里条目总数（分页接口给的 total），标题右侧显示，和 Windows 的「数量 ›」一致。
     var total: Int
     var id: String { library.id }
-}
-
-/// 库内搜索的一条：展示用聚合条目，点开时用「本源那一条」的 id。
-/// 核心搜索按主源去重，主源可能是别的服务器。
-struct LibrarySearchHit: Identifiable {
-    let item: MediaItem
-    let id: String
-}
-
-/// Hero 轮播的一条。
-struct HeroItem: Identifiable {
-    let id: String
-    let title: String
-    let meta: String
-    let overview: String?
-    let chips: [String]
-    let backdrop: String?
-    let poster: String?
-    /// 只用于排序（有横版图 > 有简介 > 评分高），界面上不显示。
-    var rating: Double = 0
 }
 
 /// 页面内要打开的网格：库用 items，季 / 剧 / 目录用 children。
@@ -37,51 +18,78 @@ struct BrowseTarget {
     let isLibrary: Bool
 }
 
-/// 某个源的首屏：Hero + 我的媒体 + 继续观看 + 每库一行。
-/// 点点卡片进详情 / 库网格，都在这个页面里换路由，和 Windows 一样不另开窗口。
-struct LibrariesPage: View {
+/// 聚焦横幅（v2「今日主推」）的一条。
+struct HeroItem: Identifiable {
+    let id: String
+    let title: String
+    let meta: String
+    let overview: String?
+    let chips: [String]
+    let backdrop: String?
+    let poster: String?
+    let kind: String
     let sourceId: String
+    let sourceName: String
+    /// 原名（《Coward》这种）：参考图版式里副标题位置显示。
+    var originalTitle: String?
+    /// 只用于排序（有横版图 > 评分高），界面上不显示。
+    var rating: Double = 0
+    /// 未看完的记录（不在「继续观看」行里的那些旧进度）：主按钮变「继续观看 · 第 N 集」。
+    var resume: PlayRecord?
+}
 
+/// 首页（docs/UI-DESIGN.md §6.3）：继续观看（当前源范围，「全部源」才跨源）→ 聚焦横幅 → 每库一行。
+/// 源范围由 `AppState.scope` 决定：「全部源」跨源聚合，选中单源只看该源；
+/// 卡片进详情 / 库网格都在这个页面里换路由，和 Windows 一样不另开窗口。
+struct LibrariesPage: View {
     @EnvironmentObject private var state: AppState
 
     @State private var sections: [LibrarySection] = []
     @State private var heroes: [HeroItem] = []
     @State private var heroIndex = 0
+    /// 用户手动点过箭头 / 圆点。之后补齐只能原地合并，不能重排池子。
+    @State private var heroStepped = false
     @State private var loading = true
     @State private var browseTarget: BrowseTarget?
     @State private var detailId: String?
     /// 详情关掉后 +1：让库网格重拉已加载页（进度 / 收藏会变），筛选和滚动不动。
     @State private var browseRefresh = 0
-    @State private var searchText = ""
-    @State private var searchResults: [LibrarySearchHit] = []
-    @State private var searching = false
-    /// 截图巡检：`DVPLAYER_HERO_HOVER=1` 强制显示 Hero 左右箭头（平时只在悬停时出现）。
+    /// 截图巡检：`DVPLAYER_HERO_HOVER=1` 强制显示横幅左右箭头（平时只在悬停时出现）。
     @State private var heroHovering =
         ProcessInfo.processInfo.environment["DVPLAYER_HERO_HOVER"] == "1"
-    @State private var tab: SourceTab = .media
-    /// 这份页面状态属于哪个源：切源时要把详情 / 网格 / 页签清掉。
-    @State private var loadedSourceId: String?
+    /// 这份页面状态属于哪个范围：切源时要把详情 / 网格清掉。
+    @State private var loadedScopeKey: String?
     /// 上次加载时的连接代号：重连后库数据要重新拉。
     @State private var loadedGeneration = -1
+    /// 顶栏刷新按钮的代号：变了就换随机盐重排今日主推。
+    @State private var loadedRefreshSerial = 0
+    @State private var refreshSalt = ""
     /// Hero 详情补齐任务：换源 / 重新加载时取消上一个。
     @State private var heroUpgradeTask: Task<Void, Never>?
 
-    private enum SourceTab: String, CaseIterable {
-        case media = "媒体"
-        case search = "搜索"
-        case favorites = "收藏"
-    }
+    // MARK: - 当前范围
 
-    private var sourceName: String {
-        state.connections.first { $0.id == sourceId }?.name ?? "媒体库"
-    }
+    private var isAll: Bool { state.isAllScope }
 
+    /// 继续观看：源范围只显示当前源的记录（选了「飞牛影视」还混进 SMB 的记录
+    /// 很怪，用户反馈）；「全部源」时才跨源聚合（§6.3，与 Windows 一致）。
     private var continueRecords: [PlayRecord] {
         state.records
-            .filter { $0.sourceId == sourceId }
+            .filter { isAll || $0.sourceId == state.scope }
             .filter { $0.durationSeconds <= 0 || Double($0.positionSeconds) < Double($0.durationSeconds) * 0.98 }
-            .prefix(12)
+            .sorted { ($0.lastPlayed ?? 0) > ($1.lastPlayed ?? 0) }
+            .prefix(20)
             .map { $0 }
+    }
+
+    private var currentHero: HeroItem? {
+        heroes.indices.contains(heroIndex) ? heroes[heroIndex] : heroes.first
+    }
+
+    /// 导航栏玻璃「透出 Hero」读的那张图（§6.6）：横幅当前帧的横版图 / 海报。
+    private var currentArt: String? {
+        guard let hero = currentHero else { return nil }
+        return hero.backdrop ?? hero.poster
     }
 
     var body: some View {
@@ -94,7 +102,7 @@ struct LibrariesPage: View {
                            onOpen: { self.detailId = $0 })
                     .transition(.opacity)
             } else {
-                sourceHome
+                home
                     .transition(.opacity)
             }
 
@@ -112,81 +120,84 @@ struct LibrariesPage: View {
         }
         // 库列表是 refresh() 里后到的：核心就绪那一刻它可能还是空的。
         // 只按 core 是否为空重载，会先画出一个空首页，之后 libraries 到了也不再拉。
-        .task(id: "\(sourceId)|\(state.core == nil)|\(state.libraries.count)") { await load() }
+        .task(id: "\(state.scope)|\(state.core == nil)|\(state.libraries.count)|\(state.homeRefreshSerial)") {
+            await load()
+        }
         .task(id: heroes.count) { await rotateHero() }
-    }
-
-    // MARK: - 首屏
-
-    /// 媒体 / 搜索 / 收藏三个页签，和 Windows 的源首页对齐。
-    @ViewBuilder
-    private var sourceHome: some View {
-        Group {
-            switch tab {
-            case .media: mediaTab
-            case .search: searchTab
-            case .favorites: favoritesTab
-            }
+        // 截图巡检：`DVPLAYER_HERO_NEXT=N` 自动点 N 次「下一张」，验证翻页连续。
+        .task { await debugStepHero() }
+        .onAppear {
+            state.railArtwork = currentArt
+            AmbientTint.apply(currentArt, to: $state.heroTint)
         }
-        .overlay(alignment: .top) {
-            ZStack(alignment: .top) {
-                if tab == .media {
-                    // 页签压在 Hero 上，只用渐变压暗，不做实底。
-                    LinearGradient(colors: [Theme.scrimTop, .clear],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: 112)
-                        .allowsHitTesting(false)
-                }
-
-                tabBar
-                    .padding(.leading, Theme.sidebarWidth)
-                    .padding(.top, 16)
-            }
+        .onChange(of: currentArt) { art in
+            state.railArtwork = art
+            AmbientTint.apply(art, to: $state.heroTint)
+        }
+        .onDisappear {
+            state.railArtwork = nil
+            AmbientTint.apply(nil, to: $state.heroTint)
         }
     }
 
-    private var tabBar: some View {
-        HStack(spacing: 2) {
-            ForEach(SourceTab.allCases, id: \.self) { item in
-                Button {
-                    withAnimation(.easeOut(duration: 0.16)) { tab = item }
-                } label: {
-                    Text(item.rawValue)
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(tab == item ? Theme.accentInk : Theme.muted)
-                        .padding(.horizontal, 15)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9)
-                                .fill(tab == item ? Theme.accentSoft : .clear)
-                        )
-                        .contentShape(Rectangle())
+    // MARK: - 首页骨架
+
+    private var home: some View {
+        GeometryReader { geo in
+            PageScroll {
+                LazyVStack(alignment: .leading, spacing: Theme.sectionGap) {
+                    if !heroes.isEmpty, let hero = currentHero {
+                        heroBanner(hero, height: heroHeight(geo.size.height))
+                    }
+
+                    if !continueRecords.isEmpty {
+                        continueBlock
+                    }
+
+                    ForEach(sections) { section in
+                        sectionBlock(section)
+                    }
+
+                    if continueRecords.isEmpty, heroes.isEmpty, sections.isEmpty {
+                        emptyArea
+                            .padding(.top, 24)
+                    }
                 }
-                .buttonStyle(.plain)
+                .padding(.leading, state.contentLeading)
+                .padding(.trailing, Theme.pageMargin)
+                .padding(.top, 12)
+                .padding(.bottom, 48)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .overlay(alignment: .center) {
+                if loading && sections.isEmpty {
+                    ProgressView().controlSize(.large)
+                } else if sections.isEmpty, let hint = emptyHint {
+                    VStack(spacing: 10) {
+                        if hint.spinner {
+                            ProgressView().controlSize(.small)
+                        }
+                        Caption(text: hint.text, size: 13)
+                    }
+                }
             }
         }
-        .padding(2)
-        .background(Theme.glassPanel, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(
-            RoundedRectangle(cornerRadius: 9)
-                .stroke(Theme.hairline, lineWidth: 1)
-        )
+    }
+
+    /// 横幅高度 ≈ 视口 52%，夹在 320–520（§6.4）。
+    private func heroHeight(_ viewport: CGFloat) -> CGFloat {
+        min(520, max(320, viewport * 0.52))
     }
 
     /// 首页还没内容时解释一下：连接中 / 这个源离线 / 读库失败 / 没有源。
     /// 不能只看 `core == nil`：多个源里只有一个离线时，core 仍然非空，
-    /// 点那个离线源会得到一个「空 Hero + 空块」的页面。
+    /// 点那个离线源会得到一个空首页。
     private var emptyHint: (text: String, spinner: Bool)? {
-        let connection = state.connections.first { $0.id == sourceId }
-
-        if state.pendingConnections.contains(sourceId) {
+        if state.connecting {
             return ("正在连接媒体源…", true)
         }
 
         if state.core == nil {
-            if state.connecting {
-                return ("正在连接媒体源…", true)
-            }
             if !state.hasSources {
                 return ("还没有媒体源，去「服务器」添加一个。", false)
             }
@@ -196,16 +207,21 @@ struct LibrariesPage: View {
             return ("媒体源没有连上，去「服务器」检查一下。", false)
         }
 
-        if connection == nil {
-            return ("这个源已经不在服务器列表里了。", false)
-        }
-
-        if connection?.ok == false {
-            return ("这个源没有连上，去「服务器」检查地址或账号。", false)
+        if !isAll {
+            let connection = state.connections.first { $0.id == state.scope }
+            if state.pendingConnections.contains(state.scope) {
+                return ("正在连接媒体源…", true)
+            }
+            if connection == nil {
+                return ("这个源已经不在服务器列表里了。", false)
+            }
+            if connection?.ok == false {
+                return ("这个源没有连上，去「服务器」检查地址或账号。", false)
+            }
         }
 
         // 已经连上、只是库列表还没回来（其它源还在连，refresh 还没跑完）。
-        if connection?.ok == true, state.libraries(of: sourceId).isEmpty, state.connecting {
+        if state.connecting {
             return ("正在读取媒体库…", true)
         }
 
@@ -216,257 +232,335 @@ struct LibrariesPage: View {
         return nil
     }
 
-    private var mediaTab: some View {
-        PageScroll {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                hero
-                    .frame(height: 560)
+    /// 全空引导卡：一个库都没有（刚装好、或所有源都没库）时的第一步。
+    private var emptyArea: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "play.tv")
+                .font(.system(size: 34))
+                .foregroundStyle(Theme.line)
+            Text("接入第一个媒体库")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Theme.text)
+            Caption(text: "添加 Emby / Jellyfin / 飞牛 / SMB 服务器，海报墙立刻长出来。", size: 12.5)
 
-                VStack(alignment: .leading, spacing: 26) {
-                    librariesBlock
-                    continueBlock
-                    ForEach(sections) { section in
-                        sectionBlock(section)
-                    }
-                }
-                .padding(.leading, Theme.contentLeading)
-                .padding(.trailing, 32)
-                .padding(.top, 26)
-                .padding(.bottom, 48)
+            Button {
+                state.page = .sources
+            } label: {
+                Text("去添加服务器")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(Theme.onAccent)
+                    .padding(.horizontal, 18)
+                    .frame(height: 36)
+                    .background(Theme.accent, in: Capsule())
             }
+            .buttonStyle(.plain)
         }
-        .overlay(alignment: .center) {
-            if loading && sections.isEmpty {
-                ProgressView().controlSize(.large)
-            } else if sections.isEmpty, let hint = emptyHint {
-                VStack(spacing: 10) {
-                    if hint.spinner {
-                        ProgressView().controlSize(.small)
-                    }
-                    Caption(text: hint.text, size: 13)
-                }
-            }
-        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 56)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusCard))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.radiusCard)
+                .stroke(Theme.hairline, lineWidth: 1)
+        )
     }
 
-    private var searchTab: some View {
-        PageScroll {
-            VStack(alignment: .leading, spacing: 18) {
-                // 让出顶部页签。
-                SearchField(placeholder: "在当前服务器中查找", text: $searchText, width: 420)
-                    .padding(.top, 58)
+    // MARK: - 聚焦横幅
 
-                HStack(spacing: 8) {
-                    if searching {
-                        ProgressView().controlSize(.small)
-                        Caption(text: "正在搜索…", size: 12)
-                    } else if searchText.trimmingCharacters(in: .whitespaces).isEmpty {
-                        Caption(text: "输入片名、剧名或关键词", size: 12)
-                    } else {
-                        Caption(text: searchResults.isEmpty ? "没有找到匹配的内容"
-                                                            : "\(searchResults.count) 个结果",
-                                size: 12)
+    /// 版式（2026-12-01 用户给的参考图）：**左竖版海报卡 + 右侧文字**，
+    /// 整块横幅用横版图虚化铺底。
+    ///
+    /// 以前是「整张横版图铺满 + 文字压左下角」：横幅 2.87:1、横版图 16:9，
+    /// 横图铺满要上下裁一截；没有横版图时只有竖海报，被裁成一条竖直窄图，
+    /// 每帧都显得怪。海报卡露出来之后，竖图有地方好好显示，横图只管氛围。
+    private func heroBanner(_ item: HeroItem, height: CGFloat) -> some View {
+        // 海报卡高度跟着横幅走，留出上下边距。
+        let posterH = min(height - 56, 300)
+        let posterW = (posterH / 1.5).rounded()
+
+        return ZStack(alignment: .bottomLeading) {
+            bannerBackdrop(item)
+
+            // 文字压在左半边：海报卡占住左边，文字整体右移。
+            HStack(alignment: .center, spacing: 24) {
+                heroPosterCard(item, width: posterW, height: posterH)
+
+                VStack(alignment: .leading, spacing: 9) {
+                    // kicker：跨源轮播时标注这一帧来自哪台服务器。单源不标（同 Windows）。
+                    if isAll, !item.sourceName.isEmpty {
+                        Text(item.sourceName)
+                            .font(.system(size: 11, weight: .semibold))
+                            .tracking(0.8)
+                            .foregroundStyle(Theme.onAccent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 5))
                     }
-                    Spacer()
-                }
 
-                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 22) {
-                    ForEach(searchResults) { hit in
-                        PosterCard(item: hit.item, width: cardWidth) {
-                            open(hit.item, id: hit.id)
-                        }
-                    }
-                }
-            }
-            .padding(.leading, Theme.contentLeading)
-            .padding(.trailing, 32)
-            .padding(.bottom, 40)
-        }
-        .onChange(of: searchText) { _ in
-            Task { await runSearch() }
-        }
-    }
+                    Text(item.title)
+                        .font(.system(size: 32, weight: .semibold))
+                        .foregroundStyle(Theme.onImageText)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
 
-    private var favoritesTab: some View {
-        PageScroll {
-            VStack(alignment: .leading, spacing: 16) {
-                SectionTitle(text: "收藏",
-                             trailing: sourceFavorites.isEmpty ? nil : "\(sourceFavorites.count)")
-                    .padding(.top, 58)
-
-                if sourceFavorites.isEmpty {
-                    EmptyState(icon: "heart", title: "还没有收藏",
-                               hint: "在详情页点「加入收藏」就会出现在这里")
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 36)
-                } else {
-                    LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 22) {
-                        ForEach(sourceFavorites) { item in
-                            PosterCard(item: item, width: cardWidth) { open(item) }
-                        }
-                    }
-                }
-            }
-            .padding(.leading, Theme.contentLeading)
-            .padding(.trailing, 32)
-            .padding(.bottom, 40)
-        }
-    }
-
-    private var sourceFavorites: [MediaItem] {
-        state.favorites.filter { $0.sourceId == sourceId }
-    }
-
-    private var hero: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .bottom) {
-                if let item = heroes.indices.contains(heroIndex) ? heroes[heroIndex] : heroes.first {
-                    // 有横版图就铺横版图；没有就拿竖版海报顶上。
-                    // 以前这里对海报放大 1.15 倍再模糊 22，出来是一张糊图 ——
-                    // 和 Windows 一样直接铺，让「糊」这条路彻底消失。
-                    PosterImage(path: item.backdrop ?? item.poster, title: item.title)
-
-                    // 画面一直铺到窗口最左边，侧栏是浮在上面的毛玻璃：
-                    // 这里不要再压黑，否则侧栏背后是「被压暗的画面」，
-                    // 毛玻璃取不到真实颜色，看着就不跟着画面变了。
-
-                    LinearGradient(
-                        stops: [
-                            .init(color: Theme.bg.opacity(0), location: 0.45),
-                            .init(color: Theme.bg.opacity(0.55), location: 0.68),
-                            .init(color: Theme.bg.opacity(0.9), location: 0.84),
-                            .init(color: Theme.bg, location: 1),
-                        ],
-                        startPoint: .top, endPoint: .bottom
-                    )
-
-                    // 文字 / 圆点 / 箭头要居中在「侧栏右侧的可见区域」，
-                    // 而不是整窗居中：侧栏是浮层，盖住左边 216pt。
-                    VStack(spacing: 10) {
-                        Text(item.title)
-                            .font(.system(size: 36, weight: .semibold))
-                            .foregroundStyle(Theme.text)
+                    if let original = item.originalTitle,
+                       !original.isEmpty,
+                       original.caseInsensitiveCompare(item.title) != .orderedSame {
+                        Text(original)
+                            .font(.system(size: 15))
+                            .foregroundStyle(Theme.onImageSecondary)
                             .lineLimit(1)
-                            .multilineTextAlignment(.center)
-
-                        if !item.meta.isEmpty {
-                            Text(item.meta)
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(Theme.muted)
-                        }
-
-                        if !item.chips.isEmpty {
-                            HStack(spacing: 8) {
-                                ForEach(item.chips, id: \.self) { chip in
-                                    Chip(text: chip, tint: Theme.chip)
-                                }
-                            }
-                        }
-
-                        if let overview = item.overview, !overview.isEmpty {
-                            Text(overview)
-                                .font(.system(size: 14))
-                                .foregroundStyle(Theme.muted)
-                                .multilineTextAlignment(.center)
-                                .lineLimit(3)
-                                .frame(maxWidth: 800)
-                        }
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.leading, Theme.sidebarWidth)
-                    .padding(.bottom, 74)
-
-                    if heroes.count > 1 {
-                        HStack(spacing: 0) {
-                            ForEach(heroes.indices, id: \.self) { index in
-                                Circle()
-                                    .fill(index == heroIndex ? Theme.dotActive : Theme.dotIdle)
-                                    .frame(width: 6, height: 6)
-                                    // 圆点只有 6pt，间距也是 6pt。整块 Hero 现在
-                                    // 都能点进详情，点偏一点就会穿透进去，所以把
-                                    // 命中区撑到 12×18（视觉大小、点间距都不变）。
-                                    .frame(width: 12, height: 18)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { heroIndex = index }
-                            }
-                        }
-                        .padding(.leading, Theme.sidebarWidth - 3)
-                        .padding(.bottom, 16)
                     }
 
-                    if heroHovering && heroes.count > 1 {
-                        // 箭头要垂直居中在 Hero 上，而不是跟着 ZStack 的 .bottom 贴到底部。
-                        HStack {
-                            heroArrow("chevron.left") { stepHero(-1) }
-                            Spacer()
-                            heroArrow("chevron.right") { stepHero(1) }
+                    if !item.meta.isEmpty {
+                        Text(item.meta)
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.onImageSecondary)
+                    }
+
+                    if !item.chips.isEmpty {
+                        HStack(spacing: 8) {
+                            ForEach(item.chips, id: \.self) { chip in
+                                bannerChip(chip)
+                            }
                         }
-                        .padding(.leading, Theme.sidebarWidth + 28)
-                        .padding(.trailing, 28)
-                        .frame(maxHeight: .infinity)
+                    }
+
+                    if let overview = item.overview, !overview.isEmpty {
+                        Text(overview)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.onImageSecondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: 560, alignment: .leading)
+                    }
+
+                    HStack(spacing: 10) {
+                        heroPrimaryButton(item)
+
+                        Button {
+                            openHero()
+                        } label: {
+                            Text("详情")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(Theme.onImageText)
+                                .padding(.horizontal, 16)
+                                .frame(height: 38)
+                                .background(Theme.onImagePillBg, in: Capsule())
+                                .overlay(Capsule().stroke(Theme.onImageStroke, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.top, 6)
+                }
+                .frame(maxWidth: 640, alignment: .leading)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 32)
+            .padding(.vertical, 28)
+
+            if heroes.count > 1 {
+                HStack(spacing: 0) {
+                    ForEach(heroes.indices, id: \.self) { index in
+                        Circle()
+                            .fill(index == heroIndex ? Color.white.opacity(0.92)
+                                                     : Color.white.opacity(0.35))
+                            .frame(width: 6, height: 6)
+                            // 命中区撑到 12×18（视觉大小、点间距都不变）。
+                            .frame(width: 12, height: 18)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                heroStepped = true
+                                withAnimation(.easeInOut(duration: 0.4)) { heroIndex = index }
+                            }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.trailing, 22)
+                .padding(.bottom, 14)
             }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
-            .contentShape(Rectangle())
-            // 整块 Hero 都能点进详情（以前手势只绑在文字块上，
-            // 点画面空白处没反应）。里面的箭头是 Button、圆点有自己的
-            // onTapGesture，子视图的手势优先，不会被这层吃掉。
-            .onTapGesture { openHero() }
-            .onHover { heroHovering = $0 }
+
+            if heroHovering && heroes.count > 1 {
+                HStack {
+                    bannerArrow("chevron.left") { stepHero(-1) }
+                    Spacer()
+                    bannerArrow("chevron.right") { stepHero(1) }
+                }
+                .padding(.horizontal, 16)
+                .frame(maxHeight: .infinity)
+            }
+        }
+        .frame(height: height)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusCard))
+        .contentShape(Rectangle())
+        // 整块横幅都能点进详情；箭头 / 圆点 / 按钮是 Button，子视图手势优先。
+        .onTapGesture { openHero() }
+        .onHover { heroHovering = $0 }
+        .animation(.easeInOut(duration: 0.45), value: heroIndex)
+    }
+
+    /// 左侧竖版海报卡：整张海报等比装进，不裁切（参考图的做法）。
+    private func heroPosterCard(_ item: HeroItem, width: CGFloat, height: CGFloat) -> some View {
+        ZStack {
+            if let poster = item.poster, !poster.isEmpty {
+                AmbientArtwork(url: poster, corner: 10, fallbackText: item.title)
+            } else {
+                Palette.gradient(for: item.title)
+                Text(Palette.initial(for: item.title))
+                    .font(.system(size: 40, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.18))
+            }
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
+    }
+
+    /// 横幅底：横版图虚化铺满 + 左侧压暗（文字 / 海报卡那一半要能读清）。
+    /// 用 `blurOnly`：整张完整图由左侧海报卡负责露出，底图只当氛围。
+    private func bannerBackdrop(_ item: HeroItem) -> some View {
+        ZStack {
+            AmbientArtwork(url: item.backdrop ?? item.poster,
+                           corner: 0,
+                           fallbackText: item.title,
+                           blurOnly: true)
+
+            // 左侧压暗：文字区从 78% 降到中间 30%，右边留出画面。
+            LinearGradient(stops: [
+                .init(color: Color(hex: 0x0A0A0E, alpha: 0.86), location: 0),
+                .init(color: Color(hex: 0x0A0A0E, alpha: 0.55), location: 0.42),
+                .init(color: Color(hex: 0x0A0A0E, alpha: 0.12), location: 0.75),
+            ], startPoint: .leading, endPoint: .trailing)
+
+            LinearGradient(colors: [.clear, Color(hex: 0x0A0A0E, alpha: 0.35)],
+                           startPoint: .top, endPoint: .bottom)
         }
     }
 
-    private func heroArrow(_ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.92))
-                .frame(width: 46, height: 46)
-                .background(Color.black.opacity(0.4), in: Circle())
+    private func bannerChip(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11.5))
+            .foregroundStyle(Theme.onImageSecondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Theme.onImagePillBg,
+                        in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.radiusBadge)
+                    .stroke(Theme.onImageStroke, lineWidth: 1)
+            )
+    }
+
+    /// 主按钮：有进度出「继续观看 · 第 N 集」，否则「播放」；
+    /// 剧集且没有任何进度时先落详情让人选集。
+    private func heroPrimaryButton(_ item: HeroItem) -> some View {
+        Button {
+            heroPlay(item)
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: item.resume != nil ? "play.circle.fill" : "play.fill")
+                    .font(.system(size: item.resume != nil ? 16 : 12))
+                Text(heroPlayLabel(item))
+                    .font(.system(size: 13.5, weight: .semibold))
+            }
+            .foregroundStyle(Theme.inkButtonFg)
+            .padding(.horizontal, 18)
+            .frame(height: 38)
+            .background(Theme.inkButton, in: Capsule())
         }
         .buttonStyle(.plain)
     }
 
-    private var librariesBlock: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            SectionTitle(text: "我的媒体",
-                         trailing: sections.isEmpty ? nil : "\(sections.count) ›")
+    private func heroPlayLabel(_ item: HeroItem) -> String {
+        guard let resume = item.resume else { return "播放" }
+        if let episode = resume.episodeNumber, episode > 0 {
+            return "继续观看 · 第 \(episode) 集"
+        }
+        return "继续观看"
+    }
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 420, maximum: 420),
-                                         spacing: 16, alignment: .leading)],
-                      alignment: .leading, spacing: 16) {
-                ForEach(sections) { section in
-                    // 和 Windows 一样只用有海报的前三张：不过滤的话，
-                    // 缺海报的那一格会画成一块渐变占位，拼图看起来是断的。
-                    LibraryCard(library: section.library,
-                                arts: section.items.prefix(3)
-                                    .compactMap(\.posterPath)
-                                    .filter { !$0.isEmpty }
-                                    .map { Optional($0) }) {
-                        browseTarget = BrowseTarget(id: section.library.id,
-                                                    title: MediaText.clean(section.library.title),
-                                                    isLibrary: true)
-                    }
-                }
+    private func heroPlay(_ item: HeroItem) {
+        if let resume = item.resume {
+            PlayerLauncher.shared.play(record: resume)
+            return
+        }
+        // 剧集从第 1 集播这件事交给详情页（它才知道哪集没看完、怎么连播）；
+        // 电影 / 单文件直接起播。
+        guard item.kind != "tv" else {
+            openHero()
+            return
+        }
+        PlayerLauncher.shared.play(itemId: item.id, startSeconds: nil)
+    }
+
+    private func bannerArrow(_ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Theme.onImageText)
+                .frame(width: 40, height: 40)
+                .background(Theme.onImagePillBg, in: Circle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func stepHero(_ delta: Int) {
+        guard !heroes.isEmpty else { return }
+        heroStepped = true
+        withAnimation(.easeInOut(duration: 0.4)) {
+            heroIndex = (heroIndex + delta + heroes.count) % heroes.count
+        }
+        let title = currentHero?.title ?? ""
+        NSLog("[HeroStep] pool=%ld index=%ld title=%@", heroes.count, heroIndex, title)
+    }
+
+    private func openHero() {
+        guard let item = currentHero else { return }
+        detailId = item.id
+    }
+
+    /// 截图巡检：`DVPLAYER_HERO_NEXT=N` 自动按 N 次「下一张」，
+    /// 用来验证翻页连续（第 N 帧的背景 / 文案跟着换）。点完停 6 秒再截图。
+    private func debugStepHero() async {
+        guard let raw = ProcessInfo.processInfo.environment["DVPLAYER_HERO_NEXT"],
+              let count = Int(raw), count > 0 else { return }
+
+        let wait = Double(ProcessInfo.processInfo.environment["DVPLAYER_HERO_NEXT_WAIT"] ?? "") ?? 20
+        try? await Task.sleep(nanoseconds: UInt64(max(0.2, wait) * 1_000_000_000))
+        for _ in 0..<count {
+            guard !Task.isCancelled else { return }
+            stepHero(1)
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+        }
+    }
+
+    /// 8 秒轮播，悬停暂停（§6.4）。
+    private func rotateHero() async {
+        guard heroes.count > 1 else { return }
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled else { return }
+            if heroHovering { continue }
+            withAnimation(.easeInOut(duration: 0.45)) {
+                heroIndex = (heroIndex + 1) % heroes.count
             }
         }
     }
 
+    // MARK: - 继续观看 / 媒体行
+
     private var continueBlock: some View {
         VStack(alignment: .leading, spacing: 11) {
             SectionTitle(text: "继续观看",
-                         trailing: continueRecords.isEmpty ? nil : "\(continueRecords.count) ›")
+                         trailing: continueRecords.isEmpty ? nil : "\(continueRecords.count)")
 
-            if continueRecords.isEmpty {
-                Caption(text: "还没有看到一半的内容。", size: 12.5)
-            } else {
-                HorizontalRow(items: continueRecords, itemWidth: 264) { record in
-                    ContinueCard(record: record,
-                                 onPlay: { PlayerLauncher.shared.play(record: record) },
-                                 onOpenDetail: { openDetail(record) })
-                }
+            HorizontalRow(items: continueRecords, itemWidth: 316) { record in
+                ContinueCard(record: record,
+                             sourceName: sourceName(for: record.sourceId),
+                             width: 300,
+                             onPlay: { PlayerLauncher.shared.play(record: record) },
+                             onOpenDetail: { openDetail(record) },
+                             onClear: { clearRecord(record) })
             }
         }
     }
@@ -480,6 +574,9 @@ struct LibrariesPage: View {
                                             title: MediaText.clean(section.library.title),
                                             isLibrary: true)
             }
+            // 跨源首页里不同服务器可能有同名库，悬停标一下来源。
+            .help(isAll ? "\(section.library.title) · \(sourceName(for: section.library.sourceId))"
+                        : section.library.title)
 
             if section.items.isEmpty {
                 Caption(text: "这个库里还没有条目。", size: 12.5)
@@ -496,8 +593,7 @@ struct LibrariesPage: View {
     // MARK: - 动作
 
     private func open(_ item: MediaItem, id: String? = nil) {
-        // 和 Windows 的 OnCardClick 一致：卡片点击一律进详情页，
-        // 不再按 kind 分叉到库内网格（那个网格入口在区块标题右侧的「N ›」）。
+        // 和 Windows 的 OnCardClick 一致：卡片点击一律进详情页。
         detailId = id ?? item.id
     }
 
@@ -507,87 +603,49 @@ struct LibrariesPage: View {
         detailId = record.parentId ?? record.itemId
     }
 
-    private var gridColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: 160, maximum: 240), spacing: 16, alignment: .top)]
-    }
-
-    private var cardWidth: CGFloat { 168 }
-
-    private func stepHero(_ delta: Int) {
-        guard !heroes.isEmpty else { return }
-        heroIndex = (heroIndex + delta + heroes.count) % heroes.count
-    }
-
-    /// 点 Hero 进当前这一条的详情页。
-    private func openHero() {
-        guard let item = heroes.indices.contains(heroIndex) ? heroes[heroIndex] : heroes.first
-        else { return }
-        detailId = item.id
-    }
-
-    private func rotateHero() async {
-        guard heroes.count > 1 else { return }
-        while !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 7_000_000_000)
-            guard !Task.isCancelled, !heroes.isEmpty else { return }
-            withAnimation(.easeInOut(duration: 0.45)) {
-                heroIndex = (heroIndex + 1) % heroes.count
-            }
-        }
-    }
-
-    private func runSearch() async {
+    private func clearRecord(_ record: PlayRecord) {
         guard let core = state.core else { return }
-        let keyword = searchText.trimmingCharacters(in: .whitespaces)
-        guard keyword.count >= 1 else {
-            searchResults = []
-            return
+        Task {
+            try? await core.removeRecord(record.itemId)
+            await state.refreshRecords()
+            state.showToast("已清除观看记录")
         }
+    }
 
-        searching = true
-        defer { searching = false }
-
-        let all = (try? await core.search(keyword)) ?? SearchResult()
-
-        // 核心按主源去重，主源可能是别的服务器。本服务器也有这部片时，
-        // 要在 `sources` 里找到本服务器那一条，点开才是本源的条目。
-        // 以前直接按 item.sourceId 过滤，主源在别处就把本服务器的片也丢掉了。
-        searchResults = all.items.compactMap { item in
-            if item.sourceId == sourceId {
-                return LibrarySearchHit(item: item, id: item.id)
-            }
-
-            guard let hit = item.sources.first(where: { $0.sourceId == sourceId }) else {
-                return nil
-            }
-
-            return LibrarySearchHit(item: item, id: hit.itemId)
-        }
+    private func sourceName(for sourceId: String) -> String {
+        state.settings.sources.first { $0.id == sourceId }?.name
+            ?? state.connections.first { $0.id == sourceId }?.name
+            ?? ""
     }
 
     // MARK: - 加载
 
     private func load() async {
-        let id = sourceId
+        let all = isAll
+        let scope = state.scope
+        let scopeKey = all ? "all" : scope
         let generation = state.connectionSerial
 
-        // 换了源或重连过：上一条源的详情 / 网格 / 页签键不能留在这一条上。
-        if loadedSourceId != id || loadedGeneration != generation {
-            loadedSourceId = id
+        // 换了范围或重连过：上一个源的详情 / 网格键不能留在这一条上。
+        if loadedScopeKey != scopeKey || loadedGeneration != generation {
+            loadedScopeKey = scopeKey
             loadedGeneration = generation
+            loadedRefreshSerial = state.homeRefreshSerial
             detailId = nil
             browseTarget = nil
-            tab = .media
-            searchText = ""
-            searchResults = []
             sections = []
             heroes = []
             heroIndex = 0
+            heroStepped = false
             // 上一条源的 Hero 补齐任务不能再往这一条上写。
             heroUpgradeTask?.cancel()
             heroUpgradeTask = nil
+        } else if state.homeRefreshSerial != loadedRefreshSerial {
+            // 顶栏刷新：换随机盐重排今日主推，再重拉一遍。
+            loadedRefreshSerial = state.homeRefreshSerial
+            refreshSalt = String(UUID().uuidString.prefix(8))
         } else if !sections.isEmpty, state.core != nil,
-                  sections.count == state.libraries(of: id).count,
+                  currentLibraryCount(all: all) == sections.count,
                   state.debugDetail == nil, state.debugLibrary == nil {
             // 从详情页返回时视图会重建，`.task` 跟着再跑一遍：
             // 同一个连接、首页已经有数据，直接复用，别整库重拉一遍。
@@ -602,38 +660,31 @@ struct LibrariesPage: View {
 
         loading = true
         defer {
-            // 被取消说明换源 / 换连接了，新 task 会自己接管 loading 状态。
+            // 被取消说明换了范围 / 换连接了，新 task 会自己接管 loading 状态。
             if !Task.isCancelled {
                 loading = false
             }
         }
 
+        let targetLibraries = all ? state.libraries : state.libraries(of: scope)
         var built: [LibrarySection] = []
         // 首页每行默认按「添加时间」倒序，和点进库里的默认排序一致。
         // 不传排序时各家服务器默认值不一样（飞牛入库倒序、Emby 按名称）。
         let addedQuery = ListQuery(sort: "added", descending: true)
-        for library in state.libraries(of: id) {
+        for library in targetLibraries {
             let page = try? await core.items(library.id, pageSize: 18, query: addedQuery)
-            // 等待期间切了源：这一页是旧源的，不能再铺上来。
-            guard !Task.isCancelled else { return }
+            // 等待期间换了范围：这一页是旧的，不能再铺上来。
+            guard !Task.isCancelled, loadedScopeKey == scopeKey else { return }
             built.append(LibrarySection(library: library,
                                         items: page?.items ?? [],
                                         total: page?.total ?? 0))
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, loadedScopeKey == scopeKey else { return }
         sections = built
 
-        var pool: [HeroItem] = []
-        for section in built {
-            for item in section.items where item.backdropPath != nil || item.posterPath != nil {
-                pool.append(heroItem(from: item))
-                if pool.count >= 8 { break }
-            }
-            if pool.count >= 8 { break }
-        }
-        heroes = pool
+        heroes = buildHeroPool(from: built)
         heroIndex = 0
-        startHeroUpgrade(built, sourceId: id)
+        startHeroUpgrade(built, scopeKey: scopeKey)
 
         // 截图巡检：直接打开某个条目 / 某个库。
         if let detail = state.debugDetail {
@@ -647,21 +698,149 @@ struct LibrariesPage: View {
                                             isLibrary: true)
             }
         }
+    }
 
-        // 截图巡检：`DVPLAYER_TAB=search|favorites` 直接落在某个页签，
-        // `DVPLAYER_SEARCH=<关键词>` 预填搜索词。
-        let env = ProcessInfo.processInfo.environment
-        switch env["DVPLAYER_TAB"] {
-        case "search": tab = .search
-        case "favorites", "fav": tab = .favorites
-        default: break
+    private func currentLibraryCount(all: Bool) -> Int {
+        all ? state.libraries.count : state.libraries(of: state.scope).count
+    }
+
+    // MARK: - 今日主推取数（§6.4）
+
+    /// 取数口径 = **库内随机**（与 Windows 一致，2026-12-01 用户定）：不取「最近添加」。
+    /// 每库随机翻一页，页内随机挑有海报的非目录条目，再交给详情补齐去拿横版图。
+    ///
+    /// 以前取每库第一页（`sort=added`）的前几条：全部源下命中的总是那几个刚入库的
+    /// 本地样片（一个海报都没有），圆点凑不满、氛围取错。
+    ///
+    /// 这里只做「随机挑候选」这一层；横版图 / 简介靠 `upgradeHeroes` 补。
+    private func buildHeroPool(from built: [LibrarySection]) -> [HeroItem] {
+        let shown = shownRecordIds()
+        var candidates: [HeroItem] = []
+
+        for section in built {
+            // 每个库随机挑几条：优先用这次加载已经拿到的第一页（不用再发请求），
+            // 但顺序打乱，避免「总是最新入库的那几个」。
+            let picked = section.items
+                .filter { !$0.isFolder && hasArt($0) }
+                .filter { !shown.contains($0.id) }
+                .filter { item in
+                    guard let parentId = item.parentId else { return true }
+                    return !shown.contains(parentId)
+                }
+                .shuffled()
+                .prefix(heroItemsPerLibrary)
+            candidates.append(contentsOf: picked.map(makeHero))
         }
 
-        if let keyword = env["DVPLAYER_SEARCH"], !keyword.isEmpty {
-            searchText = keyword
-            await runSearch()
+        return heroSpread(dailySorted(candidates))
+    }
+
+    /// 「全部源」下先按**源**轮流各露一条（保证每个源都出现），再按顺序补满。
+    /// 不设「每源 N 条」的硬上限：只有一个源有海报时，硬上限会把圆点压成两三个
+    /// （用户 2026-12-01 明确否掉过）。单源范围照原顺序去重后收到上限。
+    private func heroSpread(_ items: [HeroItem]) -> [HeroItem] {
+        var seen = Set<String>()
+        var spread: [HeroItem] = []
+
+        func take(_ item: HeroItem) {
+            guard spread.count < heroPoolSize else { return }
+            guard seen.insert(normalizedTitle(item.title)).inserted else { return }
+            spread.append(item)
+        }
+
+        // 单源：照原顺序取，不按源轮流（只有一个源）。
+        guard isAll else {
+            for item in items { take(item) }
+            return spread
+        }
+
+        // 第一轮：每个源先露一条，顺序按源在列表里出现的先后。
+        var sourceOrder: [String] = []
+        for item in items where !sourceOrder.contains(item.sourceId) {
+            sourceOrder.append(item.sourceId)
+        }
+        for sourceId in sourceOrder {
+            if let first = items.first(where: { $0.sourceId == sourceId }) {
+                take(first)
+            }
+        }
+
+        // 补满：按传入顺序往后取。
+        for item in items {
+            guard spread.count < heroPoolSize else { break }
+            take(item)
+        }
+
+        return spread
+    }
+
+    /// 每库随机取几条候选。与 Windows 的 `HeroItemsPerLibrary` 对齐。
+    private var heroItemsPerLibrary: Int { 6 }
+
+    /// 随机取样页大小（与 Windows 的 `SamplePageSize` 对齐）。
+    private var heroSamplePageSize: Int { 100 }
+
+    private func makeHero(_ item: MediaItem) -> HeroItem {
+        var hero = heroItem(from: item)
+        hero.resume = resumeRecord(for: hero.id)
+        return hero
+    }
+
+    /// 「继续观看」行里露出的记录（含剧集父级 id）：这些不进主推。
+    private func shownRecordIds() -> Set<String> {
+        var ids = Set<String>()
+        for record in continueRecords {
+            ids.insert(record.itemId)
+            if let parent = record.parentId { ids.insert(parent) }
+        }
+        return ids
+    }
+
+    /// 未看完的旧记录：给横幅主按钮「继续观看 · 第 N 集」用。
+    private func resumeRecord(for itemId: String) -> PlayRecord? {
+        state.records.first { record in
+            guard record.itemId == itemId || record.parentId == itemId else { return false }
+            guard record.durationSeconds > 0 else { return false }
+            let progress = Double(record.positionSeconds) / Double(record.durationSeconds)
+            return progress > 0.01 && progress < 0.98
         }
     }
+
+    private func hasArt(_ item: MediaItem) -> Bool {
+        !(item.posterPath ?? "").isEmpty
+    }
+
+    private func normalizedTitle(_ title: String) -> String {
+        MediaText.clean(title).lowercased()
+            .replacingOccurrences(of: " ", with: "")
+    }
+
+    /// 当天稳定排序（§6.4）：有横版图优先，同组按 `hash(当天 + 盐 + itemId)`——
+    /// 当天刷不变、隔天换血；刷新按钮换盐即重排。
+    private func dailySorted(_ pool: [HeroItem]) -> [HeroItem] {
+        let day = Self.dayTag
+        func key(_ id: String) -> UInt64 {
+            var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+            for byte in "\(day)#\(refreshSalt)#\(id)".utf8 {
+                hash ^= UInt64(byte)
+                hash = hash &* 0x0000_0100_0000_01b3
+            }
+            return hash
+        }
+        return pool.sorted { lhs, rhs in
+            let lhsHas = (lhs.backdrop ?? "").isEmpty ? 0 : 1
+            let rhsHas = (rhs.backdrop ?? "").isEmpty ? 0 : 1
+            if lhsHas != rhsHas { return lhsHas > rhsHas }
+            if lhsHas == 0, lhs.rating != rhs.rating { return lhs.rating > rhs.rating }
+            return key(lhs.id) < key(rhs.id)
+        }
+    }
+
+    private static let dayTag: String = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Date())
+    }()
 
     private func heroMeta(_ item: MediaItem) -> String {
         var parts: [String] = []
@@ -677,6 +856,27 @@ struct LibrariesPage: View {
         return parts.joined(separator: " · ")
     }
 
+    /// 直接用详情构造一条 Hero（随机取样只拿得到详情，没有列表条目）。
+    /// 源 id 从「源id:内部 id」前缀里取，和 `heroItem(from:)` 一致。
+    private func heroFromDetail(_ detail: MediaDetail) -> HeroItem {
+        let sourceId = detail.id.split(separator: ":", maxSplits: 1)
+            .first.map(String.init) ?? ""
+        return HeroItem(
+            id: detail.id,
+            title: MediaText.clean(detail.title),
+            meta: "",
+            overview: detail.overview,
+            chips: [detail.resolution].compactMap { $0 }.filter { !$0.isEmpty },
+            backdrop: detail.backdropPath,
+            poster: detail.posterPath,
+            kind: detail.kind,
+            sourceId: sourceId,
+            sourceName: sourceName(for: sourceId),
+            originalTitle: detail.originalTitle,
+            rating: detail.rating ?? 0
+        )
+    }
+
     private func heroItem(from item: MediaItem) -> HeroItem {
         HeroItem(
             id: item.id,
@@ -685,11 +885,17 @@ struct LibrariesPage: View {
             overview: item.overview,
             chips: [item.resolution].compactMap { $0 }.filter { !$0.isEmpty },
             backdrop: item.backdropPath,
-            poster: item.posterPath
+            poster: item.posterPath,
+            kind: item.kind,
+            sourceId: item.sourceId,
+            sourceName: sourceName(for: item.sourceId),
+            originalTitle: nil,
+            rating: item.rating ?? 0
         )
     }
 
-    private func heroItem(from detail: MediaDetail) -> HeroItem {
+    /// 详情接口回来后的合并：换横版图 / 简介 / 评分，源与进度信息保留。
+    private func mergeHero(_ base: HeroItem, _ detail: MediaDetail) -> HeroItem {
         var meta: [String] = []
         if let rating = detail.rating, rating > 0 {
             meta.append(String(format: "%.1f 分", rating))
@@ -709,124 +915,198 @@ struct LibrariesPage: View {
             .filter { !$0.isEmpty }
 
         return HeroItem(
-            id: detail.id,
+            id: base.id,
             title: MediaText.clean(detail.title),
             meta: meta.joined(separator: " · "),
             overview: detail.overview?.replacingOccurrences(
                 of: #"\s+"#, with: " ", options: .regularExpression),
-            chips: chips,
-            backdrop: detail.backdropPath,
-            poster: detail.posterPath,
-            rating: detail.rating ?? 0
+            chips: chips.isEmpty ? base.chips : chips,
+            backdrop: (detail.backdropPath?.isEmpty == false) ? detail.backdropPath : base.backdrop,
+            poster: (detail.posterPath?.isEmpty == false) ? detail.posterPath : base.poster,
+            kind: detail.kind.isEmpty ? base.kind : detail.kind,
+            sourceId: base.sourceId,
+            sourceName: base.sourceName,
+            originalTitle: detail.originalTitle ?? base.originalTitle,
+            rating: detail.rating ?? base.rating,
+            resume: base.resume
         )
     }
 
     // MARK: - Hero 补齐
 
     /// 列表接口给的 `backdrops` 在飞牛上是空的，横版图只有详情接口才有。
-    /// 以前 macOS 首页只吃列表数据，于是永远落进「竖版海报放大」的兜底，
-    /// 首页横幅是一张糊图。这里照 Windows 的做法：先用列表数据出首屏，
-    /// 再在后台拉详情，把横版图 / 简介 / 评分补上去。
-    private func startHeroUpgrade(_ built: [LibrarySection], sourceId: String) {
+    /// 照 Windows 的做法：先用列表数据出首屏，再在后台拉详情补齐。
+    private func startHeroUpgrade(_ built: [LibrarySection], scopeKey: String) {
         heroUpgradeTask?.cancel()
-        heroUpgradeTask = Task { await upgradeHeroes(built, sourceId: sourceId) }
+        heroUpgradeTask = Task { await upgradeHeroes(built, scopeKey: scopeKey) }
     }
 
-    private func upgradeHeroes(_ built: [LibrarySection], sourceId: String) async {
+    private func upgradeHeroes(_ built: [LibrarySection], scopeKey: String) async {
         guard let core = state.core else { return }
 
-        // 第一页可能全是未刮削的目录（飞牛整季目录 backdrops 为空），
-        // 目录不进候选，和 Windows 的 `kind != folder` 一致。
-        let ids = built
-            .flatMap { $0.items }
-            .filter { !$0.isFolder }
-            .map(\.id)
-            .reduce(into: [String]()) { unique, id in
-                if !unique.contains(id) { unique.append(id) }
+        // 取数口径 = 库内随机（同 Windows）：随机翻页取样，不再只吃「最近添加」第一页。
+        // 最多两轮——第一轮随机页可能全是没有横版图的本地样片，再翻一页碰运气。
+        // 两轮结果合并去重，别在第二轮把池子整份换掉（会把正看着的帧挤走）。
+        var sampled: [MediaDetail] = []
+        for _ in 0..<2 {
+            let batch = await sampleHeroDetails(built, core: core, scopeKey: scopeKey)
+            guard !Task.isCancelled, loadedScopeKey == scopeKey else { return }
+            for detail in batch where !sampled.contains(where: { $0.id == detail.id }) {
+                sampled.append(detail)
             }
-
-        var upgraded: [HeroItem] = []
-
-        // 分批取详情、拿到一批就换一次图：核心调用排在同一条串行队列上，
-        // 一次等 6 条要十几秒，期间首屏一直挂着裁切放大的竖版海报。
-        // 返回 true 表示这一批已经带回了真正的横版图，不用再找了。
-        func collect(_ batchIds: ArraySlice<String>) async -> Bool {
-            let details = await withTaskGroup(of: MediaDetail?.self) { group in
-                for id in batchIds {
-                    group.addTask { try? await core.detail(id) }
-                }
-                var found: [MediaDetail] = []
-                for await detail in group {
-                    if let detail { found.append(detail) }
-                }
-                return found
-            }
-            guard !Task.isCancelled, loadedSourceId == sourceId else { return false }
-
-            upgraded.append(contentsOf: details
-                .filter { !($0.backdropPath ?? "").isEmpty || !($0.posterPath ?? "").isEmpty }
-                .map(heroItem(from:)))
-            applyHeroUpgrade(upgraded)
-            return upgraded.contains(where: { $0.backdrop != nil })
-        }
-
-        for batch in stride(from: 0, to: ids.count, by: 3) {
-            let slice = ids[batch..<min(batch + 3, ids.count)]
-            if await collect(slice) { return }
-            guard !Task.isCancelled, loadedSourceId == sourceId else { return }
-        }
-
-        // 第一页全是目录（只有竖版海报）：按类型直接查电影 / 剧集，
-        // 这类才可能有横版图。查到一批就换图，凑够 4 条就停。
-        for section in built {
-            for kind in ["movie", "tv"] {
-                guard !Task.isCancelled, loadedSourceId == sourceId else { return }
-                let query = ListQuery(kinds: [kind], sort: "added", descending: true)
-                guard let paged = try? await core.items(section.library.id, page: 1,
-                                                        pageSize: 24, query: query),
-                      !paged.items.isEmpty else { continue }
-
-                let sampleIds = paged.items.shuffled().map(\.id)
-                for batch in stride(from: 0, to: sampleIds.count, by: 3) {
-                    let slice = sampleIds[batch..<min(batch + 3, sampleIds.count)]
-                    _ = await collect(slice)
-                    guard !Task.isCancelled, loadedSourceId == sourceId else { return }
-                    if upgraded.filter({ $0.backdrop != nil }).count >= 4 { return }
-                }
+            // 够凑满一轮圆点就收手；不够再随机翻一轮。
+            if sampled.filter({ !($0.backdropPath ?? "").isEmpty }).count >= heroPoolSize {
+                break
             }
         }
-    }
 
-    /// 把补好详情的条目换成 Hero 候选：有横版图的排前面，同一条目原地换图。
-    private func applyHeroUpgrade(_ incoming: [HeroItem]) {
+        guard !Task.isCancelled, loadedScopeKey == scopeKey, !sampled.isEmpty else { return }
+
+        let withBackdrop = sampled.filter { !($0.backdropPath ?? "").isEmpty }
+        NSLog("[HeroSample] sampled=%ld withBackdrop=%ld", sampled.count, withBackdrop.count)
+
+        let shown = shownRecordIds()
+        var incoming: [HeroItem] = []
+        for detail in sampled {
+            // 与继续观看去重：那一行里露出的不进主推。
+            if shown.contains(detail.id) { continue }
+            var hero = mergeHero(heroFromDetail(detail), detail)
+            hero.resume = resumeRecord(for: hero.id)
+            incoming.append(hero)
+        }
+
         guard !incoming.isEmpty else { return }
 
-        // 有横版图的排前面：竖版海报裁成横幅会放大、也不好看。
-        let sorted = incoming.sorted { lhs, rhs in
-            if (lhs.backdrop == nil) != (rhs.backdrop == nil) { return lhs.backdrop != nil }
-            if (lhs.overview?.isEmpty ?? true) != (rhs.overview?.isEmpty ?? true) {
-                return !(lhs.overview?.isEmpty ?? true)
+        // 用户已经手动翻过页：只把详情原地合并回同一个位置，绝不重排。
+        // 重排会把正看着的那一帧挪走——点了下一张又跳回来。
+        if heroStepped, !heroes.isEmpty {
+            var byId: [String: HeroItem] = [:]
+            for hero in incoming { byId[hero.id] = hero }
+
+            var merged = 0
+            for index in heroes.indices {
+                if let detail = byId[heroes[index].id] {
+                    heroes[index] = detail
+                    merged += 1
+                }
             }
-            return lhs.rating > rhs.rating
+
+            // 详情里还有池子没覆盖到的：补在后面凑圆点。
+            for hero in incoming {
+                guard heroes.count < heroPoolSize else { break }
+                if !heroes.contains(where: { $0.id == hero.id }) {
+                    heroes.append(hero)
+                    merged += 1
+                }
+            }
+
+            if merged == 0 { return }
+            restoreHeroIndex(currentHero?.id)
+            return
         }
 
-        let currentId = heroes.indices.contains(heroIndex) ? heroes[heroIndex].id : heroes.first?.id
-        var pool = sorted
-        // 原来的候选留在后面当后备，别让圆点只剩一个。
-        for hero in heroes where pool.count < 8 {
+        // 还没人翻过页：首帧那池列表海报只是占位，换成随机取样的详情池。
+        // 有横版图的排前面，再按「源轮流」铺开（全部源下每个源都露一条）。
+        let currentId = currentHero?.id
+        var pool = heroSpread(dailySorted(incoming))
+
+        // 详情不够 8 条时用首帧那些有图的补满，别让圆点缩水。
+        for hero in heroes where pool.count < heroPoolSize {
             if !pool.contains(where: { $0.id == hero.id }) {
                 pool.append(hero)
             }
         }
+        heroes = Array(pool.prefix(heroPoolSize))
+        restoreHeroIndex(currentId)
 
-        // 只要手里有真正的横版图，就把「只有竖版海报」的候选全部剔掉。
-        // 否则轮播到后备那一条时，横幅是一张被裁切放大的竖图（用户看到的糊图）。
-        if pool.contains(where: { $0.backdrop != nil }) {
-            pool.removeAll { $0.backdrop == nil }
+        // 补进来的占位条目还没取过详情，只有竖版海报——横幅里会被裁成一条
+        // 竖直的窄图（用户报「每个都怪怪的」）。这里再补一次详情，把它们
+        // 换成横版图；取不到横版图的保持原样，不影响轮播。
+        await upgradeMissingBackdrops(core: core, scopeKey: scopeKey)
+    }
+
+    /// 给池子里还没有横版图的条目补一次详情（最多 8 条，串行跑）。
+    private func upgradeMissingBackdrops(core: Core, scopeKey: String) async {
+        let missing = heroes.filter { ($0.backdrop ?? "").isEmpty }.map(\.id)
+        guard !missing.isEmpty else { return }
+
+        var fixed: [String: HeroItem] = [:]
+        for id in missing {
+            guard !Task.isCancelled, loadedScopeKey == scopeKey else { return }
+            guard let detail = try? await core.detail(id) else { continue }
+            guard !(detail.backdropPath ?? "").isEmpty else { continue }
+            let base = heroes.first(where: { $0.id == id })
+            var hero = mergeHero(base ?? heroFromDetail(detail), detail)
+            hero.resume = base?.resume
+            fixed[id] = hero
         }
 
-        heroes = Array(pool.prefix(8))
-        if let currentId, let index = heroes.firstIndex(where: { $0.id == currentId }) {
+        guard !Task.isCancelled, loadedScopeKey == scopeKey, !fixed.isEmpty else { return }
+        NSLog("[HeroBackdrop] 补到横版图 %ld / %ld", fixed.count, missing.count)
+
+        // 原地换：圆点位置不动，正在看的那一帧也不跳。
+        let currentId = currentHero?.id
+        heroes = heroes.map { fixed[$0.id] ?? $0 }
+        restoreHeroIndex(currentId)
+    }
+
+    /// Hero 轮播池上限：8 个圆点是 mac 的规格（§6.4）。
+    private var heroPoolSize: Int { 8 }
+
+    /// 一轮随机取样最多取多少条详情：库多时别把详情请求打成几十个。
+    private var heroSampleBudget: Int { 32 }
+
+    /// 库内随机页号（1 起）；条目数未知时就在第一页取。
+    private func randomPage(of total: Int) -> Int {
+        let pages = max(1, (total + heroSamplePageSize - 1) / heroSamplePageSize)
+        return pages > 1 ? Int.random(in: 1...pages) : 1
+    }
+
+    /// 每库随机翻一页，挑几条有海报的非目录条目取详情，凑成 Hero 候选。
+    /// 只挑有海报的：详情页没刮削的条目就算取回来也撑不起横幅。
+    private func sampleHeroDetails(_ built: [LibrarySection], core: Core,
+                                   scopeKey: String) async -> [MediaDetail] {
+        let shown = shownRecordIds()
+        var ids: [String] = []
+
+        for section in built {
+            let page = randomPage(of: section.total)
+            guard let paged = try? await core.items(section.library.id, page: page,
+                                                    pageSize: heroSamplePageSize),
+                  !Task.isCancelled, loadedScopeKey == scopeKey else { return [] }
+
+            let picked = paged.items
+                .filter { !$0.isFolder && hasArt($0) }
+                .filter { !shown.contains($0.id) }
+                .filter { item in
+                    guard let parentId = item.parentId else { return true }
+                    return !shown.contains(parentId)
+                }
+                .shuffled()
+                .prefix(heroItemsPerLibrary)
+
+            ids.append(contentsOf: picked.map(\.id))
+        }
+
+        // 全库共用一个预算：库多时别把详情请求打成几十个。
+        let budget = Array(Array(Set(ids)).shuffled().prefix(heroSampleBudget))
+        guard !budget.isEmpty else { return [] }
+
+        let details = await withTaskGroup(of: MediaDetail?.self) { group in
+            for id in budget {
+                group.addTask { try? await core.detail(id) }
+            }
+            var found: [MediaDetail] = []
+            for await detail in group {
+                if let detail { found.append(detail) }
+            }
+            return found
+        }
+        return details
+    }
+
+    private func restoreHeroIndex(_ id: String?) {
+        if let id, let index = heroes.firstIndex(where: { $0.id == id }) {
             heroIndex = index
         } else {
             heroIndex = 0

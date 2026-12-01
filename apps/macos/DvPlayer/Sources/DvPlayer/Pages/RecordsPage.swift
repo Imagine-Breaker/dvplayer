@@ -86,7 +86,7 @@ struct RecordsPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.leading, Theme.contentLeading)
+                .padding(.leading, state.contentLeading)
                 .padding(.trailing, 32)
                 .padding(.top, 18)
 
@@ -203,7 +203,7 @@ struct RecordsPage: View {
                 }
             }
         }
-        .padding(.leading, Theme.contentLeading)
+        .padding(.leading, state.contentLeading)
         .padding(.trailing, 32)
         .padding(.top, 22)
         .padding(.bottom, 40)
@@ -262,7 +262,7 @@ struct RecordsPage: View {
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.leading, Theme.contentLeading)
+                .padding(.leading, state.contentLeading)
                 .padding(.trailing, 32)
                 .padding(.vertical, 10)
 
@@ -286,7 +286,7 @@ struct RecordsPage: View {
                         }
                     }
                 }
-                .padding(.leading, Theme.contentLeading)
+                .padding(.leading, state.contentLeading)
                 .padding(.trailing, 32)
                 .padding(.top, 22)
                 .padding(.bottom, 40)
