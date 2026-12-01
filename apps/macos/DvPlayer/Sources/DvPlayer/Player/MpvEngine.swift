@@ -106,6 +106,8 @@ final class MpvEngine {
     private var pendingLoad: (url: String, headers: [String: String], start: Double, proxy: String?)?
     /// 当前挂着的弹幕 ASS 路径：从字幕菜单里排除。
     private var secondarySubtitlePath: String?
+    /// 辅字幕占着 `secondary-sid` 时的轨道 id（0 = 没占）。
+    private(set) var secondarySubtitleTrackId: Int64 = 0
     /// 每次 loadfile +1：切集时把上一集还没绑完的弹幕回调丢掉。
     private var loadGeneration = 0
     private var ready = false
@@ -376,6 +378,10 @@ final class MpvEngine {
         subtitleTracks = []
         audioId = 0
         subtitleId = 0
+        // 换集 / 重开文件：mpv 自己会清掉 `secondary-sid`，本地记的辅字幕归属
+        // 也要清，否则弹幕绑定会以为槽位还被辅字幕占着，静默跳过不绑。
+        secondarySubtitleTrackId = 0
+        resetSecondarySubtitleStyle()
         startOverride = start > 1 ? start : 0
         lastPositionEmit = 0
         firstFrameSent = false
@@ -582,6 +588,42 @@ final class MpvEngine {
         client.command(["set_property", "sid", trackId > 0 ? String(trackId) : "no"])
     }
 
+    /// 辅字幕（双语）：mpv 的 `secondary-sid` 槽。字号用
+    /// `secondary-sub-scale` 压到主字幕的 0.8，位置抬到主字幕上方
+    /// （`secondary-sub-pos` 90，默认 100 在最底部，数字越小越往上）。
+    /// 主字幕和辅字幕不能是同一轨——那样同一句话会叠两层。
+    func selectSecondarySubtitle(_ trackId: Int64) {
+        guard trackId > 0 else {
+            secondarySubtitleTrackId = 0
+            clearSecondarySubtitle()
+            return
+        }
+
+        // 同一轨当辅字幕没意义，直接拒掉（UI 层已经过滤，这里兜底）。
+        if trackId == subtitleId {
+            return
+        }
+
+        secondarySubtitleTrackId = trackId
+        // 内嵌 ASS / PGS 只在 override 不是 `no` 时才吃 scale / pos；
+        // SRT 转出来的 ASS 本来就强制覆盖，改这个不影响。
+        // 先摆好样式再挂轨，免得先按脚本原样闪一帧。
+        client.command(["set_property", "secondary-sub-ass-override", "scale"])
+        client.command(["set_property", "secondary-sub-scale", "0.8"])
+        client.command(["set_property", "secondary-sub-pos", "90"])
+        client.command(["set_property", "secondary-sub-visibility", "yes"])
+        client.command(["set_property", "secondary-sid", String(trackId)])
+    }
+
+    /// 把 `secondary-sid` 槽的字号 / 位置 / 样式覆盖还原成 mpv 默认。
+    /// 弹幕 ASS 要占槽时用：辅字幕留下的 0.8 缩放和 scale 覆盖不能带过去。
+    func resetSecondarySubtitleStyle() {
+        client.command(["set_property", "secondary-sub-ass-override", "no"])
+        client.command(["set_property", "secondary-sub-scale", "1"])
+        client.command(["set_property", "secondary-sub-pos", "100"])
+        client.command(["set_property", "secondary-sub-visibility", "yes"])
+    }
+
     /// 弹幕：`sub-add` 之后用 `secondary-sid` 让它和用户选的字幕同时显示。
     /// `sub-add` 在 JSON IPC 里不返回轨道 id，所以加完再查一次 `track-list`，
     /// 按 `external-filename` 找到刚加的那条。
@@ -612,6 +654,14 @@ final class MpvEngine {
             }
 
             DispatchQueue.main.async {
+                // 辅字幕占着槽时让位（后开的赢）：弹幕不抢。
+                if self.secondarySubtitleTrackId > 0 {
+                    NSLog("[Danmaku] secondary subtitle holds the slot, skip id=\(id)")
+                    return
+                }
+                // 弹幕是 ASS，字号 / 位置用 mpv 默认：辅字幕的 0.8 和 scale
+                // 覆盖不能带过来（换集后选项还留在 mpv 里）。
+                self.resetSecondarySubtitleStyle()
                 self.client.command(["set_property", "secondary-sid", String(id)])
                 // 加弹幕时如果没有主字幕，mpv 会把它选成主字幕：退回 secondary。
                 if primary == 0 {

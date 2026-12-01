@@ -267,6 +267,8 @@ final class PlayerSession: ObservableObject {
     @Published private(set) var subtitleTracks: [PlayerTrack] = []
     @Published private(set) var selectedAudioId: Int64 = 0
     @Published private(set) var selectedSubtitleId: Int64 = 0
+    /// 辅字幕（双语）：0 = 关。mpv 的 `secondary-sid` 槽，字号比主字幕小。
+    @Published private(set) var selectedSecondarySubtitleId: Int64 = 0
 
     // —— 浮层 ——
     @Published var chromeVisible = true
@@ -623,6 +625,7 @@ final class PlayerSession: ObservableObject {
         subtitleSearching = false
         selectedAudioId = 0
         selectedSubtitleId = 0
+        selectedSecondarySubtitleId = 0
         mediaInfo = nil
         panel = .none
         showSkipOutro = false
@@ -704,6 +707,7 @@ final class PlayerSession: ObservableObject {
         subtitleSearching = false
         selectedAudioId = 0
         selectedSubtitleId = 0
+        selectedSecondarySubtitleId = 0
         mediaInfo = nil
         panel = .none
         showSkipOutro = false
@@ -1435,6 +1439,13 @@ final class PlayerSession: ObservableObject {
     }
 
     private func selectSubtitle(_ trackId: Int64, remember: Bool) {
+        // 让位必须在设主字幕之前：mpv 会拒绝把已被 `secondary-sid` 选中的轨
+        // 再设成 `sid`（"Track N is already selected"），命令静默无效，
+        // 结果就是主字幕没切过去、辅字幕还消失了。
+        if trackId != 0 && trackId == selectedSecondarySubtitleId {
+            selectSecondarySubtitle(0)
+        }
+
         selectedSubtitleId = trackId
         mpv.selectSubtitle(trackId)
         if remember {
@@ -1444,7 +1455,29 @@ final class PlayerSession: ObservableObject {
                 TrackPrefs.setSubtitle(itemId, subtitleTracks.firstIndex { $0.id == trackId })
             }
         }
+
         NSLog("[Play] select subtitle \(trackId) -> \(trackSummary)")
+        showChrome()
+    }
+
+    /// 选辅字幕（双语）：0 = 关闭。
+    /// 弹幕和辅字幕共用 mpv 的 `secondary-sid` 槽，所以后开的赢——
+    /// 开辅字幕会关掉弹幕，开弹幕会关掉辅字幕，都在各自入口里提示。
+    func selectSecondarySubtitle(_ trackId: Int64) {
+        // 和主字幕同一条轨没意义，同一句话会叠两层。
+        if trackId != 0 && trackId == selectedSubtitleId {
+            return
+        }
+
+        // 后开的赢：辅字幕要占 `secondary-sid`，弹幕先让位。
+        if trackId != 0 && danmakuEnabled {
+            setDanmaku(enabled: false)
+            toast("弹幕已关闭：辅字幕要占用同一条字幕槽")
+        }
+
+        selectedSecondarySubtitleId = trackId
+        mpv.selectSecondarySubtitle(trackId)
+        NSLog("[Play] select secondary subtitle \(trackId)")
         showChrome()
     }
 
@@ -1879,19 +1912,32 @@ final class PlayerSession: ObservableObject {
         settings.danmakuEnabled = enabled
         settings.save()
 
+        // 让位时弹的是「辅字幕已关闭…」，别再被常规开关提示盖掉。
+        var yielded = false
+
         if enabled {
             NSLog("[Danmaku] enabled")
             if !DanmakuCredential.isConfigured {
                 toast("这个构建没有内置弹幕凭据")
+            }
+            // 后开的赢：弹幕要占 `secondary-sid`，辅字幕先让位。
+            if selectedSecondarySubtitleId != 0 {
+                selectedSecondarySubtitleId = 0
+                mpv.selectSecondarySubtitle(0)
+                toast("辅字幕已关闭：弹幕要占用同一条字幕槽")
+                yielded = true
             }
             loadDanmakuIfNeeded()
         } else {
             NSLog("[Danmaku] disabled")
             danmakuTask?.cancel()
             danmakuStatus = nil
+            // 开弹幕时辅字幕已经被关掉了（后开的赢），这里只需要清空槽位。
             mpv.clearSecondarySubtitle()
         }
-        toast(enabled ? "弹幕：开" : "弹幕：关")
+        if !yielded {
+            toast(enabled ? "弹幕：开" : "弹幕：关")
+        }
         showChrome()
     }
 
@@ -2416,6 +2462,8 @@ final class PlayerSession: ObservableObject {
 
         if danmakuEnabled {
             chips.append(danmakuStatus ?? "弹幕")
+        } else if selectedSecondarySubtitleId != 0 {
+            chips.append("双语")
         }
 
         return chips

@@ -587,7 +587,45 @@ struct PlayerView: View {
                     }
                 }
             }
+
+            // 辅字幕（双语）：和主字幕同时显示，字号小一档。
+            // 同一轨不能选两次，所以列表里剔掉主字幕那条。
+            Divider()
+            Menu("辅字幕") {
+                Button {
+                    session.selectSecondarySubtitle(0)
+                } label: {
+                    if session.selectedSecondarySubtitleId == 0 {
+                        Label("关闭辅字幕", systemImage: "checkmark")
+                    } else {
+                        Text("关闭辅字幕")
+                    }
+                }
+
+                if secondarySubtitleCandidates.isEmpty {
+                    Divider()
+                    Text("没有其它字幕轨")
+                } else {
+                    Divider()
+                    ForEach(secondarySubtitleCandidates) { track in
+                        Button {
+                            session.selectSecondarySubtitle(track.id)
+                        } label: {
+                            if session.selectedSecondarySubtitleId == track.id {
+                                Label(trackLabel(track), systemImage: "checkmark")
+                            } else {
+                                Text(trackLabel(track))
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    /// 能当辅字幕的轨道：除主字幕那条之外的都行（同一轨会叠两层）。
+    private var secondarySubtitleCandidates: [PlayerTrack] {
+        session.subtitleTracks.filter { $0.id != session.selectedSubtitleId }
     }
 
     private var subtitleMenu: some View {
