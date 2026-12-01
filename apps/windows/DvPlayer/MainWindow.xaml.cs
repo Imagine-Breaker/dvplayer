@@ -463,6 +463,26 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
+        // --play-file <路径>：直接播本地文件，跳过媒体库。
+        // 用来验字幕这类与片源无关的能力（造一条双字幕样片最省事）。
+        if (ArgumentAfter("--play-file") is { Length: > 0 } localFile)
+        {
+            var filePlayer = PlayWindow.OpenFile(this, localFile);
+
+            if (ArgumentAfter("--play-check") is { Length: > 0 } fileCheckDir)
+            {
+                await RunPlayCheckAsync(null, fileCheckDir, filePlayer);
+            }
+            else
+            {
+                await Task.Delay(9000);
+            }
+
+            filePlayer.Close();
+            Close();
+            return;
+        }
+
         // --play-iso <iso>：直接播蓝光原盘；--play-iso-title N 选标题。
         if (ArgumentAfter("--play-iso") is { Length: > 0 } isoPath)
         {
@@ -1461,6 +1481,41 @@ public partial class MainWindow : FluentWindow
 
                 case "subtitle":
                     await player.SubtitleRoundTripForShot();
+                    break;
+
+                case "bilingual":
+                    // 双字幕：主字幕 + 辅字幕同时显示，用 mpv 自己截一张（带字幕渲染）。
+                    if (player.SelectSecondarySubtitleForShot() is { } bilingual)
+                    {
+                        Trace.Write(bilingual);
+                        player.ShowChromeForShot();
+                        await Task.Delay(2500);
+                        player.SaveVideoFrameWithSubsForShot(
+                            Path.Combine(dir, "play-bilingual.png"));
+                        await Task.Delay(1200);
+                        UiCapture.SaveDesktop(Path.Combine(dir, "play-bilingual-desktop.png"));
+                    }
+                    break;
+
+                case "bilingual-off":
+                    Trace.Write(player.ClearSecondarySubtitleForShot());
+                    await Task.Delay(800);
+                    break;
+
+                case "bilingual-promote":
+                    // 把辅字幕切成主字幕：mpv 不允许同一轨同时占 sid / secondary-sid，
+                    // 让位必须先发。用截帧判断，别只信壳自己的状态。
+                    Trace.Write(player.PromoteSecondaryForShot());
+                    await Task.Delay(2500);
+                    player.SaveVideoFrameWithSubsForShot(
+                        Path.Combine(dir, "play-promote.png"));
+                    await Task.Delay(1200);
+                    break;
+
+                case "danmaku-takes-slot":
+                    // 后开的赢：辅字幕占着 secondary-sid 时开弹幕，辅字幕要让位。
+                    Trace.Write(player.DanmakuTakesSlotForShot());
+                    await Task.Delay(1200);
                     break;
 
                 case "skipoutro":
