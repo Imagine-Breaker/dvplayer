@@ -2889,18 +2889,23 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        // 详情页族自己铺到顶：顶栏让位，正文上边距归零。
+        // 详情页保留全局顶栏（用户以 mac 截图为准：详情页上源胶囊 / 刷新 /
+        // 搜索都在，返回钮落在顶栏下方的正文左上）。正文从顶栏下方开始，
+        // 页内返回钮 (40,16) 不会再和左上 ☰ 浮层叠住。
         var detail = ContentFrame.Content is SeriesPage or PersonPage or DailyDetailPage;
-        TopBar.Visibility = detail ? Visibility.Collapsed : Visibility.Visible;
+        TopBar.Visibility = Visibility.Visible;
         // 切页直接摆值（可能正停在开合动画中途，按当前态对齐）；
         // 先把推挤动画的 hold 释放掉，不然 SetValue 会被动画值盖住。
         ReleaseInsetAnimations();
-        ContentFrame.Margin = new Thickness(_railExpanded ? 224 : 0, detail ? 0 : 52, 0, 0);
+        ContentFrame.Margin = new Thickness(_railExpanded ? 224 : 0, 52, 0, 0);
         // 顶栏 68 = 躲左上 ☰（12+32+余量），与正文左缘不再对齐（正文 0+页面 padding 28）。
         TopBar.Margin = new Thickness(_railExpanded ? 240 : 68, 0, 150, 0);
-        RefreshTopButton.Visibility = ContentFrame.Content is LibrariesPage
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        // 刷新 = 换一批推荐，mac 规则是「底层页是首页才出现」——详情从首页
+        // 进来时显示，从搜索 / 记录页进来的详情不显示。
+        var onHome = detail
+            ? _lastNonDetailContent is LibrariesPage
+            : ContentFrame.Content is LibrariesPage;
+        RefreshTopButton.Visibility = onHome ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ReleaseInsetAnimations()
@@ -2910,6 +2915,9 @@ public partial class MainWindow : FluentWindow
     }
 
     private bool _railExpanded;
+
+    /// <summary>最近一次非详情页的实例（详情页顶栏刷新钮判断底层页用）。</summary>
+    private object? _lastNonDetailContent;
 
     /// <summary>展开 / 收起动画：面板滑入 + 正文推挤走同一条三点曲线
     /// （72% 处过冲、回稳，近似 mac 的 cubic-bezier(.34,1.28,.5,1)）。</summary>
@@ -2996,6 +3004,12 @@ public partial class MainWindow : FluentWindow
 
     private void OnContentNavigated(object sender, NavigationEventArgs e)
     {
+        // 记下最近一次非详情页：详情页顶栏刷新钮按 mac 规则「底层页是首页
+        // 才出现」（详情盖在搜索 / 记录页上时不显示）。
+        if (ContentFrame.Content is not (SeriesPage or PersonPage or DailyDetailPage))
+        {
+            _lastNonDetailContent = ContentFrame.Content;
+        }
         ApplyShellLayout();
 
         // rail 镜像只跟当前首页实例要帧；离开首页保留最后一帧。
@@ -3098,10 +3112,11 @@ public partial class MainWindow : FluentWindow
 
     private void OnTopRefreshClick(object sender, RoutedEventArgs e)
     {
-        if (ContentFrame.Content is LibrariesPage page)
-        {
-            page.RefreshHome();
-        }
+        // 详情页保留顶栏后刷新钮也在（mac 详情盖在首页上时同样可点）：
+        // 用导航时记下的首页实例换一批推荐。
+        var home = ContentFrame.Content as LibrariesPage
+            ?? _lastNonDetailContent as LibrariesPage;
+        home?.RefreshHome();
     }
 
     private void OnGlobalSearchChanged(object sender, TextChangedEventArgs e)

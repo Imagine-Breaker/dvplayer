@@ -57,7 +57,7 @@
       -->
       <Grid x:Name="HeroRoot" MinHeight="470" Background="Transparent">
         <Button x:Name="BackButton" Click="OnBackClick" Style="{StaticResource HeroBackButton}"
-                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="20,16,0,0"
+                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="40,16,0,0"
                 ToolTip="返回（Esc）">
           <TextBlock Text="&#xE72B;" FontFamily="{StaticResource IconFont}"
                      FontSize="16" Foreground="#E6FFFFFF" />
