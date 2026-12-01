@@ -17,13 +17,28 @@ object TrackLabels {
     /** 标题里出现这些词就算中文轨（服务器给的中文标题常常没有语言码）。 */
     private val chineseHints = listOf(
         "中文", "简体", "繁体", "簡體", "繁體", "简中", "繁中", "中字", "中英", "双语",
+        // 「国语音轨」「粤语音轨」是华语片源的常见写法，标题里没写「中文」。
+        "国语", "粤语", "國語", "粵語", "普通话", "普通話", "闽南语", "閩南語",
         "chinese", "mandarin", "cantonese", "chs", "cht",
     )
 
-    /** 标题只是容器 / 编码标签（`HDMV PGS_SUBTITLE`、`subrip`）时不算标题。 */
+    /** 这些语言码表示「没识别出来」，不该显示给用户（飞牛会给 `zz-unknown`）。 */
+    private val unknownLanguages = setOf(
+        "und", "unknown", "unk", "undetermined", "mul", "zxx", "mis", "zz", "zz-unknown",
+    )
+
+    /**
+     * 标题只是容器 / 编码标签时不算标题。
+     *
+     * 字幕侧是 `HDMV PGS_SUBTITLE` / `subrip`；音轨侧内核常直接把编码当标题
+     * （`AC3`、`DTS`、`AAC`），这类标题要被服务器的「国语音轨」覆盖掉。
+     */
     private val codecTokens = listOf(
         "hdmv", "pgs", "subtitle", "subtitles", "subrip", "vobsub", "dvd_subtitle",
         "dvdsub", "mov_text", "webvtt", "ttml", "dvb", "ssa", "ass", "srt", "text",
+        // 音频编码
+        "ac3", "eac3", "dts", "truehd", "atmos", "flac", "aac", "mp3", "opus",
+        "lpcm", "pcm_s16le", "pcm_s24le", "vorbis", "alac", "wma",
     )
 
     private val languageNames = listOf(
@@ -79,13 +94,22 @@ object TrackLabels {
     private fun hasCjk(text: String): Boolean =
         text.any { it.code in 0x4E00..0x9FFF }
 
+    /**
+     * 语言码是不是「没识别出来」。
+     *
+     * 核心只把 `und` / `unknown` 归成未知，飞牛却会给 `zz-unknown`（`zz` 是
+     * ISO 639 的保留码），这种码直接显示给用户没有意义。
+     */
+    private fun isUnknownLanguage(key: String): Boolean =
+        key in unknownLanguages || key.startsWith("zz")
+
     /** 语言码 → 中文名（`chi` → 中文、`en` → 英语）。认不出就原样返回。 */
     fun languageName(language: String?): String? {
         val raw = language?.trim().orEmpty()
         if (raw.isEmpty()) return null
 
         val key = raw.lowercase().replace("_", "-")
-        if (key in setOf("und", "unknown", "undetermined", "mul", "zxx", "mis")) return null
+        if (isUnknownLanguage(key)) return null
 
         // 服务器已经给了中文名（`中文` / `简体中文`）就直接用。
         if (hasCjk(raw)) return raw
@@ -224,19 +248,50 @@ object TrackLabels {
         return labels
     }
 
-    /** 音轨菜单里的名字：中文轨统一叫「中文」，别把 `chi` 露出来。 */
+    /**
+     * 音轨菜单里的名字：`标题 · 语言` 取能看懂的，别把语言码露出来。
+     *
+     * 顺序照桌面版，但补两条真机上暴露的问题：
+     * 1. 中文轨优先用标题（`国语音轨` / `粤语音轨` 比「中文」更能区分）；
+     * 2. 未知语言码（飞牛的 `zz-unknown`）不能原样显示，退到标题 / 编码。
+     */
     fun audioName(language: String?, title: String?, codec: String? = null): String {
         val text = title?.trim().orEmpty()
         if (isChinese(language, text)) {
             return if (hasCjk(text)) text else "中文"
         }
 
-        val lang = language?.trim().orEmpty()
-        if (lang.isNotEmpty()) return lang
+        // 语言码先归一化（`eng` → 英语、`zz-unknown` → null）。
+        val lang = languageName(language)
+        if (lang != null) return lang
         if (text.isNotEmpty()) return text
 
         val c = codec?.trim().orEmpty()
         return c.ifEmpty { "默认" }
+    }
+
+    /**
+     * 一批音轨：同名轨追加序号（`国语音轨 1`、`国语音轨 2`）。
+     *
+     * 华语片常见两条都是「国语音轨」，或者两条都是「中文」（语言码相同、
+     * 标题被服务器省了），不补序号在面板里就是两行一样的字。
+     */
+    fun audioLabels(tracks: List<Triple<String?, String?, String?>>): List<String> {
+        val labels = tracks.map { (language, title, codec) ->
+            audioName(language, title, codec)
+        }.toMutableList()
+
+        val counts = labels.groupingBy { it }.eachCount()
+        val seen = mutableMapOf<String, Int>()
+        for (index in labels.indices) {
+            val label = labels[index]
+            if ((counts[label] ?: 0) > 1) {
+                val n = (seen[label] ?: 0) + 1
+                seen[label] = n
+                labels[index] = "$label $n"
+            }
+        }
+        return labels
     }
 
     /**

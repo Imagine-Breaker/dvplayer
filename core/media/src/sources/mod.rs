@@ -385,16 +385,23 @@ pub(crate) fn job_label(raw: &str) -> Option<String> {
     Some(label.into())
 }
 
-/// `chi` / `eng` / `jpn` … → 中文 / 英语 / 日语；`und` 视为没识别出来。
+/// `chi` / `eng` / `jpn` … → 中文 / 英语 / 日语；`und` / `zz-unknown` 视为没识别出来。
 pub(crate) fn language_label(raw: &str) -> Option<String> {
     let value = raw.trim();
     if value.is_empty() {
         return None;
     }
 
-    let label = match value.to_ascii_lowercase().as_str() {
-        "und" | "unknown" | "unk" => return None,
-        "chi" | "zho" | "zh" | "chs" | "cht" => "中文",
+    let lower = value.to_ascii_lowercase();
+    // `zz` 是 ISO 639 的保留码，飞牛的 `zz-unknown` 跟 `und` 一样是「不知道」。
+    if lower.starts_with("zz")
+        || matches!(lower.as_str(), "und" | "unknown" | "unk" | "undetermined" | "mul" | "zxx" | "mis")
+    {
+        return None;
+    }
+
+    let label = match lower.as_str() {
+        "chi" | "zho" | "zh" | "chs" | "cht" | "yue" | "cmn" => "中文",
         "eng" | "en" => "英语",
         "jpn" | "ja" => "日语",
         "kor" | "ko" => "韩语",
@@ -407,7 +414,6 @@ pub(crate) fn language_label(raw: &str) -> Option<String> {
         "tha" | "th" => "泰语",
         "hin" | "hi" => "印地语",
         "ara" | "ar" => "阿拉伯语",
-        "cmn" => "中文",
         _ => return Some(value.to_string()),
     };
 
@@ -531,6 +537,24 @@ mod line_tests {
     fn line_candidates_are_ignored_for_non_http_sources() {
         let cfg = config("local", "/media", &["/other"]);
         assert_eq!(cfg.line_candidates(), vec!["/media".to_string()]);
+    }
+
+    #[test]
+    fn language_label_drops_unknown_codes() {
+        // 飞牛给的是 `zz-unknown`，和 `und` 一样不该显示给用户。
+        assert_eq!(language_label("zz-unknown"), None);
+        assert_eq!(language_label("zz"), None);
+        assert_eq!(language_label("und"), None);
+        assert_eq!(language_label("unknown"), None);
+        assert_eq!(language_label(""), None);
+    }
+
+    #[test]
+    fn language_label_maps_known_codes() {
+        assert_eq!(language_label("chi").as_deref(), Some("中文"));
+        assert_eq!(language_label("yue").as_deref(), Some("中文"));
+        assert_eq!(language_label("eng").as_deref(), Some("英语"));
+        assert_eq!(language_label("CMN").as_deref(), Some("中文"));
     }
 }
 

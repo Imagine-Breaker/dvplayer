@@ -146,9 +146,13 @@ object PlayerUiModelFactory {
         if (detailed.isNotEmpty()) {
             val defaultIndex = detailed.indexOfFirst { it.isDefault }
                 .let { if (it >= 0) it else 0 }
+            // 同名轨补序号：一部片常见两条都是「国语音轨」，光看名字分不出哪条。
+            val labels = TrackLabels.audioLabels(
+                detailed.map { Triple(it.language, it.title, it.codec) },
+            )
             return detailed.mapIndexed { index, track ->
                 PlayerTrack(
-                    title = TrackLabels.audioName(track.language, null, track.codec),
+                    title = labels[index],
                     detail = listOfNotNull(
                         track.codec,
                         track.profile,
@@ -163,9 +167,12 @@ object PlayerUiModelFactory {
         val streams = play.audioStreams
         if (streams.isEmpty()) return emptyList()
         val chosen = play.audioGuid
+        val labels = TrackLabels.audioLabels(
+            streams.map { Triple(it.language, null, it.codec) },
+        )
         return streams.mapIndexed { index, track ->
             PlayerTrack(
-                title = TrackLabels.audioName(track.language, null, track.codec),
+                title = labels[index],
                 detail = listOfNotNull(
                     track.codec,
                     track.profile,

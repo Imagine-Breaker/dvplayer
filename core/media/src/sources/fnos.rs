@@ -900,7 +900,8 @@ impl FnOsSource {
             .into_iter()
             .map(|a| AudioTrack {
                 guid: a.guid,
-                language: empty_to_none(a.language),
+                // 飞牛直接给原始语言码（`zz-unknown` 这种），和其它源一样归一化。
+                language: language_label(&a.language),
                 codec: empty_to_none(a.codec_name),
                 profile: empty_to_none(a.profile),
                 channels: a.channels,
@@ -927,7 +928,7 @@ impl FnOsSource {
             .into_iter()
             .map(|s| SubtitleTrack {
                 guid: s.guid,
-                language: empty_to_none(s.language),
+                language: language_label(&s.language),
                 codec: empty_to_none(s.codec_name),
                 format: empty_to_none(s.format),
                 is_external: s.is_external > 0,

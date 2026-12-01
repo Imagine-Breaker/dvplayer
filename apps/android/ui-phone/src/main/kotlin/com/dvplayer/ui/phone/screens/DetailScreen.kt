@@ -654,11 +654,14 @@ private fun DetailBody(
         }
 
         if (pickingAudio) {
+            val audioOptions = mediaInfo?.audios.orEmpty()
+            // 同名轨补序号（`国语音轨 1` / `国语音轨 2`），和播放页音轨面板一致。
+            val labels = TrackLabels.audioLabels(
+                audioOptions.map { Triple(it.language, it.title, it.codec) },
+            )
             TrackPickerDialog(
                 title = "选择音轨",
-                options = mediaInfo?.audios.orEmpty().mapIndexed { index, audio ->
-                    index to TrackLabels.audioName(audio.language, audio.title, audio.codec)
-                },
+                options = audioOptions.mapIndexed { index, _ -> index to labels[index] },
                 selected = audioChoice,
                 onPick = {
                     audioChoice = it
@@ -1227,9 +1230,15 @@ private fun trackCards(info: MediaInfo?): List<TrackCard> {
         cards += TrackCard(v.title ?: "视频", DvGlyph.Play, rows)
     }
 
+    // 音轨卡片标题和「选择音轨」弹窗用同一套规则：中文标题优先、未知语言码
+    // 不露给用户、同名轨补序号。否则卡片叫「国语音轨」、弹窗叫 `zz-unknown`。
+    val audioLabels = TrackLabels.audioLabels(
+        info.audios.map { Triple(it.language, it.title, it.codec) },
+    )
     info.audios.forEachIndexed { index, a ->
         val rows = listOfNotNull(
-            a.language?.takeIf { it.isNotBlank() }?.let { "语言" to it },
+            // 语言码归一化后显示（`zz-unknown` 这种不显示）。
+            TrackLabels.languageName(a.language)?.let { "语言" to it },
             a.codec?.takeIf { it.isNotBlank() }?.let { "编码" to it },
             a.channels?.takeIf { it > 0 }?.let { "声道" to "$it ch" },
             a.sampleRate?.takeIf { it > 0 }?.let { "采样率" to "$it Hz" },
@@ -1238,12 +1247,15 @@ private fun trackCards(info: MediaInfo?): List<TrackCard> {
             a.layout?.takeIf { it.isNotBlank() }?.let { "布局" to it },
             if (a.isDefault) "默认" to "是" else null,
         )
-        cards += TrackCard(a.title ?: "音频 ${index + 1}", DvGlyph.Audio, rows)
+        cards += TrackCard(audioLabels[index], DvGlyph.Audio, rows)
     }
 
+    val subtitleLabels = TrackLabels.subtitleLabels(
+        info.subtitles.map { it.language to it.title },
+    )
     info.subtitles.forEachIndexed { index, sub ->
         val rows = listOfNotNull(
-            sub.language?.takeIf { it.isNotBlank() }?.let { "语言" to it },
+            TrackLabels.languageName(sub.language)?.let { "语言" to it },
             sub.title?.takeIf { it.isNotBlank() }?.let { "标题" to it },
             sub.codec?.takeIf { it.isNotBlank() }?.let { "编码" to it },
             sub.format?.takeIf { it.isNotBlank() }?.let { "格式" to it },
@@ -1251,7 +1263,7 @@ private fun trackCards(info: MediaInfo?): List<TrackCard> {
             if (sub.isExternal) "外部" to "是" else null,
             if (sub.isDefault) "默认" to "是" else null,
         )
-        cards += TrackCard(sub.title ?: "字幕 ${index + 1}", DvGlyph.Subtitle, rows)
+        cards += TrackCard(subtitleLabels[index], DvGlyph.Subtitle, rows)
     }
 
     return cards
