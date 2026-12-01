@@ -45,10 +45,11 @@ public static class AmbientTint
             empty.Freeze();
             return empty;
         }
-        // 深色 8%/4%、浅色 6%/3.5%：用户反馈页边露出的氛围带太抢眼，
-        // 从 16%/8% 整版调淡一半（macOS Ambient.swift pageGradient 同步）。
-        double high = ThemeService.IsLight ? 0.06 : 0.08;
-        double low = ThemeService.IsLight ? 0.035 : 0.04;
+        // 深色 16%/8% 压进黑、浅色 12%/7% 衬暖白（对齐 macOS pageGradient）。
+        // 页边带的观感问题不在强度（halving 会连氛围一起砍没，走过弯路），
+        // 在采样主色过亮——封顶见 Sample 末尾。
+        double high = ThemeService.IsLight ? 0.12 : 0.16;
+        double low = ThemeService.IsLight ? 0.07 : 0.08;
         var brush = new LinearGradientBrush
         {
             StartPoint = new Point(0, 0),
@@ -126,6 +127,16 @@ public static class AmbientTint
             primary = (primary.Item1 * 0.55 + accent.Item1 * 0.45,
                        primary.Item2 * 0.55 + accent.Item2 * 0.45,
                        primary.Item3 * 0.55 + accent.Item3 * 0.45);
+        }
+        // 主色过亮（大面积亮黄天空 / 白底海报，如 ACME）时，16% 压黑出来是
+        // 发灰的底色带而不是氛围光；亮度封顶 0.40 把带子压回深色氛围。
+        // mac 侧同场景理论上也会发亮，但用户以 mac 现状为基线，仅 Windows 改。
+        double lum = 0.2126 * primary.Item1 + 0.7152 * primary.Item2
+                   + 0.0722 * primary.Item3;
+        if (lum > 0.40)
+        {
+            double k = 0.40 / lum;
+            primary = (primary.Item1 * k, primary.Item2 * k, primary.Item3 * k);
         }
         return Color.FromRgb((byte)(primary.Item1 * 255),
                              (byte)(primary.Item2 * 255),
