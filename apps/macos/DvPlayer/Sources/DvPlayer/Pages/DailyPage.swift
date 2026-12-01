@@ -284,10 +284,10 @@ private struct DailyCard: View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack {
-                    // v3：16:9 横图卡（§6.5），横图优先、没横图时海报由
-                    // AmbientArtwork 居中 + 同源模糊铺底，不再是竖版裁切。
-                    AmbientArtwork(url: item.backdrop ?? item.poster,
-                                   fallbackText: item.title)
+                    // 竖版海报卡：按 2:3 裁切铺满，不留模糊边。
+                    // （v3 P4 曾改成 16:9 横卡 + 图居中 + 同源模糊铺底，
+                    // 竖海报两侧只剩糊图，用户 2026-12-01 要求改回。）
+                    DailyPoster(url: item.poster, title: item.title)
 
                     // hover 时压暗，给中间的行动图标腾出对比。
                     Color.black.opacity(hovering ? 0.34 : 0).animation(.easeOut(duration: 0.12),
@@ -301,9 +301,9 @@ private struct DailyCard: View {
                             .shadow(color: .black.opacity(0.5), radius: 6)
                     }
                 }
-                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .overlay(alignment: .topTrailing) {
-                    // 评分角标：v3 撤品牌黄，改图上玻璃白字 + 星标。
+                    // 评分角标：图上玻璃白字 + 星标（撤品牌黄，同 v3）。
                     if let badge {
                         HStack(spacing: 3) {
                             Image(systemName: "star.fill")

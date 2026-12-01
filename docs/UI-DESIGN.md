@@ -677,20 +677,19 @@ v2 的 56px 常驻图标栏撤了，内容区拿到整宽。v3.1 把开合改成
   Hero，只留进度条 / 选中态；
 - Windows 同构（b5491ee），两端 Hero 取数与轮播逻辑沿用 v2 §6.4。
 
-### 8.4 氛围卡：16:9 横图 + 两层伪模糊
+### 8.4 卡片画面：竖版海报裁切铺满
 
-继续观看 / 每日推荐这类横卡：**图居中不裁切 + 同源模糊铺底**——
-海报比例不一，裁成 16:9 会把人脸切掉，Apple TV 的做法就是保完整图。
-
-- **macOS**（`AmbientArtwork`）：低清缩略 + 高斯模糊铺底 + 原图居中；
-- **Windows**（P4，25af3e1）：模板里叠**两层 Image**——32px 低清图
-  `Stretch=Fill` 线性放大（`RenderOptions.BitmapScalingMode=Linear`）
-  当模糊底 + 原图 `Stretch=Uniform` 居中。低清图由 `AmbientCard.Tile()`
-  生成，走 `CardVisual.AmbientTile / AmbientFull` 两个绑定属性；
+- **每日推荐 = 竖版海报卡（2:3），图 `UniformToFill` 裁切铺满**。v3 P4 曾
+  把它改成 16:9 横卡 + 图居中 + 同源模糊铺底，但每日推荐的图源大多是竖
+  海报，放进 16:9 后两侧只剩拉伸的糊图（2026-12-01 用户报「图片都铺不满」），
+  已改回。评分 / 来源 / 在库角标仍走 `OnImage` 玻璃族；
+- **继续观看 / 首页横卡仍是 16:9 + 两层伪模糊**（`AmbientArtwork` /
+  `CardVisual.AmbientTile + AmbientFull`）：图居中不裁切 + 同源模糊铺底，
+  消灭黑边和灰底。这部分保留，不要跟着每日推荐一起改；
 - **坑（写死）**：WPF 的 `RenderTargetBitmap` 管线里
   `DrawingContext.DrawImage(BitmapSource)` 画不出主体层（黑底），
   位图预合成方案已毙，两层 Image 是定稿，不要有人再来试；
-- 豆瓣 feed 封面是 `s_ratio_poster`（~270px 宽），16:9 卡上主体糊：
+- 豆瓣 feed 封面是 `s_ratio_poster`（~270px 宽），放大后主体糊：
   集中升级同路径 `/view/photo/l/`（~1080px），失败回退原地址
   （Win `DailyService.UpgradeDouban`、mac `PosterStore`）；Win 解码
   限宽 `DecodePixelWidth=480` 控内存。
@@ -722,6 +721,7 @@ v2 的 56px 常驻图标栏撤了，内容区拿到整宽。v3.1 把开合改成
 | P3 | Hero 悬浮圆角卡 + 左下文案 + 白胶囊主按钮 | Windows | `b5491ee` |
 | P4 | 每日推荐 16:9 横图卡 + PosterStore 外链直连（UA+豆瓣 Referer） | macOS | `ffe0d64` |
 | P4 | 每日推荐 16:9 + 氛围卡两层 Image + 豆瓣 l 升级 | Windows | `25af3e1` |
+| P4+ | 每日推荐改回**竖版海报 2:3 裁切铺满**（16:9 居中版式两侧只剩糊图） | 双端 | 见下 |
 | P4+ | 豆瓣封面升级 l 大图 | macOS | `86d8947` |
 | P5 | 浅色巡检六页 + 左缘黑条修正（整窗垫底） | Windows | `179fb11` |
 | P5 | 浅色巡检（home / sources / records / search / settings） | macOS | — |

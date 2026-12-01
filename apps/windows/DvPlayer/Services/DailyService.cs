@@ -1154,9 +1154,6 @@ public sealed class DailyFeed
 /// <summary>推荐里的一条；匹配到的媒体源条目 id 有值就能直接进详情。</summary>
 public sealed class DailyItem : CardVisual
 {
-    /// <summary>16:9 横卡（同 mac DailyCard）：横图优先 + 模糊铺底。</summary>
-    protected override double? AmbientAspect => 16.0 / 9.0;
-
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
     public int? Year { get; set; }
@@ -1231,8 +1228,9 @@ public sealed class DailyItem : CardVisual
 
     public async Task LoadPosterAsync()
     {
-        // 横图优先；只有竖海报时 AmbientCard 居中 + 同源模糊铺底（同 mac）。
-        var url = BackdropUrl ?? PosterUrl;
+        // 竖版海报裁切铺满（2:3 卡）。v3 P4 曾改成「横图优先 + 模糊铺底」的
+        // 16:9 卡，竖海报两侧只剩糊图，用户 2026-12-01 要求改回。
+        var url = PosterUrl ?? BackdropUrl;
         if (string.IsNullOrWhiteSpace(url))
         {
             return;
