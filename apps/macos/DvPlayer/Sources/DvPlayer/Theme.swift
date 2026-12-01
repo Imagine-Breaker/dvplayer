@@ -230,11 +230,13 @@ struct Caption: View {
 struct Chip: View {
     let text: String
     var tint: Color = Theme.chip
+    /// 前景色：铺在沉浸大图上时要传亮色，默认是普通页面上的灰。
+    var ink: Color = Theme.muted
 
     var body: some View {
         Text(text)
             .font(.system(size: 12.5))
-            .foregroundStyle(Theme.muted)
+            .foregroundStyle(ink)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(tint, in: RoundedRectangle(cornerRadius: 5))

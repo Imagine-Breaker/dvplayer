@@ -374,7 +374,11 @@ struct DetailPage: View {
                 if !chips.isEmpty {
                     HStack(spacing: 8) {
                         ForEach(chips, id: \.self) { chip in
-                            Chip(text: chip, tint: hasBackdrop ? Color.white.opacity(0.2) : Theme.chip)
+                            // 白半透明底 + 灰字铺在大图上会被洗白看不清；
+                            // 有大图时用「加入收藏」同一配方（半透黑底 + 亮字）。
+                            Chip(text: chip,
+                                 tint: hasBackdrop ? Theme.surface.opacity(0.55) : Theme.chip,
+                                 ink: hasBackdrop ? Theme.text : Theme.muted)
                         }
                     }
                 }

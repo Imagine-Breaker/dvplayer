@@ -177,14 +177,16 @@ struct DailyDetailPage: View {
             }
 
             HStack(spacing: 8) {
+                // 沉浸大图上用「半透黑底 + 白字」，白半透明底 + 灰字会被大图洗白。
                 Chip(text: display.isSeries ? "剧集" : "电影",
-                     tint: Color.white.opacity(0.2))
+                     tint: Theme.surface.opacity(0.55), ink: .white.opacity(0.92))
                 if let rating = display.rating, rating > 0 {
                     Chip(text: ratingText(rating, count: display.ratingCount),
-                         tint: Theme.accent.opacity(0.24))
+                         tint: Theme.accent.opacity(0.24), ink: .white.opacity(0.92))
                 }
                 ForEach(Array(display.genres.prefix(3)), id: \.self) { genre in
-                    Chip(text: genre, tint: Color.white.opacity(0.14))
+                    Chip(text: genre, tint: Theme.surface.opacity(0.55),
+                         ink: .white.opacity(0.92))
                 }
             }
 
