@@ -294,8 +294,28 @@
                 <RectangleGeometry x:Name="HeroClipRect" Rect="0,0,1376,480" RadiusX="14" RadiusY="14" />
               </Grid.Clip>
 
+              <!--
+                Hero 底图分两层（对齐 mac 的 AmbientArtwork）：
+                底层同源图放大模糊铺满，负责填满左右两侧；上层完整图居中不裁切。
+                以前只有一层 Stretch=UniformToFill，16:9 的横版图放进 2.87:1 的
+                横幅里按宽度撑满，上下各裁掉一截，看起来像被放大了（用户报）。
+              -->
               <Border x:Name="HeroBackdrop" Background="{DynamicResource SurfaceBrush}"
                       RenderOptions.BitmapScalingMode="HighQuality" />
+              <Border x:Name="HeroBlur" Opacity="0.85" Visibility="Collapsed">
+                <Border.Effect>
+                  <BlurEffect Radius="48" KernelType="Gaussian" />
+                </Border.Effect>
+                <Border.Background>
+                  <ImageBrush Stretch="UniformToFill" />
+                </Border.Background>
+              </Border>
+              <Border x:Name="HeroFit" Visibility="Collapsed"
+                      RenderOptions.BitmapScalingMode="HighQuality">
+                <Border.Background>
+                  <ImageBrush Stretch="Uniform" />
+                </Border.Background>
+              </Border>
               <Border x:Name="HeroFade" Opacity="0"
                       RenderOptions.BitmapScalingMode="HighQuality" />
 

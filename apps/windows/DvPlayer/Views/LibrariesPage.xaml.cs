@@ -1206,7 +1206,7 @@ public partial class LibrariesPage : Page
 
         // 同一张图已经在背景上了，就不必再淡入一次（实时数据回来时会走这里）。
         if (hero.Id == _shownHeroId && hero.BackdropPath == _shownHeroPath &&
-            HeroBackdrop.Background is ImageBrush)
+            HeroFit.Background is ImageBrush)
         {
             return;
         }
@@ -1223,10 +1223,15 @@ public partial class LibrariesPage : Page
             return;
         }
 
-        var brush = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
-        brush.Freeze();
+        // 两层（同 mac AmbientArtwork）：底层放大模糊铺满，上层完整图居中不裁切。
+        // 单层 UniformToFill 会把 16:9 的横版图按宽度撑满 2.87:1 的横幅，
+        // 上下各裁掉一截，看起来就是「图被放大了」。
+        var blur = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
+        blur.Freeze();
+        var fit = new ImageBrush(bitmap) { Stretch = Stretch.Uniform };
+        fit.Freeze();
 
-        HeroFade.Background = brush;
+        HeroFade.Background = fit;
         HeroFade.BeginAnimation(OpacityProperty,
             new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(320))
             {
@@ -1240,7 +1245,10 @@ public partial class LibrariesPage : Page
         }
 
         // 动画结束把图落到下层，下一次还能从 0 淡入。
-        HeroBackdrop.Background = brush;
+        HeroBlur.Background = blur;
+        HeroBlur.Visibility = Visibility.Visible;
+        HeroFit.Background = fit;
+        HeroFit.Visibility = Visibility.Visible;
         _shownHeroId = hero.Id;
         _shownHeroPath = hero.BackdropPath;
         HeroFade.BeginAnimation(OpacityProperty, null);
