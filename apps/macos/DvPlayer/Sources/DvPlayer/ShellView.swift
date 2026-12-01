@@ -7,7 +7,7 @@ import DvCore
 ///
 /// 布局：内容（首页聚焦横幅、详情页大图）铺满整个窗口一直延伸到最左边；
 /// 导航收起时左上角只剩一颗玻璃胶囊（窗口按钮 + ☰），悬停 400ms 预览展开、
-/// ⌘. / ☰ 常驻展开——展开是**推挤**：正文左缘被 224px 面板推开（navSpring）。
+/// ⌘B / ☰ 常驻展开——展开是**推挤**：正文左缘被 224px 面板推开（navSpring）。
 /// 导航栏「透出 Hero」靠首页写进 `AppState.railArtwork` 的同源镜像层 +
 /// 窗口内模糊（`VisualEffectBackdrop`），颜色跟着画面走。
 struct ShellView: View {
@@ -119,19 +119,15 @@ struct ShellView: View {
     }
 }
 
-// MARK: - 导航栏（v3：收起成 ☰ 胶囊 + 224px 推挤面板）
+// MARK: - 导航栏（v3.1：☰ 胶囊 ⇄ 224px 推挤面板，纯点击开合）
 
-/// v3 导航外壳（docs/UI-DESIGN.md §6.10）：默认收起，左上角只剩一颗玻璃胶囊
-/// （窗口按钮 + ☰），正文全幅；悬停左缘区 400ms 临时预览展开，点 ☰ / ⌘.
-/// 常驻展开（记忆）。展开是**推挤**不是浮出：面板占 224px，正文左缘跟着
-/// Theme.navSpring 被推开。鼠标离开整个区域 320ms 宽限后收回预览。
+/// v3.1 导航外壳（docs/UI-DESIGN.md §8）：收起 = 左上角一颗玻璃胶囊
+/// （窗口按钮 + ☰），正文全幅；点 ☰ / ⌘B 展开（记忆），展开态点面板头部
+/// 的 ☰ / ⌘B 收回。**悬停不做预览展开**——面板能被悬停自动收回时，用户
+/// 找不到（也点不到）收回入口。展开是**推挤**不是浮出：面板占 224px，
+/// 正文左缘跟着 Theme.navSpring 被推开。
 private struct RailView: View {
     @EnvironmentObject private var state: AppState
-
-    /// 悬停状态机：胶囊和面板包在同一层裁剪命中区里，区宽随展开涨落，
-    /// 动画全程鼠标都留在同一个区，不存在「脚下换了块新面板、hover
-    /// 丢了又收回」的竞态。
-    @State private var hoverTask: Task<Void, Never>?
 
     private var open: Bool { state.railOpen }
 
@@ -141,52 +137,53 @@ private struct RailView: View {
                 // 收起 = 整块面板滑进左缘裁剪窗口外（不是裁剩一条）。
                 .offset(x: open ? 0 : -Theme.railExpandedWidth)
                 .animation(Theme.navSpring, value: open)
-                .onHover(perform: hoverChanged)
             // 展开时胶囊淡掉：面板头部自带窗口按钮，别出现两套红绿灯。
             pill
                 .opacity(open ? 0 : 1)
                 .animation(.easeInOut(duration: 0.18), value: open)
-                .onHover(perform: hoverChanged)
-            // 悬停触发条：收起只有贴边 24px——整列 136 宽的透明层会把
-            // Hero 左半的播放 / 详情按钮的点击一起吞掉。展开后盖住整面板。
-            Color.clear
-                .frame(width: open ? Theme.railExpandedWidth : Theme.hoverEdgeWidth)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .contentShape(Rectangle())
-                .onHover(perform: hoverChanged)
         }
         .frame(width: Theme.railExpandedWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .clipped()
-    }
-
-    /// 悬停状态机（三个区共用）：进 = 撤掉收回计时并驻留 400ms 预览展开；
-    /// 出 = 320ms 宽限后收回。区与区之间挪动时 leave 先于 enter 触发，
-    /// 宽限足够接上，不会出现「脚下换面板 → hover 丢 → 收回」的竞态。
-    private func hoverChanged(_ inside: Bool) {
-        hoverTask?.cancel()
-        guard !state.railPinned else { return }
-        if inside {
-            // 驻留 400ms 才预览展开：斜着路过一眼不该惊动正文。
-            hoverTask = Task {
-                try? await Task.sleep(nanoseconds: 400_000_000)
-                if !Task.isCancelled { state.railPreview = true }
+        .background(
+            // 全局开合快捷键（v3.1）：⌘B 为主、⌘. 保留。挂在裁剪层外的
+            // 辅助按钮上——⌘. 原来挂胶囊，展开态胶囊淡到 0 还能不能抢键
+            // 看响应链细节，这里永远在窗口响应链里。
+            HStack(spacing: 0) {
+                Button("") { state.railOpen.toggle() }
+                    .keyboardShortcut("b", modifiers: .command)
+                Button("") { state.railOpen.toggle() }
+                    .keyboardShortcut(".", modifiers: .command)
             }
-        } else {
-            hoverTask = Task {
-                try? await Task.sleep(nanoseconds: 320_000_000)
-                if !Task.isCancelled { state.railPreview = false }
-            }
-        }
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .accessibilityHidden(true)
+        )
     }
 
     /// 展开面板：固定 224 宽，外层窗口级裁剪把它横向推入 / 抽出。
     private var panel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // 没有标题栏，三个窗口按钮自己画（系统红绿灯在这种窗型下会淡掉）。
-            WindowControls()
-                .padding(.leading, 18)
-                .padding(.top, 18)
+            // 头部：没有标题栏，三个窗口按钮自己画（系统红绿灯在这种窗型下
+            // 会淡掉）；右侧 ☰ = 展开态的鼠标收回入口（v3.1 纯点击开合）。
+            HStack(spacing: 8) {
+                WindowControls()
+                Spacer(minLength: 8)
+                Button {
+                    state.railOpen = false
+                } label: {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                        .frame(width: 30, height: 30)
+                        .contentShape(RoundedRectangle(cornerRadius: Theme.radiusControl))
+                }
+                .buttonStyle(.plain)
+                .help("收起导航栏（⌘B）")
+            }
+            .padding(.leading, 18)
+            .padding(.trailing, 12)
+            .padding(.top, 18)
 
             nav
                 .padding(.horizontal, 10)
@@ -208,10 +205,6 @@ private struct RailView: View {
 
             status
                 .padding(.horizontal, 20)
-                .padding(.bottom, 6)
-
-            pinButton
-                .padding(.horizontal, 10)
                 .padding(.bottom, 14)
         }
         .frame(width: Theme.railExpandedWidth)
@@ -254,10 +247,7 @@ private struct RailView: View {
             WindowControls()
 
             Button {
-                // 先清悬停预览，展开与否完全交给 railPinned，避免残留预览
-                // 让「解除钉住」之后面板收不回去。
-                state.railPreview = false
-                state.railPinned.toggle()
+                state.railOpen.toggle()
             } label: {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 13, weight: .medium))
@@ -270,9 +260,7 @@ private struct RailView: View {
                     .contentShape(RoundedRectangle(cornerRadius: Theme.radiusControl))
             }
             .buttonStyle(.plain)
-            .help("展开导航栏（⌘.）")
-            // ⌘. 挂在胶囊上：面板可能被裁剪到 0 宽，裁剪掉的按钮抢不到键。
-            .keyboardShortcut(".", modifiers: .command)
+            .help("展开导航栏（⌘B）")
         }
         .padding(.horizontal, 13)
         .frame(height: 36)
@@ -380,37 +368,6 @@ private struct RailView: View {
                 .help("发现新版本 v\(update.version)，点开「设置 → 关于」下载")
             }
         }
-    }
-
-    /// 图钉：常驻开合，`⌘.` 同效（快捷键挂在收起胶囊上），状态写本地下次启动生效。
-    private var pinButton: some View {
-        Button {
-            let pinning = !state.railPinned
-            state.railPinned = pinning
-            // 解钉时鼠标就悬在面板里：转成预览继续开着，鼠标移出再收。
-            state.railPreview = !pinning
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: state.railPinned ? "pin.fill" : "pin")
-                    .font(.system(size: 13))
-                    .frame(width: 16)
-                Text("保持展开")
-                    .font(.system(size: 13.5))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(state.railPinned ? Theme.accentInk : Theme.muted)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.radiusControl)
-                    .fill(state.railPinned ? Theme.accentSoft : .clear)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("钉住导航栏（⌘.）")
     }
 
     // 拖动排序的临时状态（和展开面板里的服务器行共用）。

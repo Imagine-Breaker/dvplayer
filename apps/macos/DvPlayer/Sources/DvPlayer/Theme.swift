@@ -127,8 +127,6 @@ enum Theme {
     // 结构与间距（v3：默认收起的导航 + ☰ 胶囊）。
     /// 展开面板宽度（v3：216 → 224，8pt 网格）。
     static let railExpandedWidth: CGFloat = 224
-    /// 收起态贴左缘的悬停触发条宽度（驻留 400ms 预览展开）。
-    static let hoverEdgeWidth: CGFloat = 24
     /// 顶栏 / 沉浸页第一行在收起态给导航胶囊让出的左边距。
     static let pillReservedLeading: CGFloat = 144
     /// 导航展开 / 收起的 spring（1.28 轻微过冲，推挤有弹性）。

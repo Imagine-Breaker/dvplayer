@@ -37,21 +37,17 @@ final class AppState: ObservableObject {
     /// 顶栏全局搜索的词。搜索页直接绑它；在别的页敲字会切到搜索页。
     @Published var searchText: String
 
-    /// 导航栏常驻展开（v3 默认收起；⌘. / 面板图钉切换，写本地下次启动生效）。
-    @Published var railPinned: Bool {
+    /// 导航面板是否展开（v3.1：☰ 胶囊 / 面板头部 ☰ / ⌘B 点击切换，无悬停
+    /// 预览；写本地下次启动生效）。存储键沿用 railPinned：v3 的「钉住」
+    /// 语义现在就是展开态本身。
+    @Published var railOpen: Bool {
         didSet {
-            if railPinned != oldValue {
-                settings.railPinned = railPinned
+            if railOpen != oldValue {
+                settings.railPinned = railOpen
                 settings.save()
             }
         }
     }
-
-    /// 悬停预览展开（400ms 驻留触发，不持久化）。
-    @Published var railPreview = false
-
-    /// 面板现在是否占位：常驻或悬停预览都算。
-    var railOpen: Bool { railPinned || railPreview }
 
     /// 首页当前聚焦横幅的图：导航栏玻璃「透出 Hero」用的同源镜像层读它。
     @Published var railArtwork: String?
@@ -111,7 +107,7 @@ final class AppState: ObservableObject {
         }
         self.scope = scope
         searchText = loaded.searchKeyword ?? ""
-        railPinned = loaded.railPinned
+        railOpen = loaded.railPinned
     }
 
     /// 截图巡检：`DVPLAYER_PAGE=search` 直接落在某一页，省得用合成点击切页。
