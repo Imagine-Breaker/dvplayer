@@ -101,6 +101,10 @@ public partial class PlayWindow : Window
     private int _loggedSubtitle = -1;
     private readonly List<MpvTrack> _audioTracks = new();
     private readonly List<MpvTrack> _subtitleTracks = new();
+    /// <summary>辅字幕（双语）的轨道 id：-1 = 关。占 mpv 的 `secondary-sid`。</summary>
+    private int _secondarySubtitleId = -1;
+    /// <summary>主字幕轨道 id：-1 = 关。mpv 的 `track.Selected` 在切换后不会立刻刷新，本地记一份。</summary>
+    private int _primarySubtitleId = -1;
     /// <summary>音轨 / 字幕各自套用一次。字幕轨常常比音轨晚到，不能合并成一个标志。</summary>
     private bool _audioPrefsApplied;
     private bool _subtitlePrefsApplied;
@@ -719,6 +723,45 @@ public partial class PlayWindow : Window
         window.AttachSurface(owner);
         window.Show();
         window.BeginPlayback(source, 0);
+        return window;
+    }
+
+    /// <summary>
+    /// 直接播一个本地文件（不进媒体库）：自检 / 排障用。
+    /// 字幕、音轨这些和片源无关的能力，用一条造出来的样片验最省事。
+    /// </summary>
+    public static PlayWindow OpenFile(Window? owner, string path, double start = 0)
+    {
+        var source = new PlaySourceDto(
+            $"file:{path}",
+            Path.GetFileNameWithoutExtension(path),
+            path,
+            new List<HttpHeaderDto>(),
+            true,
+            false,
+            string.Empty,
+            null,
+            null,
+            null,
+            (long)Math.Max(0, start),
+            0L,
+            null,
+            null,
+            null,
+            null,
+            false,
+            null,
+            null,
+            new List<AudioTrackDto>(),
+            new List<SubtitleTrackDto>());
+
+        Trace.Write($"file open {Path.GetFileName(path)} start={start:0}");
+
+        var window = new PlayWindow(source, start);
+        window._started = true;
+        window.AttachSurface(owner);
+        window.Show();
+        window.BeginPlayback(source, start);
         return window;
     }
 
@@ -1996,7 +2039,7 @@ public partial class PlayWindow : Window
                      "audio-device-list", "audio-device", "audio-spdif",
                      "target-colorspace-hint", "current-tracks/video", "video-params",
                      "vo-configured", "video-frame-info", "estimated-vf-fps", "video-bitrate",
-                     "paused-for-cache", "disc-menu-active",
+                     "paused-for-cache", "disc-menu-active", "sid", "secondary-sid",
                  })
         {
             ipc.Observe(name);
@@ -2207,6 +2250,21 @@ public partial class PlayWindow : Window
                     ParseTracks(value);
                     break;
 
+                // 主字幕 id 以 mpv 的 `sid` 为准：`track-list` 里的 `selected`
+                // 会把辅字幕也算进去（双字幕时两条都是 selected）。
+                case "sid":
+                    _primarySubtitleId = TrackIdFrom(value);
+                    _loggedSubtitle = -2;
+                    break;
+
+                case "secondary-sid":
+                    if (TrackIdFrom(value) <= 0 && _secondarySubtitleId >= 0)
+                    {
+                        // 槽位被 mpv 自己清了（换集 / 弹幕让位），状态跟着走。
+                        _secondarySubtitleId = -1;
+                    }
+                    break;
+
                 case "path":
                     // 文件加载完才加同目录字幕：连上管道就加会被 mpv 丢掉。
                     if (value.ValueKind == JsonValueKind.String &&
@@ -2372,6 +2430,17 @@ public partial class PlayWindow : Window
                 ? exact
                 : element.TryGetDouble(out var approx) ? (int)Math.Round(approx) : null
             : null;
+
+    /// <summary>mpv 属性里的轨道 id（数字，或 "no" 表示关）。</summary>
+    private static int TrackIdFrom(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var id))
+        {
+            return id;
+        }
+
+        return -1;
+    }
 
     /// <summary>
     /// 服务端外挂字幕：按接口地址逐张下载到缓存，再交给 mpv。
@@ -2567,8 +2636,21 @@ public partial class PlayWindow : Window
 
         _subtitleTracks.AddRange(subtitles);
 
+        // 主字幕以 `sid` 为准；`track-list` 的 `selected` 在双字幕时会把辅字幕也算进来。
+        // 只在 `sid` 还没有值（或那条轨已经不在了）时才用它兜底。
+        if (!_subtitleTracks.Any(t => t.Id == _primarySubtitleId))
+        {
+            _primarySubtitleId = _subtitleTracks.FirstOrDefault(t => t.Selected)?.Id ?? -1;
+        }
+
+        // 辅字幕那条轨不在了（换集 / 重新加载字幕）：清掉状态，别让菜单勾着一个幽灵。
+        if (_secondarySubtitleId >= 0 && !_subtitleTracks.Any(t => t.Id == _secondarySubtitleId))
+        {
+            _secondarySubtitleId = -1;
+        }
+
         // 有一条字幕被选中时记一笔，用来确认自动选字幕真的生效。
-        if (_subtitleTracks.FirstOrDefault(t => t.Selected) is { } chosen &&
+        if (_subtitleTracks.FirstOrDefault(t => t.Id == _primarySubtitleId) is { } chosen &&
             chosen.Id != _loggedSubtitle)
         {
             _loggedSubtitle = chosen.Id;
@@ -2577,12 +2659,20 @@ public partial class PlayWindow : Window
         }
 
         // 刚 sub-add 进来的弹幕：绑定成第二字幕，别抢主字幕。
+        // 辅字幕开着时让位——它先占了 secondary-sid（后开的赢）。
         if (danmaku is not null)
         {
             _danmakuTrackId = danmaku.Id;
-            if (_danmakuEnabled && danmaku.Id != _danmakuBoundTrack)
+            if (_danmakuEnabled && _secondarySubtitleId >= 0)
+            {
+                Trace.Write("danmaku skipped: secondary subtitle holds the slot");
+            }
+            else if (_danmakuEnabled && danmaku.Id != _danmakuBoundTrack)
             {
                 _danmakuBoundTrack = danmaku.Id;
+                // 换集后 mpv 的选项还留着上一集的辅字幕样式（0.8 / pos 90 /
+                // override=scale），挂弹幕前先还原，否则弹幕会跟着变小。
+                ResetSecondarySubtitleStyle();
                 _ipc?.Command("set_property", "secondary-sid", danmaku.Id);
                 if (_sidBeforeDanmaku == 0)
                 {
@@ -2666,7 +2756,8 @@ public partial class PlayWindow : Window
         if (_subtitleTracks.Any(t => !string.IsNullOrEmpty(t.Language) ||
                                      !string.IsNullOrEmpty(t.Title)))
         {
-            var mpvDefault = _subtitleTracks.FirstOrDefault(t => t.Selected);
+            var mpvDefault = _subtitleTracks.FirstOrDefault(t => t.Id == _primarySubtitleId)
+                             ?? _subtitleTracks.FirstOrDefault(t => t.Selected);
             var mpvSimplified = _subtitleTracks.FirstOrDefault(t =>
                 TrackPrefs.IsSimplified(t.Language, t.Title));
             var mpvTraditional = _subtitleTracks.FirstOrDefault(t =>
@@ -2677,7 +2768,7 @@ public partial class PlayWindow : Window
             if (mpvChosen is not null)
             {
                 _subtitlePrefsApplied = true;
-                _ipc.Command("set_property", "sid", mpvChosen.Id);
+                SetPrimarySubtitle(mpvChosen.Id);
                 Trace.Write($"subtitle resolve mpv id={mpvChosen.Id} " +
                             $"lang={mpvChosen.Language ?? "-"} " +
                             $"title={mpvChosen.Title ?? "-"}");
@@ -2698,7 +2789,7 @@ public partial class PlayWindow : Window
         // 播放页里手动选过：按服务器字幕表的下标对到 mpv 轨。
         if (saved is { } manual)
         {
-            _ipc.Command("set_property", "sid", SubtitleSid(manual));
+            SetPrimarySubtitle(SubtitleSid(manual));
             Trace.Write($"subtitle saved index={manual} sid={SubtitleSid(manual)}");
             return;
         }
@@ -2713,7 +2804,7 @@ public partial class PlayWindow : Window
                         $"mpv={_subtitleTracks.Count}");
             if (index != TrackPrefs.SubtitleOff)
             {
-                _ipc.Command("set_property", "sid", SubtitleSid(index));
+                SetPrimarySubtitle(SubtitleSid(index));
                 return;
             }
         }
@@ -2722,7 +2813,7 @@ public partial class PlayWindow : Window
         if (_subtitleTracks.FirstOrDefault(t => TrackPrefs.IsChinese(t.Language, t.Title))
                  is { } chinese)
         {
-            _ipc.Command("set_property", "sid", chinese.Id);
+            SetPrimarySubtitle(chinese.Id);
             Trace.Write($"subtitle auto zh id={chinese.Id} lang={chinese.Language} " +
                         $"title={chinese.Title}");
         }
@@ -2800,6 +2891,13 @@ public partial class PlayWindow : Window
     private void ReportProgress(
         double position, double duration, bool stopped = false, bool wait = false)
     {
+        // 自检用的本地文件（`file:` 前缀）不是媒体库条目：服务端没这条记录，
+        // 也别往本地进度里塞假条目。
+        if (_itemId.StartsWith("file:", StringComparison.Ordinal))
+        {
+            return;
+        }
+
         // 媒体库里的本地条目：进度仍然写核心，只是影片本身要走原盘流程。
         if (!string.IsNullOrEmpty(_coreItemId))
         {
@@ -3055,6 +3153,10 @@ public partial class PlayWindow : Window
         if (DanmakuActive)
         {
             chips.Add(_danmakuCount > 0 ? $"弹幕 {_danmakuCount}" : "弹幕");
+        }
+        else if (_secondarySubtitleId >= 0)
+        {
+            chips.Add("双语");
         }
 
         foreach (var chip in chips)
@@ -3529,7 +3631,8 @@ public partial class PlayWindow : Window
 
     private ContextMenu OpenSubtitleMenu(FrameworkElement? anchor = null)
     {
-        var anySelected = _subtitleTracks.Any(t => t.Selected);
+        // 主字幕只认 `sid`：双字幕时 `track-list` 会把主、辅两条都标成 selected。
+        var anySelected = _primarySubtitleId > 0;
         var choices = new List<(string Label, bool Selected, Action Action)>
         {
             ("关闭字幕", !anySelected, TurnSubtitlesOff),
@@ -3572,17 +3675,206 @@ public partial class PlayWindow : Window
         {
             var track = _subtitleTracks[i];
             var position = i;
-            choices.Add((labels[i], track.Selected, (Action)(() => SelectSubtitle(position))));
+            choices.Add((labels[i], track.Id == _primarySubtitleId,
+                (Action)(() => SelectSubtitle(position))));
         }
 
         Trace.Write("submenu labels=" + string.Join(";", labels));
 
-        return OpenMenu(anchor ?? SubtitleButton, choices);
+        // 辅字幕（双语）需要二级菜单，和上面扁平的字幕列表分开建。
+        return OpenSubtitleMenu(anchor ?? SubtitleButton, choices, labels);
+    }
+
+    /// <summary>
+    /// 字幕菜单：主字幕列表 + 「辅字幕」子菜单。
+    /// 辅字幕走 mpv 的 `secondary-sid`，和主字幕同时显示，字号小一档
+    /// （`secondary-sub-scale` 0.8）；同一轨不能选两次，列表里剔掉主字幕。
+    /// </summary>
+    private ContextMenu OpenSubtitleMenu(
+        FrameworkElement anchor,
+        List<(string Label, bool Selected, Action Action)> choices,
+        IReadOnlyList<string> labels)
+    {
+        _openMenu?.IsOpen = false;
+
+        var menu = new ContextMenu
+        {
+            Style = (Style)FindResource("DarkContextMenu"),
+            PlacementTarget = anchor,
+            Placement = PlacementMode.Top,
+        };
+
+        foreach (var choice in choices)
+        {
+            if (choice.Label == "-")
+            {
+                menu.Items.Add(new Separator
+                {
+                    Style = (Style)FindResource("DarkMenuSeparator"),
+                });
+                continue;
+            }
+
+            menu.Items.Add(BuildMenuItem(choice.Label, choice.Selected, choice.Action));
+        }
+
+        // 辅字幕子菜单：只在有其它轨可选时才出现。
+        var primaryIndex = _subtitleTracks.FindIndex(t => t.Id == _primarySubtitleId);
+        var candidates = _subtitleTracks
+            .Select((track, index) => (track, index))
+            .Where(pair => pair.index != primaryIndex)
+            .ToList();
+
+        if (_subtitleTracks.Count > 1)
+        {
+            menu.Items.Add(new Separator
+            {
+                Style = (Style)FindResource("DarkMenuSeparator"),
+            });
+
+            var secondary = new MenuItem
+            {
+                Header = "辅字幕",
+                Style = (Style)FindResource("DarkMenuItem"),
+            };
+
+            secondary.Items.Add(BuildMenuItem(
+                "关闭辅字幕", _secondarySubtitleId < 0, () => SelectSecondarySubtitle(-1)));
+
+            foreach (var (track, index) in candidates)
+            {
+                var id = track.Id;
+                var label = index < labels.Count ? labels[index] : track.Describe();
+                secondary.Items.Add(BuildMenuItem(
+                    label, _secondarySubtitleId == id, () => SelectSecondarySubtitle(id)));
+            }
+
+            menu.Items.Add(secondary);
+        }
+
+        _openMenu = menu;
+        menu.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_openMenu, menu))
+            {
+                _openMenu = null;
+            }
+        };
+        menu.IsOpen = true;
+        return menu;
+    }
+
+    /// <summary>菜单项：选中态用主色勾，样式跟 OpenMenu 里的一致。</summary>
+    private MenuItem BuildMenuItem(string label, bool selected, Action action)
+    {
+        var item = new MenuItem
+        {
+            Header = label,
+            Style = (Style)FindResource("DarkMenuItem"),
+        };
+
+        if (selected)
+        {
+            item.Icon = new TextBlock
+            {
+                Text = "\uE73E",
+                FontFamily = (FontFamily)FindResource("IconFont"),
+                FontSize = 12,
+                Foreground = (Brush)FindResource("AccentBrush"),
+            };
+        }
+
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    /// <summary>
+    /// 选辅字幕（双语）：<paramref name="id"/> &lt; 0 = 关闭。
+    /// 弹幕和辅字幕共用 mpv 的 `secondary-sid` 槽，后开的赢——
+    /// 开辅字幕会关掉弹幕，开弹幕会关掉辅字幕，都弹提示说明原因。
+    /// </summary>
+    private void SelectSecondarySubtitle(int id)
+    {
+        // 同一轨当辅字幕没意义（同一句话叠两层）。
+        if (id >= 0 && id == _primarySubtitleId)
+        {
+            return;
+        }
+
+        if (id < 0)
+        {
+            _secondarySubtitleId = -1;
+            // 弹幕开着的话，关辅字幕不该顺手把弹幕也关掉——重新挂回弹幕轨。
+            if (_danmakuEnabled && _danmakuBoundTrack > 0)
+            {
+                _ipc?.Command("set_property", "secondary-sid", _danmakuBoundTrack);
+                ResetSecondarySubtitleStyle();
+            }
+            else
+            {
+                _ipc?.Command("set_property", "secondary-sid", "no");
+                ResetSecondarySubtitleStyle();
+            }
+            return;
+        }
+
+        // 后开的赢：辅字幕要占 `secondary-sid`，弹幕先让位。
+        if (_danmakuEnabled)
+        {
+            SetDanmaku(false);
+            ShowToast("弹幕已关闭：辅字幕要占用同一条字幕槽");
+        }
+
+        _secondarySubtitleId = id;
+        // 内嵌 ASS / PGS 只在 override 不是 no 时才吃 scale / pos；
+        // SRT 转出来的 ASS 本来就强制覆盖，改这个不影响。
+        // 先摆好样式再挂轨，免得先按脚本原样闪一帧。
+        _ipc?.Command("set_property", "secondary-sub-ass-override", "scale");
+        _ipc?.Command("set_property", "secondary-sub-scale", "0.8");
+        _ipc?.Command("set_property", "secondary-sub-pos", "90");
+        _ipc?.Command("set_property", "secondary-sub-visibility", "yes");
+        _ipc?.Command("set_property", "secondary-sid", id);
+        Trace.Write($"secondary subtitle id={id}");
+    }
+
+    /// <summary>
+    /// 把 `secondary-sid` 槽的字号 / 位置 / 样式覆盖还原成 mpv 默认。
+    /// 弹幕 ASS 要占槽时用：辅字幕留下的 0.8 缩放和 scale 覆盖不能带过去。
+    /// </summary>
+    private void ResetSecondarySubtitleStyle()
+    {
+        _ipc?.Command("set_property", "secondary-sub-ass-override", "no");
+        _ipc?.Command("set_property", "secondary-sub-scale", "1");
+        _ipc?.Command("set_property", "secondary-sub-pos", "100");
+    }
+
+    /// <summary>
+    /// 自动选主字幕（偏好 / 服务器表 / 中文兜底都走这里）。
+    /// 和手动选一样，选中的轨不能同时又当辅字幕——否则同一句话会叠两层。
+    /// </summary>
+    private void SetPrimarySubtitle(object sid)
+    {
+        // 让位同样要在设 `sid` 之前：mpv 不接受把已被 `secondary-sid`
+        // 选中的轨再设成主字幕，命令会被静默拒绝。
+        if (sid is int target && _secondarySubtitleId == target)
+        {
+            SelectSecondarySubtitle(-1);
+        }
+
+        _ipc?.Command("set_property", "sid", sid);
+        if (sid is not int id)
+        {
+            // "auto"：具体是哪条轨等 mpv 的 `sid` 事件回报。
+            return;
+        }
+
+        _primarySubtitleId = id;
     }
 
     private void TurnSubtitlesOff()
     {
         _ipc?.Command("set_property", "sid", "no");
+        _primarySubtitleId = -1;
         TrackPrefs.SetSubtitle(_itemId, TrackPrefs.SubtitleOff);
     }
 
@@ -3593,7 +3885,18 @@ public partial class PlayWindow : Window
             return;
         }
 
-        _ipc?.Command("set_property", "sid", _subtitleTracks[index].Id);
+        var id = _subtitleTracks[index].Id;
+
+        // 让位必须在设主字幕之前：mpv 会拒绝把已被 `secondary-sid` 选中的轨
+        // 再设成 `sid`（"Track N is already selected"），命令静默无效，
+        // 结果就是主字幕没切过去、辅字幕还消失了。
+        if (_secondarySubtitleId == id)
+        {
+            SelectSecondarySubtitle(-1);
+        }
+
+        _ipc?.Command("set_property", "sid", id);
+        _primarySubtitleId = id;
         TrackPrefs.SetSubtitle(_itemId, index);
     }
 
@@ -4403,9 +4706,24 @@ public partial class PlayWindow : Window
         settings.DanmakuEnabled = enabled;
         settings.Save();
 
+        // 让位时弹的是「辅字幕已关闭…」，别再被常规提示盖掉。
+        var yielded = false;
+
         if (enabled)
         {
             Trace.Write("danmaku enabled");
+            // 后开的赢：弹幕要占 `secondary-sid`，辅字幕先让位。
+            if (_secondarySubtitleId >= 0)
+            {
+                _secondarySubtitleId = -1;
+                // 真正把槽位让出来，否则弹幕轨挂上去之前辅字幕还显示着。
+                _ipc?.Command("set_property", "secondary-sid", "no");
+                ShowToast("辅字幕已关闭：弹幕要占用同一条字幕槽");
+                yielded = true;
+            }
+            // 弹幕 ASS 要占这个槽：辅字幕留下的 0.8 缩放 / scale 覆盖要还原，
+            // 否则弹幕会一起被缩小。
+            ResetSecondarySubtitleStyle();
             if (_danmakuTrackId > 0)
             {
                 // 这一集之前已经加过弹幕轨，直接挂回第二字幕。
@@ -4421,8 +4739,10 @@ public partial class PlayWindow : Window
         {
             Trace.Write("danmaku disabled");
             _danmakuCts?.Cancel();
-            _ipc?.Command("set_property", "secondary-sid", "no");
             _danmakuBoundTrack = -1;
+
+            // 开弹幕时辅字幕已经被关掉了（后开的赢），这里只需要清空槽位。
+            _ipc?.Command("set_property", "secondary-sid", "no");
 
             // 加弹幕时把主字幕可能的「未选」状态改过，关掉时按记下的值还原。
             if (_sidBeforeDanmaku > 0)
@@ -4431,7 +4751,10 @@ public partial class PlayWindow : Window
             }
         }
 
-        ShowToast(enabled ? "弹幕：开" : "弹幕：关");
+        if (!yielded)
+        {
+            ShowToast(enabled ? "弹幕：开" : "弹幕：关");
+        }
         UpdateChips();
         SyncDanmakuButton();
         ShowChrome();
@@ -4442,7 +4765,9 @@ public partial class PlayWindow : Window
     /// <summary>真正出画 5 秒后才算开始看：加载慢、拖进度都不该报 scrobble。</summary>
     private void TraktStartIfNeeded()
     {
+        // 自检用的本地文件不是真实条目，别拿文件名去 Trakt 搜。
         if (!_traktEnabled || _traktState != "idle" || _paused || _eof ||
+            _itemId.StartsWith("file:", StringComparison.Ordinal) ||
             _position <= 5 || EffectiveDuration <= 1)
         {
             return;
@@ -4709,7 +5034,7 @@ public partial class PlayWindow : Window
             _danmakuCount = comments.Count;
             _danmakuTrackId = -1;
             _danmakuBoundTrack = -1;
-            _sidBeforeDanmaku = _subtitleTracks.FirstOrDefault(t => t.Selected)?.Id ?? 0;
+            _sidBeforeDanmaku = _primarySubtitleId > 0 ? _primarySubtitleId : 0;
 
             // auto：别抢主字幕；加完 track-list 会推一次，ParseTracks 里挂 secondary-sid。
             _ipc?.Command("sub-add", _danmakuFile, "auto");
@@ -4840,7 +5165,7 @@ public partial class PlayWindow : Window
             }
 
             _ipc?.Command("sub-add", path.Replace('\\', '/'), "select");
-            if (DanmakuActive && _danmakuTrackId > 0)
+            if (DanmakuActive && _danmakuTrackId > 0 && _secondarySubtitleId < 0)
             {
                 _ipc?.Command("set_property", "secondary-sid", _danmakuTrackId);
             }
@@ -5095,6 +5420,8 @@ public partial class PlayWindow : Window
         _danmakuCount = 0;
         _danmakuBoundTrack = -1;
         _danmakuTrackId = -1;
+        _secondarySubtitleId = -1;
+        _primarySubtitleId = -1;
         _danmakuCts?.Cancel();
         SkipOutroButton.Visibility = Visibility.Collapsed;
 
@@ -6405,6 +6732,96 @@ public partial class PlayWindow : Window
 
     /// <summary>截图巡检用：直接打开字幕菜单（验证「语言 · 标题」文案）。</summary>
     public ContextMenu? OpenSubtitleMenuForShot() => OpenSubtitleMenu();
+
+    /// <summary>
+    /// 自检双字幕：把第一条非当前主字幕的轨挂成辅字幕，返回结果描述。
+    /// 没有第二条轨时返回 null（片源只有一条字幕，验不了）。
+    /// </summary>
+    public string? SelectSecondarySubtitleForShot()
+    {
+        var candidate = _subtitleTracks.FirstOrDefault(t => t.Id != _primarySubtitleId);
+        if (candidate is null)
+        {
+            Trace.Write($"bilingual: only {_subtitleTracks.Count} subtitle track(s), " +
+                        $"primary={_primarySubtitleId}");
+            return null;
+        }
+
+        SelectSecondarySubtitle(candidate.Id);
+        UpdateChips();
+        return $"bilingual primary={_primarySubtitleId} secondary={_secondarySubtitleId} " +
+               $"tracks={_subtitleTracks.Count}";
+    }
+
+    /// <summary>
+    /// 自检：让 mpv 把当前画面（含字幕渲染）截成一张图。
+    /// `screenshot-to-file ... window` 才是「所见即所得」，`video` 模式不带字幕。
+    /// </summary>
+    public bool SaveVideoFrameWithSubsForShot(string file)
+    {
+        if (_ipc is null || string.IsNullOrWhiteSpace(file))
+        {
+            return false;
+        }
+
+        try
+        {
+            var folder = Path.GetDirectoryName(file);
+            if (!string.IsNullOrWhiteSpace(folder))
+            {
+                Directory.CreateDirectory(folder);
+            }
+
+            _ipc.Command("screenshot-to-file", file.Replace('\\', '/'), "window");
+            Trace.Write("frame-with-subs " + file);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Trace.Write("frame-with-subs failed: " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>自检用：关掉辅字幕，确认槽位释放。</summary>
+    public string ClearSecondarySubtitleForShot()
+    {
+        SelectSecondarySubtitle(-1);
+        UpdateChips();
+        return $"bilingual cleared primary={_primarySubtitleId} " +
+               $"secondary={_secondarySubtitleId} danmaku={DanmakuActive}";
+    }
+
+    /// <summary>
+    /// 自检「后开的赢」：辅字幕占着槽时开弹幕，辅字幕应当让位。
+    /// </summary>
+    public string DanmakuTakesSlotForShot()
+    {
+        SetDanmaku(true);
+        UpdateChips();
+        return $"danmaku took slot primary={_primarySubtitleId} " +
+               $"secondary={_secondarySubtitleId} danmaku={DanmakuActive}";
+    }
+
+    /// <summary>
+    /// 自检：把当前辅字幕那条轨切成主字幕——验证让位先于设 `sid`
+    /// （mpv 会拒绝已被 `secondary-sid` 选中的轨，命令静默无效）。
+    /// </summary>
+    public string PromoteSecondaryForShot()
+    {
+        var secondary = _secondarySubtitleId;
+        var index = secondary >= 0
+            ? _subtitleTracks.FindIndex(t => t.Id == secondary)
+            : -1;
+        if (index < 0)
+        {
+            return $"promote skipped secondary={secondary}";
+        }
+
+        SelectSubtitle(index);
+        return $"promote secondary={secondary} primary={_primarySubtitleId} " +
+               $"of {_subtitleTracks.Count}";
+    }
 
     /// <summary>截图巡检用：打开「更多」菜单。</summary>
     public ContextMenu OpenMoreMenuForShot() => OpenMoreMenu();

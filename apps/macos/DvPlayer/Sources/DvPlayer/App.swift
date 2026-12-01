@@ -636,6 +636,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     session.selectSubtitle(session.subtitleTracks[index].id)
                 }
                 NSLog("[PlayTest] subtitle=\(index) -> \(session.selectedSubtitleId) of \(session.subtitleTracks.count)")
+            case "secondary":
+                // 辅字幕（双语）：-1 = 关，N = 第 N 条轨道。
+                let index = Int(parts.count > 1 ? parts[1] : "") ?? 0
+                if index < 0 {
+                    session.selectSecondarySubtitle(0)
+                } else if session.subtitleTracks.indices.contains(index) {
+                    session.selectSecondarySubtitle(session.subtitleTracks[index].id)
+                }
+                NSLog("[PlayTest] secondary=\(index) -> \(session.selectedSecondarySubtitleId) "
+                      + "primary=\(session.selectedSubtitleId) of \(session.subtitleTracks.count)")
             case "audioout":
                 NSLog("[PlayTest] audio devices=\(session.audioDevices.count) "
                       + "current=\(session.audioDevice.isEmpty ? "-" : session.audioDevice) "
