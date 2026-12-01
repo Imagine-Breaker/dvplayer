@@ -458,7 +458,7 @@ private fun LibraryList(
     }
 }
 
-private fun busyOf(repo: PhoneRepository, id: String, conn: SourceConnection?): Boolean =
+internal fun busyOf(repo: PhoneRepository, id: String, conn: SourceConnection?): Boolean =
     (repo.connecting && conn == null) || id in repo.reconnecting
 
 // ------------------------------------------------------------------ 卡片
@@ -654,7 +654,7 @@ private fun SourceListRow(
 
 /** 卡片底：深色是「比页面亮一档 + 左上角一团源色」，浅色是白卡 + 更淡的源色。 */
 @Composable
-private fun Modifier.sourceCardSurface(tint: Color, shape: RoundedCornerShape): Modifier {
+internal fun Modifier.sourceCardSurface(tint: Color, shape: RoundedCornerShape): Modifier {
     val p = DvTheme.palette
     val tintAlpha = if (p.isDark) 0.26f else 0.12f
     val top = if (p.isDark) Color(0xFF0B0F16) else Color.White
@@ -687,7 +687,7 @@ private fun Modifier.sourceCardSurface(tint: Color, shape: RoundedCornerShape): 
 }
 
 @Composable
-private fun StateDot(
+internal fun StateDot(
     state: SourceState,
     size: Dp,
     modifier: Modifier = Modifier,

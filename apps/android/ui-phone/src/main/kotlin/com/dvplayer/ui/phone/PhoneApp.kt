@@ -41,6 +41,8 @@ import com.dvplayer.ui.phone.data.PlaybackPrefs
 import com.dvplayer.ui.phone.data.PhoneRepoHolder
 import com.dvplayer.ui.phone.data.PhoneRepository
 import com.dvplayer.ui.phone.screens.AddSourceSheet
+import com.dvplayer.ui.phone.screens.SourceSwitchSheet
+import com.dvplayer.ui.phone.screens.busyOf
 import com.dvplayer.ui.phone.screens.CategoryScreen
 import com.dvplayer.ui.phone.screens.DetailScreen
 import com.dvplayer.ui.phone.screens.SearchScreen
@@ -104,6 +106,8 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
     // 编辑 / 删除走同一份配置；添加和编辑共用一个弹窗（有 initial 就是编辑）。
     var editingSource by remember { mutableStateOf<SourceConfig?>(null) }
     var deletingSource by remember { mutableStateOf<SourceConfig?>(null) }
+    // 源首页左上角「源名 ▾」弹出的切换面板。
+    var switchingSource by remember { mutableStateOf(false) }
     // 观看 tab 每次切进来都重新拉：收藏 / 播放进度是别的页面改的，
     // 停留在 tab 里的状态会过期。
     var watchRevision by remember { mutableIntStateOf(0) }
@@ -117,6 +121,12 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
     val heroPage = tab == 0 &&
         (topRoute is PhoneRoute.SourceHome || topRoute is PhoneRoute.Detail)
 
+    // 返回：源首页的页面栈先退，退到只剩根页就交给系统（退出应用）；
+    // 其他 tab 一律先回媒体 tab。
+    //
+    // 注意系统返回手势能不能生效，取决于 MainActivity 有没有把导航条藏起来——
+    // 沉浸模式（hide(navigationBars())）会让系统关闭返回手势，边缘滑动被它拿
+    // 去「唤出系统栏」，应用连事件都收不到。所以那边必须保留导航条。
     BackHandler(enabled = tab == 0 && stack.size > 1) {
         stack.removeAt(stack.lastIndex)
     }
@@ -150,6 +160,7 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
                             onAddSource = { addingSource = true },
                             onEditSource = { editingSource = it },
                             onDeleteSource = { deletingSource = it },
+                            onOpenSwitcher = { switchingSource = true },
                         )
                         1 -> WatchScreen(
                             repo = repo,
@@ -171,6 +182,36 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
                             onRemoveSource = { deletingSource = it },
                         )
                     }
+                }
+
+                // 源首页左上角「源名 ▾」的切换面板：挂在根层级，蒙层盖住整个窗口。
+                if (switchingSource && stack.lastOrNull() is PhoneRoute.SourceHome) {
+                    val currentId = (stack.last() as PhoneRoute.SourceHome).sourceId
+                    SourceSwitchSheet(
+                        configs = repo.configs,
+                        connections = repo.connections,
+                        currentId = currentId,
+                        busy = { id -> busyOf(repo, id, repo.connections[id]) },
+                        onPick = { config, connected ->
+                            switchingSource = false
+                            if (!connected) {
+                                // 没连上的源先重连（和媒体库列表「点一下重试」一样），
+                                // 连上后用户再点一次切过去。
+                                scope.launch { repo.reconnect(config.id) }
+                            } else if (config.id != currentId) {
+                                // 换源 = 把栈顶这一页换成目标源的首页，深度不变：
+                                // 再按返回仍然回媒体库列表，不会因为换了源就多出一层。
+                                libraryPrefs.markOpened(config.id)
+                                stack[stack.lastIndex] = PhoneRoute.SourceHome(config.id)
+                            }
+                        },
+                        onBackToLibrary = { stack.removeAt(stack.lastIndex) },
+                        onAddSource = {
+                            switchingSource = false
+                            addingSource = true
+                        },
+                        onDismiss = { switchingSource = false },
+                    )
                 }
 
                 if (addingSource || editingSource != null) {
@@ -243,6 +284,7 @@ private fun MediaHost(
     onAddSource: () -> Unit,
     onEditSource: (SourceConfig) -> Unit,
     onDeleteSource: (SourceConfig) -> Unit,
+    onOpenSwitcher: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val route = stack.last()
@@ -264,10 +306,10 @@ private fun MediaHost(
         is PhoneRoute.SourceHome -> SourceHomeScreen(
             repo = repo,
             sourceId = route.sourceId,
-            onBack = { stack.removeAt(stack.lastIndex) },
             onPlay = onPlay,
             onOpenCategory = { libId, title -> stack.add(PhoneRoute.Category(route.sourceId, libId, title)) },
             onOpenDetail = { stack.add(PhoneRoute.Detail(it)) },
+            onOpenSwitcher = onOpenSwitcher,
         )
 
         is PhoneRoute.Category -> CategoryScreen(

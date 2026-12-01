@@ -9,21 +9,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -94,9 +95,26 @@ fun HeroBackdrop(
      * 图里一路流到页面底色，看起来是玻璃，不是一刀切。
      */
     glassTail: Boolean = false,
+    /**
+     * 用详情页同一套「上清下糊 → 渐隐到页面底色」的逻辑铺满容器（首页 hero 用）。
+     *
+     * 和 [imageOnly] 的区别是：这里按容器**填满**裁切（cover），因为首页 hero 是
+     * 一块固定高度的大图；而不是像详情页那样按图片自身比例铺、正文排在下面。
+     *
+     * 上半段保持清晰，下半段（从 [progressiveFadeStart] 起）同时做「模糊渐强 +
+     * 透明渐强」，到容器底边完全融进页面底色。所以标题压在柔软的画面上、和下面
+     * 的列表自然连成一片，不会像「逐行压暗」那样发灰发白。
+     */
+    progressiveFade: Boolean = false,
+    /** [progressiveFade] 模式下，从容器高度的哪个比例开始过渡（0..1，越小过渡越长）。 */
+    progressiveFadeStart: Float = 0.5f,
 ) {
     if (imageOnly) {
         ImageOnlyBackdrop(path, modifier, onImageHeight, glassTail)
+        return
+    }
+    if (progressiveFade) {
+        ProgressiveFadeBackdrop(path, modifier, progressiveFadeStart)
         return
     }
 
@@ -245,20 +263,243 @@ fun HeroBackdrop(
 private const val ImageMaxFraction = 0.30f
 
 /**
- * 图下方的「玻璃尾带」高度（dp）。
+ * 图下方「渐隐到页面底色」的高度（dp）。
  *
- * 把图下沿那一条裁出来重度模糊后接在图的下面：清晰图到它这里失去细节，
- * 只剩颜色。详情页的信息板顶部的半透明渐变正好压在这条带上，所以过渡是
- * 「图 → 糊掉的图 → 页面底色」，中间没有第二块颜色。
+ * 参考 Netflix / Apple TV / Disney+ 的详情页，以及 miuix 的 `ProgressiveBlur`：
+ * 主流做法就是让**图片自己**在底部一段里 alpha 渐隐到页面底色，图片下方
+ * 直接是背景。不复制图片、不模糊、不插「颜色延续带」。
+ *
+ * 之前试过的「模糊尾带」「底边取色渐变」都有同一个毛病：图片底边往往是
+ * 暗的（奥德赛是暗红、隧道是近黑），而页面底色是浅的，于是中间必然有一
+ * 大段「深色带」，把标题压得看不清，还会显得像多了一块东西。
+ *
+ * 直接渐隐就没有这个问题：图片在哪结束、背景在哪开始，是一条连续的
+ * 透明度过渡，没有任何第二种颜色参与。
+ *
+ * 高度要克制：横图（16:9）按宽度铺满只有 ~810px 高，渐隐带一旦超过一半，
+ * 图片大部分都在往白色化，看起来就是「图很快就白了」。控制在 1/3 左右，
+ * 图的内容留得住，底部过渡也够柔。
  */
-internal val GlassTail = 150.dp
+/**
+ * 图下方「渐变模糊 → 页面底色」这一段的占比。
+ *
+ * 参考 miuix 的 `ProgressiveBlur`（`startFraction` / `endFraction`）与
+ * Netflix / Disney+ 的详情页：**图片本身不裁剪、不拼接**，而是让它自己在
+ * 下半段里「越来越模糊、越来越透明」，文字直接压在这段上。
+ *
+ * 之前的做法错在两点：
+ * 1. 图渐隐到白色后还留了一段 30dp 空白，然后才出现标题 → 视觉断开；
+ * 2. 渐隐带太短（96dp）→ 图很快就白了。
+ *
+ * 现在：图保持完整高度，下 62% 同时做「模糊渐强 + 透明渐强」，标题紧贴
+ * 图片底边（无空白），所以颜色和内容一路连着走，没有断层。
+ */
+private const val HeroFadeFraction = 0.62f
 
 /**
- * 图占顶部，下沿接一条糊掉的延续（[GlassTail]），再往下是页面底色。
+ * 生成「上清下糊 + 逐渐透明」的详情页 hero 图（一张位图）。
  *
- * 图按宽度铺满、高度不超过屏高 [ImageMaxFraction]（超出上下居中裁）；图本身
- * 保持清晰，**不在自己身上淡出**——「图 → 页面底色」的过渡交给信息板的
- * 半透明渐变，它压在尾带上，颜色就一路流下去了。
+ * 对应 miuix `ProgressiveBlur` 的思路（`startFraction` / `endFraction` /
+ * `curve`），只是这里在 CPU 上一次算好，避免每帧跑 shader：
+ *
+ * - 顶部到 `1 - HeroFadeFraction` 处：原图，完全清晰、完全不透明；
+ * - 往下到图片底边：**模糊强度**从 0 平滑升到 1，**不透明度**从 1 平滑降到 0；
+ * - 图片底边处 100% 是页面底色，所以下面直接接文字不会有断层。
+ *
+ * 因为模糊是「同一张图、同一位置」的虚化，构图不变；透明度又是连续的，
+ * 所以从清晰到消失是一条连贯的过渡，不会出现「第二条带子」或「白得太快」。
+ *
+ * @param visible 竖直方向露出的比例（< 1 表示按上限裁了上下）
+ */
+private fun progressiveFadeImage(
+    src: Bitmap,
+    visible: Float,
+    imgW: Int,
+    imgH: Int,
+    pageColor: Color,
+): Bitmap {
+    if (imgW <= 0 || imgH <= 0) return src
+
+    // 1) 按屏幕尺寸裁好图片（和 ContentScale.Crop 一致：上下居中裁）。
+    val cropH = (src.height * visible).roundToInt().coerceIn(1, src.height)
+    val cropY = ((src.height - cropH) / 2).coerceAtLeast(0)
+    val cropped = Bitmap.createBitmap(src, 0, cropY, src.width, cropH)
+    val img = Bitmap.createScaledBitmap(cropped, imgW, imgH, true)
+    if (cropped !== src) cropped.recycle()
+
+    // 2) 模糊版：同几何，构图不变，只是失去细节。
+    val blurred = blur(img, imgW, imgH)
+
+    val imgPx = IntArray(imgW * imgH)
+    val blurPx = IntArray(imgW * imgH)
+    img.getPixels(imgPx, 0, imgW, 0, 0, imgW, imgH)
+    blurred.getPixels(blurPx, 0, imgW, 0, 0, imgW, imgH)
+    img.recycle()
+    blurred.recycle()
+
+    val bgR = (pageColor.red * 255f).roundToInt().coerceIn(0, 255)
+    val bgG = (pageColor.green * 255f).roundToInt().coerceIn(0, 255)
+    val bgB = (pageColor.blue * 255f).roundToInt().coerceIn(0, 255)
+
+    val fadeStartY = (imgH * (1f - HeroFadeFraction)).toInt().coerceIn(0, imgH - 1)
+    val fadeRows = (imgH - fadeStartY).coerceAtLeast(1)
+
+    val out = IntArray(imgW * imgH)
+    for (y in 0 until imgH) {
+        val row = y * imgW
+        if (y < fadeStartY) {
+            System.arraycopy(imgPx, row, out, row, imgW)
+            continue
+        }
+        // t: 0 → 1 沿渐隐段推进。
+        val t = (y - fadeStartY).toFloat() / fadeRows
+        // 模糊进度用 smoothstep：前半段保持清晰，越靠下糊得越快。
+        val blurK = t * t * (3f - 2f * t)
+        // 透明度也用 smoothstep，但整体略快一点：到图片底边必须完全化掉。
+        val alphaK = t * t * (3f - 2f * t)
+        val alpha = 1f - alphaK
+        for (x in 0 until imgW) {
+            val s = imgPx[row + x]
+            val b = blurPx[row + x]
+            // 先按 blurK 从清晰混到模糊（同位置，构图不变）。
+            var r = ((s shr 16) and 0xFF) + ((((b shr 16) and 0xFF) - ((s shr 16) and 0xFF)) * blurK).toInt()
+            var g = ((s shr 8) and 0xFF) + ((((b shr 8) and 0xFF) - ((s shr 8) and 0xFF)) * blurK).toInt()
+            var bl = (s and 0xFF) + (((b and 0xFF) - (s and 0xFF)) * blurK).toInt()
+            // 再按 alpha 混到页面底色：底边处 alpha=0，等于完全变成底色。
+            r = (r * alpha + bgR * (1f - alpha)).toInt().coerceIn(0, 255)
+            g = (g * alpha + bgG * (1f - alpha)).toInt().coerceIn(0, 255)
+            bl = (bl * alpha + bgB * (1f - alpha)).toInt().coerceIn(0, 255)
+            out[row + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
+        }
+    }
+    return Bitmap.createBitmap(out, imgW, imgH, Bitmap.Config.ARGB_8888)
+}
+
+/**
+ * 首页 hero 用的「上清下模糊 + 渐隐到页面底色」，按容器**填满**裁切（cover）。
+ *
+ * 和 [progressiveFadeImage] 同一套双渐变（模糊 smoothstep + 透明 smoothstep），
+ * 区别只在于取图方式：这里用 [scaleCover] 把图铺满整个容器（首页 hero 是固定
+ * 高度的大图，不能像详情页那样按图片比例留白），所以宽高比不匹配时左右会裁掉
+ * 一点。过渡段从容器高度的 `fadeStart` 开始，到容器底边 alpha 归零、完全变成
+ * [pageColor]，和下面列表的底色正好接上。
+ *
+ * @param fadeStart 从容器高度的哪个比例开始过渡（0..1）
+ */
+private fun progressiveFadeCover(
+    src: Bitmap,
+    targetW: Int,
+    targetH: Int,
+    fadeStart: Float,
+    pageColor: Color,
+): Bitmap {
+    if (targetW <= 0 || targetH <= 0) return src
+
+    // 到屏幕宽度就够（再大是白占内存），和 makeBackdrop 一致。
+    val w = min(targetW, 720).coerceAtLeast(1)
+    val h = (w.toFloat() * targetH / targetW).roundToInt().coerceAtLeast(1)
+
+    val cover = scaleCover(src, w, h)
+    val blurred = blur(cover, w, h)
+    val sharpPx = IntArray(w * h)
+    val blurPx = IntArray(w * h)
+    cover.getPixels(sharpPx, 0, w, 0, 0, w, h)
+    blurred.getPixels(blurPx, 0, w, 0, 0, w, h)
+    cover.recycle()
+    blurred.recycle()
+
+    val bgR = (pageColor.red * 255f).roundToInt().coerceIn(0, 255)
+    val bgG = (pageColor.green * 255f).roundToInt().coerceIn(0, 255)
+    val bgB = (pageColor.blue * 255f).roundToInt().coerceIn(0, 255)
+
+    val startY = (h * fadeStart.coerceIn(0f, 0.95f)).toInt().coerceIn(0, h - 1)
+    val fadeRows = (h - startY).coerceAtLeast(1)
+
+    val out = IntArray(w * h)
+    for (y in 0 until h) {
+        val row = y * w
+        if (y < startY) {
+            System.arraycopy(sharpPx, row, out, row, w)
+            continue
+        }
+        val t = (y - startY).toFloat() / fadeRows
+        // 模糊与透明都用 smoothstep：前半段保持清晰，越靠下糊得越快、越透。
+        val k = t * t * (3f - 2f * t)
+        val alpha = 1f - k
+        for (x in 0 until w) {
+            val s = sharpPx[row + x]
+            val b = blurPx[row + x]
+            // 同一位置：清晰 → 模糊（构图不变，只是失去细节）。
+            var r = ((s shr 16) and 0xFF) + ((((b shr 16) and 0xFF) - ((s shr 16) and 0xFF)) * k).toInt()
+            var g = ((s shr 8) and 0xFF) + ((((b shr 8) and 0xFF) - ((s shr 8) and 0xFF)) * k).toInt()
+            var bl = (s and 0xFF) + (((b and 0xFF) - (s and 0xFF)) * k).toInt()
+            // 再按 alpha 混到页面底色：底边 alpha=0，等于完全变成底色。
+            r = (r * alpha + bgR * (1f - alpha)).toInt().coerceIn(0, 255)
+            g = (g * alpha + bgG * (1f - alpha)).toInt().coerceIn(0, 255)
+            bl = (bl * alpha + bgB * (1f - alpha)).toInt().coerceIn(0, 255)
+            out[row + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
+        }
+    }
+    return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+}
+
+/**
+ * 首页 hero 的渐进式背景：一张位图（上清下模糊 + 渐隐到页面底色），满铺容器。
+ *
+ * 顶部只压一点点暗，给返回键 / 源名（白字）留对比，图整体不动。文字由调用方
+ * 直接叠在这张图上。
+ */
+@Composable
+private fun ProgressiveFadeBackdrop(
+    path: String?,
+    modifier: Modifier,
+    fadeStart: Float,
+) {
+    val repo = LocalRepo.current
+    val p = DvTheme.palette
+    // 换图时不先清空：轮播切下一张、新图还没解码好时继续画上一张，避免闪一下底色。
+    var image by remember { mutableStateOf<ImageBitmap?>(null) }
+
+    BoxWithConstraints(modifier.background(p.background)) {
+        val widthPx = constraints.maxWidth
+        val heightPx = constraints.maxHeight
+        LaunchedEffect(path, widthPx, heightPx, p.background) {
+            val raw = path?.let { repo.bitmap(it) } ?: return@LaunchedEffect
+            if (widthPx <= 0 || heightPx <= 0) return@LaunchedEffect
+            image = withContext(Dispatchers.Default) {
+                progressiveFadeCover(raw, widthPx, heightPx, fadeStart, p.background)
+                    .asImageBitmap()
+            }
+        }
+
+        image?.let {
+            Image(
+                bitmap = it,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.FillBounds,
+            )
+        }
+
+        // 顶部轻压暗：白箭头 / 源名压在亮剧照上也能看清，图本身亮度不动。
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(120.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.22f),
+                        1f to Color.Black.copy(alpha = 0f),
+                    ),
+                ),
+        )
+    }
+}
+
+/**
+ * 详情页背景：图占顶部，按宽度铺满、高度不超过屏高 [ImageMaxFraction]（超出
+ * 上下居中裁）；图本身在下半段「渐变模糊 + 渐变透明」，到图片底边融进页面底色，
+ * 正文紧贴图片底边往下排。
  */
 @Composable
 private fun ImageOnlyBackdrop(
@@ -270,7 +511,6 @@ private fun ImageOnlyBackdrop(
     val repo = LocalRepo.current
     val p = DvTheme.palette
     var image by remember(path) { mutableStateOf<ImageBitmap?>(null) }
-    var tail by remember(path) { mutableStateOf<ImageBitmap?>(null) }
     var aspect by remember(path) { mutableStateOf(0f) }
     val density = LocalDensity.current
     // 这个 Composable 在详情页里位于可滚动容器内，constraints.maxHeight 是
@@ -291,52 +531,38 @@ private fun ImageOnlyBackdrop(
         val maxH = screenH * ImageMaxFraction
         val drawnH = if (fitH > maxH) maxH else fitH
 
-        LaunchedEffect(path, widthPx, widthDp, screenH, glassTail) {
+        LaunchedEffect(path, widthPx, drawnH) {
             image = null
-            tail = null
             aspect = 0f
             val raw = path?.let { repo.bitmap(it) } ?: return@LaunchedEffect
             val ratio = raw.height.toFloat() / raw.width
             aspect = ratio
-            image = withContext(Dispatchers.Default) { raw.asImageBitmap() }
-            if (glassTail && widthPx > 0) {
-                val tailPx = with(density) { GlassTail.toPx() }.roundToInt()
-                val fit = widthDp * ratio
-                val visible = if (fit > maxH && fit > 0.dp) (maxH / fit).coerceIn(0.05f, 1f) else 1f
-                tail = withContext(Dispatchers.Default) {
-                    glassTailBand(raw, visible, widthPx, tailPx).asImageBitmap()
+            val imgPxH = with(density) { drawnH.roundToPx() }.coerceAtLeast(1)
+            val fit = widthDp * ratio
+            val visible = if (fit > maxH && fit > 0.dp) (maxH / fit).coerceIn(0.05f, 1f) else 1f
+            image = withContext(Dispatchers.Default) {
+                if (glassTail && widthPx > 0) {
+                    // 渐变模糊 + 渐变透明，在**同一张位图**里完成。
+                    progressiveFadeImage(raw, visible, widthPx, imgPxH, p.background)
+                        .asImageBitmap()
+                } else {
+                    raw.asImageBitmap()
                 }
             }
         }
         LaunchedEffect(drawnH) { onImageHeight(drawnH) }
 
         if (fitH > 0.dp && image != null) {
-            // 按宽度铺满、完整显示，不裁两边、不拉伸；超过上限时裁上下。
+            // 一张位图：上半段清晰，下半段逐渐变模糊、变透明，直到融进页面底色。
+            // 图片高度不变，标题紧贴图片底边，所以中间没有空白、没有断层。
             Image(
                 bitmap = image!!,
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(drawnH)
-                    .clipToBounds(),
-                // Crop 而不是 FillWidth：限高之后上下居中裁，主体不偏向顶部。
-                contentScale = ContentScale.Crop,
+                    .height(drawnH),
+                contentScale = ContentScale.FillBounds,
             )
-
-            // 图不自己淡出：下沿接一条糊掉的延续（玻璃尾带），信息板的半透明
-            // 渐变压在这条带上，颜色从图里一路流到页面底色。
-            tail?.let {
-                Image(
-                    bitmap = it,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(GlassTail)
-                        .offset(y = drawnH)
-                        .clipToBounds(),
-                    contentScale = ContentScale.FillWidth,
-                )
-            }
 
             // 顶部只压一点点暗，给返回按钮（白箭头）留对比，图的整体亮度不动。
             Box(
@@ -638,26 +864,6 @@ private fun blurAxis(
     }
 }
 
-
-/**
- * 图下沿那一条的「糊版」：只留颜色，没有细节。
- *
- * [visible] 是竖直方向露出来的比例（1 = 整张图都露着）；[ContentScale.Crop] 是
- * 上下居中裁，所以下沿在源图的 `(1 + visible) / 2` 处，不是底边。取可见部分
- * 的下半段（最多半张图）压扁到 [h] 像素，再走一次重度模糊。
- */
-private fun glassTailBand(src: Bitmap, visible: Float, w: Int, h: Int): Bitmap {
-    val bottom = (((1f + visible) / 2f) * src.height).roundToInt().coerceIn(1, src.height)
-    val visibleH = (src.height * visible).roundToInt().coerceIn(1, src.height)
-    val bandH = (visibleH * 0.55f).roundToInt().coerceIn(1, visibleH)
-    val top = (bottom - bandH).coerceAtLeast(0)
-    val band = Bitmap.createBitmap(src, 0, top, src.width, bottom - top)
-    val scaled = Bitmap.createScaledBitmap(band, w, h, true)
-    if (band !== src) band.recycle()
-    val blurred = blur(scaled, w, h)
-    scaled.recycle()
-    return blurred
-}
 
 /** 逐行平均色：缩到 8 x 16 再按行取平均，够用且很快。 */
 private fun rowProfile(src: Bitmap, rows: Int = 16): List<Color> {
