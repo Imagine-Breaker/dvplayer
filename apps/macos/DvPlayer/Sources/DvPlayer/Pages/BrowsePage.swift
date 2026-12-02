@@ -197,7 +197,7 @@ struct BrowseView: View {
 
     private var kinds: [String] {
         switch category {
-        case "剧集": return ["tv", "series", "folder"]
+        case "剧集": return ["tv", "series"]
         case "电影": return ["movie"]
         case "文件夹": return ["folder"]
         default: return []

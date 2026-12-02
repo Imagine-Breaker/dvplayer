@@ -47,7 +47,8 @@ Emby 客户端习惯 `X-Emby-Authorization`，Jellyfin 习惯 `Authorization`，
 | 用途 | 请求 | 关键字段 |
 | --- | --- | --- |
 | 媒体库 | `GET /Users/{uid}/Views` | `Id`、`Name`、`CollectionType`、`ImageTags` |
-| 条目列表 | `GET /Users/{uid}/Items?ParentId=…&StartIndex=…&Limit=…` | `Items[]`、`TotalRecordCount` |
+| 库 / 分类列表 | `GET /Users/{uid}/Items?ParentId=…&Recursive=true&IncludeItemTypes=Movie,Series,Video,MusicVideo,Trailer&GroupItemsIntoCollections=false&CollapseBoxSetItems=false&StartIndex=…&Limit=…` | 递归平铺目录里已刮削的资源，不把成员藏在 BoxSet 后；`Items[]`、`TotalRecordCount` |
+| 条目子项 | `GET /Users/{uid}/Items?ParentId=…&Recursive=false&StartIndex=…&Limit=…` | 只取直接子项，保留 `Series → Season → Episode` |
 | 搜索 | `GET /Users/{uid}/Items?SearchTerm=…&Recursive=true&IncludeItemTypes=Movie,Series,Episode` | 同条目列表，按父级归并成剧 |
 | 条目详情 | `GET /Users/{uid}/Items/{id}?Fields=…` | 单条 `ItemDto` |
 | 继续观看 | `GET /Users/{uid}/Items/Resume?MediaTypes=Video` | 按 `DatePlayed` 倒序 |
@@ -78,6 +79,13 @@ Emby 客户端习惯 `X-Emby-Authorization`，Jellyfin 习惯 `Authorization`，
 
 ## 4. 实现上的几个决定
 
+- **库列表递归、子项列表不递归**：媒体库 / 分类页用 `Recursive=true`，默认只取
+  `Movie,Series,Video,MusicVideo,Trailer`，所以“完结 / 连载”这类中间目录不会出现在媒体卡片里，
+  目录内已刮削的剧集 / 电影会直接平铺出来。递归查询同时设置
+  `GroupItemsIntoCollections=false` 和旧版 `CollapseBoxSetItems=false`，避免成员被 BoxSet 隐藏。
+  若先拿到了目录条目，可用同一端点把 `ParentId` 换成目录 ID，例如
+  `ParentId=<目录ID>&Recursive=true&IncludeItemTypes=Series`。“文件夹”分类仍用
+  `Recursive=false`；`children()` 也保持 `Recursive=false`，避免剧集详情一次性摊开所有单集。
 - **不转码**：`Static=true` 直接拉原文件，解码交给 mpv。与飞牛一致，
   也避免服务端因为「客户端能力」降画质。
 - **进度用 `/UserData` 而不是 `/Sessions/Playing`**：客户端只在暂停/退出时回写，

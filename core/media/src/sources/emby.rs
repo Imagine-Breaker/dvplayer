@@ -61,6 +61,14 @@ pub struct EmbySource {
     play: Mutex<Option<PlaySession>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListMode {
+    /// 媒体库 / 分类页：递归平铺已刮削资源。
+    Library,
+    /// 条目详情：只取直接子项，保留 Series → Season → Episode。
+    Children,
+}
+
 /// 一次播放会话：`Sessions/Playing` 系列接口的身份。
 struct PlaySession {
     item_id: String,
@@ -219,6 +227,7 @@ impl EmbySource {
             .collect())
     }
 
+    /// 库 / 分类视图：递归取出目录里已刮削的电影、剧集和独立视频。
     pub fn items(
         &self,
         library_id: &str,
@@ -226,9 +235,10 @@ impl EmbySource {
         page_size: i32,
         query: &ListQuery,
     ) -> Result<Paged<MediaItem>> {
-        self.list(library_id, page, page_size, query)
+        self.list(library_id, page, page_size, query, ListMode::Library)
     }
 
+    /// 条目子项：剧集 → 季 → 集必须保持直接子级，不能递归成一大堆单集。
     pub fn children(
         &self,
         parent_id: &str,
@@ -236,7 +246,7 @@ impl EmbySource {
         page_size: i32,
         query: &ListQuery,
     ) -> Result<Paged<MediaItem>> {
-        self.list(parent_id, page, page_size, query)
+        self.list(parent_id, page, page_size, query, ListMode::Children)
     }
 
     /// Emby 的风格就是 `Genres` 名字，库内 `ParentId` 限定范围。
@@ -288,24 +298,53 @@ impl EmbySource {
         page: i32,
         page_size: i32,
         opts: &ListQuery,
+        mode: ListMode,
     ) -> Result<Paged<MediaItem>> {
         let user = self.user_id()?;
+        let query = Self::list_query(parent_id, page, page_size, opts, mode);
+        let dto: ItemQueryDto = self.get(&format!("/Users/{user}/Items"), &query)?;
+
+        Ok(Paged {
+            total: dto.total_record_count,
+            items: dto.items.iter().map(|d| self.map_item(d)).collect(),
+            page,
+            page_size,
+        })
+    }
+
+    fn list_query(
+        parent_id: &str,
+        page: i32,
+        page_size: i32,
+        opts: &ListQuery,
+        mode: ListMode,
+    ) -> Vec<(&'static str, String)> {
         // 用 i64 算偏移：page/size 都是 i32，极端值相乘会溢出成负数。
         let start = (i64::from(page.max(1) - 1) * i64::from(page_size.max(1))).to_string();
         let limit = page_size.to_string();
 
-        let include_types: Vec<&str> = match opts.kinds.as_slice() {
-            [] => Vec::new(),
-            kinds => kinds
-                .iter()
-                .flat_map(|kind| match kind.as_str() {
-                    "tv" => vec!["Series"],
-                    "movie" => vec!["Movie"],
-                    "folder" => vec!["Folder", "BoxSet"],
-                    _ => Vec::new(),
-                })
-                .collect(),
-        };
+        let mut include_types: Vec<&str> = Vec::new();
+        for kind in &opts.kinds {
+            let types = match kind.as_str() {
+                "tv" | "series" => vec!["Series"],
+                "movie" => vec!["Movie"],
+                "folder" => vec!["Folder", "BoxSet", "CollectionFolder"],
+                _ => Vec::new(),
+            };
+            for item_type in types {
+                if !include_types.contains(&item_type) {
+                    include_types.push(item_type);
+                }
+            }
+        }
+
+        // 库 / 分类页要穿过中间目录，直接取已经刮削好的媒体条目；文件夹分类
+        // 仍只列直接目录。children() 用于剧集层级，始终保持直接子级。
+        let folder_only = !opts.kinds.is_empty() && opts.kinds.iter().all(|kind| kind == "folder");
+        let recursive = mode == ListMode::Library && !folder_only;
+        if include_types.is_empty() && recursive {
+            include_types.extend(["Movie", "Series", "Video", "MusicVideo", "Trailer"]);
+        }
 
         let sort_by = match opts.sort.as_deref() {
             Some("name") => "SortName",
@@ -317,13 +356,18 @@ impl EmbySource {
 
         let mut query = vec![
             ("ParentId", parent_id.to_string()),
-            ("Recursive", "false".into()),
+            ("Recursive", recursive.to_string()),
             ("StartIndex", start),
             ("Limit", limit),
             ("SortBy", sort_by.to_string()),
             (
                 "SortOrder",
-                if opts.descending { "Descending" } else { "Ascending" }.into(),
+                if opts.descending {
+                    "Descending"
+                } else {
+                    "Ascending"
+                }
+                .into(),
             ),
             ("Fields", LIST_FIELDS.into()),
             ("EnableImages", "true".into()),
@@ -334,18 +378,16 @@ impl EmbySource {
         if !include_types.is_empty() {
             query.push(("IncludeItemTypes", include_types.join(",")));
         }
+        if recursive {
+            // 平铺媒体条目时不要把成员藏在 BoxSet 后；旧版本用前一个参数名。
+            query.push(("GroupItemsIntoCollections", "false".into()));
+            query.push(("CollapseBoxSetItems", "false".into()));
+        }
         if let Some(genre) = opts.genre.as_deref().filter(|g| !g.is_empty()) {
             query.push(("Genres", genre.to_string()));
         }
 
-        let dto: ItemQueryDto = self.get(&format!("/Users/{user}/Items"), &query)?;
-
-        Ok(Paged {
-            total: dto.total_record_count,
-            items: dto.items.iter().map(|d| self.map_item(d)).collect(),
-            page,
-            page_size,
-        })
+        query
     }
 
     pub fn detail(&self, item_id: &str) -> Result<MediaDetail> {
@@ -1675,5 +1717,159 @@ mod tests {
         assert!(image.url.contains("/Items/abc/Images/Backdrop/0"));
         assert!(image.url.contains("maxWidth=1600"));
         assert!(source().image_source("abc").is_err());
+    }
+
+    fn param<'a>(query: &'a [(&'static str, String)], name: &str) -> Option<&'a str> {
+        query
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    #[test]
+    fn library_list_flattens_scraped_media_by_default() {
+        let query =
+            EmbySource::list_query("library-1", 1, 60, &ListQuery::default(), ListMode::Library);
+
+        assert_eq!(param(&query, "ParentId"), Some("library-1"));
+        assert_eq!(param(&query, "Recursive"), Some("true"));
+        assert_eq!(
+            param(&query, "IncludeItemTypes"),
+            Some("Movie,Series,Video,MusicVideo,Trailer")
+        );
+        assert_eq!(param(&query, "GroupItemsIntoCollections"), Some("false"));
+        assert_eq!(param(&query, "CollapseBoxSetItems"), Some("false"));
+    }
+
+    #[test]
+    fn tv_category_recurses_and_only_returns_series() {
+        let query = EmbySource::list_query(
+            "library-1",
+            1,
+            60,
+            &ListQuery {
+                kinds: vec!["tv".into(), "series".into()],
+                ..Default::default()
+            },
+            ListMode::Library,
+        );
+
+        assert_eq!(param(&query, "Recursive"), Some("true"));
+        assert_eq!(param(&query, "IncludeItemTypes"), Some("Series"));
+    }
+
+    #[test]
+    fn movie_category_recurses_and_only_returns_movies() {
+        let query = EmbySource::list_query(
+            "library-1",
+            1,
+            60,
+            &ListQuery {
+                kinds: vec!["movie".into()],
+                ..Default::default()
+            },
+            ListMode::Library,
+        );
+
+        assert_eq!(param(&query, "Recursive"), Some("true"));
+        assert_eq!(param(&query, "IncludeItemTypes"), Some("Movie"));
+    }
+
+    #[test]
+    fn folder_category_stays_on_direct_folders() {
+        let query = EmbySource::list_query(
+            "library-1",
+            1,
+            60,
+            &ListQuery {
+                kinds: vec!["folder".into()],
+                ..Default::default()
+            },
+            ListMode::Library,
+        );
+
+        assert_eq!(param(&query, "Recursive"), Some("false"));
+        assert_eq!(
+            param(&query, "IncludeItemTypes"),
+            Some("Folder,BoxSet,CollectionFolder")
+        );
+        assert_eq!(param(&query, "GroupItemsIntoCollections"), None);
+        assert_eq!(param(&query, "CollapseBoxSetItems"), None);
+    }
+
+    #[test]
+    fn children_keep_the_direct_series_season_episode_hierarchy() {
+        let query =
+            EmbySource::list_query("series-1", 1, 60, &ListQuery::default(), ListMode::Children);
+
+        assert_eq!(param(&query, "ParentId"), Some("series-1"));
+        assert_eq!(param(&query, "Recursive"), Some("false"));
+        assert_eq!(param(&query, "IncludeItemTypes"), None);
+        assert_eq!(param(&query, "GroupItemsIntoCollections"), None);
+        assert_eq!(param(&query, "CollapseBoxSetItems"), None);
+    }
+
+    #[test]
+    fn items_http_request_recurses_and_returns_scraped_series() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            loop {
+                let read = stream.read(&mut buffer).unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+
+            let body = r#"{
+                "Items": [{
+                    "Id": "series-in-folder",
+                    "Name": "目录里的剧",
+                    "Type": "Series"
+                }],
+                "TotalRecordCount": 1
+            }"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+
+            String::from_utf8(request).unwrap()
+        });
+
+        let mut emby = source();
+        emby.base = format!("http://{address}");
+        emby.user_id = Some("user-1".into());
+        emby.token = Some("test-key".into());
+
+        let page = emby
+            .items("library-1", 1, 60, &ListQuery::default())
+            .unwrap();
+        let request = server.join().unwrap();
+
+        assert!(request.starts_with("GET /Users/user-1/Items?"));
+        assert!(request.contains("ParentId=library-1"));
+        assert!(request.contains("Recursive=true"));
+        assert!(request.contains("IncludeItemTypes=Movie%2CSeries%2CVideo%2CMusicVideo%2CTrailer"));
+        assert!(request.contains("GroupItemsIntoCollections=false"));
+        assert!(request.contains("CollapseBoxSetItems=false"));
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].id, "series-in-folder");
+        assert_eq!(page.items[0].kind, MediaKind::Series);
     }
 }
