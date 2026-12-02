@@ -631,6 +631,7 @@
                   <RowDefinition Height="Auto" />
                   <RowDefinition Height="Auto" />
                   <RowDefinition Height="Auto" />
+                  <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <TextBlock Text="DV Player" FontSize="13.5" Foreground="{DynamicResource MutedBrush}"
@@ -653,13 +654,24 @@
                            MouseLeftButtonUp="OnProjectLinkClick"
                            ToolTip="在浏览器中打开项目主页" VerticalAlignment="Center" />
 
+                <!-- GitHub 加速代理：更新包下载走它，留空直连 -->
+                <TextBlock Text="下载加速" Grid.Row="3" Margin="0,10,0,0" FontSize="13.5"
+                           Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Top" />
+                <StackPanel Grid.Row="3" Grid.Column="1" Margin="0,10,0,0">
+                  <TextBox x:Name="GithubProxyBox" Style="{StaticResource Input}"
+                           TextChanged="OnSettingTextChanged" />
+                  <TextBlock Text="更新包下载走这个 GitHub 加速代理；留空则直连。"
+                             FontSize="11.5" Foreground="{DynamicResource FaintBrush}"
+                             Margin="0,6,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+
                 <!-- 更新：问 GitHub 最新 Release，和当前版本比 -->
-                <TextBlock Text="更新" Grid.Row="3" Margin="0,10,0,0" FontSize="13.5"
+                <TextBlock Text="更新" Grid.Row="4" Margin="0,10,0,0" FontSize="13.5"
                            Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
-                <TextBlock x:Name="UpdateStatusText" Grid.Row="3" Grid.Column="1" Margin="0,10,0,0"
+                <TextBlock x:Name="UpdateStatusText" Grid.Row="4" Grid.Column="1" Margin="0,10,0,0"
                            Text="还没有检查过" FontSize="13.5" Foreground="{DynamicResource FaintBrush}"
                            VerticalAlignment="Center" TextWrapping="Wrap" />
-                <Button x:Name="UpdateButton" Grid.Row="3" Grid.Column="2" Content="检查更新"
+                <Button x:Name="UpdateButton" Grid.Row="4" Grid.Column="2" Content="检查更新"
                         Style="{StaticResource GhostButton}" Padding="12,5"
                         Margin="12,10,0,0" VerticalAlignment="Center"
                         Click="OnCheckUpdateClick" />

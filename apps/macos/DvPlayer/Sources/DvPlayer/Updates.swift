@@ -7,12 +7,58 @@ enum ProjectInfo {
     static let releasesURL = URL(string: "https://github.com/\(repo)/releases")!
     static let latestReleaseAPI =
         URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!
+
+    /// 当前 CPU 架构对应的产物名片段（Release 资产里用它筛安装包）。
+    static var assetArch: String {
+        #if arch(arm64)
+        return "macos-arm64"
+        #else
+        return "macos-x86_64"
+        #endif
+    }
+}
+
+/// GitHub 加速代理：拼在 GitHub 地址前面（如
+/// `https://v4.gh-proxy.com/https://github.com/...`）。空 = 直连。
+enum UpdateProxy {
+    static let defaultValue = "https://v4.gh-proxy.com/"
+
+    static func normalized(_ raw: String?) -> String {
+        let value = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return "" }
+        return value.hasSuffix("/") ? value : value + "/"
+    }
+
+    /// 只代理 GitHub 的地址；别的域名原样返回。
+    static func apply(_ url: URL, proxy: String?) -> URL {
+        let base = normalized(proxy)
+        guard !base.isEmpty,
+              let host = url.host,
+              host == "github.com" || host == "api.github.com" else {
+            return url
+        }
+        return URL(string: base + url.absoluteString) ?? url
+    }
+}
+
+/// 当前架构的安装包，以及用来校验下载内容的 SHA-256。
+///
+/// 摘要只采信**直连 GitHub API** 的响应：走代理拿到的那份 API 内容不可
+/// 信（代理可以换包），所以那种情况下不给 `asset`，界面退回「自己下载」。
+struct UpdateAsset {
+    let url: URL
+    let sha256: String
+    let size: Int64?
 }
 
 /// 启动时查到的可用更新：侧栏左下角据此提示。
 struct AvailableUpdate {
     let version: String
     let url: URL
+    /// 当前平台架构的安装包；Release 里没附 / 没有可信摘要时为空。
+    var asset: UpdateAsset? = nil
+
+    var assetURL: URL? { asset?.url }
 }
 
 /// 更新检查：问 GitHub 最新 Release，和当前版本比。
@@ -22,35 +68,69 @@ struct AvailableUpdate {
 actor UpdateChecker {
     enum Result {
         case upToDate(current: String)
-        case available(version: String, url: URL)
+        case available(version: String, url: URL, asset: UpdateAsset?)
         case noRelease
         case failed(String)
     }
 
     static let shared = UpdateChecker()
 
-    private var cached: (at: Date, version: String, result: Result)?
+    private var cached: (at: Date, version: String, proxy: String, result: Result)?
     private let cacheTTL: TimeInterval = 10 * 60
 
-    func check(currentVersion: String, force: Bool = false) async -> Result {
+    private struct Asset: Decodable {
+        let name: String
+        let browser_download_url: String
+        /// 形如 `sha256:...`；旧 Release 没有这个字段。
+        let digest: String?
+        let size: Int64?
+    }
+
+    private struct Release: Decodable {
+        let tag_name: String
+        let html_url: String
+        let assets: [Asset]?
+    }
+
+    func check(currentVersion: String, proxy: String? = nil,
+               force: Bool = false) async -> Result {
+        let proxyKey = UpdateProxy.normalized(proxy)
         if !force, let cached,
            cached.version == currentVersion,
+           cached.proxy == proxyKey,
            Date().timeIntervalSince(cached.at) < cacheTTL {
             return cached.result
         }
 
-        let result = await fetch(currentVersion: currentVersion)
+        let result = await fetch(currentVersion: currentVersion, proxy: proxy)
         switch result {
         case .upToDate, .available:
-            cached = (Date(), currentVersion, result)
+            cached = (Date(), currentVersion, proxyKey, result)
         case .noRelease, .failed:
             break
         }
         return result
     }
 
-    private func fetch(currentVersion: String) async -> Result {
-        var request = URLRequest(url: ProjectInfo.latestReleaseAPI)
+    private func fetch(currentVersion: String, proxy: String?) async -> Result {
+        let direct = await request(ProjectInfo.latestReleaseAPI,
+                                   currentVersion: currentVersion,
+                                   trusted: true)
+        // API 直连失败时再试代理：国内网络下 api.github.com 经常先超时。
+        // 代理返回的资产地址不给应用内安装（无法信任其中的摘要）。
+        if case .failed = direct {
+            let proxied = UpdateProxy.apply(ProjectInfo.latestReleaseAPI, proxy: proxy)
+            if proxied != ProjectInfo.latestReleaseAPI {
+                return await request(proxied, currentVersion: currentVersion,
+                                     trusted: false)
+            }
+        }
+        return direct
+    }
+
+    private func request(_ url: URL, currentVersion: String,
+                         trusted: Bool) async -> Result {
+        var request = URLRequest(url: url)
         request.timeoutInterval = 15
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("DVPlayer/\(currentVersion)", forHTTPHeaderField: "User-Agent")
@@ -68,26 +148,44 @@ actor UpdateChecker {
                 return .failed("GitHub 返回 HTTP \(http.statusCode)")
             }
 
-            struct Release: Decodable {
-                let tag_name: String
-                let html_url: String
-            }
-
             let release = try JSONDecoder().decode(Release.self, from: data)
             let version = Self.normalize(release.tag_name)
             guard !version.isEmpty else {
                 return .failed("发布信息不完整")
             }
-            let url = URL(string: release.html_url) ?? ProjectInfo.releasesURL
+            // 代理返回的 html_url 不可信：统一落到项目自己的 Release 页。
+            let url = trusted
+                ? (URL(string: release.html_url) ?? ProjectInfo.releasesURL)
+                : ProjectInfo.releasesURL
 
             return Self.isNewer(version, than: currentVersion)
-                ? .available(version: version, url: url)
+                ? .available(version: version, url: url,
+                             asset: trusted ? Self.pickAsset(release.assets ?? []) : nil)
                 : .upToDate(current: Self.normalize(currentVersion))
         } catch let error as URLError where error.code == .notConnectedToInternet {
             return .failed("网络不可用")
         } catch {
             return .failed("检查失败：\(error.localizedDescription)")
         }
+    }
+
+    /// 选当前 CPU 架构的安装包。只认 zip：解压即可替换 `.app`，不用挂载 dmg。
+    /// 必须有 GitHub 给出的 `sha256:` 摘要才启用应用内安装；否则返回 nil，
+    /// 界面退回「自己下载」。
+    private static func pickAsset(_ assets: [Asset]) -> UpdateAsset? {
+        guard let chosen = assets.first(where: {
+            $0.name.contains(ProjectInfo.assetArch)
+                && $0.name.lowercased().hasSuffix(".zip")
+        }),
+        let url = URL(string: chosen.browser_download_url),
+        let digest = chosen.digest?.lowercased(),
+        digest.hasPrefix("sha256:"),
+        digest.count > "sha256:".count else {
+            return nil
+        }
+        return UpdateAsset(url: url,
+                           sha256: String(digest.dropFirst("sha256:".count)),
+                           size: chosen.size)
     }
 
     /// `v0.1.5` / `0.1.5-beta` / `0.1.5+abc` → `0.1.5`。

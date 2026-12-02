@@ -59,7 +59,6 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
 CreateDesktopIcon=创建桌面快捷方式
-LaunchApp=运行 DVPlayer
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
@@ -72,4 +71,6 @@ Name: "{autoprograms}\DVPlayer"; Filename: "{app}\DvPlayer.exe"
 Name: "{autodesktop}\DVPlayer"; Filename: "{app}\DvPlayer.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\DvPlayer.exe"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
+; 静默安装（应用内更新）也要拉起新版本；runasoriginaluser 避免把应用
+; 以管理员令牌启动。
+Filename: "{app}\DvPlayer.exe"; Flags: nowait runasoriginaluser

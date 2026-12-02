@@ -266,6 +266,8 @@ struct SettingsPage: View {
     /// 更新检查结果；nil = 还没查过。
     @State private var updateState: UpdateChecker.Result?
     @State private var checkingUpdate = false
+    /// 应用内更新的进度（设置页点「立即更新」后显示在状态行里）。
+    @ObservedObject private var installer = UpdateInstaller.shared
 
     /// 外观（跟随系统 / 深色 / 浅色）：存 UserDefaults，切换立刻生效。
     @AppStorage(Appearance.defaultsKey) private var appearanceRaw = Appearance.system.rawValue
@@ -560,6 +562,22 @@ struct SettingsPage: View {
                                 Spacer(minLength: 0)
                             }
 
+                            HStack(alignment: .top, spacing: 12) {
+                                Text("下载加速")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Theme.faint)
+                                    .frame(width: 72, alignment: .leading)
+
+                                VStack(alignment: .leading, spacing: 6) {
+                                    InputField(placeholder: UpdateProxy.defaultValue,
+                                               text: githubProxyBinding)
+                                    Text("更新包下载走这个 GitHub 加速代理；留空则直连。")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Theme.faint)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+
                             HStack(alignment: .center, spacing: 12) {
                                 Text("更新")
                                     .font(.system(size: 12.5))
@@ -567,7 +585,7 @@ struct SettingsPage: View {
                                     .frame(width: 72, alignment: .leading)
 
                                 HStack(spacing: 7) {
-                                    if checkingUpdate {
+                                    if checkingUpdate || installerBusy {
                                         ProgressView()
                                             .controlSize(.small)
                                             .tint(Theme.accentInk)
@@ -581,14 +599,16 @@ struct SettingsPage: View {
                                 Spacer(minLength: 0)
 
                                 Button(updateButtonTitle) {
-                                    if case .available(_, let url) = updateState {
+                                    if availableAsset != nil {
+                                        Task { @MainActor in await startInAppUpdate() }
+                                    } else if case .available(_, let url, _) = updateState {
                                         NSWorkspace.shared.open(url)
                                     } else {
                                         Task { @MainActor in await checkUpdates(force: true) }
                                     }
                                 }
                                 .buttonStyle(SecondaryButtonStyle())
-                                .disabled(checkingUpdate)
+                                .disabled(checkingUpdate || installerBusy)
                             }
 
                             KeyValueRow(key: "配置",
@@ -670,7 +690,41 @@ struct SettingsPage: View {
 
     // MARK: - 更新检查
 
+    private var installerBusy: Bool {
+        installer.phase == .downloading || installer.phase == .installing
+    }
+
+    /// 正在下载 / 安装的版本状态（只对当前查到的版本生效）。
+    private var installerText: String? {
+        guard let version = installer.version,
+              case .available(let available, _, _) = updateState,
+              available == version else { return nil }
+        switch installer.phase {
+        case .idle:
+            return nil
+        case .downloading:
+            return "正在下载 v\(version)…"
+        case .installing:
+            return "正在安装，完成后会自动重启…"
+        case .done:
+            return "更新完成，正在重启…"
+        case .failed(let message):
+            return message
+        }
+    }
+
+    /// 当前版本有没有附上本机架构的安装包（有才能应用内更新）。
+    private var availableAsset: URL? {
+        if case .available(_, _, let asset) = updateState {
+            return asset?.url
+        }
+        return nil
+    }
+
     private var updateText: String {
+        if let installerText {
+            return installerText
+        }
         if checkingUpdate {
             return "正在检查…"
         }
@@ -680,8 +734,10 @@ struct SettingsPage: View {
         switch updateState {
         case .upToDate(let current):
             return "已是最新版本（v\(current)）"
-        case .available(let version, _):
-            return "发现新版本 v\(version)"
+        case .available(let version, _, let asset):
+            return asset == nil
+                ? "发现新版本 v\(version)（没有可用的本机安装包，请自己下载）"
+                : "发现新版本 v\(version)"
         case .noRelease:
             return "GitHub 上还没有发布版本"
         case .failed(let message):
@@ -690,6 +746,9 @@ struct SettingsPage: View {
     }
 
     private var updateTextColor: Color {
+        if case .failed = installer.phase, installerText != nil {
+            return Theme.danger
+        }
         guard !checkingUpdate, let updateState else {
             return Theme.faint
         }
@@ -706,13 +765,28 @@ struct SettingsPage: View {
     }
 
     private var updateButtonTitle: String {
+        if installerBusy {
+            return "更新中…"
+        }
         if checkingUpdate {
             return "检查中…"
+        }
+        if availableAsset != nil {
+            return "立即更新"
         }
         if case .available = updateState {
             return "下载更新"
         }
         return updateState == nil ? "检查更新" : "重新检查"
+    }
+
+    @MainActor
+    private func startInAppUpdate() async {
+        if case .failed = installer.phase {
+            installer.reset()
+        }
+        guard let update = state.availableUpdate else { return }
+        await installer.install(update, proxy: state.settings.githubProxy)
     }
 
     @MainActor
@@ -722,10 +796,23 @@ struct SettingsPage: View {
         defer { checkingUpdate = false }
 
         let result = await UpdateChecker.shared.check(currentVersion: appVersion,
+                                                      proxy: state.settings.githubProxy,
                                                       force: force)
         updateState = result
-        // 侧栏左下角跟着变：这里查到的新版本也要提示。
+        // 侧栏左下角跟着变：这里查到的新版本也要提示，但不要弹启动卡片。
         state.applyUpdateCheck(result)
+    }
+
+    /// 代理可以手动清空（= 直连），所以空白存空串而不是 nil：
+    /// 存 nil 会在下次加载时又被默认代理补回来。
+    private var githubProxyBinding: Binding<String> {
+        Binding(
+            get: { state.settings.githubProxy ?? "" },
+            set: { value in
+                state.settings.githubProxy =
+                    value.trimmingCharacters(in: .whitespacesAndNewlines)
+                state.settings.save()
+            })
     }
 
     // MARK: - HDR 亮度参考

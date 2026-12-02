@@ -61,6 +61,14 @@ struct ShellView: View {
                                   })
             }
         }
+        // 启动检测到新版本：盖在整窗上的更新卡片，可直接更新或自己去下载。
+        .overlay {
+            if let update = state.updatePrompt {
+                UpdatePromptView(update: update,
+                                 onDismiss: { state.updatePrompt = nil })
+            }
+        }
+        .animation(.easeOut(duration: 0.16), value: state.updatePrompt?.version)
         .overlay(alignment: .bottom) {
             if let toast = state.toast {
                 Text(toast)

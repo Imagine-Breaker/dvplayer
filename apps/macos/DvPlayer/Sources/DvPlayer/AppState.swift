@@ -22,6 +22,9 @@ final class AppState: ObservableObject {
     @Published var settings: AppSettings
     /// 启动时查到的新版本；侧栏左下角据此提示，nil = 已是最新 / 还没查。
     @Published var availableUpdate: AvailableUpdate?
+    /// 启动检测到新版本时盖在整窗上的更新卡片；nil = 不显示。
+    /// 只在启动检查命中时自动弹出，设置页手动检查不动它。
+    @Published var updatePrompt: AvailableUpdate?
 
     /// 当前源范围（v2 顶栏源胶囊）：`scopeAll` 或某个源 id。
     /// 持久化沿用 `lastSourceId`（"all" 也写进去，「上次打开的媒体库」就是全部源）。
@@ -306,20 +309,55 @@ final class AppState: ObservableObject {
         // 是否真有新版本（查更新要连 GitHub，截图机经常连不上）。
         if let fake = ProcessInfo.processInfo.environment["DVPLAYER_FAKE_UPDATE"],
            !fake.isEmpty {
-            availableUpdate = AvailableUpdate(
-                version: fake, url: ProjectInfo.releasesURL)
+            // 假版本也带上一个安装包地址，截图里能看到完整的三按钮卡片。
+            // `DVPLAYER_FAKE_UPDATE_ASSET` 可以把地址换成 `file://`，自检时
+            // 不需要起本地 HTTP 服务。
+            let fakeAsset = ProcessInfo.processInfo
+                .environment["DVPLAYER_FAKE_UPDATE_ASSET"]
+                .flatMap { URL(string: $0) }
+            let asset = fakeAsset ?? URL(
+                string: "https://github.com/\(ProjectInfo.repo)/releases/"
+                    + "download/v\(fake)/DvPlayer-\(fake)-\(ProjectInfo.assetArch).zip")!
+            // 截图只关心按钮是否出现；没有给真实摘要时用全 0，点了会以
+            // 「校验失败」收场，不会真的执行安装。
+            let digest = ProcessInfo.processInfo
+                .environment["DVPLAYER_FAKE_UPDATE_SHA256"]
+                ?? String(repeating: "0", count: 64)
+            let size = Int64(ProcessInfo.processInfo
+                .environment["DVPLAYER_FAKE_UPDATE_SIZE"] ?? "")
+            let update = AvailableUpdate(
+                version: fake,
+                url: ProjectInfo.releasesURL,
+                asset: UpdateAsset(url: asset, sha256: digest, size: size))
+            availableUpdate = update
+            updatePrompt = update
+
+            // 端到端自检：`DVPLAYER_AUTO_UPDATE=1` 直接走一遍下载 / 替换 / 重启，
+            // 不用真的点卡片（窗口拿不到 key 时合成点击无效）。
+            if ProcessInfo.processInfo.environment["DVPLAYER_AUTO_UPDATE"] == "1" {
+                Task { @MainActor in
+                    await UpdateInstaller.shared.install(
+                        update, proxy: settings.githubProxy)
+                }
+            }
             return
         }
 
-        let result = await UpdateChecker.shared.check(currentVersion: appVersion)
-        applyUpdateCheck(result)
+        let result = await UpdateChecker.shared.check(currentVersion: appVersion,
+                                                      proxy: settings.githubProxy)
+        applyUpdateCheck(result, prompt: true)
     }
 
     /// 把检查结果写回侧栏提示：有新版就显示，已是最新就收起。
-    func applyUpdateCheck(_ result: UpdateChecker.Result) {
+    /// `prompt` 为真时同时弹出启动更新卡片（只有启动检查传 true）。
+    func applyUpdateCheck(_ result: UpdateChecker.Result, prompt: Bool = false) {
         switch result {
-        case .available(let version, let url):
-            availableUpdate = AvailableUpdate(version: version, url: url)
+        case .available(let version, let url, let asset):
+            let update = AvailableUpdate(version: version, url: url, asset: asset)
+            availableUpdate = update
+            if prompt {
+                updatePrompt = update
+            }
         case .upToDate:
             availableUpdate = nil
         case .noRelease, .failed:

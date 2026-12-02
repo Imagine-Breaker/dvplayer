@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -17,6 +18,7 @@ public partial class SettingsPage : Page
     private bool _ready;
     private bool _updateAutoChecked;
     private bool _checkingUpdate;
+    private bool _installingUpdate;
     private UpdateCheckResult? _updateResult;
     private CancellationTokenSource? _traktLogin;
 
@@ -124,6 +126,7 @@ public partial class SettingsPage : Page
         SubtitleLangBox.Text = settings.SubtitleLanguages ?? "";
         TmdbKeyBox.Password = settings.TmdbApiKey ?? "";
         TmdbProxyBox.Text = settings.TmdbProxy ?? "";
+        GithubProxyBox.Text = settings.GithubProxy ?? "";
         MoviePilotUrlBox.Text = settings.MoviePilotUrl ?? "";
         MoviePilotTokenBox.Password = settings.MoviePilotToken ?? "";
         SubtitleLangBox.ToolTip = "默认 zh-cn,zh-tw,en";
@@ -283,7 +286,19 @@ public partial class SettingsPage : Page
 
     private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
     {
-        // 已经发现新版本：这个按钮变成「下载更新」，点了直接开浏览器的发布页。
+        // 已经发现新版本：有安装包就在应用内更新，没有就开浏览器的发布页。
+        if (_updateResult is
+            {
+                Status: UpdateCheckStatus.Available,
+                AssetUrl: { Length: > 0 } asset,
+                Version: { Length: > 0 } version,
+            })
+        {
+            await InstallUpdateAsync(asset, version,
+                _updateResult.AssetSha256, _updateResult.AssetSize);
+            return;
+        }
+
         if (_updateResult is { Status: UpdateCheckStatus.Available, Url: { Length: > 0 } url })
         {
             OpenUrl(url);
@@ -291,6 +306,55 @@ public partial class SettingsPage : Page
         }
 
         await CheckUpdatesAsync(force: true);
+    }
+
+    /// <summary>设置页里直接更新：下载安装包 → 静默安装并退出（安装器会重开）。</summary>
+    private async Task InstallUpdateAsync(string assetUrl, string version,
+                                         string? sha256, long? size)
+    {
+        if (_installingUpdate)
+        {
+            return;
+        }
+
+        _installingUpdate = true;
+        RenderUpdateState();
+
+        string setup;
+        try
+        {
+            var proxy = AppServices.Instance.Settings.GithubProxy;
+            setup = await UpdateInstaller.DownloadAsync(
+                assetUrl, proxy, version, sha256, size, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            FinishUpdateWithError("下载失败：" + ex.Message);
+            return;
+        }
+
+        UpdateStatusText.Text = "正在启动安装程序，完成后会自动重新打开…";
+        try
+        {
+            UpdateInstaller.RunAndExit(setup);
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            FinishUpdateWithError("已取消安装（需要管理员权限）。");
+        }
+        catch (Exception ex)
+        {
+            FinishUpdateWithError("无法启动安装程序：" + ex.Message);
+        }
+    }
+
+    private void FinishUpdateWithError(string message)
+    {
+        _installingUpdate = false;
+        RenderUpdateState();
+        UpdateStatusText.Text = message;
+        UpdateStatusText.SetResourceReference(TextBlock.ForegroundProperty,
+            "DangerBrush");
     }
 
     private async Task CheckUpdatesAsync(bool force)
@@ -305,7 +369,10 @@ public partial class SettingsPage : Page
 
         try
         {
-            _updateResult = await UpdateService.CheckAsync(AppServices.AppVersion, force)
+            _updateResult = await UpdateService.CheckAsync(
+                    AppServices.AppVersion,
+                    AppServices.Instance.Settings.GithubProxy,
+                    force)
                 .ConfigureAwait(true);
         }
         finally
@@ -317,7 +384,15 @@ public partial class SettingsPage : Page
 
     private void RenderUpdateState()
     {
-        UpdateButton.IsEnabled = !_checkingUpdate;
+        UpdateButton.IsEnabled = !_checkingUpdate && !_installingUpdate;
+
+        if (_installingUpdate)
+        {
+            UpdateButton.Content = "更新中…";
+            UpdateStatusText.Text = "正在下载安装包…";
+            UpdateStatusText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            return;
+        }
 
         if (_checkingUpdate)
         {
@@ -330,7 +405,9 @@ public partial class SettingsPage : Page
         switch (_updateResult?.Status)
         {
             case UpdateCheckStatus.Available:
-                UpdateButton.Content = "下载更新";
+                UpdateButton.Content = string.IsNullOrEmpty(_updateResult.AssetUrl)
+                    ? "自己下载"
+                    : "立即更新";
                 UpdateStatusText.Text = _updateResult.Message;
                 UpdateStatusText.SetResourceReference(TextBlock.ForegroundProperty, "AccentInkBrush");
                 break;
@@ -659,6 +736,8 @@ public partial class SettingsPage : Page
         settings.TraktClientSecret = NullIfEmpty(TraktSecretBox.Password);
         settings.TmdbApiKey = NullIfEmpty(TmdbKeyBox.Password);
         settings.TmdbProxy = NullIfEmpty(TmdbProxyBox.Text);
+        // 代理清空 = 直连，要存空串；存 null 下次加载会被默认代理补回来。
+        settings.GithubProxy = GithubProxyBox.Text.Trim();
         settings.MoviePilotUrl = NullIfEmpty(MoviePilotUrlBox.Text);
         settings.MoviePilotToken = NullIfEmpty(MoviePilotTokenBox.Password);
         settings.Save();

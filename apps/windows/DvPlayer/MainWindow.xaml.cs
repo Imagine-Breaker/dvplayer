@@ -256,6 +256,51 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
+        // --update-shot <目录>：单独渲染「发现新版本」卡片，检查它和页面是不是一套。
+        if (ArgumentAfter("--update-shot") is { Length: > 0 } updateDir)
+        {
+            var fakeVersion = ArgumentAfter("--fake-update") is { Length: > 0 } version
+                ? version
+                : "9.9.9";
+            var result = UpdateService.FakeResult(fakeVersion);
+
+            var dialog = new UpdateDialog();
+            dialog.Configure(result, AppServices.AppVersion);
+            dialog.Owner = this;
+            dialog.Show();
+            await Task.Delay(700);
+
+            UiCapture.Save(dialog, Path.Combine(updateDir, "update-dialog.png"));
+            dialog.Close();
+            Application.Current.Shutdown();
+            return;
+        }
+
+        // --update-verify <url>：下载安装包并按 GitHub 的 sha256 / size 校验，
+        // 结果写日志。用来核对应用内更新的下载与摘要校验链路。
+        if (ArgumentAfter("--update-verify") is { Length: > 0 } verifyUrl)
+        {
+            var sha = ArgumentAfter("--update-sha") ?? "";
+            var size = long.TryParse(ArgumentAfter("--update-size"), out var parsedSize)
+                ? parsedSize
+                : (long?)null;
+            try
+            {
+                var path = await UpdateInstaller.DownloadAsync(
+                    verifyUrl, proxy: null, "0.0.0", sha, size, CancellationToken.None);
+                Trace.Write($"update verify ok bytes={new FileInfo(path).Length}");
+                File.Delete(path);
+            }
+            catch (Exception ex)
+            {
+                Trace.Write("update verify failed: " + ex.Message);
+                Environment.ExitCode = 1;
+            }
+
+            Application.Current.Shutdown();
+            return;
+        }
+
         // --ui-test <目录>：单独渲染「搜索框 + 深色滚动条」，验证点整块能聚焦、
         // 滚动条不再是系统浅色条。没人能远程点界面，只能靠这个核对。
         if (ArgumentAfter("--ui-test") is { Length: > 0 } uiDir)
@@ -2267,17 +2312,35 @@ public partial class MainWindow : FluentWindow
 
     // —— 更新提示 ——
 
-    private static async Task CheckUpdatesOnStartupAsync()
+    private async Task CheckUpdatesOnStartupAsync()
     {
         // 截图巡检：`--fake-update 9.9.9` 直接把更新提示点亮，不依赖线上是否
-        // 真有新版本（截图机连 GitHub 经常失败）。
+        // 真有新版本（截图机连 GitHub 经常失败）。这条只点亮侧栏，不弹框，
+        // 免得截图流程被模态框挡住；弹框样子用 `--update-shot` 单独截。
         if (ArgumentAfter("--fake-update") is { Length: > 0 } fake)
         {
             UpdateService.ShowFakeUpdate(fake);
             return;
         }
 
-        await UpdateService.CheckAsync(AppServices.AppVersion);
+        var result = await UpdateService.CheckAsync(
+            AppServices.AppVersion, AppServices.Instance.Settings.GithubProxy);
+
+        // 启动检测到新版本：弹更新提示框（可直接更新，也可自己去下载）。
+        // 检查可能要十几秒，那时用户已经切走 / 在播放窗里：只保留侧栏提示，
+        // 不再把主窗口的模态框盖到别人正在做的事情上。
+        if (result.Status == UpdateCheckStatus.Available && IsActive)
+        {
+            if (Dispatcher.CheckAccess())
+            {
+                UpdateDialog.ShowPrompt(this, result, AppServices.AppVersion);
+            }
+            else
+            {
+                _ = Dispatcher.BeginInvoke(new Action(() =>
+                    UpdateDialog.ShowPrompt(this, result, AppServices.AppVersion)));
+            }
+        }
     }
 
     private void OnUpdateAvailabilityChanged()
