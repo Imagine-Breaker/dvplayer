@@ -13,10 +13,11 @@ import android.view.Display
  *    章节与 PGS 字幕；Media3 不认识原盘结构。
  * 3. Dolby Vision（dvcC/dvvC）→ mpv：平台解码器丢掉 DV 元数据，只有 mpv
  *    会按 DV 做整形（P5 输出 SDR / P8 保留 HDR10 兼容层）。
- * 4. 设备不支持 HDR10+ → mpv（不用解 SEI）。
- * 5. 片源带 ST2094-40（HDR10+）→ Media3：只有平台 MediaCodec 能把动态元数据
+ * 4. 用户关掉「HDR10+ 切 Media3」→ mpv（连 SEI 都不用解）。
+ * 5. 设备不支持 HDR10+ → mpv（不用解 SEI）。
+ * 6. 片源带 ST2094-40（HDR10+）→ Media3：只有平台 MediaCodec 能把动态元数据
  *    交给显示端；mpv 的 EGL 路径没有公开写入接口。
- * 6. 其余 → mpv（默认内核，负责 ASS）。
+ * 7. 其余 → mpv（默认内核，负责 ASS）。
  *
  * 探测直接用 [Hdr10PlusProbe] 解十几帧，看解码器输出格式里有没有
  * `hdr10-plus-info`，代价约 0.2–0.5 秒。
@@ -25,7 +26,15 @@ import android.view.Display
  */
 class EngineRouter(private val context: Context) {
 
-    fun choose(url: String, probeFrames: Int = 12): RoutingPolicy.Decision {
+    /**
+     * @param hdr10PlusToMedia3 用户设置里的「HDR10+ 切 Media3」；关掉时直接给
+     *   mpv，省掉十几帧的解码探测。
+     */
+    fun choose(
+        url: String,
+        probeFrames: Int = 12,
+        hdr10PlusToMedia3: Boolean = true,
+    ): RoutingPolicy.Decision {
         if (url.contains("://")) {
             return RoutingPolicy.decide(RoutingPolicy.Inputs(isLocal = false))
         }
@@ -39,6 +48,11 @@ class EngineRouter(private val context: Context) {
         DolbyVisionProbe.probe(url)?.let {
             return RoutingPolicy.decide(
                 RoutingPolicy.Inputs(isLocal = true, dvProfile = it.profile),
+            )
+        }
+        if (!hdr10PlusToMedia3) {
+            return RoutingPolicy.decide(
+                RoutingPolicy.Inputs(isLocal = true, hdr10PlusToMedia3 = false),
             )
         }
         if (!supportsHdr10Plus()) {

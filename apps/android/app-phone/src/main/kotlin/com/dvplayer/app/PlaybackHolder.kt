@@ -91,6 +91,7 @@ object PlaybackHolder {
         startPositionMs: Long,
         proxy: String = "",
         mediaInfo: com.dvplayer.core.MediaInfo? = null,
+        allowSelfSigned: Boolean = true,
     ): PlaybackSession {
         val appContext = context.applicationContext
         val proxyValue = proxy.trim()
@@ -124,6 +125,7 @@ object PlaybackHolder {
             proxy = proxyValue,
             bufferSizeMb = com.dvplayer.ui.phone.data.PlaybackPrefs(appContext).bufferSizeMb,
             serverInfo = mediaInfo,
+            allowSelfSigned = allowSelfSigned,
         )
         session = created
         currentUrl = source.url

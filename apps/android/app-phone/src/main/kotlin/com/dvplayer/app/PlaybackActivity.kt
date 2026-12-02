@@ -12,6 +12,7 @@ import android.util.Rational
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -47,6 +48,11 @@ import com.dvplayer.player.PlaybackMemory
 import com.dvplayer.player.TrackKind
 import com.dvplayer.ui.phone.data.AppearancePrefs
 import com.dvplayer.ui.phone.data.PhoneRepoHolder
+import com.dvplayer.ui.phone.data.PlaybackPrefs
+import com.dvplayer.ui.phone.cast.CastController
+import com.dvplayer.ui.phone.cast.CastSheet
+import com.dvplayer.ui.phone.cast.CastUiState
+import com.dvplayer.ui.phone.cast.CastingScreen
 import com.dvplayer.ui.phone.player.PlayerDemo
 import com.dvplayer.ui.phone.player.PlayerErrorScreen
 import com.dvplayer.ui.phone.player.PlayerLoadingScreen
@@ -333,6 +339,8 @@ class PlaybackActivity : ComponentActivity() {
             val dvProfile: Int?,
             /** 这个源的 HTTP 代理；空表示直连。 */
             val proxy: String,
+            /** 源配置的「允许自签名证书」；false 时播放会话打开 TLS 校验。 */
+            val allowSelfSigned: Boolean,
             /**
              * 服务器的媒体信息（ffprobe 读到的轨道表）。
              *
@@ -370,6 +378,7 @@ class PlaybackActivity : ComponentActivity() {
                 engineId = current.engine,
                 dvProfile = current.dvProfile,
                 proxy = current.proxy,
+                allowSelfSigned = current.allowSelfSigned,
                 mediaInfo = current.info,
                 panel = panel,
                 menuOpen = menuOpen,
@@ -400,6 +409,7 @@ class PlaybackActivity : ComponentActivity() {
         engineId: EngineId,
         dvProfile: Int?,
         proxy: String,
+        allowSelfSigned: Boolean,
         mediaInfo: MediaInfo?,
         panel: PlayerPanel,
         menuOpen: Boolean,
@@ -442,6 +452,7 @@ class PlaybackActivity : ComponentActivity() {
                 startPositionMs = resumeMs,
                 proxy = proxy,
                 mediaInfo = mediaInfo,
+                allowSelfSigned = allowSelfSigned,
             )
         }
 
@@ -470,6 +481,19 @@ class PlaybackActivity : ComponentActivity() {
         val reportedAspect by session.videoAspect.collectAsState()
         // 内核打不开这个片时给一层提示，别让画面停在黑屏。
         val playbackError by session.error.collectAsState()
+        // 播完自动下一集：设置里打开后，内核报结束后按选集顺序起下一集；
+        // 最后一集 / 电影就停住（和之前一样停在最后一帧）。只读一次设置，
+        // 播放中进不了设置页，不用热切换。
+        val autoNext = remember { PlaybackPrefs(context).autoNext }
+        LaunchedEffect(playback.ended) {
+            if (!playback.ended || !autoNext) return@LaunchedEffect
+            val index = model.episodes.indexOfFirst { it.current }
+            if (index < 0) return@LaunchedEffect
+            val next = model.episodes.getOrNull(index + 1) ?: return@LaunchedEffect
+            val nextId = next.id?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+            android.util.Log.i(TAG, "播完自动下一集：$nextId")
+            onPlayEpisode(nextId)
+        }
         LaunchedEffect(playback.positionMs) {
             if (playback.positionMs > 0) lastKnownPositionMs = playback.positionMs
         }
@@ -496,11 +520,19 @@ class PlaybackActivity : ComponentActivity() {
             }
         }
 
+        // 投屏控制器：屏幕常亮要同时看「本地在播」和「正在投屏」，所以先建它。
+        val cast = remember { CastController(context) }
+        val castState by cast.state.collectAsState()
+        val casting = castState as? CastUiState.Casting
+        val castActive = casting != null || castState is CastUiState.Connecting
+
         // 播放中保持屏幕常亮；暂停 / 播完就放开，别让用户放着不动也耗电。
+        // 投屏时本地已经暂停，但手机这时候是媒体服务器——屏幕一睡 Wi-Fi 进省电，
+        // 电视拉到一半会卡住，所以投屏（含连接中）也常亮。
         val activityWindow = (context as? ComponentActivity)?.window
-        LaunchedEffect(playback.paused, playback.ended) {
+        LaunchedEffect(playback.paused, playback.ended, castActive) {
             if (activityWindow == null) return@LaunchedEffect
-            if (!playback.paused && !playback.ended) {
+            if (castActive || (!playback.paused && !playback.ended)) {
                 activityWindow.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } else {
                 activityWindow.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -535,65 +567,136 @@ class PlaybackActivity : ComponentActivity() {
             }
         }
 
-        PlayerScreen(
-            // 内核报出的真实比例仍交给 model：横竖屏判断和 Demo 预览要用。
-            // 真内核路径下视频区是整屏，画面形状由内核按内容比例居中决定，
-            // 这里不再用它收窄容器（那样超宽屏会多留一圈黑边）。
-            model = model.copy(videoAspect = reportedAspect ?: model.videoAspect),
-            onBack = onBack,
-            onRotate = onRotate,
-            onPip = onPip,
-            onPlayEpisode = onPlayEpisode,
-            inPip = inPipState.value,
-            initialPanel = panel,
-            initialMenuOpen = menuOpen,
-            autoHide = autoHide,
-            playback = playback,
-            playbackError = playbackError,
-            onRetry = session::retry,
-            onSeek = session::seekTo,
-            onTogglePause = session::togglePause,
-            onSetSpeed = session::setSpeed,
-            onSelectAudio = { session.selectTrack(TrackKind.AUDIO, it) },
-            onSelectSubtitle = { session.selectTrack(TrackKind.SUB, it) },
-            onSwitchEngine = { name ->
-                currentEngine = if (name.contains("Media3", ignoreCase = true)) {
-                    EngineId.MEDIA3
-                } else {
-                    EngineId.MPV
-                }
-            },
-            // 新内核确实出画了：挂起的旧会话可以真关掉，释放它的缓冲。
-            onEngineSettled = { PlaybackHolder.commitSwitch() },
-            // 新内核播不了：把挂起的旧会话接回来。它的解复用缓冲还在，不用重新
-            // 打开流，所以不会再有十几秒黑屏。
-            onRollbackEngine = {
-                val back = PlaybackHolder.rollback()
-                if (back != null) {
-                    currentEngine = back.engineId
-                    sessionVersion++
-                }
-            },
-            onAspectChanged = { mode ->
-                aspectMode = mode
-                session.setAspect(mode)
-            },
-            initialAspect = aspectMode,
-            onSleepTimerFired = onBack,
-            // 根节点透明，黑底由窗口提供：SurfaceView 的视频才透得出来。
-            background = androidx.compose.ui.graphics.Color.Transparent,
-            video = {
-                // AndroidView 的 factory 只跑一次：换集 / 换内核后 session 变了，
-                // 必须把 View 一起换掉，否则新的 mpv 拿不到 Surface（日志里是
-                // 「GL 未就绪，暂存」），画面停在上一集的最后一帧。
-                key(session) {
-                    AndroidView(
-                        factory = { surfaceView },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            },
-        )
+        // 投屏：发现设备 → 手机当媒体桥 → 电视直接拉流。控制器跟着播放页生死。
+        DisposableEffect(cast) {
+            onDispose { cast.release() }
+        }
+        var castSheet by remember { mutableStateOf(false) }
+        // 开始投屏前本地是不是在播；停止投屏 / 连接失败时按它决定要不要恢复。
+        var resumeLocalAfterCast by remember { mutableStateOf(true) }
+        val stopCast: () -> Unit = {
+            cast.stop()
+            if (resumeLocalAfterCast) session.play()
+        }
+        // 投屏真正开始后收起设备列表；停止投屏时不要再弹回来。
+        LaunchedEffect(casting != null) {
+            if (casting != null) castSheet = false
+        }
+        // 连接失败 / 电视那头结束：把本地播放接回来，否则画面会一直停在
+        // 开始投屏时的暂停帧。本来就在暂停的，就别替用户按播放。
+        // 投屏开始后设备卡片已收起，失败原因只有这里能看到，补一条提示。
+        LaunchedEffect(castState) {
+            val failed = castState as? CastUiState.Failed ?: return@LaunchedEffect
+            if (resumeLocalAfterCast) session.play()
+            if (!castSheet) Toast.makeText(context, failed.message, Toast.LENGTH_SHORT).show()
+        }
+
+        if (casting != null) {
+            CastingScreen(
+                title = model.title,
+                deviceName = casting.device.name,
+                paused = casting.paused,
+                positionMs = casting.positionMs,
+                durationMs = casting.durationMs,
+                onToggle = cast::togglePause,
+                onSeek = cast::seekTo,
+                onStop = stopCast,
+            )
+        } else {
+            PlayerScreen(
+                // 内核报出的真实比例仍交给 model：横竖屏判断和 Demo 预览要用。
+                // 真内核路径下视频区是整屏，画面形状由内核按内容比例居中决定，
+                // 这里不再用它收窄容器（那样超宽屏会多留一圈黑边）。
+                model = model.copy(videoAspect = reportedAspect ?: model.videoAspect),
+                onBack = onBack,
+                onRotate = onRotate,
+                onPip = onPip,
+                onCast = {
+                    castSheet = true
+                    cast.scan()
+                },
+                onPlayEpisode = onPlayEpisode,
+                inPip = inPipState.value,
+                initialPanel = panel,
+                initialMenuOpen = menuOpen,
+                autoHide = autoHide,
+                playback = playback,
+                playbackError = playbackError,
+                onRetry = session::retry,
+                onSeek = session::seekTo,
+                onTogglePause = session::togglePause,
+                onSetSpeed = session::setSpeed,
+                onSelectAudio = { session.selectTrack(TrackKind.AUDIO, it) },
+                onSelectSubtitle = { session.selectTrack(TrackKind.SUB, it) },
+                onSwitchEngine = { name ->
+                    currentEngine = if (name.contains("Media3", ignoreCase = true)) {
+                        EngineId.MEDIA3
+                    } else {
+                        EngineId.MPV
+                    }
+                },
+                // 新内核确实出画了：挂起的旧会话可以真关掉，释放它的缓冲。
+                onEngineSettled = { PlaybackHolder.commitSwitch() },
+                // 新内核播不了：把挂起的旧会话接回来。它的解复用缓冲还在，不用重新
+                // 打开流，所以不会再有十几秒黑屏。
+                onRollbackEngine = {
+                    val back = PlaybackHolder.rollback()
+                    if (back != null) {
+                        currentEngine = back.engineId
+                        sessionVersion++
+                    }
+                },
+                onAspectChanged = { mode ->
+                    aspectMode = mode
+                    session.setAspect(mode)
+                },
+                initialAspect = aspectMode,
+                onSleepTimerFired = onBack,
+                // 根节点透明，黑底由窗口提供：SurfaceView 的视频才透得出来。
+                background = androidx.compose.ui.graphics.Color.Transparent,
+                video = {
+                    // AndroidView 的 factory 只跑一次：换集 / 换内核后 session 变了，
+                    // 必须把 View 一起换掉，否则新的 mpv 拿不到 Surface（日志里是
+                    // 「GL 未就绪，暂存」），画面停在上一集的最后一帧。
+                    key(session) {
+                        AndroidView(
+                            factory = { surfaceView },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                },
+            )
+
+            if (castSheet) {
+                CastSheet(
+                    state = castState,
+                    onScan = cast::scan,
+                    onPick = { renderer ->
+                        // 电视开始拉流之前先停本地，避免两边同时出声。
+                        resumeLocalAfterCast = !playback.paused
+                        session.pause()
+                        cast.castTo(
+                            renderer = renderer,
+                            play = play,
+                            startPositionMs = playback.positionMs,
+                            // 桥和 mpv 用同一套网络策略：自签名、代理都要跟过来。
+                            allowSelfSigned = allowSelfSigned,
+                            proxy = proxy,
+                        )
+                    },
+                    onStop = stopCast,
+                    onDismiss = {
+                        castSheet = false
+                        // 连接途中点「关闭」要真的取消，否则几秒后画面会突然跳到投屏页；
+                        // 本来在播的，把本地播放接回来，别停在暂停帧。
+                        if (castState is CastUiState.Connecting) {
+                            cast.stop()
+                            if (resumeLocalAfterCast) session.play()
+                        }
+                    },
+                )
+            }
+        }
     }
 
     private fun load(itemId: String): Load {
@@ -632,8 +735,11 @@ class PlaybackActivity : ComponentActivity() {
                 }.getOrDefault(emptyList())
                 val sources = runCatching { media.sources() }.getOrDefault(emptyList())
                 val source = sources.firstOrNull { it.id == sourceId }
+                val config = configs.firstOrNull { it.id == sourceId }
                 // 源配置里的代理（设置页 / 抽屉里填的）；没配就是空串，直连。
-                val proxy = configs.firstOrNull { it.id == sourceId }?.proxy.orEmpty()
+                val proxy = config?.proxy.orEmpty()
+                // 设置里的「HDR10+ 切 Media3」关掉时直接给 mpv，省掉解码探测。
+                val hdr10PlusToMedia3 = PlaybackPrefs(this@PlaybackActivity).hdr10PlusToMedia3
 
                 val engineHint = intent.getStringExtra("engine")
                     ?.takeIf { it == "mpv" || it == "Media3" }
@@ -643,7 +749,8 @@ class PlaybackActivity : ComponentActivity() {
                     // 原盘只有 mpv 认识；其余走路由（HDR10+ → Media3）。
                     play.disc -> EngineId.MPV
                     else -> runCatching {
-                        EngineRouter(this@PlaybackActivity).choose(play.url).engine
+                        EngineRouter(this@PlaybackActivity)
+                            .choose(play.url, hdr10PlusToMedia3 = hdr10PlusToMedia3).engine
                     }.getOrDefault(EngineId.MPV)
                 }
                 // DV 的 profile 决定解码方式：P5（IPTPQc2）必须软解，P7 / P8 走硬解。
@@ -673,6 +780,7 @@ class PlaybackActivity : ComponentActivity() {
                     dvProfile = dvProfile,
                     proxy = proxy,
                     info = info,
+                    allowSelfSigned = config?.allowSelfSigned ?: true,
                 )
             }
         } catch (err: Exception) {

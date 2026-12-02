@@ -10,10 +10,11 @@ package com.dvplayer.player
  * 1. 非本地 → mpv（网络流没有可探测的本地文件）
  * 2. 蓝光原盘 → mpv（Media3 不认识 ISO / BDMV）
  * 3. Dolby Vision → mpv（必须**先于** HDR10+；P7 的兼容层 SEI 会被误判成 HDR10+）
- * 4. 设备不支持 HDR10+ → mpv
- * 5. 探测失败 → mpv（回退最稳的内核）
- * 6. 片源带 HDR10+ → Media3（动态元数据只有平台解码器能交给显示端）
- * 7. 其余 → mpv
+ * 4. 用户关掉「HDR10+ 切 Media3」→ mpv（不再探测 / 不用 Media3）
+ * 5. 设备不支持 HDR10+ → mpv
+ * 6. 探测失败 → mpv（回退最稳的内核）
+ * 7. 片源带 HDR10+ → Media3（动态元数据只有平台解码器能交给显示端）
+ * 8. 其余 → mpv
  */
 object RoutingPolicy {
 
@@ -25,6 +26,7 @@ object RoutingPolicy {
      * @param dvProfile 探测到的 DV profile，非 DV 为 null
      * @param deviceSupportsHdr10Plus 设备是否声明支持 HDR10+
      * @param probeHasHdr10Plus 片源是否带 ST2094-40；null 表示没探测或探测失败
+     * @param hdr10PlusToMedia3 用户是否允许把 HDR10+ 交给 Media3（设置里的开关）
      */
     data class Inputs(
         val isLocal: Boolean,
@@ -32,6 +34,7 @@ object RoutingPolicy {
         val dvProfile: Int? = null,
         val deviceSupportsHdr10Plus: Boolean = false,
         val probeHasHdr10Plus: Boolean? = null,
+        val hdr10PlusToMedia3: Boolean = true,
     )
 
     fun decide(inputs: Inputs): Decision {
@@ -43,6 +46,9 @@ object RoutingPolicy {
         }
         inputs.dvProfile?.let {
             return Decision(EngineId.MPV, "Dolby Vision P$it，交 mpv 整形")
+        }
+        if (!inputs.hdr10PlusToMedia3) {
+            return Decision(EngineId.MPV, "已关闭 HDR10+ 切 Media3，交 mpv")
         }
         if (!inputs.deviceSupportsHdr10Plus) {
             return Decision(EngineId.MPV, "设备不支持 HDR10+")

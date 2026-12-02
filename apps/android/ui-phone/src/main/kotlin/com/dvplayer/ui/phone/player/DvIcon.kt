@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.dp
  */
 enum class DvIcon {
     Close, Play, Pause, Rewind, Forward, Next, Lock, Volume, Pip,
-    Fullscreen, Subtitle, Audio, Speed, Gear, More, Check, Rotate, Episodes,
+    Fullscreen, Subtitle, Audio, Speed, Gear, More, Check, Rotate, Episodes, Cast, Stop,
 }
 
 @Composable
@@ -142,6 +142,33 @@ fun DvIcon(
                     size = Size(u * 0.32f, u * 0.44f),
                     style = stroke,
                 )
+            }
+            DvIcon.Cast -> {
+                // 屏幕左下角留口 + 两道弧形信号；和 Material 的 cast 图标同构。
+                val screen = Path().apply {
+                    moveTo(u * 0.15f, u * 0.68f)
+                    lineTo(u * 0.15f, u * 0.26f)
+                    lineTo(u * 0.85f, u * 0.26f)
+                    lineTo(u * 0.85f, u * 0.74f)
+                    lineTo(u * 0.46f, u * 0.74f)
+                }
+                drawPath(screen, color = tint, style = stroke)
+                drawCircle(
+                    color = tint,
+                    radius = u * 0.055f,
+                    center = Offset(u * 0.17f, u * 0.76f),
+                )
+                listOf(0.15f, 0.27f).forEach { radius ->
+                    drawArc(
+                        color = tint,
+                        startAngle = -90f,
+                        sweepAngle = 90f,
+                        useCenter = false,
+                        topLeft = Offset(u * 0.17f - u * radius, u * 0.76f - u * radius),
+                        size = Size(u * radius * 2f, u * radius * 2f),
+                        style = stroke,
+                    )
+                }
             }
             DvIcon.Pip -> {
                 drawRoundRect(
@@ -296,6 +323,14 @@ fun DvIcon(
                     lineTo(u * 0.74f, u * 0.34f)
                 }
                 drawPath(path, tint, style = stroke)
+            }
+            DvIcon.Stop -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(u * 0.30f, u * 0.30f),
+                    size = Size(u * 0.40f, u * 0.40f),
+                    cornerRadius = CornerRadius(u * 0.08f),
+                )
             }
         }
     }

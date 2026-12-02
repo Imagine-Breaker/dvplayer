@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -123,6 +124,8 @@ fun AddSourceSheet(
     var userName by remember { mutableStateOf(initial?.username.orEmpty()) }
     var pass by remember { mutableStateOf("") }
     var proxy by remember { mutableStateOf(initial?.proxy.orEmpty()) }
+    // 默认沿用旧行为：接受自签名证书（mpv 的 tls-verify=no）。只有 https 源才显示。
+    var allowSelfSigned by remember { mutableStateOf(initial?.allowSelfSigned ?: true) }
 
     // 编辑一个不在四档里的源（SMB / NFS 之类）时，把当前种类也列出来，别把选中态弄丢。
     val kinds = remember(initialKind) {
@@ -190,6 +193,7 @@ fun AddSourceSheet(
                 password = if (editing && pass.isEmpty()) initial!!.password else pass,
                 dataDir = initial?.dataDir.orEmpty(),
                 proxy = proxy.trim(),
+                allowSelfSigned = allowSelfSigned,
                 // 备用线路也统一拼成完整 URL，去掉和主线路重复的。
                 lines = if (isLocal) {
                     emptyList()
@@ -498,6 +502,27 @@ fun AddSourceSheet(
                             { proxy = it },
                             "http://127.0.0.1:7890",
                         )
+                        // 自签名证书很常见（NAS 自签、群晖 / 飞牛的默认证书），所以默认
+                        // 允许；关掉才走内置 Mozilla CA 的严格校验。
+                        if (scheme == "https") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("允许自签名证书", style = DvType.Caption, color = p.text)
+                                    Text(
+                                        "自签名的 NAS 需要打开；关闭后按内置 CA 严格校验",
+                                        style = DvType.Micro,
+                                        color = p.faint,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                DvToggle(allowSelfSigned) { allowSelfSigned = it }
+                            }
+                        }
                     }
 
                     Text(

@@ -16,6 +16,7 @@ class RoutingPolicyTest {
         dvProfile: Int? = null,
         device: Boolean = false,
         probe: Boolean? = null,
+        hdr10PlusToMedia3: Boolean = true,
     ) = RoutingPolicy.decide(
         RoutingPolicy.Inputs(
             isLocal = isLocal,
@@ -23,6 +24,7 @@ class RoutingPolicyTest {
             dvProfile = dvProfile,
             deviceSupportsHdr10Plus = device,
             probeHasHdr10Plus = probe,
+            hdr10PlusToMedia3 = hdr10PlusToMedia3,
         ),
     )
 
@@ -73,5 +75,26 @@ class RoutingPolicyTest {
         val d = decide(device = true, probe = false)
         assertEquals(EngineId.MPV, d.engine)
         assertTrue(d.reason.contains("无 HDR10+"))
+    }
+
+    @Test
+    fun `关掉 HDR10+ 切 Media3 后即使探测到也留在 mpv`() {
+        val d = decide(device = true, probe = true, hdr10PlusToMedia3 = false)
+        assertEquals(EngineId.MPV, d.engine)
+        assertTrue(d.reason.contains("已关闭 HDR10+ 切 Media3"))
+    }
+
+    @Test
+    fun `关掉开关不影响 DV 与异地的既有规则`() {
+        // DV 本来就该 mpv，不能因为开关改变原因（顺序：DV 先于开关）。
+        assertEquals(
+            "Dolby Vision P7，交 mpv 整形",
+            decide(dvProfile = 7, device = true, probe = true, hdr10PlusToMedia3 = false).reason,
+        )
+        // 网络流也一样。
+        assertEquals(
+            "非本地片源，跳过探测",
+            decide(isLocal = false, device = true, probe = true, hdr10PlusToMedia3 = false).reason,
+        )
     }
 }

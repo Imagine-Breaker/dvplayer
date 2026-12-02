@@ -131,6 +131,8 @@ fun PlayerTopBar(
     onPip: () -> Unit,
     onFullscreen: () -> Unit,
     onSettings: () -> Unit,
+    /** 投屏入口；为 null 时不显示（演示 / 预览）。 */
+    onCast: (() -> Unit)? = null,
     /** 网络缓冲 / 下载速度（字节每秒）；0 或低于 0.05 MB/s 不显示。 */
     bufferSpeedBps: Long = 0,
     modifier: Modifier = Modifier,
@@ -165,6 +167,10 @@ fun PlayerTopBar(
                 maxLines = 1,
                 modifier = Modifier.padding(end = 6.dp),
             )
+        }
+        onCast?.let { cast ->
+            IconAction(DvIcon.Cast, 22, cast, contentDescription = "投屏")
+            Spacer(Modifier.width(2.dp))
         }
         IconAction(DvIcon.Pip, 22, onPip, contentDescription = "画中画")
         Spacer(Modifier.width(2.dp))
