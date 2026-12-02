@@ -271,8 +271,8 @@ public sealed class MediaCore : IDisposable
     }
 
     /// <summary>
-    /// 详情页一次取全：媒体信息 + 播放源。核心里两者共用同一批请求
-    /// （飞牛 `/play/info` + `/stream`），比分开取少一轮。
+    /// 详情页一次取全：媒体信息 + 播放源。飞牛两者共用同一批请求
+    /// （`/play/info` + `/stream`），Emby / Jellyfin 并行取两次，都不串行等待。
     /// </summary>
     public ApiResult<MediaBundleDto> MediaBundle(string itemId)
     {

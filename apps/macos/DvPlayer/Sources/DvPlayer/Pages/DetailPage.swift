@@ -163,13 +163,13 @@ struct DetailPage: View {
         GeometryReader { geo in
             if let path = detail?.backdropPath ?? detail?.posterPath {
                 ZStack {
-                    PosterImage(path: path, title: detail?.title ?? "")
+                    PosterImage(path: path, title: detail?.title ?? "",
+                                maxWidth: 1600)
                         .frame(width: geo.size.width, height: height)
 
-                    // 模糊层：同源、同尺寸，只多一点缩放把模糊的发虚边缘推出画面。
-                    PosterImage(path: path, title: detail?.title ?? "")
-                        .blur(radius: 36, opaque: true)
-                        .scaleEffect(1.08)
+                    // 模糊层：同源、同尺寸；模糊图已经预生成并缓存（见 BlurredArtwork.swift）。
+                    BlurredPoster(path: path, title: detail?.title ?? "",
+                                  width: geo.size.width, height: height)
                         .frame(width: geo.size.width, height: height)
                         .mask(
                             LinearGradient(
@@ -1203,9 +1203,20 @@ struct DetailPage: View {
     /// 进来后已经自动滚到续播集：只做一次，别把用户手动滚的位置拽回去。
     @State private var didAutoJumpResume = false
 
+    /// 详情加载的世代号：`.task(id:)` 取消的是 Swift 任务，
+    /// `core.detail` 这类 continuation 不响应取消；旧请求晚到要主动丢掉，
+    /// 否则会覆盖新片详情，并用新 id 把旧片写进 `DetailCache`。
+    @State private var loadVersion = 0
+
     private func load() async {
+        loadVersion &+= 1
+        let version = loadVersion
+        let requestedId = itemId
+
         guard let core = state.core else {
-            loading = false
+            if version == loadVersion {
+                loading = false
+            }
             return
         }
 
@@ -1213,7 +1224,7 @@ struct DetailPage: View {
         // SwiftUI 会保留 @State。不清的话「选集」还是上一部片的行，
         // playTargetId 会指向旧条目——自检时曾播到另一部片，真实用户也可能
         // 在详情切换的一瞬间点中它。加载新详情前先把旧条目状态丢掉。
-        if detail?.id != itemId {
+        if detail?.id != requestedId {
             detail = nil
             seasons = []
             seasonId = nil
@@ -1236,7 +1247,7 @@ struct DetailPage: View {
         }
 
         // 同一部片两分钟内回来，直接用上次的结果，不再等 /item/list。
-        if let cached = DetailCache.shared.get(itemId) {
+        if let cached = DetailCache.shared.get(requestedId) {
             detail = cached.detail
             people = cached.people
             seasons = cached.seasons
@@ -1251,49 +1262,60 @@ struct DetailPage: View {
                 Task { await fillEpisodes(season, from: next) }
             }
 
-            Task { await loadMediaInfo() }
-            Task { await loadSources() }
-            Task { await loadTraktProgress() }
-            Task { await loadCrossSourceEpisodeProgress() }
+            Task { await loadMediaInfo(version: version) }
+            Task { await loadSources(version: version) }
+            Task { await loadTraktProgress(version: version) }
+            Task { await loadCrossSourceEpisodeProgress(version: version) }
             autoJumpToResumeIfNeeded()
             autoRangeShotIfNeeded()
             return
         }
 
         loading = true
-        defer { loading = false }
+        defer {
+            if version == loadVersion {
+                loading = false
+            }
+        }
 
         do {
-            detail = try await core.detail(itemId)
+            let loaded = try await core.detail(requestedId)
+            guard version == loadVersion else { return }
+            detail = loaded
         } catch {
-            NSLog("[DvPlayer] detail \(itemId) failed: \(error.localizedDescription)")
+            guard version == loadVersion else { return }
+            NSLog("[DvPlayer] detail \(requestedId) failed: \(error.localizedDescription)")
             state.showToast("详情读取失败：\(error.localizedDescription)")
             return
         }
 
         // 演职人员对整部剧取，和 Windows 一致。
-        people = (try? await core.people(itemId)) ?? []
+        let loadedPeople = (try? await core.people(requestedId)) ?? []
+        guard version == loadVersion else { return }
+        people = loadedPeople
 
         // 「资源」要跨源再搜一遍，慢一点，别挡首屏。
-        Task { await loadSources() }
-        Task { await loadTraktProgress() }
+        Task { await loadSources(version: version) }
+        Task { await loadTraktProgress(version: version) }
 
         guard let kind = detail?.kind.lowercased(),
               ["series", "tv", "season", "folder"].contains(kind) else {
-            await loadMediaInfo()
-            await loadCrossSourceEpisodeProgress()
+            await loadMediaInfo(version: version)
+            await loadCrossSourceEpisodeProgress(version: version)
+            guard version == loadVersion else { return }
             saveCache()
             return
         }
 
-        let flat = try? await core.children(itemId, pageSize: episodePageSize)
+        let flat = try? await core.children(requestedId, pageSize: episodePageSize)
+        guard version == loadVersion else { return }
         let children = flat?.items ?? []
         if children.first?.isSeason == true {
             seasons = children.sorted { ($0.seasonNumber ?? 0) < ($1.seasonNumber ?? 0) }
             let first = seasons.first
             seasonId = first?.id
             if let first {
-                await loadFirstEpisodes(first.id)
+                await loadFirstEpisodes(first.id, version: version)
             }
         } else {
             episodes = makeRows(children)
@@ -1302,23 +1324,25 @@ struct DetailPage: View {
             // 无季的长剧（目录里直接几百集）：第一页之后继续后台补，
             // 以前只显示前 100 集，total 再大也翻不到。
             if episodes.count < episodeTotal {
-                seasonId = itemId
-                Task { await fillEpisodes(itemId, from: 2) }
+                seasonId = requestedId
+                Task { await fillEpisodes(requestedId, from: 2) }
             }
         }
 
-        await loadMediaInfo()
-        await loadCrossSourceEpisodeProgress()
+        await loadMediaInfo(version: version)
+        await loadCrossSourceEpisodeProgress(version: version)
+        guard version == loadVersion else { return }
         saveCache()
         autoJumpToResumeIfNeeded()
         autoRangeShotIfNeeded()
     }
 
     /// 第一页集先渲染，`total` 还有剩就后台补（不挡首屏）。
-    private func loadFirstEpisodes(_ season: String) async {
+    private func loadFirstEpisodes(_ season: String, version: Int) async {
         guard let core = state.core else { return }
 
         let paged = try? await core.children(season, page: 1, pageSize: episodePageSize)
+        guard version == loadVersion, seasonId == season else { return }
         episodes = makeRows(paged?.items ?? [])
         episodeTotal = paged?.total ?? episodes.count
 
@@ -1386,14 +1410,16 @@ struct DetailPage: View {
     }
 
     private func loadEpisodes(_ season: String) async {
+        let version = loadVersion
         seasonId = season
         selectedRangeStart = 0
         didAutoJumpResume = false
         // 上一季还没跑完的补页请求作废（旧 fill 自己会因为 seasonId 变了退出）。
         fillPending = nil
-        await loadFirstEpisodes(season)
-        await loadMediaInfo()
-        await loadCrossSourceEpisodeProgress()
+        await loadFirstEpisodes(season, version: version)
+        await loadMediaInfo(version: version)
+        await loadCrossSourceEpisodeProgress(version: version)
+        guard version == loadVersion, seasonId == season else { return }
         saveCache()
     }
 
@@ -1427,7 +1453,8 @@ struct DetailPage: View {
 
     /// 把当前状态写回缓存；收藏 / 进度这类会主动 drop。
     private func saveCache() {
-        guard let detail else { return }
+        // 旧请求晚到、或详情已经换成另一部片：别用当前 id 把旧片写进缓存。
+        guard let detail, detail.id == itemId else { return }
         DetailCache.shared.put(itemId, .init(detail: detail, people: people,
                                             seasons: seasons, seasonId: seasonId,
                                             episodes: episodes, total: episodeTotal,
@@ -1435,12 +1462,15 @@ struct DetailPage: View {
     }
 
     /// 「资源」列表：核心按详情标题跨源找回同一部片，去重规则和搜索一样。
-    private func loadSources() async {
+    private func loadSources(version: Int) async {
         guard let core = state.core else { return }
-        sources = (try? await core.itemSources(itemId)) ?? []
+        let target = itemId
+        let loaded = (try? await core.itemSources(target)) ?? []
+        guard version == loadVersion, target == itemId else { return }
+        sources = loaded
         // 「资源」一到就能判断别的源有没有看得更多；剧集要再找同一集。
         // 合并在 loadCrossSourceEpisodeProgress 里统一做一次，免得日志重复。
-        await loadCrossSourceEpisodeProgress()
+        await loadCrossSourceEpisodeProgress(version: version)
     }
 
     /// 合并用的片长：播放源 → 当前集 → 详情。飞牛等源经常不给 duration。
@@ -1453,8 +1483,9 @@ struct DetailPage: View {
     }
 
     /// 剧集按「同一集」跨源合并：在别的源里找同季同集号的集，读它的位置。
-    private func loadCrossSourceEpisodeProgress() async {
+    private func loadCrossSourceEpisodeProgress(version: Int) async {
         guard let resume = resumeEpisode, sources.count > 1 else {
+            guard version == loadVersion else { return }
             crossEpisodeProgress = nil
             applyMergedResume()
             return
@@ -1473,6 +1504,7 @@ struct DetailPage: View {
             }
         }
 
+        guard version == loadVersion else { return }
         crossEpisodeProgress = best
         if let best {
             NSLog("[Detail] 跨源同集 E%d 最大进度 %.0f%%", number, best * 100)
@@ -1523,9 +1555,10 @@ struct DetailPage: View {
 
     /// Trakt 的 playback：电影在别的设备 / 别的源看过更多时，用它补续播点。
     /// 匹配走 TMDB / IMDb id，没有才按片名 + 年份；拿不到就当作没有。
-    private func loadTraktProgress() async {
+    private func loadTraktProgress(version: Int) async {
         guard let detail, detail.kind.lowercased() == "movie" else { return }
         guard await TraktClient.shared.isLoggedIn() else { return }
+        guard version == loadVersion else { return }
 
         let year = detail.releaseDate.flatMap { Int($0.prefix(4)) }
         guard let match = try? await TraktClient.shared.match(
@@ -1534,9 +1567,12 @@ struct DetailPage: View {
             NSLog("[Trakt] playback 跳过：没匹配到《\(detail.title)》")
             return
         }
+        guard version == loadVersion else { return }
 
-        traktProgress = await TraktClient.shared.playbackProgress(
+        let progress = await TraktClient.shared.playbackProgress(
             for: match, season: nil, episode: nil)
+        guard version == loadVersion else { return }
+        traktProgress = progress
         if let traktProgress {
             NSLog("[Trakt] playback \(match.title) \(Int(traktProgress * 100))%")
             applyMergedResume()
@@ -1594,13 +1630,14 @@ struct DetailPage: View {
         }
     }
 
-    private func loadMediaInfo() async {
+    private func loadMediaInfo(version: Int) async {
         guard let core = state.core, let target = playTargetId else { return }
 
         // 媒体信息（轨道清单）和播放源（续播位置）一次取全：核心里两者
         // 读的是同一份数据（飞牛 `/play/info` + `/stream`），以前要取两遍。
         // 续播位置决定「重头看」出不出现：没看过的片子不该有这一项。
         let bundle = try? await core.mediaBundle(target)
+        guard version == loadVersion else { return }
         let info = bundle?.info
         let play = bundle?.play
 

@@ -294,6 +294,15 @@ impl MediaHub {
         }
     }
 
+    /// 进度 / 已观看变了，搜索结果里的 `progress` / `watched` 也一起过期。
+    /// `item_sources` 的当前源进度优先取搜索缓存，不清就会在「资源」卡上
+    /// 停留旧进度，直到两分钟 TTL 到期。
+    fn invalidate_searches(&self) {
+        if let Ok(mut map) = self.searches.lock() {
+            map.clear();
+        }
+    }
+
     fn cached_info(&self, id: &str) -> Option<MediaInfo> {
         let mut map = self.infos.lock().ok()?;
         match map.get(id) {
@@ -834,6 +843,7 @@ impl MediaHub {
         let result = entry.source.report_progress(raw, position, duration);
         if result.is_ok() {
             self.invalidate_all_details();
+            self.invalidate_searches();
         }
         result
     }
@@ -844,6 +854,7 @@ impl MediaHub {
         let result = entry.source.report_stopped(raw, position, duration);
         if result.is_ok() {
             self.invalidate_all_details();
+            self.invalidate_searches();
         }
         result
     }
@@ -864,6 +875,7 @@ impl MediaHub {
         let result = entry.source.set_watched(raw, watched);
         if result.is_ok() {
             self.invalidate_detail(item_id);
+            self.invalidate_searches();
         }
         result
     }
@@ -1369,6 +1381,7 @@ mod tests {
         /// 缓存用例要数「到底问了几次服务器」。
         detail_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         search_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        info_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     }
 
     impl Mock {
@@ -1379,6 +1392,7 @@ mod tests {
                 fail_search: false,
                 detail_calls: Default::default(),
                 search_calls: Default::default(),
+                info_calls: Default::default(),
             })
         }
 
@@ -1389,6 +1403,7 @@ mod tests {
                 fail_search: false,
                 detail_calls: Default::default(),
                 search_calls: Default::default(),
+                info_calls: Default::default(),
             })
         }
 
@@ -1399,6 +1414,7 @@ mod tests {
                 fail_search: true,
                 detail_calls: Default::default(),
                 search_calls: Default::default(),
+                info_calls: Default::default(),
             })
         }
     }
@@ -1421,6 +1437,7 @@ mod tests {
             fail_search,
             detail_calls: detail_calls.clone(),
             search_calls: search_calls.clone(),
+            info_calls: Default::default(),
         };
         (Box::new(mock), detail_calls, search_calls)
     }
@@ -1523,6 +1540,12 @@ mod tests {
                 tmdb_id: None,
                 imdb_id: None,
             })
+        }
+
+        fn media_info(&self, _item_id: &str) -> Result<crate::models::MediaInfo> {
+            self.info_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(crate::models::MediaInfo::default())
         }
 
         fn records(&self) -> Result<Vec<PlayRecord>> {
@@ -1927,6 +1950,61 @@ mod tests {
         hub.search("some").unwrap();
         hub.search("some").unwrap();
         assert_eq!(search_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// `media_bundle` 命中媒体信息缓存时只取播放源，但仍要把缓存里的
+    /// 轨道清单回填给界面（详情页不能因为「命中缓存」就少一块信息）。
+    #[test]
+    fn media_bundle_reuses_cached_info_and_still_returns_it() {
+        let info_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mock = Mock {
+            tag: "a",
+            hits: vec![hit("a", "1", "Some Movie",
+                           crate::models::MediaKind::Movie, None, 0.0)],
+            fail_search: false,
+            detail_calls: Default::default(),
+            search_calls: Default::default(),
+            info_calls: info_calls.clone(),
+        };
+        let mut hub = MediaHub::new();
+        hub.add_source("a", Box::new(mock)).unwrap();
+
+        // 第一次：媒体信息 + 播放源都取，轨道清单进 30 分钟缓存。
+        let first = hub.media_bundle("a:1").unwrap();
+        assert!(first.info.is_some());
+        assert!(first.play.is_some());
+        assert_eq!(info_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // 第二次：命中缓存，只取播放源，info 从缓存回填。
+        let second = hub.media_bundle("a:1").unwrap();
+        assert!(second.info.is_some());
+        assert!(second.play.is_some());
+        assert_eq!(info_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// 回写进度 / 标记看完之后搜索缓存也要失效：`item_sources` 的当前源
+    /// 进度优先取搜索结果，不清就会在「资源」卡上停旧值直到 TTL 到期。
+    #[test]
+    fn reporting_progress_clears_cached_search() {
+        let (mock, _, search_calls) = counting(
+            "a",
+            vec![hit("a", "1", "Some Movie", crate::models::MediaKind::Movie, None, 0.0)],
+            false,
+        );
+        let mut hub = MediaHub::new();
+        hub.add_source("a", mock).unwrap();
+
+        hub.search("some").unwrap();
+        hub.search("some").unwrap();
+        assert_eq!(search_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        hub.report_progress("a:1", 30, 100).unwrap();
+        hub.search("some").unwrap();
+        assert_eq!(search_calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        hub.set_watched("a:1", true).unwrap();
+        hub.search("some").unwrap();
+        assert_eq!(search_calls.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 
     /// 有源失败时搜索结果不进缓存：源抖一下不该让「资源」少一行整整两分钟。

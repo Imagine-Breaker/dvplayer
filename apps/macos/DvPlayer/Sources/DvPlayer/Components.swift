@@ -36,6 +36,8 @@ struct PosterImage: View {
 
     let path: String?
     var title: String = ""
+    /// 取图宽度上限（像素）：网格缩略图 640 就够，Hero / 详情背景要更大的。
+    var maxWidth: CGFloat = 640
     @State private var image: NSImage?
 
     var body: some View {
@@ -60,7 +62,8 @@ struct PosterImage: View {
             .task(id: path) {
                 // 按 2 倍显示宽度取图（Retina）：飞牛服务端缩放后一张 300px 海报约 9KB，
                 // 以前拉的是 1.2MB 原图，一屏几十张就把带宽和解码都吃满了。
-                let width = min(640, max(120, Int(geo.size.width * 2)))
+                // 上限按用途给：网格 640，Hero / 详情背景 1600（全窗宽铺满不糊）。
+                let width = min(Int(maxWidth), max(120, Int(geo.size.width * 2)))
                 let loaded = await PosterStore.shared.image(path: path, core: state.core,
                                                             width: width)
                 withAnimation(.easeOut(duration: 0.15)) { image = loaded }

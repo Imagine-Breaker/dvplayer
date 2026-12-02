@@ -916,13 +916,22 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
             NSApp.presentationOptions = []
         }
 
-        session.stop()
+        let reporting = session.stop()
         onClosed()
 
         // 详情页靠它知道「刚才那次播放结束了」：续播点 / 已观看在服务端已经变了，
         // 页面不重取的话「继续观看」还指着播放前那一集（和 Windows 的
         // `RefreshAfterPlaybackAsync` 对应）。
-        NotificationCenter.default.post(name: .dvPlayerPlaybackClosed, object: nil)
+        // 必须等最后一次上报落地再发：否则「回详情重取」和「写续播点」并发，
+        // 网络慢时会读回旧的续播点。
+        if let reporting {
+            Task { @MainActor in
+                await reporting.value
+                NotificationCenter.default.post(name: .dvPlayerPlaybackClosed, object: nil)
+            }
+        } else {
+            NotificationCenter.default.post(name: .dvPlayerPlaybackClosed, object: nil)
+        }
     }
 }
 

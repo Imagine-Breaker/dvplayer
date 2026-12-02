@@ -25,6 +25,8 @@ struct BrowseView: View {
     @State private var genre: String?
     /// 列表请求的世代号：切排序 / 分类后，旧请求晚到的结果不能落到界面上。
     @State private var loadVersion = 0
+    /// 上次第一页实际条数：从详情回来刷新时按它替换，第一页变短不留旧尾巴。
+    @State private var firstPageCount = 0
 
     private let pageSize = 60
 
@@ -228,11 +230,15 @@ struct BrowseView: View {
                 : try await core.children(scopeId, page: 1, pageSize: pageSize, query: query)
             guard version == loadVersion else { return }
 
+            // 第一页变短时只替换上次第一页那一段，多出来的旧尾巴一起删掉，
+            // 否则旧第一页末尾的条目会留在列表里成幽灵卡。
             if items.count <= first.items.count {
                 items = first.items
             } else {
-                items.replaceSubrange(0..<first.items.count, with: first.items)
+                items.replaceSubrange(0..<min(firstPageCount, items.count),
+                                      with: first.items)
             }
+            firstPageCount = first.items.count
             total = first.total
         } catch {
             // 后台刷新失败就保持原样：返回详情不该弹错。
@@ -286,6 +292,9 @@ struct BrowseView: View {
             guard version == loadVersion else { return }
 
             items = reset ? result.items : items + result.items
+            if pageToLoad == 1 {
+                firstPageCount = result.items.count
+            }
             total = result.total
             page = pageToLoad + 1
         } catch {

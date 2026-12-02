@@ -277,7 +277,8 @@ struct LibrariesPage: View {
         let posterH = min(height - 56, 300)
         let posterW = (posterH / 1.5).rounded()
 
-        return ZStack(alignment: .bottomLeading) {
+        return GeometryReader { geo in
+            ZStack(alignment: .bottomLeading) {
             bannerBackdrop(item)
 
             // 文字压在左半边：海报卡占住左边，文字整体右移。
@@ -358,6 +359,10 @@ struct LibrariesPage: View {
             }
             .padding(.horizontal, 32)
             .padding(.vertical, 28)
+            // 海报 / 文字之间的空白也属于横幅：把点击挂在内容行上，
+            // 内部播放 / 详情 / 箭头按钮优先，其余位置进详情。
+            .contentShape(Rectangle())
+            .onTapGesture { openHero() }
 
             if heroes.count > 1 {
                 HStack(spacing: 0) {
@@ -380,21 +385,25 @@ struct LibrariesPage: View {
                 .padding(.bottom, 14)
             }
 
+            // 箭头用 position 精确落在左右边缘：只有 40×40 按钮参与命中。
+            // 以前用 overlay / HStack+Spacer，容器会连中间空白一起吃掉点击，
+            // 悬停时点海报 / 文字 / 空白都进不了详情。
             if heroHovering && heroes.count > 1 {
-                HStack {
-                    bannerArrow("chevron.left") { stepHero(-1) }
-                    Spacer()
-                    bannerArrow("chevron.right") { stepHero(1) }
-                }
-                .padding(.horizontal, 16)
-                .frame(maxHeight: .infinity)
+                bannerArrow("chevron.left") { stepHero(-1) }
+                    .position(x: 36, y: geo.size.height / 2)
+                bannerArrow("chevron.right") { stepHero(1) }
+                    .position(x: geo.size.width - 36, y: geo.size.height / 2)
+            }
             }
         }
         .frame(height: height)
         .clipShape(RoundedRectangle(cornerRadius: Theme.radiusCard))
         .contentShape(Rectangle())
         // 整块横幅都能点进详情；箭头 / 圆点 / 按钮是 Button，子视图手势优先。
-        .onTapGesture { openHero() }
+        .onTapGesture {
+            NSLog("[HeroTap] banner")
+            openHero()
+        }
         .onHover { heroHovering = $0 }
         .animation(.easeInOut(duration: 0.45), value: heroIndex)
     }
@@ -412,6 +421,9 @@ struct LibrariesPage: View {
             }
         }
         .frame(width: width, height: height)
+        // 海报卡整块都算命中：等比缩放留白时，空白也交给横幅的点击。
+        .contentShape(Rectangle())
+        .onTapGesture { openHero() }
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
     }
@@ -422,7 +434,8 @@ struct LibrariesPage: View {
     private func bannerBackdrop(_ item: HeroItem) -> some View {
         ZStack {
             if let backdrop = item.backdrop, !backdrop.isEmpty {
-                PosterImage(path: backdrop, title: item.title)
+                // Hero 铺满整窗宽：上限提到 1600，别被网格缩略图的 640 夹糊。
+                PosterImage(path: backdrop, title: item.title, maxWidth: 1600)
             } else {
                 AmbientArtwork(url: item.poster,
                                corner: 0,
@@ -521,6 +534,7 @@ struct LibrariesPage: View {
 
     private func openHero() {
         guard let item = currentHero else { return }
+        NSLog("[HeroOpen] id=%@ title=%@", item.id, item.title)
         detailId = item.id
     }
 

@@ -156,20 +156,26 @@ struct PageScroll<Content: View>: View {
                     // 显式把内容宽度定成容器宽度，这条缝才没有。
                     .frame(width: outer.size.width, alignment: .topLeading)
                     .background {
-                        GeometryReader { inner in
-                            Color.clear.preference(
-                                key: PageScrollMetricsKey.self,
-                                value: PageScrollReport(
-                                    offset: -inner.frame(in: .named(space)).minY,
-                                    content: inner.size.height
+                        // 只有要画右侧自绘条时才量：详情页这类 `showsScroller == false`
+                        // 的页面以前也挂着一整套 GeometryReader + PreferenceKey，
+                        // 每次滚动都刷新 @Published 度量，白白拖慢滚动。
+                        if showsScroller {
+                            GeometryReader { inner in
+                                Color.clear.preference(
+                                    key: PageScrollMetricsKey.self,
+                                    value: PageScrollReport(
+                                        offset: -inner.frame(in: .named(space)).minY,
+                                        content: inner.size.height
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                     .pageScrollBackground(metrics: showsScroller ? metrics : nil)
             }
             .coordinateSpace(name: space)
             .onPreferenceChange(PageScrollMetricsKey.self) { report in
+                guard showsScroller else { return }
                 metrics.update(offset: report.offset,
                                content: report.content,
                                viewport: outer.size.height)

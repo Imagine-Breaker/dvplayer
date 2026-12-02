@@ -2127,17 +2127,9 @@ final class PlayerSession: ObservableObject {
         guard !aboutToClose else { return }
         aboutToClose = true
 
-        // 播到结尾时 mpv 会把 time-pos 复位：用片长上报，别拿复位后的 0
-        // 覆盖刚写好的「已看完」。eof 时也要补一次 stopped，
-        // 否则 Emby 那边只收到进度、没收到停止，UserData 不落盘。
-        if eof {
-            report(duration, stopped: true)
-        } else {
-            // 关窗不等网络：主线程同步等会让窗口看起来像卡住。
-            // Cmd+Q 那条路才需要 flush（见 stop(flush:)）。
-            report(position, stopped: true)
-        }
-
+        // 进度统一由 `stop()` 上报：它在 `windowWillClose` 里跑，并把上报
+        // 任务返回给关窗通知等待。这里再发一次会让两次上报并发，
+        // 而通知只等得到其中一个。
         onClose?()
     }
 
@@ -2164,8 +2156,13 @@ final class PlayerSession: ObservableObject {
     /// <param name="flush">
     /// 退出 App 时同步等最后一次上报；普通关窗不用等，免得界面卡住。
     /// </param>
-    func stop(flush: Bool = false) {
-        guard !isStopped else { return }
+    /// <returns>
+    /// 这次收尾的进度上报任务：关窗时等它完成再通知详情页刷新，别让
+    /// 「回详情」和「写续播点」并发。`flush` 路径已经同步写完，返回 nil。
+    /// </returns>
+    @discardableResult
+    func stop(flush: Bool = false) -> Task<Void, Never>? {
+        guard !isStopped else { return nil }
         isStopped = true
 
         // 关窗就恢复系统熄屏 / 睡眠，别让断言跟着进程活到退出。
@@ -2180,11 +2177,12 @@ final class PlayerSession: ObservableObject {
         reportTimer?.invalidate()
         reportTimer = nil
 
+        let reporting: Task<Void, Never>?
         if eof {
             // 播完关窗：位置按片长算，并补 stopped（见 requestClose 的说明）。
-            report(duration, stopped: true, wait: flush)
+            reporting = report(duration, stopped: true, wait: flush)
         } else {
-            report(max(position, 0), stopped: true, wait: flush)
+            reporting = report(max(position, 0), stopped: true, wait: flush)
         }
 
         // Trakt：关窗 / 退出前把当前这一集收尾（进度 ≥80% 会记为已看）。
@@ -2209,6 +2207,8 @@ final class PlayerSession: ObservableObject {
                 Task { await engine.shutdown() }
             }
         }
+
+        return reporting
     }
 
     private func startReporting() {
@@ -2236,34 +2236,36 @@ final class PlayerSession: ObservableObject {
     }
 
     /// <param name="wait">关窗 / 退出时同步等这次上报，异步 Task 会被进程退出带走。</param>
-    private func report(_ seconds: Double, stopped: Bool = false, wait: Bool = false) {
-        guard seconds > 0 else { return }
+    /// <returns>异步上报的任务；同步写完（`wait` / 本地文件）时为 nil。</returns>
+    @discardableResult
+    private func report(_ seconds: Double, stopped: Bool = false,
+                        wait: Bool = false) -> Task<Void, Never>? {
+        guard seconds > 0 else { return nil }
         let item = itemId
         let total = Int(duration > 0
             ? duration
             : Double(source?.durationSeconds ?? Int(localSource?.duration ?? 0)))
         // 时长还没解析出来时不写记录：服务器会把它当成 0 秒的片子。
-        guard total > 0 else { return }
+        guard total > 0 else { return nil }
         let value = Int(seconds)
         lastReportedPosition = seconds
 
         // 从媒体库点开的本地原盘：条目在核心里，进度回写核心。
         if let coreItemId = localSource?.coreItemId {
-            guard let core = AppState.shared.core else { return }
+            guard let core = AppState.shared.core else { return nil }
             NSLog("[Play] report local \(coreItemId) pos=\(value) dur=\(total) wait=\(wait)")
             if wait {
                 core.reportBlocking(coreItemId, position: value, duration: total,
                                     stopped: stopped)
-            } else {
-                Task {
-                    if stopped {
-                        try? await core.reportStopped(coreItemId, position: value, duration: total)
-                    } else {
-                        try? await core.reportProgress(coreItemId, position: value, duration: total)
-                    }
+                return nil
+            }
+            return Task {
+                if stopped {
+                    try? await core.reportStopped(coreItemId, position: value, duration: total)
+                } else {
+                    try? await core.reportProgress(coreItemId, position: value, duration: total)
                 }
             }
-            return
         }
 
         // 侧栏直接打开的原盘：核心不认识，续播点写本地文件。
@@ -2273,17 +2275,17 @@ final class PlayerSession: ObservableObject {
             } else {
                 LocalProgressStore.save(item, position: Double(value), duration: Double(total))
             }
-            return
+            return nil
         }
 
-        guard let core = AppState.shared.core else { return }
+        guard let core = AppState.shared.core else { return nil }
         NSLog("[Play] report \(item) pos=\(value) dur=\(total) stopped=\(stopped) wait=\(wait)")
         if wait {
             // 关窗 / 退出：同步等上报做完，否则进程先退出就丢了。
             core.reportBlocking(item, position: value, duration: total, stopped: stopped)
-            return
+            return nil
         }
-        Task {
+        return Task {
             if stopped {
                 try? await core.reportStopped(item, position: value, duration: total)
             } else {

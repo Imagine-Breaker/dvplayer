@@ -29,7 +29,6 @@ public partial class LibrariesPage : Page
     /// <summary>一轮随机取样最多取多少条详情：库多时别把详情请求打成几十个。</summary>
     private const int HeroSampleBudget = 32;
 
-    /// <summary>随机翻页时的页大小，越大一页里可挑的越多。</summary>
     /// <summary>Hero 随机取样页大小：每库只挑 6 条，取 100 条等于让服务器白算 94 条。</summary>
     private const int SamplePageSize = 24;
 
@@ -135,6 +134,9 @@ public partial class LibrariesPage : Page
     private string? _activeGenre;
 
     private int _page;
+
+    /// <summary>上次成功加载的第一页条数：刷新时按它替换，第一页变短不留旧尾巴。</summary>
+    private int _firstPageCount;
 
     public LibrariesPage()
     {
@@ -2406,6 +2408,7 @@ public partial class LibrariesPage : Page
         _loadingPage = false;
         _retryAfter = DateTime.MinValue;
         _pageRetries = 0;
+        _firstPageCount = 0;
         _allCards = new List<ItemCard>();
         _visible.Clear();
         _total = 0;
@@ -2463,9 +2466,12 @@ public partial class LibrariesPage : Page
             }
             else
             {
-                fresh.RemoveRange(0, first.Count);
+                // 第一页变短时只替换上次第一页那一段，多出来的旧尾巴一起删掉，
+                // 否则旧第一页末尾的条目会留在列表里成幽灵卡。
+                fresh.RemoveRange(0, Math.Min(_firstPageCount, fresh.Count));
                 fresh.InsertRange(0, first);
             }
+            _firstPageCount = first.Count;
 
             _allCards = fresh;
             _total = result.Data.Total;
@@ -2544,6 +2550,10 @@ public partial class LibrariesPage : Page
 
             var cards = result.Data.Items.Select(ToCard).ToList();
             Trace($"page {page} ok n={cards.Count} total={result.Data.Total}");
+            if (page == 1)
+            {
+                _firstPageCount = cards.Count;
+            }
             _page = page + 1;
             _total = result.Data.Total;
             _allCards.AddRange(cards);
