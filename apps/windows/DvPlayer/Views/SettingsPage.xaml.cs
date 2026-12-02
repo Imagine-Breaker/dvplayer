@@ -114,6 +114,8 @@ public partial class SettingsPage : Page
         SelectContent(PageSizeBox, settings.PageSize.ToString());
         SelectTag(BufferSizeBox, settings.BufferSizeMb.ToString());
         SelectTag(HdrPeakBox, settings.HdrPeakNits.ToString());
+        PlaybackVolumeSlider.Value = Math.Clamp(settings.PlaybackVolume, 0, 100);
+        PlaybackVolumeText.Text = $"{(int)Math.Round(PlaybackVolumeSlider.Value)}%";
         LoadVideoAdapters();
 
         DanmakuSwitch.IsChecked = settings.DanmakuEnabled ?? false;
@@ -696,6 +698,32 @@ public partial class SettingsPage : Page
         foreach (var window in Application.Current.Windows.OfType<PlayWindow>())
         {
             window.ApplyHdrPeakFromSettings();
+        }
+    }
+
+    private void OnPlaybackVolumeChanged(
+        object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        var value = (int)Math.Round(e.NewValue);
+        PlaybackVolumeText.Text = $"{value}%";
+        if (!_ready)
+        {
+            return;
+        }
+
+        var settings = AppServices.Instance.Settings;
+        if (settings.PlaybackVolume == value)
+        {
+            return;
+        }
+
+        settings.PlaybackVolume = value;
+        ScheduleExtraSave();
+
+        // 播放窗还开着就立刻跟着变，不用等下一次播放。
+        foreach (var window in Application.Current.Windows.OfType<PlayWindow>())
+        {
+            window.ApplyVolumeFromSettings();
         }
     }
 

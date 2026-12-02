@@ -430,6 +430,29 @@ struct SettingsPage: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(spacing: 12) {
                                     VStack(alignment: .leading, spacing: 3) {
+                                        Text("默认音量")
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(Theme.text)
+                                        Text("新打开的播放从这里开始；在播放窗口里调音量也会存回这里。")
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(Theme.faint)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    Spacer()
+                                    Text(playerVolumeText)
+                                        .font(.system(size: 12.5, design: .monospaced))
+                                        .foregroundStyle(Theme.faint)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .frame(width: 54, alignment: .trailing)
+                                }
+
+                                Slider(value: playerVolumeBinding, in: 0...100, step: 1)
+                                    .tint(Theme.accent)
+                            }
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 3) {
                                         Text("HDR 亮度参考")
                                             .font(.system(size: 14))
                                             .foregroundStyle(Theme.text)
@@ -632,6 +655,7 @@ struct SettingsPage: View {
         .onChange(of: state.settings.startPage) { _ in state.settings.save() }
         .onChange(of: state.settings.bufferSizeMb) { _ in state.settings.save() }
         .onChange(of: state.settings.hdrPeakNits) { _ in state.settings.save() }
+        .onChange(of: state.settings.playerVolume) { _ in state.settings.save() }
         // 进设置页自动查一次（有 10 分钟缓存，切页面不会反复打接口）。
         .task {
             if updateState == nil {
@@ -813,6 +837,28 @@ struct SettingsPage: View {
                     value.trimmingCharacters(in: .whitespacesAndNewlines)
                 state.settings.save()
             })
+    }
+
+    // MARK: - 音量
+
+    private var playerVolumeBinding: Binding<Double> {
+        Binding(
+            get: { Double(state.settings.playerVolume ?? 60) },
+            set: { value in
+                state.settings.playerVolume = Int(value.rounded())
+                applyVolumeToPlayer()
+            })
+    }
+
+    private var playerVolumeText: String {
+        "\(state.settings.playerVolume ?? 60)%"
+    }
+
+    /// 播放窗还开着就立刻跟着变，不用等下一次播放。
+    private func applyVolumeToPlayer() {
+        guard let session = PlayerLauncher.shared.current else { return }
+        session.setVolume(Double(state.settings.playerVolume ?? 60),
+                          revealChrome: false, unmute: false)
     }
 
     // MARK: - HDR 亮度参考

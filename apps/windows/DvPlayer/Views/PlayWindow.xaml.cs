@@ -44,6 +44,9 @@ public partial class PlayWindow : Window
 
     private readonly DispatcherTimer _ticker = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _hideTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    /// <summary>音量落盘去抖：拖动时不要每帧写配置。</summary>
+    private readonly DispatcherTimer _volumeSaveTimer =
+        new() { Interval = TimeSpan.FromMilliseconds(500) };
 
     /// <summary>
     /// 拖窗口时别指望鼠标事件：窗口会跟着鼠标跑，跨窗口的移动/抬起容易丢。
@@ -332,6 +335,9 @@ public partial class PlayWindow : Window
         SyncDanmakuButton();
         DurationText.Text = Format(source.DurationSeconds);
 
+        // 起播音量：默认 60%，用上次在播放窗 / 设置里调过的值。
+        Volume.Value = Math.Clamp(settings.PlaybackVolume, 0, 100);
+
         _surface = new PlayerSurfaceWindow();
         _surface.Host.HostReady += OnHostReady;
         Loaded += OnLoaded;
@@ -359,6 +365,7 @@ public partial class PlayWindow : Window
 
         _ticker.Tick += OnTick;
         _hideTimer.Tick += OnHideTick;
+        _volumeSaveTimer.Tick += OnVolumeSaveTick;
         _dragTimer.Tick += OnDragTick;
         _ticker.Start();
         ResetHideTimer();
@@ -3576,9 +3583,43 @@ public partial class PlayWindow : Window
             _ipc.Command("set_property", "volume", (int)Math.Round(e.NewValue));
         }
 
+        // 记录用户最后调到的音量：停手 500ms 写一次配置。
+        _volumeSaveTimer.Stop();
+        _volumeSaveTimer.Start();
+
         Volume.ValueChanged -= OnVolumeChanged;
         Volume.Value = e.NewValue;
         Volume.ValueChanged += OnVolumeChanged;
+    }
+
+    private void OnVolumeSaveTick(object? sender, EventArgs e) => SavePlaybackVolume();
+
+    /// <summary>把当前音量写回设置，下次起播用它。值没变就不写盘。</summary>
+    private void SavePlaybackVolume()
+    {
+        _volumeSaveTimer.Stop();
+        var value = (int)Math.Round(Volume.Value);
+        var settings = AppServices.Instance.Settings;
+        if (settings.PlaybackVolume == value)
+        {
+            return;
+        }
+
+        settings.PlaybackVolume = value;
+        settings.Save();
+    }
+
+    /// <summary>设置页改了默认音量：正在播的这个窗口立刻跟着变。</summary>
+    public void ApplyVolumeFromSettings()
+    {
+        var value = Math.Clamp(AppServices.Instance.Settings.PlaybackVolume, 0, 100);
+        if (Math.Abs(Volume.Value - value) < 0.5)
+        {
+            return;
+        }
+
+        Volume.Value = value;
+        _ipc?.Command("set_property", "volume", value);
     }
 
     private void OnMuteClick(object sender, RoutedEventArgs e) => ToggleMute();
@@ -5502,6 +5543,9 @@ public partial class PlayWindow : Window
         _ticker.Stop();
         _hideTimer.Stop();
         _dragTimer.Stop();
+        _volumeSaveTimer.Stop();
+        // 关窗时补存一次：500ms 去抖里的最后一次音量不能丢。
+        SavePlaybackVolume();
         _openingGate?.Stop();
 
         if (!_eof && _position > 0)
@@ -6843,8 +6887,17 @@ public partial class PlayWindow : Window
         return $"aspect={_aspect.Key()} intro={intro} outro={outro} " +
                $"sleep={SleepLabel() ?? "-"} danmaku={danmaku} " +
                $"outroPrompt={SkipOutroButton.Visibility} pos={(int)_position} " +
+               $"volume={(int)Math.Round(Volume.Value)} " +
                $"video={_videoWidth}x{_videoHeight} bounds={Width:0}x{Height:0} " +
                $"buffered={_bufferedPosition:0.0}";
+    }
+
+    /// <summary>自检：把音量调到指定百分比（和滑块走同一条路径，会落盘）。</summary>
+    public void SetVolumeForShot(double percent)
+    {
+        var value = Math.Clamp(percent, 0, 100);
+        Volume.Value = value;
+        _ipc?.Command("set_property", "volume", (int)Math.Round(value));
     }
 
     public void SetAspectForShot(string key) => SetAspect(PlayerAspectExtensions.Parse(key));

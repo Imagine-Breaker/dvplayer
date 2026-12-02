@@ -42,6 +42,10 @@ public struct AppSettings: Codable, Sendable {
     /// 个别显示器观感偏暗或偏亮时，用户可以自己微调；SDR 内容不受影响。
     public var hdrPeakNits: Int?
 
+    /// 播放音量（0–100）。默认 60；在播放窗口或设置页改过就写回这里，
+    /// 之后的播放都按最后一次的值起播。
+    public var playerVolume: Int?
+
     /// 播放窗是否置顶（播放页的图钉按钮）。跨会话保留。
     public var alwaysOnTop: Bool?
 
@@ -104,6 +108,7 @@ public struct AppSettings: Codable, Sendable {
         audioPassthrough = try c.decodeIfPresent(Bool.self, forKey: .audioPassthrough)
         hdrPassthrough = try c.decodeIfPresent(Bool.self, forKey: .hdrPassthrough)
         hdrPeakNits = try c.decodeIfPresent(Int.self, forKey: .hdrPeakNits)
+        playerVolume = try c.decodeIfPresent(Int.self, forKey: .playerVolume)
         alwaysOnTop = try c.decodeIfPresent(Bool.self, forKey: .alwaysOnTop)
         danmakuEnabled = try c.decodeIfPresent(Bool.self, forKey: .danmakuEnabled)
         traktEnabled = try c.decodeIfPresent(Bool.self, forKey: .traktEnabled)

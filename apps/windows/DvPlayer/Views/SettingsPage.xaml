@@ -396,6 +396,33 @@
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel>
+                  <TextBlock Text="默认音量" FontSize="14"
+                             Foreground="{DynamicResource TextBrush}" />
+                  <TextBlock Text="新打开的播放从这里开始；在播放窗口里调音量也会存回这里"
+                             FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
+                             Margin="0,4,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal"
+                            VerticalAlignment="Center">
+                  <Slider x:Name="PlaybackVolumeSlider" Width="170"
+                          Minimum="0" Maximum="100"
+                          SmallChange="1" LargeChange="10"
+                          IsMoveToPointEnabled="True"
+                          Style="{StaticResource AccentSlider}"
+                          ValueChanged="OnPlaybackVolumeChanged" />
+                  <TextBlock x:Name="PlaybackVolumeText" Width="46" Margin="10,0,0,0"
+                             FontSize="12.5" TextAlignment="Right"
+                             VerticalAlignment="Center"
+                             Foreground="{DynamicResource FaintBrush}" />
+                </StackPanel>
+              </Grid>
+
+              <Grid Margin="0,20,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
                   <TextBlock Text="HDR 亮度参考" FontSize="14"
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="HDR 片转 SDR 时的目标白点。默认自动（跟随系统）；觉得偏暗就选更小的值，SDR 内容不受影响。"

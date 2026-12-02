@@ -380,6 +380,8 @@ final class PlayerSession: ObservableObject {
     private var aboutToClose = false
     /// 加载超时计时（见 startLoadTimeout）。
     private var loadTimeoutTask: Task<Void, Never>?
+    /// 音量落盘去抖（见 persistVolume）。
+    private var volumeSaveTask: Task<Void, Never>?
     /// 这次加载是不是被 30 秒超时判过：首帧晚到时要把那条错误收掉。
     private var loadTimedOut = false
 
@@ -417,6 +419,7 @@ final class PlayerSession: ObservableObject {
         self.title = local?.title ?? hintTitle ?? "正在播放"
         let settings = AppSettings.load()
         self.prefetchEnabled = settings.prefetchNextEpisode
+        self.volume = Double(min(100, max(0, settings.playerVolume ?? 60)))
         self.aspect = PlayerAspect(rawValue: settings.videoAspect ?? "") ?? .fit
         self.danmakuEnabled = settings.danmakuEnabled ?? false
         self.traktEnabled = settings.traktEnabled ?? true
@@ -1509,12 +1512,47 @@ final class PlayerSession: ObservableObject {
         toast("\(delta > 0 ? "快进" : "后退") \(Int(abs(delta))) 秒")
     }
 
-    func setVolume(_ percent: Double) {
+    func setVolume(_ percent: Double, revealChrome: Bool = true,
+                   unmute: Bool = true) {
         let value = min(100, max(0, percent))
         volume = value
         mpv.setVolumePercent(value)
-        mpv.setMuted(false)
-        showChrome()
+        if unmute {
+            mpv.setMuted(false)
+        }
+        if revealChrome {
+            showChrome()
+        }
+        persistVolume(value)
+    }
+
+    /// 把音量写回共享配置，下次起播还用这个值。拖滑块会连续触发，停手
+    /// 400ms 再落盘，避免每 2% 写一次配置。
+    ///
+    /// 必须写 `AppState.shared.settings`：另 load 一份再整份 save 会把主界面
+    /// 内存里的设置（换源、搜索词等）覆盖回旧值，刚调的音量也会被下一次
+    /// `state.settings.save()` 冲掉。
+    private func persistVolume(_ value: Double) {
+        volumeSaveTask?.cancel()
+        volumeSaveTask = Task { [amount = Int(value.rounded())] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            Self.savePlayerVolume(amount)
+        }
+    }
+
+    private static func savePlayerVolume(_ amount: Int) {
+        let value = min(100, max(0, amount))
+        guard AppState.shared.settings.playerVolume != value else { return }
+        AppState.shared.settings.playerVolume = value
+        AppState.shared.settings.save()
+    }
+
+    /// 关窗 / 停止：挂起的去抖任务立刻落盘，别让这次操作白调。
+    private func flushVolume() {
+        volumeSaveTask?.cancel()
+        volumeSaveTask = nil
+        Self.savePlayerVolume(Int(volume.rounded()))
     }
 
     func toggleMute() {
@@ -2164,6 +2202,9 @@ final class PlayerSession: ObservableObject {
     func stop(flush: Bool = false) -> Task<Void, Never>? {
         guard !isStopped else { return nil }
         isStopped = true
+
+        // 音量去抖还没落盘的话，关窗这一刻补存（和 Windows 对齐）。
+        flushVolume()
 
         // 关窗就恢复系统熄屏 / 睡眠，别让断言跟着进程活到退出。
         sleepBlocker.stop()

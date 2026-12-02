@@ -1486,6 +1486,13 @@ public partial class MainWindow : FluentWindow
                     await Task.Delay(800);
                     break;
 
+                case "volume" when parts.Length > 1 &&
+                                   double.TryParse(parts[1], out var volumePercent):
+                    player.SetVolumeForShot(volumePercent);
+                    await Task.Delay(800);
+                    Trace.Write("volume -> " + player.DescribeFeatureState());
+                    break;
+
                 case "frame":
                     // 原盘 / 网络片都能用：mpv 自己解码出的一帧，锁屏也能验。
                     Trace.Write("frame requested " +

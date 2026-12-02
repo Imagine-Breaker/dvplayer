@@ -223,6 +223,11 @@ final class MpvEngine {
             options["audio-device"] = device
         }
 
+        // 起播音量：默认 60%，用户在播放窗 / 设置里调过就用最后那次的值。
+        // 放在 mpv 初始化选项里（而不是起播后发命令），否则前几百毫秒会先以
+        // 100% 出声，正是「一打开就是最大声」的来源。
+        options["volume"] = String(min(100, max(0, settings.playerVolume ?? 60)))
+
         // 缓冲大小跟着设置走：默认 512MB，蓝光原盘可以调到 2G / 4G。
         // 网络流才需要预读，本地文件给多了只是白占内存。
         var bufferMb = min(max(settings.bufferSizeMb ?? 512, 128), 8192)

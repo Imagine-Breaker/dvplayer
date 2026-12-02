@@ -611,6 +611,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case "mute":
                 session.toggleMute()
                 NSLog("[PlayTest] mute=\(session.muted)")
+            case "volume":
+                let percent = Double(parts.count > 1 ? parts[1] : "") ?? 60
+                session.setVolume(percent)
+                NSLog("[PlayTest] volume=\(session.volume) muted=\(session.muted)")
             case "close":
                 session.requestClose()
             case "fullscreen":
@@ -740,6 +744,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSLog("[PlayTest] tracks \(session.trackSummary)")
         NSLog("[PlayTest] item=\(session.itemId) pos=\(Int(session.position)) dur=\(Int(session.duration)) "
               + "paused=\(session.paused) eof=\(session.eof) loading=\(session.loading) "
+              + "volume=\(Int(session.volume))/muted=\(session.muted) "
+              + "settingsVolume=\(AppState.shared.settings.playerVolume ?? -1) "
               + "audio=\(session.audioTracks.count)/aid=\(session.selectedAudioId) "
               + "subs=\(session.subtitleTracks.count)/sid=\(session.selectedSubtitleId) "
               + "playlist=\(session.playlist.count) fullscreen=\(session.isFullscreen) "

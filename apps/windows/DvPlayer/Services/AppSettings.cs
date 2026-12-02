@@ -71,6 +71,12 @@ public sealed class AppSettings
     /// <summary>播放窗置顶（播放页右上角图钉）：置顶后切到别的 App 也盖在上面。</summary>
     public bool AlwaysOnTop { get; set; }
 
+    /// <summary>
+    /// 播放音量（0–100）。默认 60；在播放窗口或设置页调过就写回这里，
+    /// 之后的播放都按最后一次的值起播。
+    /// </summary>
+    public int PlaybackVolume { get; set; } = 60;
+
     /// <summary>画面比例：fit / fill / stretch / 16:9 / 4:3。</summary>
     public string? VideoAspect { get; set; }
 
