@@ -108,10 +108,17 @@
                               </ContextMenu>
                             </Border.ContextMenu>
                               <Grid ClipToBounds="True">
-                                <!-- v3 氛围卡两层：低清铺底 + 原图居中（同 mac） -->
-                                <Image Source="{Binding AmbientTile}" Stretch="Fill"
-                                       RenderOptions.BitmapScalingMode="Linear"
-                                       IsHitTestVisible="False" />
+                                <!-- v3 氛围卡两层（同 mac AmbientArtwork）：低清图
+                                     UniformToFill 等比裁切 + 高斯模糊 48（负边距
+                                     裁掉模糊外溢），原图 Uniform 居中不裁切。 -->
+                                <Image Source="{Binding AmbientTile}" Stretch="UniformToFill"
+                                       Margin="-48" Opacity="0.85"
+                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                       IsHitTestVisible="False">
+                                  <Image.Effect>
+                                    <BlurEffect Radius="48" KernelType="Gaussian" />
+                                  </Image.Effect>
+                                </Image>
                                 <Image Source="{Binding AmbientFull}" Stretch="Uniform"
                                        IsHitTestVisible="False" />
                                 <TextBlock Text="{Binding Initial}" FontSize="42" FontWeight="SemiBold"

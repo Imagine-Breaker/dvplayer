@@ -822,9 +822,15 @@ v2 的 56px 常驻图标栏撤了，内容区拿到整宽。v3.1 把开合改成
   把它改成 16:9 横卡 + 图居中 + 同源模糊铺底，但每日推荐的图源大多是竖
   海报，放进 16:9 后两侧只剩拉伸的糊图（2026-12-01 用户报「图片都铺不满」），
   已改回。评分 / 来源 / 在库角标仍走 `OnImage` 玻璃族；
-- **继续观看 / 首页横卡仍是 16:9 + 两层伪模糊**（`AmbientArtwork` /
+- **继续观看 / 首页横卡仍是 16:9 + 两层模糊**（`AmbientArtwork` /
   `CardVisual.AmbientTile + AmbientFull`）：图居中不裁切 + 同源模糊铺底，
   消灭黑边和灰底。这部分保留，不要跟着每日推荐一起改；
+- **铺底必须是真高斯模糊（2026-12-02 用户报 Windows「模糊度不够」）**：
+  两端同一口径——`scaledToFill` / `UniformToFill` 等比裁切铺满（Windows
+  别用 `Stretch=Fill`，横竖比会被拉歪成竖条），高斯半径 48、不透明度 85%。
+  Windows 是 32px 低清图再叠 `BlurEffect Radius=48`，Image 用负边距
+  （-48）把模糊外溢裁掉，边缘才不会发虚；只靠低清图线性放大是「插值糊」，
+  能看出条块，不够糊；
 - **坑（写死）**：WPF 的 `RenderTargetBitmap` 管线里
   `DrawingContext.DrawImage(BitmapSource)` 画不出主体层（黑底），
   位图预合成方案已毙，两层 Image 是定稿，不要有人再来试；

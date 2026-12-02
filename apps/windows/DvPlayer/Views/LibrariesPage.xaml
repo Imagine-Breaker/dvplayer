@@ -175,10 +175,17 @@
             </ContextMenu>
           </Border.ContextMenu>
           <Grid ClipToBounds="True">
-            <!-- v3 氛围卡两层：低清图 Stretch=Fill 线性放大 = 模糊铺底；
-                 原图 Stretch=Uniform 居中不裁切（同 mac AmbientArtwork）。 -->
-            <Image Source="{Binding AmbientTile}" Stretch="Fill"
-                   RenderOptions.BitmapScalingMode="Linear" IsHitTestVisible="False" />
+            <!-- v3 氛围卡两层（同 mac AmbientArtwork）：低清图 UniformToFill 等比
+                 裁切铺满 + 高斯模糊 48（负边距把模糊外溢裁掉，边缘不发虚），
+                 原图 Stretch=Uniform 居中不裁切。别用 Stretch=Fill：横竖比会被
+                 拉歪成竖条，而且只靠放大插值不够糊（2026-12-02 用户报）。 -->
+            <Image Source="{Binding AmbientTile}" Stretch="UniformToFill"
+                   Margin="-48" Opacity="0.85"
+                   RenderOptions.BitmapScalingMode="HighQuality" IsHitTestVisible="False">
+              <Image.Effect>
+                <BlurEffect Radius="48" KernelType="Gaussian" />
+              </Image.Effect>
+            </Image>
             <Image Source="{Binding AmbientFull}" Stretch="Uniform" IsHitTestVisible="False" />
             <TextBlock Text="{Binding Initial}" FontSize="42" FontWeight="SemiBold"
                        Foreground="#2AFFFFFF" HorizontalAlignment="Center"
