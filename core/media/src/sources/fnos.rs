@@ -676,6 +676,13 @@ impl FnOsSource {
             is_favorite: Option<i32>,
             #[serde(default)]
             is_watched: Option<i32>,
+            /// IMDb id（`tt3190722`），刮削过的 Movie / TV 才有。
+            #[serde(default)]
+            imdb_id: Option<String>,
+            /// 飞牛的 TMDB id：`tm<数字>`（电影）或 `tt<数字>`（剧集），
+            /// 前缀只表示 TMDB 的类型，数字才是 id（见 `tmdb_from_trim`）。
+            #[serde(default)]
+            trim_id: Option<String>,
         }
 
         let path = format!("/item/{}", item_id);
@@ -735,8 +742,8 @@ impl FnOsSource {
             single_child_id: empty_to_none(d.single_child_guid.unwrap_or_default()),
             is_favorite: d.is_favorite.map(|v| v > 0),
             is_watched: d.is_watched.map(|v| v > 0),
-            tmdb_id: None,
-            imdb_id: None,
+            tmdb_id: d.trim_id.as_deref().and_then(tmdb_from_trim),
+            imdb_id: d.imdb_id.and_then(|s| empty_to_none(s.trim().to_string())),
         })
     }
 
@@ -1366,6 +1373,22 @@ fn empty_to_none(value: String) -> Option<String> {
     } else {
         Some(value)
     }
+}
+
+/// 飞牛把 TMDB id 放在 `trim_id`：电影是 `tm<id>`、剧集是 `tt<id>`。
+///
+/// 前缀说的是 TMDB 的**类型**（movie / tv），不是别的站；数字部分才是 id。
+/// 实测：`tm1204680` → `themoviedb.org/movie/1204680`，`tt61609` →
+/// `themoviedb.org/tv/61609`。只认纯数字，`Directory`（未刮削）返回空串时给 None。
+pub(crate) fn tmdb_from_trim(raw: &str) -> Option<String> {
+    let digits = raw
+        .trim()
+        .strip_prefix("tm")
+        .or_else(|| raw.trim().strip_prefix("tt"))?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(digits.to_string())
 }
 
 /// 从标题里认集号：`S01E76`、`第 76 集`、`EP06`。

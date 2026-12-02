@@ -514,13 +514,15 @@ mpv 自己的日志**总是**写在 `NSTemporaryDirectory()/dvplayer-mpv.log`（
   （`DVTraktClientId` / `DVTraktClientSecret`）；设置页里填的值优先，
   没内置凭据的构建会显示两个输入框。
 - 匹配优先用库里的外部 id：`MediaDetail.tmdbId` / `imdbId`（Emby / Jellyfin
-  的 `ProviderIds`，列表和详情都取）→ `GET /search/tmdb/{id}?type=movie|show`
+  的 `ProviderIds`；飞牛详情给 `imdb_id` 和 `trim_id`，后者去掉 `tm` / `tt`
+  前缀就是 TMDB id，见 `FNOS-API.md` §4.3）→ `GET /search/tmdb/{id}?type=movie|show`
   或 `/search/imdb/{id}?type=...`，缓存键 `movie|tmdb|253` 这种。没有 id、或 id
   查不到时才回落「片名 + 年份」搜 `/search/movie|show`：标题完全一致优先；中文
   片名在 Trakt 上显示成原名（「千与千寻」→ Spirited Away），标题对不上时取年份
   差 ≤1 的第一条；本地没有年份、搜索结果又只有一条才采用。结果缓存到
-  `trakt-matches.json`。宁可没有也不挂错。飞牛详情接口不返回 id（列表的
-  `imdb_id` 也常为空），这类源只能走标题。
+  `trakt-matches.json`。宁可没有也不挂错。飞牛的列表接口其实也带
+  `imdb_id` / `trim_id`，但 `MediaItem` 没有外部 id 字段，从继续观看直接起播
+  的入口仍靠详情补齐（`traktMeta()`）；详情页进播放的路径已经有 id。
 - 播放页：出画 5 秒后 `scrobble/start`，暂停 / 继续发 `pause` / `start`，
   关窗或播完发 `stop`（播完按 100% 报，Trakt 才会记成已看）；剧集带
   `season` + `number`，电影只带 `movie`。

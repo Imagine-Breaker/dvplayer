@@ -213,6 +213,8 @@ POST /v/api/v1/item/getEditDetail
 | `local_number_of_seasons` / `local_number_of_episodes` | **本地**实际有的季数 / 集数 |
 | `play_item_guid` | 「继续观看」该播的条目（目录会指向第一个视频，剧集常为空） |
 | `media_stream` | `resolutions` 是数组，`audio_type` / `color_range_type` **详情里是数组、列表里是字符串或 null** |
+| `imdb_id` | IMDb id（`tt3190722`）；刮削过的 Movie / TV 才有，`Directory` 为空串或 `null` |
+| `trim_id` | **TMDB id，带类型前缀**：电影 `tm1204680`、剧集 `tt61609`。前缀只说明 TMDB 的 movie / tv，数字才是 id；`Directory` 给空串。详情页的「TMDB」链接就是去前缀后的数字 |
 
 两个坑：
 

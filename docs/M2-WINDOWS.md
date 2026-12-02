@@ -296,7 +296,9 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   不跳回顶部），别整页重建。
 - **详情页链接**：链接区固定先「豆瓣」（按片名搜索），`MediaDetailDto.TmdbId` /
   `ImdbId` 有值时再加「TMDB」（`themoviedb.org/{movie|tv}/{id}`）和「IMDb」
-  （`imdb.com/title/{id}/`）；飞牛这类详情没有 id 的源只显示豆瓣。
+  （`imdb.com/title/{id}/`）。Emby / Jellyfin 取 `ProviderIds`；飞牛取详情
+  的 `imdb_id` 和 `trim_id`（`tm<数字>` 电影 / `tt<数字>` 剧集，去前缀就是 TMDB
+  id，见 `FNOS-API.md` §4.3）。未刮削的 `Directory` 没有 id，只显示豆瓣。
 - **详情页「存储位置」**：`MediaInfo.Path` 放在媒体信息之后；电影 / 单集显示完整
   文件路径，剧集 / 季只显示目录。飞牛取 `/stream` 的 `file_stream.path`，Emby 取
   `PlaybackInfo` 的 `Path`（退回条目的 `Path`），本地源直接给文件路径。

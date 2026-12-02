@@ -66,4 +66,17 @@ mod tests {
         assert_eq!(parse_episode_count("第 76 集"), None);
         assert_eq!(parse_episode_count("御兽：从退婚开始无敌"), None);
     }
+
+    #[test]
+    fn fnos_trim_id_to_tmdb() {
+        use sources::fnos::tmdb_from_trim;
+
+        // 飞牛的 trim_id：tm = 电影、tt = 剧集，数字才是 TMDB id。
+        assert_eq!(tmdb_from_trim("tm1204680").as_deref(), Some("1204680"));
+        assert_eq!(tmdb_from_trim("tt61609").as_deref(), Some("61609"));
+        // Directory（未刮削）给空串，不能拼出 /tmdb/ 链接。
+        assert_eq!(tmdb_from_trim(""), None);
+        assert_eq!(tmdb_from_trim("tm"), None);
+        assert_eq!(tmdb_from_trim("tm12x"), None);
+    }
 }
