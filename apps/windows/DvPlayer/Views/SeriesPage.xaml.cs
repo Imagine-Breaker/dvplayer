@@ -2098,8 +2098,9 @@ public partial class SeriesPage : Page
     }
 
     /// <summary>
-    /// 详情页「位置」：电影 / 单集给完整文件路径，剧集 / 季给所在目录。
-    /// 飞牛、Emby 和本地源都走 `MediaInfo.Path`。
+    /// 详情页「文件信息」：电影 / 单集给完整文件路径 + 文件大小 + 添加日期；
+    /// 剧集 / 季的「位置」是目录，大小 / 日期不显示（拿某一集的数据会误导）。
+    /// 飞牛、Emby 和本地源都走 `MediaInfo`。
     /// </summary>
     private void UpdateLocation(MediaInfoDto? info)
     {
@@ -2108,11 +2109,14 @@ public partial class SeriesPage : Page
         {
             LocationSection.Visibility = Visibility.Collapsed;
             LocationText.Text = string.Empty;
+            FileSizeText.Text = string.Empty;
+            FileAddedText.Text = string.Empty;
             return;
         }
 
         var kind = (_detail?.Kind ?? string.Empty).ToLowerInvariant();
-        if (kind is not ("movie" or "video" or "episode"))
+        var isFile = kind is "movie" or "video" or "episode";
+        if (!isFile)
         {
             path = DirectoryOf(path);
         }
@@ -2120,7 +2124,37 @@ public partial class SeriesPage : Page
         // WPF 的 TextWrapping 不会在长路径（没有空格）里断行，分隔符后补零宽空格。
         LocationText.Text = path.Replace("/", "/\u200B").Replace("\\", "\\\u200B");
         LocationSection.Visibility = Visibility.Visible;
-        Trace.Write($"location kind={_detail?.Kind ?? "-"} raw={info?.Path ?? "-"} shown={path}");
+
+        var size = isFile ? info?.SizeBytes : null;
+        FileSizeText.Text = size is > 0 ? FormatFileSize(size.Value) : string.Empty;
+        FileSizeRow.Visibility = string.IsNullOrEmpty(FileSizeText.Text)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
+        var added = isFile ? info?.AddedAt : null;
+        FileAddedText.Text = added is > 0
+            ? DateTimeOffset.FromUnixTimeSeconds(added.Value).LocalDateTime.ToString("yyyy-MM-dd")
+            : string.Empty;
+        FileAddedRow.Visibility = string.IsNullOrEmpty(FileAddedText.Text)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
+        Trace.Write($"fileinfo kind={kind} raw={info?.Path ?? "-"} shown={path} " +
+                    $"size={size?.ToString() ?? "-"} added={added?.ToString() ?? "-"}");
+    }
+
+    /// <summary>字节 → `49.7 GB`（1024 进制，和资源管理器一致）。</summary>
+    private static string FormatFileSize(long bytes)
+    {
+        string[] units = { "B", "KB", "MB", "GB", "TB" };
+        double value = bytes;
+        var unit = 0;
+        while (value >= 1024 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+        return unit == 0 ? $"{value:0} {units[unit]}" : $"{value:0.0} {units[unit]}";
     }
 
     /// <summary>

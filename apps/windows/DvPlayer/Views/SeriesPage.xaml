@@ -515,24 +515,48 @@
         </Grid>
       </StackPanel>
 
-      <!-- 存储位置：电影 / 单集给完整文件路径，剧集 / 季给所在目录 -->
+      <!-- 文件信息：电影 / 单集给完整路径 + 文件大小 + 添加日期；
+           剧集 / 季的「位置」是目录，大小 / 添加日期不显示（只显示目录）。 -->
       <StackPanel x:Name="LocationSection" Margin="40,10,40,16" Visibility="Collapsed">
-        <TextBlock Text="存储位置" Style="{StaticResource SectionTitle}" />
+        <TextBlock Text="文件信息" Style="{StaticResource SectionTitle}" />
 
-        <Grid Margin="0,11,0,0">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="*" />
-          </Grid.ColumnDefinitions>
+        <StackPanel Margin="0,11,0,0">
+          <Grid x:Name="FileSizeRow" Margin="0,0,0,6">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="64" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="文件大小" FontSize="12.5"
+                       Foreground="{DynamicResource FaintBrush}" />
+            <TextBlock Grid.Column="1" x:Name="FileSizeText" FontSize="12.5"
+                       Foreground="{DynamicResource MutedBrush}" />
+          </Grid>
 
-          <TextBlock Grid.Column="0" Text="&#xE8B7;" FontFamily="{StaticResource IconFont}"
-                     FontSize="14" Foreground="{DynamicResource FaintBrush}"
-                     VerticalAlignment="Top" Margin="0,2,8,0" />
-          <TextBlock Grid.Column="1" x:Name="LocationText" FontSize="12.5"
-                     Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"
-                     LineHeight="19"
-                     ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-        </Grid>
+          <Grid x:Name="FileAddedRow" Margin="0,0,0,6">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="64" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="添加日期" FontSize="12.5"
+                       Foreground="{DynamicResource FaintBrush}" />
+            <TextBlock Grid.Column="1" x:Name="FileAddedText" FontSize="12.5"
+                       Foreground="{DynamicResource MutedBrush}" />
+          </Grid>
+
+          <Grid x:Name="LocationRow">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="64" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="位置" FontSize="12.5"
+                       Foreground="{DynamicResource FaintBrush}"
+                       VerticalAlignment="Top" Margin="0,1,0,0" />
+            <TextBlock Grid.Column="1" x:Name="LocationText" FontSize="12.5"
+                       Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"
+                       LineHeight="19"
+                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+          </Grid>
+        </StackPanel>
       </StackPanel>
 
       <TextBlock x:Name="StatusText" Style="{StaticResource Caption}" Margin="40,10,40,40" />

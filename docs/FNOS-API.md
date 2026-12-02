@@ -275,7 +275,8 @@ POST /v/api/v1/play/info   {"item_guid": "<条目 guid>"}
 POST /v/api/v1/stream   {"media_guid":"...","ip":"<任意 uuid>","header":{"User-Agent":["DVPlayer"]}}
 ```
 
-返回 `file_stream`（path/size/type）、`video_stream`（`codec_name`、`resolution_type`、
+返回 `file_stream`（`path` / `size`（字节）/ `create_time`（**毫秒**，入库时间）/
+`type`）、`video_stream`（`codec_name`、`resolution_type`、
 `color_range_type`、`dv_profile`、`profile`、`width`/`height`）、`audio_streams[]`、
 `subtitle_streams[]`、`qualities[]`（只有 `bitrate` + `resolution`，**没有 URL**）。
 

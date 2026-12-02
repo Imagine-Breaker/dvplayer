@@ -1512,8 +1512,20 @@ impl MediaSource for LocalSource {
             return Err(MediaError::Other(format!("本地源不认识这个条目：{item_id}")));
         };
 
+        // 文件信息：大小 + 添加日期（本地取创建时间；系统不支持 birthtime 时退回 mtime）。
+        let metadata = std::fs::metadata(&path).ok();
+        let size_bytes = metadata.as_ref().map(|m| m.len()).filter(|v| *v > 0);
+        let added_at = metadata
+            .as_ref()
+            .and_then(|m| m.created().or_else(|_| m.modified()).ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .filter(|v| *v > 0);
+
         Ok(MediaInfo {
             path: Some(path.to_string_lossy().into_owned()),
+            size_bytes,
+            added_at,
             ..MediaInfo::default()
         })
     }

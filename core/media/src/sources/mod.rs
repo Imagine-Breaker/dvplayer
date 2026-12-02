@@ -358,6 +358,64 @@ pub(crate) fn redirect_note(requested: &str, final_url: &str) -> String {
     format!("；请求被重定向到 {final_url}，POST 可能被改成了 GET（地址如果是 http，试试 https）")
 }
 
+/// Emby / Jellyfin 的 `DateCreated`（ISO 8601）→ unix 秒。
+///
+/// 形如 `2024-05-01T12:34:56.0000000Z` 或 `2024-05-01T20:34:56+08:00`；
+/// 小数秒忽略，时区换成 UTC。日期不合法返回 None（界面就不显示，不猜）。
+pub(crate) fn iso8601_to_unix(raw: &str) -> Option<i64> {
+    let s = raw.trim();
+    let (date, rest) = s.split_once('T').or_else(|| s.split_once(' '))?;
+
+    let mut parts = date.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+
+    // 时区：`Z` / `+08:00` / `-0500`；没有就按 UTC。
+    let (time, offset) = if let Some(t) = rest.strip_suffix('Z').or_else(|| rest.strip_suffix('z')) {
+        (t, 0)
+    } else if let Some(idx) = rest.rfind('+').or_else(|| rest.rfind('-')) {
+        let (t, zone) = rest.split_at(idx);
+        let sign: i64 = if zone.starts_with('-') { -1 } else { 1 };
+        let digits: String = zone.chars().filter(|c| c.is_ascii_digit()).collect();
+        if digits.len() != 4 {
+            return None;
+        }
+        let hours: i64 = digits[..2].parse().ok()?;
+        let minutes: i64 = digits[2..].parse().ok()?;
+        (t, sign * (hours * 3600 + minutes * 60))
+    } else {
+        (rest, 0)
+    };
+
+    let mut hms = time.split(':');
+    let hour: i64 = hms.next()?.parse().ok()?;
+    let minute: i64 = hms.next()?.parse().ok()?;
+    let second: i64 = hms.next()?.split('.').next()?.parse().ok()?;
+    if !(0..=23).contains(&hour) || !(0..=59).contains(&minute) || !(0..=60).contains(&second) {
+        return None;
+    }
+
+    Some(
+        days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second
+            - offset,
+    )
+}
+
+/// 公历日期 → 1970-01-01 起的天数（Howard Hinnant 的算法，不引 chrono）。
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 // —— 条目标签的中文化 ——
 //
 // 服务器给的是英文职位和 ISO 639 语言代码，界面统一显示中文；
@@ -555,6 +613,22 @@ mod line_tests {
         assert_eq!(language_label("yue").as_deref(), Some("中文"));
         assert_eq!(language_label("eng").as_deref(), Some("英语"));
         assert_eq!(language_label("CMN").as_deref(), Some("中文"));
+    }
+
+    #[test]
+    fn iso8601_dates_to_unix() {
+        // Emby / Jellyfin 的 DateCreated：UTC、带偏移两种写法都要认。
+        assert_eq!(
+            iso8601_to_unix("2024-05-01T00:00:00.0000000Z"),
+            Some(1_714_521_600)
+        );
+        assert_eq!(
+            iso8601_to_unix("2024-05-01T08:00:00.0000000+08:00"),
+            Some(1_714_521_600)
+        );
+        assert_eq!(iso8601_to_unix("2024-05-01T00:00:00"), Some(1_714_521_600));
+        assert_eq!(iso8601_to_unix(""), None);
+        assert_eq!(iso8601_to_unix("2024-13-01T00:00:00Z"), None);
     }
 }
 

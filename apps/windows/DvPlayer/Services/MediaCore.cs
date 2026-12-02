@@ -752,7 +752,9 @@ public sealed record MediaInfoDto(
     VideoInfoDto? Video,
     List<AudioInfoDto> Audios,
     List<SubtitleInfoDto> Subtitles,
-    string? Path);
+    string? Path,
+    long? SizeBytes,
+    long? AddedAt);
 
 public sealed record SubtitleInfoDto(
     string? Title,

@@ -299,9 +299,13 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   （`imdb.com/title/{id}/`）。Emby / Jellyfin 取 `ProviderIds`；飞牛取详情
   的 `imdb_id` 和 `trim_id`（`tm<数字>` 电影 / `tt<数字>` 剧集，去前缀就是 TMDB
   id，见 `FNOS-API.md` §4.3）。未刮削的 `Directory` 没有 id，只显示豆瓣。
-- **详情页「存储位置」**：`MediaInfo.Path` 放在媒体信息之后；电影 / 单集显示完整
-  文件路径，剧集 / 季只显示目录。飞牛取 `/stream` 的 `file_stream.path`，Emby 取
-  `PlaybackInfo` 的 `Path`（退回条目的 `Path`），本地源直接给文件路径。
+- **详情页「文件信息」**：放在媒体信息之后，三行——文件大小、添加日期、位置。
+  电影 / 单集显示完整文件路径；剧集 / 季的「位置」是目录，大小 / 日期不显示
+  （拿某一集的数据当整部剧会误导）。数据都在 `MediaInfo`：飞牛取 `/stream` 的
+  `file_stream.path` / `size` / `create_time`，Emby / Jellyfin 取
+  `PlaybackInfo` 的 `Path` / `Size` 和条目的 `DateCreated`，本地源直接 stat
+  文件（创建时间，系统不支持时退回修改时间）。大小按 1024 进制显示 `49.7 GB`，
+  日期用 `yyyy-MM-dd`。
 - **字幕菜单只写「语言 · 标题」**：`TrackPrefs.SubtitleLabel` 把 `chi` / `eng` 这类
   语言码翻成中文名，`HDMV PGS_SUBTITLE`、`subrip` 这类容器 / 编码标题和纯序号
   （`1`、`2`）当作没有标题；只有语言就只显示语言，两个都没有用「字幕 N」，

@@ -272,20 +272,18 @@ struct DetailPage: View {
                                 // 视频存放位置：电影 / 单集给文件路径，剧集 / 季给所在目录。
                                 if let location = locationText {
                                     VStack(alignment: .leading, spacing: 11) {
-                                        SectionTitle(text: "存储位置")
+                                        SectionTitle(text: "文件信息")
 
-                                        HStack(alignment: .top, spacing: 8) {
-                                            Image(systemName: "folder")
-                                                .font(.system(size: 12))
-                                                .foregroundStyle(Theme.faint)
-                                                .padding(.top, 2)
-
-                                            Text(location)
-                                                .font(.system(size: 12.5, design: .monospaced))
-                                                .foregroundStyle(Theme.muted)
-                                                .lineLimit(3)
-                                                .truncationMode(.middle)
-                                                .textSelection(.enabled)
+                                        VStack(alignment: .leading, spacing: 7) {
+                                            if showsFileDetails {
+                                                if let size = fileSizeText {
+                                                    fileInfoRow("文件大小", size)
+                                                }
+                                                if let added = fileAddedText {
+                                                    fileInfoRow("添加日期", added)
+                                                }
+                                            }
+                                            fileInfoRow("位置", location, monospaced: true)
                                         }
                                     }
                                 }
@@ -885,6 +883,56 @@ struct DetailPage: View {
     }
 
     /// 视频存放位置：电影 / 单集给文件路径，剧集 / 季给所在目录。
+    // MARK: - 文件信息
+
+    /// 电影 / 单集才显示大小和添加日期：剧集 / 季的「位置」是目录，
+    /// 拿其中某一集的大小当整部剧会误导。
+    private var showsFileDetails: Bool {
+        ["movie", "video", "episode"].contains((detail?.kind ?? "").lowercased())
+    }
+
+    private var fileSizeText: String? {
+        guard let bytes = mediaInfo?.sizeBytes, bytes > 0 else { return nil }
+        let units = ["B", "KB", "MB", "GB", "TB"]
+        var value = Double(bytes)
+        var unit = 0
+        while value >= 1024, unit < units.count - 1 {
+            value /= 1024
+            unit += 1
+        }
+        return String(format: unit == 0 ? "%.0f %@" : "%.1f %@", value, units[unit])
+    }
+
+    private var fileAddedText: String? {
+        guard let seconds = mediaInfo?.addedAt, seconds > 0 else { return nil }
+        return Self.fileDateFormatter.string(
+            from: Date(timeIntervalSince1970: TimeInterval(seconds)))
+    }
+
+    private static let fileDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    private func fileInfoRow(_ label: String, _ value: String,
+                             monospaced: Bool = false) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(label)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Theme.faint)
+                .frame(width: 56, alignment: .leading)
+
+            Text(value)
+                .font(.system(size: 12.5, design: monospaced ? .monospaced : .default))
+                .foregroundStyle(Theme.muted)
+                .lineLimit(monospaced ? 3 : 1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+        }
+    }
+
     private var locationText: String? {
         guard let raw = mediaInfo?.path?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else { return nil }

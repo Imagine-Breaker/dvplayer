@@ -22,7 +22,10 @@ use crate::models::{
     AudioTrack, Genre, HttpHeader, ImageSource, ListQuery, MediaDetail, MediaItem, MediaKind,
     MediaLibrary, Paged, PlayRecord, PlaySource, SubtitleTrack,
 };
-use crate::sources::{job_label, language_label, login_error_context, redirect_note, subtitle_extension, MediaSource};
+use crate::sources::{
+    iso8601_to_unix, job_label, language_label, login_error_context, redirect_note,
+    subtitle_extension, MediaSource,
+};
 
 const TICKS_PER_SECOND: i64 = 10_000_000;
 const CLIENT_VERSION: &str = "0.1.0";
@@ -831,8 +834,13 @@ impl EmbySource {
             })
             .collect();
 
+        let size_bytes = media.size.or(item.size).filter(|v| *v > 0);
+        let added_at = item.date_created.as_deref().and_then(iso8601_to_unix);
+
         Ok(MediaInfo {
             path,
+            size_bytes,
+            added_at,
             video,
             audios,
             subtitles,
@@ -1250,6 +1258,12 @@ struct ItemDto {
     /// 文件 / 目录路径（`Fields=Path`），详情页「位置」用。
     #[serde(default)]
     path: Option<String>,
+    /// 入库时间（ISO 8601），详情页「添加日期」用。
+    #[serde(default)]
+    date_created: Option<String>,
+    /// 文件大小（字节）。有的版本只在 `MediaSources` 里给，两处都收。
+    #[serde(default)]
+    size: Option<u64>,
     #[serde(default)]
     name: String,
     #[serde(default, rename = "Type")]
@@ -1352,6 +1366,9 @@ struct MediaSourceDto {
     id: String,
     #[serde(default)]
     path: Option<String>,
+    /// 文件大小（字节）。
+    #[serde(default)]
+    size: Option<u64>,
     #[serde(default)]
     run_time_ticks: Option<i64>,
     #[serde(default)]

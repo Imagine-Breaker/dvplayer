@@ -310,6 +310,10 @@ public struct MediaInfo: Codable, Sendable {
     public let subtitles: [SubtitleInfo]
     /// 文件 / 目录路径（详情页「位置」）；本地源只有这一项，服务器可能不给。
     public let path: String?
+    /// 文件大小（字节）；电影 / 单集才有，剧集目录可能为空。
+    public let sizeBytes: Int64?
+    /// 添加日期（unix 秒）：飞牛入库时间 / Emby DateCreated / 本地文件创建时间。
+    public let addedAt: Int64?
 }
 
 public struct VideoInfo: Codable, Sendable {

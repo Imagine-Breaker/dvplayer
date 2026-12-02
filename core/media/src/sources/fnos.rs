@@ -1132,14 +1132,26 @@ impl FnOsSource {
             })
             .unwrap_or_default();
 
-        // `/stream` 的 `file_stream.path` 是文件在 NAS 上的绝对路径（详情页「位置」）。
-        let path = data
-            .get("file_stream")
+        // `/stream` 的 `file_stream`：path / size / create_time（毫秒）。
+        // 详情页的「文件信息」三项都来自这里；create_time 是入库时间，不是文件 mtime。
+        let file = data.get("file_stream");
+        let path = file
             .and_then(|f| pick_str(f, &["path"]))
             .filter(|p| !p.is_empty());
+        let size_bytes = file
+            .and_then(|f| pick_i64(f, &["size"]))
+            .filter(|v| *v > 0)
+            .map(|v| v as u64);
+        let added_at = file
+            .and_then(|f| pick_i64(f, &["create_time"]))
+            .filter(|v| *v > 0)
+            .map(|ms| ms / 1000)
+            .filter(|s| *s > 0);
 
         Ok(MediaInfo {
             path,
+            size_bytes,
+            added_at,
             video,
             audios,
             subtitles,

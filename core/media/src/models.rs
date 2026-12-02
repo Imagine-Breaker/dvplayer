@@ -420,6 +420,14 @@ pub struct MediaInfo {
     /// 文件 / 目录的绝对路径（详情页「位置」）。本地源只有这一项，服务器可能不给。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// 文件大小（字节）：飞牛取 `file_stream.size`，Emby / Jellyfin 取
+    /// `MediaSources[].Size`，本地源直接 stat。详情页只对电影 / 单集显示。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+    /// 添加日期（unix 秒）：飞牛用 `file_stream.create_time`（毫秒），
+    /// Emby / Jellyfin 用条目的 `DateCreated`，本地源用文件创建时间。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video: Option<VideoInfo>,
     #[serde(default)]
