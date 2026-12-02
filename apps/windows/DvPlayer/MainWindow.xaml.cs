@@ -55,8 +55,9 @@ public partial class MainWindow : FluentWindow
             _railExpanded = true;
             RailPanelShift.X = 0;
             RailPanel.Visibility = Visibility.Visible;
-            NavPillButton.Opacity = 0;
-            NavPillButton.IsHitTestVisible = false;
+            // 胶囊整块淡掉（含右上角的更新红点）：展开态由面板底部承接提示。
+            NavPillHost.Opacity = 0;
+            NavPillHost.IsHitTestVisible = false;
         }
         ApplyShellLayout();
         ThemeService.Changed += () => Dispatcher.BeginInvoke(() =>
@@ -2255,6 +2256,14 @@ public partial class MainWindow : FluentWindow
 
     private static async Task CheckUpdatesOnStartupAsync()
     {
+        // 截图巡检：`--fake-update 9.9.9` 直接把更新提示点亮，不依赖线上是否
+        // 真有新版本（截图机连 GitHub 经常失败）。
+        if (ArgumentAfter("--fake-update") is { Length: > 0 } fake)
+        {
+            UpdateService.ShowFakeUpdate(fake);
+            return;
+        }
+
         await UpdateService.CheckAsync(AppServices.AppVersion);
     }
 
@@ -2277,12 +2286,17 @@ public partial class MainWindow : FluentWindow
         {
             UpdateHintText.Text = "";
             UpdateHintText.Visibility = Visibility.Collapsed;
+            NavPillUpdateDot.Visibility = Visibility.Collapsed;
             return;
         }
 
         UpdateHintText.Text = $"可更新 v{version}";
         UpdateHintText.ToolTip = $"发现新版本 v{version}，点这里打开「设置 → 关于」";
         UpdateHintText.Visibility = Visibility.Visible;
+
+        // 收起是默认状态，面板里的「可更新 vX」看不见：☰ 胶囊右上角点一颗红点。
+        // 展开后胶囊淡掉，红点跟着走，由面板底部那行承接。
+        NavPillUpdateDot.Visibility = Visibility.Visible;
     }
 
     private void OnVersionHintClick(object sender, MouseButtonEventArgs e)
@@ -3093,9 +3107,10 @@ public partial class MainWindow : FluentWindow
         RailPinned = expanded;
 
         // 展开时胶囊淡掉（面板头部自带品牌区）；收起淡回。
-        NavPillButton.BeginAnimation(UIElement.OpacityProperty,
+        // 淡的是整块 NavPillHost：红点不能留在展开态里（面板底部已有「可更新 vX」）。
+        NavPillHost.BeginAnimation(UIElement.OpacityProperty,
             new DoubleAnimation(expanded ? 0 : 1, TimeSpan.FromMilliseconds(180)));
-        NavPillButton.IsHitTestVisible = !expanded;
+        NavPillHost.IsHitTestVisible = !expanded;
 
         if (ContentFrame is not null && TopBar is not null)
         {

@@ -118,6 +118,12 @@ final class AppState: ObservableObject {
         self.scope = scope
         searchText = loaded.searchKeyword ?? ""
         railOpen = loaded.railPinned
+        // 截图巡检：`DVPLAYER_RAIL=0|1` 强制收起 / 展开，别动本机记住的状态。
+        switch ProcessInfo.processInfo.environment["DVPLAYER_RAIL"] {
+        case "0", "closed": railOpen = false
+        case "1", "open": railOpen = true
+        default: break
+        }
     }
 
     /// 截图巡检：`DVPLAYER_PAGE=search` 直接落在某一页，省得用合成点击切页。
@@ -296,6 +302,15 @@ final class AppState: ObservableObject {
 
     /// 启动时查一次；失败 / 没发布就当作没有更新（不弹错）。
     private func refreshUpdateAvailability() async {
+        // 截图巡检：`DVPLAYER_FAKE_UPDATE=9.9.9` 直接把侧栏提示点亮，不依赖线上
+        // 是否真有新版本（查更新要连 GitHub，截图机经常连不上）。
+        if let fake = ProcessInfo.processInfo.environment["DVPLAYER_FAKE_UPDATE"],
+           !fake.isEmpty {
+            availableUpdate = AvailableUpdate(
+                version: fake, url: ProjectInfo.releasesURL)
+            return
+        }
+
         let result = await UpdateChecker.shared.check(currentVersion: appVersion)
         applyUpdateCheck(result)
     }

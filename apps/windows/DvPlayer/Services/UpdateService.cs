@@ -94,6 +94,16 @@ public static class UpdateService
         return result;
     }
 
+    /// <summary>截图巡检用：不查 GitHub，直接点亮「可更新 vX」。</summary>
+    public static void ShowFakeUpdate(string version)
+    {
+        SetAvailability(new UpdateCheckResult(
+            UpdateCheckStatus.Available,
+            $"发现新版本 v{version}",
+            version,
+            ReleasesUrl));
+    }
+
     /// <summary>把「有没有新版本」写给侧栏；只有变化时才触发事件。</summary>
     private static void SetAvailability(UpdateCheckResult result)
     {

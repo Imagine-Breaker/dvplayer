@@ -265,6 +265,18 @@ private struct RailView: View {
             }
             .buttonStyle(.plain)
             .help("展开导航栏（⌘B）")
+            // 收起态唯一的更新提示：胶囊右上角一颗红点。展开后由左下角的
+            // 「可更新 vX」和「设置」项的小红点承接，这里随胶囊一起淡掉。
+            // 位置压在圆角边框上（别飘到胶囊外面去，看着像另一个控件）。
+            .overlay(alignment: .topTrailing) {
+                if state.availableUpdate != nil {
+                    Circle()
+                        .fill(Theme.danger)
+                        .frame(width: 7, height: 7)
+                        .offset(x: -1, y: 1)
+                        .allowsHitTesting(false)
+                }
+            }
         }
         .padding(.horizontal, 13)
         .frame(height: 36)

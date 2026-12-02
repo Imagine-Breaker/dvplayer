@@ -87,30 +87,44 @@
     </Grid>
 
     <!-- v3.1：收起态左上角只剩一颗 ☰ 玻璃胶囊（窗口按钮在右上角，不并进来）。
-         纯点击开合：点胶囊展开，展开态用面板头部的 ☰ 收回，悬停不做任何事。 -->
-    <Button x:Name="NavPillButton" Width="32" Height="32"
-            HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,10,0,0"
-            Panel.ZIndex="33" Click="OnNavPillClick"
-            ToolTip="展开导航栏（Ctrl+B）"
-            AutomationProperties.Name="展开导航栏">
-      <Button.Template>
-        <ControlTemplate TargetType="Button">
-          <Border x:Name="Bd" CornerRadius="16"
-                  Background="{DynamicResource GlassPanelBrush}"
-                  BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1">
-            <TextBlock Text="&#xE700;" FontFamily="{StaticResource IconFont}" FontSize="15"
-                       HorizontalAlignment="Center" VerticalAlignment="Center"
-                       Foreground="{DynamicResource MutedBrush}" />
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Bd" Property="Background"
-                      Value="{DynamicResource NavHoverBrush}" />
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Button.Template>
-    </Button>
+         纯点击开合：点胶囊展开，展开态用面板头部的 ☰ 收回，悬停不做任何事。
+         收起态是默认状态，所以更新提示要落在胶囊上（右上角小红点，见 NavPillUpdateDot）：
+         展开后由左下角的「可更新 vX」承接。 -->
+    <Grid x:Name="NavPillHost" Width="32" Height="32"
+          HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,10,0,0"
+          Panel.ZIndex="33">
+      <Button x:Name="NavPillButton" Width="32" Height="32"
+              HorizontalAlignment="Left" VerticalAlignment="Top"
+              Click="OnNavPillClick"
+              ToolTip="展开导航栏（Ctrl+B）"
+              AutomationProperties.Name="展开导航栏">
+        <Button.Template>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" CornerRadius="16"
+                    Background="{DynamicResource GlassPanelBrush}"
+                    BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1">
+              <TextBlock Text="&#xE700;" FontFamily="{StaticResource IconFont}" FontSize="15"
+                         HorizontalAlignment="Center" VerticalAlignment="Center"
+                         Foreground="{DynamicResource MutedBrush}" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Background"
+                        Value="{DynamicResource NavHoverBrush}" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Button.Template>
+      </Button>
+
+      <!-- 收起态唯一的更新提示：胶囊右上角一颗红点（同展开态「设置」项的红点语义）。
+           压在圆角边框内侧，别飘到胶囊外面（看着像另一个控件）。
+           展开后胶囊淡掉，红点跟着消失，由左下角「可更新 vX」承接。 -->
+      <Ellipse x:Name="NavPillUpdateDot" Width="7" Height="7"
+               HorizontalAlignment="Right" VerticalAlignment="Top"
+               Margin="0,1,1,0" IsHitTestVisible="False"
+               Fill="{DynamicResource DangerBrush}" Visibility="Collapsed" />
+    </Grid>
 
     <!-- v3 导航面板 224：展开是推挤（正文左缘同曲线让位），收起整块滑进
          左缘外面（ClipToBounds 裁掉，不留细条）。玻璃三层：Hero 镜像 →
