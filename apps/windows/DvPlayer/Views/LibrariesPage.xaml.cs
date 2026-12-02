@@ -1385,13 +1385,17 @@ public partial class LibrariesPage : Page
         // 海报卡跟着换（竖版海报，整张装进不裁切）。
         UpdateHeroPoster(hero);
 
-        // 底图一律虚化当氛围：横版图优先，没有就退回海报（同 mac 的 `backdrop ?? poster`）。
-        // 清晰的整张图由左侧海报卡负责露出。
+        // 底图用横版图；没有横版图时才退回海报并虚化。
+        // 有横版图就给清晰大图（用户 2026-12-02：有大图不能糊）；竖图铺满
+        // 会被裁成一条窄图，完整海报已经在左卡里露出来了，虚化只当氛围。
         var artPath = hero.BackdropPath ?? hero.PosterPath;
+        var hasBackdrop = !string.IsNullOrWhiteSpace(hero.BackdropPath);
 
         // 同一张图已经在背景上了，就不必再淡入一次（实时数据回来时会走这里）。
+        // 也要看当前落在哪一层：图换了角色（海报 → 横版图）时必须重画。
+        var shownOnFit = HeroFit.Visibility == Visibility.Visible;
         if (hero.Id == _shownHeroId && artPath == _shownHeroPath &&
-            HeroBlur.Background is ImageBrush)
+            HeroBlur.Background is ImageBrush && shownOnFit == hasBackdrop)
         {
             return;
         }
@@ -1409,8 +1413,13 @@ public partial class LibrariesPage : Page
 
         var blur = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
         blur.Freeze();
+        var fit = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
+        fit.Freeze();
 
-        HeroFade.Background = blur;
+        HeroFadeBlur.Background = blur;
+        HeroFadeBlur.Visibility = hasBackdrop ? Visibility.Collapsed : Visibility.Visible;
+        HeroFadeFit.Background = fit;
+        HeroFadeFit.Visibility = hasBackdrop ? Visibility.Visible : Visibility.Collapsed;
         HeroFade.Visibility = Visibility.Visible;
         HeroFade.BeginAnimation(OpacityProperty,
             new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(320))
@@ -1426,7 +1435,9 @@ public partial class LibrariesPage : Page
 
         // 动画结束把图落到下层，下一次还能从 0 淡入。
         HeroBlur.Background = blur;
-        HeroBlur.Visibility = Visibility.Visible;
+        HeroBlur.Visibility = hasBackdrop ? Visibility.Collapsed : Visibility.Visible;
+        HeroFit.Background = fit;
+        HeroFit.Visibility = hasBackdrop ? Visibility.Visible : Visibility.Collapsed;
         _shownHeroId = hero.Id;
         _shownHeroPath = artPath;
         HeroFade.BeginAnimation(OpacityProperty, null);

@@ -416,14 +416,19 @@ struct LibrariesPage: View {
         .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
     }
 
-    /// 横幅底：横版图虚化铺满 + 左侧压暗（文字 / 海报卡那一半要能读清）。
-    /// 用 `blurOnly`：整张完整图由左侧海报卡负责露出，底图只当氛围。
+    /// 横幅底：有横版图就整张清晰铺满（用户 2026-12-02：有大图不能糊）；
+    /// 只有竖海报时才虚化当氛围——竖图铺满会被裁成一条窄图，
+    /// 完整海报已经在左侧卡片里露出来了。
     private func bannerBackdrop(_ item: HeroItem) -> some View {
         ZStack {
-            AmbientArtwork(url: item.backdrop ?? item.poster,
-                           corner: 0,
-                           fallbackText: item.title,
-                           blurOnly: true)
+            if let backdrop = item.backdrop, !backdrop.isEmpty {
+                PosterImage(path: backdrop, title: item.title)
+            } else {
+                AmbientArtwork(url: item.poster,
+                               corner: 0,
+                               fallbackText: item.title,
+                               blurOnly: true)
+            }
 
             // 左侧压暗：文字区从 78% 降到中间 30%，右边留出画面。
             LinearGradient(stops: [
