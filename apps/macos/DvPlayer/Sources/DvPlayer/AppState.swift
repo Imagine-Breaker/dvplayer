@@ -68,6 +68,16 @@ final class AppState: ObservableObject {
         railOpen ? contentLeading : Theme.pillReservedLeading
     }
 
+    /// 沉浸页（详情 / 推荐详情）正文与返回钮的左缘。
+    ///
+    /// 详情压在首页 / 每日推荐上面时，全局顶栏还在，左上角胶囊属于顶栏，
+    /// 正文从顶栏下面开始——和普通页面一样用 `contentLeading`（40）。
+    /// 从搜索 / 记录直接打开的详情会接管顶栏（`topBarVisible == false`），
+    /// ☰ 胶囊落到页面顶部、正好压在返回钮的位置，得让到 `contentLeadingTop`。
+    var immersiveLeading: CGFloat {
+        detailItemId == nil ? contentLeading : contentLeadingTop
+    }
+
     /// 首页是不是「全部源」跨源模式。
     var isAllScope: Bool { scope == Self.scopeAll }
 
