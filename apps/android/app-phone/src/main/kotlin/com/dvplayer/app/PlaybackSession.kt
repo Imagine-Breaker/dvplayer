@@ -52,6 +52,8 @@ class PlaybackSession(
      * 这里照同一套逻辑。
      */
     private val serverInfo: com.dvplayer.core.MediaInfo? = null,
+    /** 源配置里的「允许自签名证书」；false 时给 mpv 打开证书校验。 */
+    private val allowSelfSigned: Boolean = true,
 ) : AutoCloseable {
 
     private companion object {
@@ -179,6 +181,18 @@ class PlaybackSession(
                     "http-proxy",
                     if (address.contains("://")) address else "http://$address",
                 )
+            }
+            // 源关闭了「允许自签名证书」：打开 mpv 的校验，并给内置 Mozilla CA。
+            // 默认不走到这里，native 的 tls-verify=no 保持原行为（自签名可播）。
+            if (!allowSelfSigned) {
+                val ca = runCatching {
+                    com.dvplayer.core.net.SystemCa.ensure(context).absolutePath
+                }.onFailure {
+                    Log.w(TAG, "内置 CA 包不可用，这次退回不校验（mbedTLS 没有系统 CA 路径）", it)
+                }.getOrNull()
+                // 没有 CA 包时不能只开 verify：Android 上 mbedTLS 读不到系统 CA，
+                // 开了就是所有 https 都失败，宁可退回原来的「不校验」并留日志。
+                if (ca != null) engine.setTlsVerification(true, ca)
             }
         }
         // ExoPlayer 必须拿到 View 才能把解码帧送进 Surface；mpv 用 attach(surface)。

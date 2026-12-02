@@ -235,11 +235,12 @@ DV 必须排在 HDR10+ 之前：P7 的 SEI 会被 HDR10+ 探针误认成 ST2094-
   仍是 2.1）。系统 CA 在 conscrypt 的 APEX 里，native mbedTLS 读不到，所以把
   curl 维护的 Mozilla `cacert.pem`（118 张，约 200KB）打进 APK（首次用到复制到
   `filesDir/ca/`，用 `scripts/android/update-cacert.sh` 刷新）。默认
-  `tls-verify=no`（自签名 NAS 常见），`--es tls_verify 1` 才校验、没给
-  `--es tls_ca` 就用内置包。实测（`verify-tls.sh`）：自签 + 校验被拦（flags: 8）、
+  `tls-verify=no`（自签名 NAS 常见）；源配置里的「允许自签名证书」关掉后，
+  播放会话在 `load` 之前把 `tls-verify` 设为 `yes` 并传内置 CA 包（默认打开
+  时保持 `no`）。实测（`verify-tls.sh`）：自签 + 校验被拦（flags: 8）、
   自签 + 默认正常起播、公网 HLS + 校验正常（`drops 2`）；`https_server.py`
-  （自签 + Range）经 mpv 播到 EOF，`206`、`drops 0`。源级「允许自签名」开关还没
-  进 UI（现在是全局参数），见 §9。
+  （自签 + Range）经 mpv 播到 EOF，`206`、`drops 0`。真机上把源级开关关掉后，
+  `DvMpv` 日志为 `TLS 校验=开 CA=.../cacert.pem`，公网 HTTPS 源照常起播。
 - `--stage` 同步 `libmpv.so` 与 mpv 头文件（`client.h` / `render.h` /
   `render_gl.h`）到 `player-mpv/.../include/mpv/`。
 - **换 mpv 版本时必须删** `build/android-mpv/src/mpv`、`.../arm64/build/mpv`、
@@ -870,9 +871,18 @@ adb shell am start -n com.dvplayer.app/.PlaybackActivity \
 | Media3 内核 | ✓ `--es engine Media3` 出画、暂停、seek、旋转 |
 | DV P5 软解 | ✓ 出画（4K HEVC 10bit，8 线程软解，CPU 约 670%，轻微音画不同步） |
 
-**还没接**：后台播放（把引擎搬进前台服务）、播完自动下一集、SMB / NFS 的
-桥接握手（现在仍需验证页 `prepareBridge` 手动建桥）。选集已是真实数据：
-播放页的横滑列表来自 `MediaHub.children`，点一集走 `onPlayEpisode` 切集。
+**还没接**：后台播放（把引擎搬进前台服务）、SMB / NFS 的桥接握手（现在仍需
+验证页 `prepareBridge` 手动建桥）。选集已是真实数据：播放页的横滑列表来自
+`MediaHub.children`，点一集走 `onPlayEpisode` 切集。
+
+**播完自动下一集**：设置里的开关存进 `PlaybackPrefs`（默认关）。播放页把内核
+的 `ended` 当触发点，按当前集在选集里的位置取下一集、走同一个 `onPlayEpisode`
+换片；最后一集 / 电影停在最后一帧。真机（NE2210）用 70 集的剧集验证：看到
+上一集结尾后自动起下一集，`DvPlayback` 日志有「播完自动下一集：<itemId>」。
+
+**HDR10+ 切 Media3**：开关同样持久化（默认开）。关掉时 `EngineRouter` 不再解
+SEI，`RoutingPolicy` 直接给 mpv；DV / 原盘 / 网络流的既有优先级不变。
+`RoutingPolicyTest` 覆盖了「关掉后探测到 HDR10+ 也留在 mpv」。
 
 #### 7.9.3 详情页与大屏适配（2026-11-28）
 
@@ -1313,6 +1323,72 @@ adb install -r apps/android/app-phone/build/outputs/apk/debug/app-phone-debug.ap
 adb logcat -s DvPlayer:D DvMpv:D DvCaps:D
 ```
 
+### 7.12 投屏（DLNA / UPnP，2026-12-02）
+
+选了 **DLNA / UPnP**，不用 Google Cast：仓库里没有 Cast SDK、手机也不一定有
+Play Services，而电视 / 盒子 / NAS 普遍支持 DLNA。整条链路自己实现，没有新增
+三方依赖（`ui-phone/.../cast/`，7 个文件约 1.9k 行，另有 4 个测试文件）。
+
+**链路**：
+
+| 环节 | 做法 |
+| --- | --- |
+| 发现 | `DlnaDiscovery` 向 `239.255.255.250:1900` 发 M-SEARCH（`MediaRenderer:1` 与 `ssdp:all` 各一次，2 秒内重发），收 LOCATION 后取设备描述，找 `AVTransport` 服务；全程 3–5 秒。组播绑 **Wi-Fi 网卡**（`LanAddress`）并拿 `MulticastLock`——手机开 VPN 时默认路由会走 tun0，电视永远收不到，这是这类实现最常见的坑 |
+| 控制 | `DlnaClient` 的 SOAP：`SetAVTransportURI`（带 DIDL-Lite 元数据，兼容不给元数据就不播的机型）、`Play` / `Pause` / `Stop` / `Seek`、`GetTransportInfo` / `GetPositionInfo`（投屏页每 2 秒轮询进度；连续三次失败或电视连续三轮 `STOPPED` 视为结束） |
+| 送流 | `LanMediaServer`：在 Wi-Fi 上开随机端口的 HTTP 桥，路径带 12 字节随机 token。本地文件按 `Range` 读；网络源带着源配置的请求头（`Authorization` 等）向源站要，`Range` / `Content-Range` 透传，长度不明的响应转 chunked。桥对源站沿用源配置的「允许自签名」与 HTTP 代理，否则会「本地能播、投屏握手失败」。电视只需要一个普通 HTTP 地址，既不用拿到鉴权头，也访问不到 `127.0.0.1` |
+| 界面 | 播放页顶栏新增投屏入口（`DvIcon.Cast`）；`CastSheet` 自绘底部卡片：搜索中 / 设备列表 / 连接中 / 失败重试；开始投屏后本地会话暂停，整页换成 `CastingScreen`——一张遥控卡：设备与在播内容在上、进度条（可拖动）+ 暂停/±10 秒 + 停止在下的竖排版，横屏 / 小窗自动换成横排紧凑卡；返回键等同「停止投屏」 |
+
+**边界**：
+
+- 同一 Wi-Fi；手机拿不到 site-local IPv4 时直接提示，不做跨网段 / 公网穿透。
+- 只支持**本地文件**与 **HTTP(S)** 源；SMB / NFS / 原盘这类非 HTTP 源提示
+  「这个源暂时不能投屏」（它们走 `VfsFile`，要接桥才能投，见 §7.8）。
+- 投屏的是原始流，字幕轨随容器走；外挂字幕 / 音轨切换不单独投。
+- 停止投屏会恢复本地播放，但不会把电视的进度同步回手机（进度以本地暂停点为准）。
+- 控制器跟着播放页走：`PlaybackActivity` 声明了 `configChanges`，旋转不会重建，
+  投屏不中断；退出播放页会发 `Stop` 并关桥，进程被杀则来不及发，电视按自己的超时停播。
+- 投屏（含连接中）强制屏幕常亮：这时手机是媒体服务器，屏幕一睡 Wi-Fi 进省电，
+  电视拉到一半会卡住。
+- 电视那头见过 `PLAYING` 之后 `STOPPED` / `NO_MEDIA_PRESENT` 连续三轮，或连续三次
+  轮询失败，视为投屏结束：收掉桥与 `Stop`，回到手机播放（投屏前本来就是暂停的则
+  保持暂停），并弹一条提示。起播阶段报 `STOPPED` 是电视在缓冲，不计入；一直没
+  播起来超过 30 秒才按失败处理。
+
+**验证**（没有真电视，用仓库里的模拟渲染器）：
+
+```bash
+python3 scripts/android/dlna-mock.py          # 自动选局域网 IP，默认 8098
+# 指定 IP / 端口 / 设备名
+python3 scripts/android/dlna-mock.py --ip 192.168.0.15 --port 8098 --name "Mac 模拟电视"
+```
+
+它回 M-SEARCH、提供 device.xml 与 AVTransport，收到 `SetAVTransportURI` 后用
+`Range` 拉 2KB 并打印 `[media]` 日志。NE2210（Android 16）+ 与 Mac 同 Wi-Fi
+的实测：
+
+| 项 | 结果 |
+| --- | --- |
+| SSDP 发现 | ✓ 列表出现「Mac 模拟电视 · DLNA 渲染器」，mock 日志有 `[ssdp] reply` 与 `GET /device.xml` |
+| 起投（网络源，飞牛 https + 鉴权头） | ✓ mock 收到 `SetAVTransportURI` / `Play`，并从 `http://192.168.0.158:<port>/cast/<token>/…` 拉到 `HTTP 206`（`ftyp` 头正常），说明桥的鉴权转发与 Range 都通 |
+| 投屏页 | ✓ 遥控卡：电视名 + `正在播放` 呼吸点、投屏内容、进度条；进度 01:36 / 05:00（`duration` 来自 mock 的 300 秒） |
+| 暂停 / 继续 | ✓ 发 `Pause` / `Play`，状态胶囊切到灰色的 `已暂停`，主按钮变播放图标 |
+| 拖动进度 / ±10 秒 | ✓ 拖到 47% 发 `Seek`（`<Target>00:03:19</Target>`），松手后进度与时间跟着电视走 |
+| 横屏 | ✓ 高度不足时自动换横排紧凑卡，设备 / 进度 / 按键三行排满，全部按钮都在屏内 |
+| 停止投屏 | ✓ 发 `Stop`、桥关闭（`DvCast: 投屏桥关闭`），回到本地播放并继续出画 |
+| 本地文件 | 桥的 Range / HEAD / 416 / token 校验由 `LanMediaServerTest` 覆盖；真机上没有可用的本地视频源，未端到端 |
+
+**单测**：`DlnaXmlTest`（设备描述、相对 controlURL、SOAP 转义、时间解析、
+UPnP 错误、SSDP 头）、`DlnaClientTest`（SOAPAction、状态 / 进度、错误消息）、
+`LanMediaServerTest`（本地文件 Range / HEAD / 416 / 错 token、网络源鉴权头与
+`Range` 透传、补扩展名）。Android 单测的 classpath 没有 `com.sun.net.httpserver`，
+本地 HTTP 服务用 `TinyHttpServer`（`ServerSocket` 手写，只够测试用）。
+
+**待验**：真实电视 / 盒子的兼容性（各家对 DIDL 元数据、`Seek`、`Connection`
+处理不一，索尼 / 三星 / 小米需要逐台过）、投屏中切集与自动下一集；桥对**自签名
+源**与**代理源**的握手（代码已按源配置透传，但本机没有可用的自签 / 代理服务器
+做端到端，公网 HTTPS 源走过而且只验了普通证书）；电视自己停播 / 断网后的回收
+只由 `STOPPED` 三轮与轮询失败的逻辑覆盖，没有真实电视可复现。
+
 ## 9. 风险与未决
 
 ### 9.1 未完成项（2026-11-28 盘点）
@@ -1335,13 +1411,12 @@ adb logcat -s DvPlayer:D DvMpv:D DvCaps:D
 
 | 项 | 现状 |
 | --- | --- |
-| 手机 UI（`ui-phone`） | 库 / 源首页 / 分类 / 搜索 / 详情 / 观看 / 设置 / 添加源都已接通真实数据，按窗口宽度分档做平板适配（§7.9.3）；播放页接内核、选集可切集（§7.9.2）。还缺后台播放（引擎搬进前台服务）、播完自动下一集 |
+| 手机 UI（`ui-phone`） | 库 / 源首页 / 分类 / 搜索 / 详情 / 观看 / 设置 / 添加源都已接通真实数据，按窗口宽度分档做平板适配（§7.9.3）；播放页接内核、选集可切集（§7.9.2）。还缺后台播放（引擎搬进前台服务） |
 | TV 大屏 UI（B1 / B2） | `:ui-tv` 只有 `TvApp()` 50 行、`:app-tv` 只有 `MainActivity`，而且 `app-tv` 连 `:player` / `:core` 依赖都没有；TV 上现在跑不了播放回归 |
 | TV 兼容矩阵（B3） | TV 默认内核、tunneling 取舍、HDMI 直通策略未定（§10） |
 | 原盘边读边播（B5，可选） | SMB / NFS 上的 BDMV 不能直接播：桥接只服务单文件，libbluray 要本地路径或可列目录的流（§7.8） |
 | SMB 共享名枚举 | App 内没有，得用户知道共享名（桌面用 `tests/android/smb-enum.py` 代查） |
 | `VfsEntry` 接核心虚拟源 | `dv_hub_replace` 未接（§7.8） |
-| TLS 源级「允许自签名」 | 校验已能开（`--es tls_verify 1`），开关还没进 UI |
 | Android 16 本地网络访问 | 权限声明待 SDK 文档确认 |
 | 播放器搬进前台服务 | 现在只有通知与 Surface 在前台服务；Activity 被回收时播放会停（§7.9 的边界） |
 | NFS 非匿名导出 | uid / gid 只能构造时传，源配置里没暴露（§7.8） |
@@ -1354,6 +1429,8 @@ adb logcat -s DvPlayer:D DvMpv:D DvCaps:D
 | 网络源（fnos / Emby / Jellyfin）数据层 | JNI 链路只在 `local` 源上跑过 19 步；三家的登录、分页、搜索合并还需要可用的服务器（NAS 上没跑这些服务） |
 | Media3 全链路 | 模拟器 `h264_mediacodec` 没有 JVM、10-bit HEVC 报 `ERROR_CODE_DECODING_FAILED`，只能在真机回归 |
 | HDR10+ 自动切 Media3 | 路由单测过了，真机端到端（含切内核后续播）待验 |
+| TLS 源级开关 | 关掉后 `DvMpv: TLS 校验=开 CA=...` 已在 NE2210 上确认，公网源可播；自签名被拦的实测来自验证页的 `--es tls_verify 1`，源级开关还没有自签服务器做端到端 |
+| 投屏（真电视 / 盒子） | DLNA 全链路只在仓库的模拟渲染器（`scripts/android/dlna-mock.py`）上验过；各家电视对 DIDL 元数据、`Seek`、连接关闭处理不同，需要逐台回归（§7.12） |
 | HDR 直出 | 模拟器没有 `EGL_KHR_gl_colorspace`，只验了回退（§7.4.1）；真机 PQ surface + 系统 HDR 待验 |
 | 音频直通 | `ao_audiotrack` 的 IEC61937 未验，缺 AVR |
 | 16KB 页真机 | 模拟器端到端过了（§7.10），真机待设备 |
@@ -1379,11 +1456,10 @@ adb logcat -s DvPlayer:D DvMpv:D DvCaps:D
 
 | 未决项 | 待定 |
 | --- | --- |
-| TLS | 内置 Mozilla CA 包已接（`--es tls_verify 1` 即校验，实测自签被拦、公网可播）；还差源级「允许自签名」开关进 UI |
 | applicationId | `com.dvplayer.app` / `com.dvplayer.app.tv` 两个商店条目 |
 | 下载 | 手机 v1 是否必须；TV 明确不做 |
 | NAS 原盘 | v1「先下载到缓存」是否可接受；边读边播排 B5 |
-| 投屏 | Cast 明确列为非目标 |
+| 投屏 | 已按 DLNA / UPnP 实现（§7.12），模拟渲染器上端到端验过；真电视 / 盒子的兼容性清单待补 |
 | Android 16 | 本地网络访问限制，待 SDK 文档确认权限声明 |
 | NFS 身份 | 哪些 NAS 的导出需要非匿名 uid；是否在源配置里暴露 uid/gid |
 

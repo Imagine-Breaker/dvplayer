@@ -40,6 +40,14 @@ data class SourceConfig(
     val dataDir: String = "",
     val proxy: String = "",
     /**
+     * https 源是否接受自签名证书（默认接受，与 mpv 的 `tls-verify=no` 一致）。
+     *
+     * 关掉后播放会话会打开 mpv 的证书校验，并用 APK 内置的 Mozilla CA 包；
+     * 自签名的 NAS 会连不上。只在播放侧生效，核心（Rust）不认识这个字段，
+     * 按 serde 的默认规则忽略。
+     */
+    val allowSelfSigned: Boolean = true,
+    /**
      * 网络源的备用线路；[base] 是当前正在使用的那条。
      *
      * 连不上时核心按 `base` → `lines` 逐条重试（见核心的

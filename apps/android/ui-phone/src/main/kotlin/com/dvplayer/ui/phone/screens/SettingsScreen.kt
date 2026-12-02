@@ -87,8 +87,6 @@ fun SettingsScreen(
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull() ?: "0.1.0"
     }
-    var hdrSwitch by remember { mutableStateOf(true) }
-    var autoNext by remember { mutableStateOf(false) }
 
     // 更新检查：进设置页自动查一次（命中缓存就是瞬时的），点「检查更新」走 force。
     val scope = rememberCoroutineScope()
@@ -212,10 +210,10 @@ fun SettingsScreen(
                 SettingRow(DvGlyph.Media, "默认内核", "自动", showDivider = true)
                 BufferSizeRow(playback, showDivider = true)
                 SettingRow(DvGlyph.CheckCircle, "HDR10+ 切 Media3", null, showDivider = true) {
-                    DvToggle(hdrSwitch) { hdrSwitch = it }
+                    DvToggle(playback.hdr10PlusToMedia3) { playback.chooseHdr10PlusToMedia3(it) }
                 }
                 SettingRow(DvGlyph.Play, "播完自动下一集", null, showDivider = false) {
-                    DvToggle(autoNext) { autoNext = it }
+                    DvToggle(playback.autoNext) { playback.chooseAutoNext(it) }
                 }
             }
         }
