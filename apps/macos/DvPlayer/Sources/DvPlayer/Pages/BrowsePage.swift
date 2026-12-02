@@ -204,14 +204,16 @@ struct BrowseView: View {
         }
     }
 
-    /// 从详情页回来：重拉已经加载过的那些页并原地替换。筛选条件、分页和滚动
-    /// 位置都不动；卡片 id 没变，ForEach 只更新进度这类字段，不会跳回顶部。
+    /// 从详情页回来：只重拉第一页并原地替换。筛选条件、分页和滚动位置都不动；
+    /// 卡片 id 没变，ForEach 只更新进度这类字段，不会跳回顶部。
+    ///
+    /// 以前把已加载的每一页都重拉一遍：飞牛一页 1.3 秒，翻过 3 页就要等 4 秒。
+    /// 更深页的进度晚一点刷新没关系，滚到那儿会重新取。
     private func refreshLoadedPages() async {
         guard let core = state.core, !items.isEmpty else { return }
 
         loadVersion &+= 1
         let version = loadVersion
-        let pages = max(1, page - 1)
         let query = ListQuery(kinds: kinds, genre: genre, sort: sort, descending: descending)
         loading = true
         defer {
@@ -220,31 +222,28 @@ struct BrowseView: View {
             }
         }
 
-        var fresh: [MediaItem] = []
-        var freshTotal = total
-        for p in 1...pages {
-            do {
-                let result = isLibrary
-                    ? try await core.items(scopeId, page: p, pageSize: pageSize, query: query)
-                    : try await core.children(scopeId, page: p, pageSize: pageSize, query: query)
-                guard version == loadVersion else { return }
-                fresh += result.items
-                freshTotal = result.total
-            } catch {
-                // 后台刷新失败就保持原样：返回详情不该弹错。
-                return
-            }
-        }
+        do {
+            let first = isLibrary
+                ? try await core.items(scopeId, page: 1, pageSize: pageSize, query: query)
+                : try await core.children(scopeId, page: 1, pageSize: pageSize, query: query)
+            guard version == loadVersion else { return }
 
-        guard version == loadVersion else { return }
-        items = fresh
-        total = freshTotal
-        page = pages + 1
+            if items.count <= first.items.count {
+                items = first.items
+            } else {
+                items.replaceSubrange(0..<first.items.count, with: first.items)
+            }
+            total = first.total
+        } catch {
+            // 后台刷新失败就保持原样：返回详情不该弹错。
+        }
     }
 
-    /// 滚到已加载的最后一页末尾就自动续页，不用再点「加载更多」。
+    /// 滚到「剩 6 条」就自动续页，不用等真的滚到最后一条（飞牛一页要 1 秒多）。
     private func autoLoadMore(after item: MediaItem) {
-        guard item.id == items.last?.id, !loading, items.count < total else { return }
+        guard !loading, items.count < total,
+              let index = items.firstIndex(where: { $0.id == item.id }),
+              index >= items.count - 6 else { return }
         Task { await load(reset: false) }
     }
 

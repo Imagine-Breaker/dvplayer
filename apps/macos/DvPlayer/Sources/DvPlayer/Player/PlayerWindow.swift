@@ -918,7 +918,17 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
 
         session.stop()
         onClosed()
+
+        // 详情页靠它知道「刚才那次播放结束了」：续播点 / 已观看在服务端已经变了，
+        // 页面不重取的话「继续观看」还指着播放前那一集（和 Windows 的
+        // `RefreshAfterPlaybackAsync` 对应）。
+        NotificationCenter.default.post(name: .dvPlayerPlaybackClosed, object: nil)
     }
+}
+
+extension Notification.Name {
+    /// 播放窗关闭（进度已回写）。详情页收到后清缓存重取。
+    static let dvPlayerPlaybackClosed = Notification.Name("dvPlayerPlaybackClosed")
 }
 
 /// 播放页 overlay 用到的窗口动作。

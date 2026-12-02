@@ -23,7 +23,7 @@
 
 ### 2.1 壳与浏览
 
-- 共享核心绑定：`Sources/DvCore/Core.swift`（串行队列 + `async/await`，JSON 解成强类型）
+- 共享核心绑定：`Sources/DvCore/Core.swift`（并发队列 + `async/await`，JSON 解成强类型；核心内部读写锁 + 列表 2 路 / 其它 8 路限流）
 - 配置：`~/Library/Application Support/DvPlayer/settings.json`
 - 主窗口尺寸：`defaultSize(1440×900)` 只在第一次生效（之后 macOS 自己记住
   窗口 frame）。`AppDelegate.fitToVisibleFrame` 在启动时兜一次：窗口比
@@ -65,6 +65,20 @@
   媒体信息（视频、每条音轨、每条字幕各一张卡，横向排开）、
   文件信息（放在媒体信息之后；电影 / 单集显示文件大小、添加日期和完整文件路径，
   剧集 / 季的「位置」是目录，大小 / 日期不显示；路径可选中复制）
+- 详情页一次取全：`Core.mediaBundle` 一次拿媒体信息 + 播放源（核心
+  `dv_hub_media_bundle`），飞牛共用 `/play/info` + `/stream`；轨道清单在核心
+  缓存 30 分钟，重进详情只取续播点。
+- 播放窗关闭后详情页重取：`PlayerWindowController.windowWillClose` 在停止 / 回写
+  进度后发 `.dvPlayerPlaybackClosed`，`DetailPage` 收到后清掉 `DetailCache` 并重新
+  `load()`。这样「续播 / 继续观看」不会停在播放前那一集，与 Windows 的
+  `RefreshAfterPlaybackAsync` 对齐。自检：`DVPLAYER_DETAIL_PLAY=<秒>` 会等详情
+  就绪、点一次播放、到时关窗，日志应出现 `[Detail] play shot start` / `closing`，
+  随后一条 `[Detail] … resume=…` 是新值。
+- 切换详情时，旧的季 / 集 / 续播状态先清空再加载，避免嵌套详情或换条目的一瞬间
+  `playTargetId` 指向上一部片的集。
+- 海报按显示尺寸取：`PosterStore.image(path:width:)` 把 2 倍显示宽度传给
+  `Core.imageSource(path:width:)`（核心 `dv_hub_image_source_w`），飞牛走 `?w=`；
+  内存 / 磁盘缓存键都带宽度，网格缩略图和 Hero 大图各存一份。
 - 音轨 / 字幕：播放旁按 Windows 的规则出现（音轨 > 1 条、字幕 > 0 条），
   点开是深色弹层，选完记进 `TrackPrefs`（和 Windows 一样只在内存里，
   键是这一集的 id），播放页照这份选 `aid` / `sid`
@@ -127,7 +141,8 @@
   （集号优先，未刮削目录没有 `episodeNumber` 时按数组顺序取第 N 集）。只采用
   1%–99.5% 的候选，另一源已看完的集不覆盖，差不足 1% 保留本地，≥99.5% 视为
   看完从头播。片长兜底：播放源 `duration` → 当前集 `RuntimeSeconds` → 详情
-  `runtimeSeconds`（飞牛播放源常给 0）。Trakt 位置由 `/scrobble` 维护，
+  `runtimeSeconds`（飞牛 `play/info` 常给 0，核心退到 `/stream` 的
+  `video_stream.duration`）。Trakt 位置由 `/scrobble` 维护，
   详情页只读 `/sync/playback`。
 - Trakt（观看记录）：「设置」里用设备码登录自己的 Trakt 账号，播放时上报进度、
   详情页可评分 / 加入收藏 / 加入待看；匹配优先 TMDB / IMDb id，没有才按片名 +

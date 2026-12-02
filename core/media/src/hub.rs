@@ -8,6 +8,7 @@
 //! 进出聚合层时统一加/去前缀，界面拿到的 id 始终可以跨源唯一定位。
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -26,7 +27,20 @@ const SEP: char = ':';
 
 pub struct MediaHub {
     entries: Vec<Entry>,
+    /// 详情短缓存：详情页的「资源」区会再要一次 detail，直接复用。
+    /// 收藏 / 标记看完时清掉，其余字段（简介、季集数）基本不变。
+    details: Mutex<HashMap<String, (Instant, MediaDetail)>>,
+    /// 媒体信息长缓存：轨道清单不会变，重进同一部片不用再问服务器。
+    infos: Mutex<HashMap<String, (Instant, MediaInfo)>>,
+    /// 搜索结果短缓存：详情页「资源」每次都要按标题搜一遍（飞牛约 1 秒）。
+    searches: Mutex<HashMap<String, (Instant, SearchResult)>>,
 }
+
+const DETAIL_TTL: Duration = Duration::from_secs(60);
+const INFO_TTL: Duration = Duration::from_secs(30 * 60);
+const SEARCH_TTL: Duration = Duration::from_secs(2 * 60);
+/// 缓存条目上限：逛一晚上也不该一直涨。
+const CACHE_LIMIT: usize = 64;
 
 struct Entry {
     id: String,
@@ -236,7 +250,68 @@ impl MediaHub {
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
+            details: Mutex::new(HashMap::new()),
+            infos: Mutex::new(HashMap::new()),
+            searches: Mutex::new(HashMap::new()),
         }
+    }
+
+    // —— 缓存 ——
+
+    fn cached_detail(&self, id: &str) -> Option<MediaDetail> {
+        let mut map = self.details.lock().ok()?;
+        match map.get(id) {
+            Some((at, value)) if at.elapsed() < DETAIL_TTL => Some(value.clone()),
+            Some(_) => {
+                map.remove(id);
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn store_detail(&self, id: &str, detail: &MediaDetail) {
+        let Ok(mut map) = self.details.lock() else { return };
+        if map.len() >= CACHE_LIMIT {
+            map.clear();
+        }
+        map.insert(id.to_string(), (Instant::now(), detail.clone()));
+    }
+
+    /// 收藏 / 标记看完之后详情会变：只清这一条。
+    fn invalidate_detail(&self, id: &str) {
+        if let Ok(mut map) = self.details.lock() {
+            map.remove(id);
+        }
+    }
+
+    /// 播放回写（进度 / 播完）之后详情会变：续播点、已观看、下一集都可能改。
+    /// 回写的是**集**的 id、详情缓存的是**剧**的 id，对不上，所以整批清掉；
+    /// 详情本身只要几毫秒，下次进详情重取即可。
+    fn invalidate_all_details(&self) {
+        if let Ok(mut map) = self.details.lock() {
+            map.clear();
+        }
+    }
+
+    fn cached_info(&self, id: &str) -> Option<MediaInfo> {
+        let mut map = self.infos.lock().ok()?;
+        match map.get(id) {
+            Some((at, value)) if at.elapsed() < INFO_TTL => Some(value.clone()),
+            Some(_) => {
+                map.remove(id);
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn store_info(&self, id: &str, info: &MediaInfo) {
+        let Ok(mut map) = self.infos.lock() else { return };
+        if map.len() >= CACHE_LIMIT {
+            map.clear();
+        }
+        map.insert(id.to_string(), (Instant::now(), info.clone()));
     }
 
     /// 直接挂一个适配器（测试与将来的「本地目录源」用）。
@@ -420,6 +495,21 @@ impl MediaHub {
     /// 选主源：有进度 > 用户设的源顺序（`entries` 顺序）> 分辨率。
     /// 某个源失败只进 `failed`，不影响其它源；全失败才返回错误。
     pub fn search(&self, query: &str) -> Result<SearchResult> {
+        let key = query.trim().to_lowercase();
+        if !key.is_empty() {
+            if let Ok(mut map) = self.searches.lock() {
+                match map.get(&key) {
+                    Some((at, value)) if at.elapsed() < SEARCH_TTL => {
+                        return Ok(value.clone());
+                    }
+                    Some(_) => {
+                        map.remove(&key);
+                    }
+                    None => {}
+                }
+            }
+        }
+
         let mut failed = Vec::new();
         let mut groups: Vec<Group> = Vec::new();
 
@@ -504,7 +594,18 @@ impl MediaHub {
             .take(120)
             .collect();
 
-        Ok(SearchResult { items, failed })
+        let result = SearchResult { items, failed };
+        // 有源失败时不缓存：源抖一下不该让详情「资源」少一行整整两分钟。
+        if !key.is_empty() && result.failed.is_empty() {
+            if let Ok(mut map) = self.searches.lock() {
+                if map.len() >= CACHE_LIMIT {
+                    map.clear();
+                }
+                map.insert(key, (Instant::now(), result.clone()));
+            }
+        }
+
+        Ok(result)
     }
 
     pub fn children(
@@ -521,6 +622,10 @@ impl MediaHub {
     }
 
     pub fn detail(&self, item_id: &str) -> Result<MediaDetail> {
+        if let Some(hit) = self.cached_detail(item_id) {
+            return Ok(hit);
+        }
+
         let (entry, raw) = self.route(item_id)?;
         let mut detail = entry.source.detail(raw)?;
 
@@ -530,6 +635,7 @@ impl MediaHub {
         detail.logo_path = qualify_opt(&entry.id, detail.logo_path);
         detail.play_item_id = qualify_opt(&entry.id, detail.play_item_id);
 
+        self.store_detail(item_id, &detail);
         Ok(detail)
     }
 
@@ -540,11 +646,26 @@ impl MediaHub {
     /// 把同一部片的其它源找出来。排序同搜索：有进度 > 源顺序 > 分辨率。
     pub fn item_sources(&self, item_id: &str) -> Result<Vec<ItemSource>> {
         let (entry, raw) = self.route(item_id)?;
-        let detail = entry.source.detail(raw)?;
+        // 详情页刚取过一次：走短缓存，不再问服务器（id 已是带前缀的）。
+        let detail = self.detail(item_id)?;
 
         // 单集 / 单季不进「资源」：那是一部剧内部的层级，不是同一部片的另一个源。
         if matches!(detail.kind, MediaKind::Episode | MediaKind::Season) {
             return Ok(Vec::new());
+        }
+
+        // 只连了一个源：没有「同一部片的另一个源」，不用按标题搜一遍
+        // （飞牛一次约 1 秒）。但这一行仍要列出来——用户要一眼看到这部片
+        // 在哪个库（两端 UI 都按「单源也显示」写的）。进度用播放源现算：
+        // 飞牛和详情页共用 10 秒缓存，这里通常直接命中。
+        if self.entries.len() <= 1 {
+            return Ok(vec![ItemSource {
+                item_id: detail.id.clone(),
+                source_id: entry.id.clone(),
+                source_name: entry.source.name().to_string(),
+                resolution: detail.resolution.clone(),
+                progress: live_progress(entry.source.as_ref(), raw).unwrap_or(0.0),
+            }]);
         }
 
         let key = GroupKey {
@@ -583,13 +704,23 @@ impl MediaHub {
 
         // 当前详情所在的源用详情自己的 id：同一部剧的季 / 另一条重复条目
         // 不能顶掉用户正在看的这一条。
-        let own_id = qualify(&entry.id, &detail.id);
+        let own_id = detail.id.clone();
         let own_progress = rows
             .iter()
             .find(|(_, row)| row.item_id == own_id)
             .map(|(_, row)| row.progress)
             .unwrap_or(0.0);
         rows.retain(|(_, row)| row.source_id != entry.id);
+
+        // 搜索里的进度按「列表接口给的片长」算；飞牛的短剧 / 没刮削的条目
+        // 在那里片长是 0，于是进度恒为 0——单源分支却是用播放源现算的，
+        // 两条分支的口径必须一致，否则同一个源在一源 / 多源时显示「看过 4%」
+        // 和「未看」两种结果。搜索说没看过时，再用播放源核一次。
+        let own_progress = if own_progress > 0.0 {
+            own_progress
+        } else {
+            live_progress(entry.source.as_ref(), raw).unwrap_or(0.0)
+        };
 
         let priority = self
             .entries
@@ -621,8 +752,43 @@ impl MediaHub {
 
     /// 详情页「媒体信息」。条目 id 可能带源前缀，这里去掉再交给适配器。
     pub fn media_info(&self, item_id: &str) -> Result<MediaInfo> {
+        if let Some(hit) = self.cached_info(item_id) {
+            return Ok(hit);
+        }
+
         let (entry, raw) = self.route(item_id)?;
-        entry.source.media_info(raw)
+        let info = entry.source.media_info(raw)?;
+        self.store_info(item_id, &info);
+        Ok(info)
+    }
+
+    /// 详情页一次取全：媒体信息 + 播放源。播放源里的 id / 海报同样加源前缀。
+    pub fn media_bundle(&self, item_id: &str) -> Result<crate::models::MediaBundle> {
+        let (entry, raw) = self.route(item_id)?;
+
+        // 轨道清单 30 分钟内不变：命中就只取播放源（续播点每次都要新的）。
+        let cached_info = self.cached_info(item_id);
+        let mut bundle = if cached_info.is_some() {
+            crate::models::MediaBundle {
+                info: None,
+                play: entry.source.play_source(raw).ok(),
+            }
+        } else {
+            entry.source.media_bundle(raw)?
+        };
+
+        if let Some(info) = bundle.info.as_ref() {
+            self.store_info(item_id, info);
+        } else if cached_info.is_some() {
+            bundle.info = cached_info;
+        }
+
+        if let Some(play) = bundle.play.as_mut() {
+            play.item_id = qualify(&entry.id, &play.item_id);
+            play.poster_path = qualify_opt(&entry.id, play.poster_path.take());
+        }
+
+        Ok(bundle)
     }
 
     /// 某个演职人员的作品。
@@ -665,25 +831,41 @@ impl MediaHub {
     /// 进度只回写到**播放的那个源**，不做跨源同步（ARCHITECTURE §1.2）。
     pub fn report_progress(&self, item_id: &str, position: i64, duration: i64) -> Result<()> {
         let (entry, raw) = self.route(item_id)?;
-        entry.source.report_progress(raw, position, duration)
+        let result = entry.source.report_progress(raw, position, duration);
+        if result.is_ok() {
+            self.invalidate_all_details();
+        }
+        result
     }
 
     /// 播放结束 / 关窗：给服务端一次「停了」的信号（Emby 靠它落 UserData）。
     pub fn report_stopped(&self, item_id: &str, position: i64, duration: i64) -> Result<()> {
         let (entry, raw) = self.route(item_id)?;
-        entry.source.report_stopped(raw, position, duration)
+        let result = entry.source.report_stopped(raw, position, duration);
+        if result.is_ok() {
+            self.invalidate_all_details();
+        }
+        result
     }
 
     /// 收藏 / 取消收藏。
     pub fn set_favorite(&self, item_id: &str, favorite: bool) -> Result<()> {
         let (entry, raw) = self.route(item_id)?;
-        entry.source.set_favorite(raw, favorite)
+        let result = entry.source.set_favorite(raw, favorite);
+        if result.is_ok() {
+            self.invalidate_detail(item_id);
+        }
+        result
     }
 
     /// 标记已观看 / 未观看。
     pub fn set_watched(&self, item_id: &str, watched: bool) -> Result<()> {
         let (entry, raw) = self.route(item_id)?;
-        entry.source.set_watched(raw, watched)
+        let result = entry.source.set_watched(raw, watched);
+        if result.is_ok() {
+            self.invalidate_detail(item_id);
+        }
+        result
     }
 
     /// 移除观看记录。
@@ -744,6 +926,12 @@ impl MediaHub {
     pub fn image_source(&self, path: &str) -> Result<ImageSource> {
         let (entry, raw) = self.route(path)?;
         entry.source.image_source(raw)
+    }
+
+    /// 带显示宽度的图片地址：飞牛走 `?w=`，Emby / Jellyfin 走 `maxWidth`。
+    pub fn image_source_sized(&self, path: &str, width: u32) -> Result<ImageSource> {
+        let (entry, raw) = self.route(path)?;
+        entry.source.image_source_sized(raw, width)
     }
 
     // —— 内部 ——
@@ -894,6 +1082,21 @@ fn compatible<T: PartialEq>(a: Option<T>, b: Option<T>) -> bool {
         (Some(x), Some(y)) => x == y,
         _ => true,
     }
+}
+
+/// 「资源」卡上的进度：直接问播放源要「看到第几秒 / 片长」。
+///
+/// 列表接口（飞牛的搜索 / 列表）对短剧、没刮削的条目给的片长是 0，
+/// 用列表算出来的进度恒为 0；播放源那边的片长才可靠。片长仍为 0
+/// （真的不知道）时返回 `None`，让调用方回落到列表里的值。
+fn live_progress(source: &dyn MediaSource, raw_id: &str) -> Option<f64> {
+    let play = source.play_source(raw_id).ok()?;
+    if play.duration_seconds == 0 {
+        return None;
+    }
+    Some(
+        (play.position_seconds as f64 / play.duration_seconds as f64).clamp(0.0, 1.0),
+    )
 }
 
 /// 电影 / 视频文件 / 未知都算「电影」；剧 / 季 / 集都算「剧」。
@@ -1163,6 +1366,9 @@ mod tests {
         tag: &'static str,
         hits: Vec<MediaItem>,
         fail_search: bool,
+        /// 缓存用例要数「到底问了几次服务器」。
+        detail_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        search_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     }
 
     impl Mock {
@@ -1171,6 +1377,8 @@ mod tests {
                 tag,
                 hits: Vec::new(),
                 fail_search: false,
+                detail_calls: Default::default(),
+                search_calls: Default::default(),
             })
         }
 
@@ -1179,6 +1387,8 @@ mod tests {
                 tag,
                 hits,
                 fail_search: false,
+                detail_calls: Default::default(),
+                search_calls: Default::default(),
             })
         }
 
@@ -1187,8 +1397,32 @@ mod tests {
                 tag,
                 hits: Vec::new(),
                 fail_search: true,
+                detail_calls: Default::default(),
+                search_calls: Default::default(),
             })
         }
+    }
+
+    /// 带调用计数的 Mock：返回句柄、`detail` 次数、`search` 次数。
+    fn counting(
+        tag: &'static str,
+        hits: Vec<MediaItem>,
+        fail_search: bool,
+    ) -> (
+        Box<dyn MediaSource>,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let detail_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let search_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mock = Mock {
+            tag,
+            hits,
+            fail_search,
+            detail_calls: detail_calls.clone(),
+            search_calls: search_calls.clone(),
+        };
+        (Box::new(mock), detail_calls, search_calls)
     }
 
     impl MediaSource for Mock {
@@ -1245,6 +1479,8 @@ mod tests {
         }
 
         fn search(&self, _query: &str) -> Result<Vec<MediaItem>> {
+            self.search_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             if self.fail_search {
                 return Err(MediaError::Other("搜索接口 500".into()));
             }
@@ -1252,6 +1488,8 @@ mod tests {
         }
 
         fn detail(&self, item_id: &str) -> Result<MediaDetail> {
+            self.detail_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             // 有 hit 时按 hit 的字段回，方便测「详情 → 资源列表」这条链路。
             let hit = self.hits.iter().find(|hit| hit.id == item_id);
             Ok(MediaDetail {
@@ -1309,6 +1547,10 @@ mod tests {
             Ok(())
         }
 
+        fn set_watched(&self, _item_id: &str, _watched: bool) -> Result<()> {
+            Ok(())
+        }
+
         fn play_source(&self, item_id: &str) -> Result<PlaySource> {
             Ok(PlaySource {
                 item_id: item_id.to_string(),
@@ -1321,8 +1563,9 @@ mod tests {
                 video_guid: None,
                 audio_guid: None,
                 subtitle_guid: None,
-                position_seconds: 0,
-                duration_seconds: 0,
+                // 非零进度：单源「资源」行的「看过 X%」由它现算。
+                position_seconds: 30,
+                duration_seconds: 100,
                 overview: None,
                 poster_path: Some("/p.webp".into()),
                 resolution: None,
@@ -1586,6 +1829,22 @@ mod tests {
         assert_eq!(rows[0].item_id, "a:1");
     }
 
+    /// 列表接口的片长是 0 时（飞牛短剧），进度要退到播放源现算：
+    /// 否则同一个源在「只连一个源」和「连了多个源」两种情况下显示不一致
+    /// （前者「看过 30%」、后者「未看」）。
+    #[test]
+    fn item_sources_falls_back_to_the_play_source_for_the_own_row() {
+        let hub = hub_with(
+            vec![hit("a", "1", "Some Movie", crate::models::MediaKind::Movie, Some(2023), 0.0)],
+            vec![hit("b", "2", "some.movie.2023.2160p", crate::models::MediaKind::Movie, Some(2023), 0.0)],
+        );
+
+        let rows = hub.item_sources("a:1").unwrap();
+        let own = rows.iter().find(|row| row.source_id == "a").unwrap();
+        // Mock 的播放源固定是 30 / 100。
+        assert!((own.progress - 0.3).abs() < 1e-9, "{}", own.progress);
+    }
+
     #[test]
     fn item_sources_skips_a_single_episode() {
         let hub = hub_with(
@@ -1594,6 +1853,98 @@ mod tests {
         );
 
         assert!(hub.item_sources("a:e1").unwrap().is_empty());
+    }
+
+    /// 只连一个源时不再按标题搜一遍（飞牛约 1 秒），但那一行仍要列出来：
+    /// 两端 UI 都按「单源也显示」写的，用户要看到这部片在哪个库。
+    #[test]
+    fn item_sources_keeps_the_row_for_a_single_source() {
+        let (mock, _, search_calls) = counting(
+            "a",
+            vec![hit("a", "1", "Some Movie", crate::models::MediaKind::Movie, Some(2023), 0.0)],
+            false,
+        );
+        let mut hub = MediaHub::new();
+        hub.add_source("a", mock).unwrap();
+
+        let rows = hub.item_sources("a:1").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].item_id, "a:1");
+        assert_eq!(rows[0].source_id, "a");
+        // 进度从播放源现算（30/100），不是「未看」。
+        assert!((rows[0].progress - 0.3).abs() < 0.001);
+        assert_eq!(search_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// 详情缓存：重复进详情只问服务器一次；标记看完之后要失效。
+    #[test]
+    fn detail_cache_hits_until_watched_changes() {
+        let (mock, detail_calls, _) = counting(
+            "a",
+            vec![hit("a", "1", "Some Movie", crate::models::MediaKind::Movie, None, 0.0)],
+            false,
+        );
+        let mut hub = MediaHub::new();
+        hub.add_source("a", mock).unwrap();
+
+        hub.detail("a:1").unwrap();
+        hub.detail("a:1").unwrap();
+        assert_eq!(detail_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        hub.set_watched("a:1", true).unwrap();
+        hub.detail("a:1").unwrap();
+        assert_eq!(detail_calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// 播放回写之后详情缓存要清：回写的是**集**、缓存的是**剧**，id 对不上，
+    /// 所以整批清（Windows 看完一集回详情，「继续观看」才不会还指着上一集）。
+    #[test]
+    fn reporting_progress_clears_cached_details() {
+        let (mock, detail_calls, _) = counting(
+            "a",
+            vec![hit("a", "1", "Some Series", crate::models::MediaKind::Series, None, 0.0)],
+            false,
+        );
+        let mut hub = MediaHub::new();
+        hub.add_source("a", mock).unwrap();
+
+        hub.detail("a:1").unwrap();
+        hub.report_progress("a:e5", 100, 1000).unwrap();
+        hub.detail("a:1").unwrap();
+        assert_eq!(detail_calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn successful_search_is_cached() {
+        let (mock, _, search_calls) = counting(
+            "a",
+            vec![hit("a", "1", "Some Movie", crate::models::MediaKind::Movie, None, 0.0)],
+            false,
+        );
+        let mut hub = MediaHub::new();
+        hub.add_source("a", mock).unwrap();
+
+        hub.search("some").unwrap();
+        hub.search("some").unwrap();
+        assert_eq!(search_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// 有源失败时搜索结果不进缓存：源抖一下不该让「资源」少一行整整两分钟。
+    #[test]
+    fn failed_search_is_not_cached() {
+        let (good, _, _) = counting(
+            "a",
+            vec![hit("a", "1", "Some Movie", crate::models::MediaKind::Movie, None, 0.0)],
+            false,
+        );
+        let (bad, _, bad_calls) = counting("b", Vec::new(), true);
+        let mut hub = MediaHub::new();
+        hub.add_source("a", good).unwrap();
+        hub.add_source("b", bad).unwrap();
+
+        assert_eq!(hub.search("some").unwrap().failed.len(), 1);
+        assert_eq!(hub.search("some").unwrap().failed.len(), 1);
+        assert_eq!(bad_calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]

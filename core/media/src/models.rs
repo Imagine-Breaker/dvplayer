@@ -437,6 +437,21 @@ pub struct MediaInfo {
     pub subtitles: Vec<SubtitleInfo>,
 }
 
+/// 详情页一次要的两样：轨道清单（媒体信息）+ 播放源（续播点）。
+///
+/// 飞牛两者读的是同一对 `/play/info` + `/stream`（核心内合并成一轮）；
+/// Emby / Jellyfin 仍是两次取数，但核心会并行发。界面用一次 `mediaBundle` 拿全。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaBundle {
+    /// 取不到轨道清单时为空（界面照常显示播放按钮）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub info: Option<MediaInfo>,
+    /// 取不到播放源时为空（续播点当 0）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub play: Option<PlaySource>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubtitleInfo {

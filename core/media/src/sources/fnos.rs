@@ -2,7 +2,9 @@ use md5::{Digest, Md5};
 use reqwest::blocking::Client;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::error::{compact_json, percent_decode, percent_encode, ApiEnvelope, MediaError, Result};
 use crate::models::{
@@ -113,8 +115,26 @@ pub struct FnOsSource {
     proxy: String,
     /// item_guid → media_guid。`play_source` 时记下，回写进度要用。
     /// 换片源不重启客户端也没关系：缓存没有时现查一次 `play/info`。
-    media_cache: std::sync::Mutex<std::collections::HashMap<String, String>>,
+    media_cache: std::sync::Mutex<HashMap<String, String>>,
+    /// 详情页会同时要「媒体信息」和「播放源」，两者是同一对 `/play/info` + `/stream`。
+    /// 缓存最近一次的结果，第二条请求直接复用；同时用 Condvar 做单飞，
+    /// 两条并发进来时只让一条真的打服务器。
+    play_cache: Mutex<PlayCache>,
+    play_idle: Condvar,
 }
+
+#[derive(Default)]
+struct PlayCache {
+    item: String,
+    ready: bool,
+    info: Option<serde_json::Value>,
+    stream: Option<serde_json::Value>,
+    at: Option<Instant>,
+}
+
+/// 同一部片的播放数据 10 秒内有效：详情页两次调用 + 起播都够用，
+/// 又不会把「刚改过音轨」这种状态一直锁住。
+const PLAY_CACHE_TTL: Duration = Duration::from_secs(10);
 
 impl FnOsSource {
     pub fn new(
@@ -132,7 +152,9 @@ impl FnOsSource {
             username,
             password,
             token: None,
-            media_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            media_cache: Mutex::new(HashMap::new()),
+            play_cache: Mutex::new(PlayCache::default()),
+            play_idle: Condvar::new(),
             http: super::http_client(&proxy),
             proxy,
         }
@@ -510,7 +532,25 @@ impl FnOsSource {
                 msg: env.msg.unwrap_or_default(),
             });
         }
+
+        // 刚写进去的 ts 就是新的续播点：`play_payload` 里那份还是播放前的，
+        // 不清的话关窗后 10 秒内回详情，续播点会停在上一处（播放中每 10 秒
+        // 上报一次，不清的话几乎必然读到旧值）。
+        self.invalidate_play_cache(item_id);
         Ok(())
+    }
+
+    /// 丢掉某一部片的 `/play/info` + `/stream` 短缓存。
+    ///
+    /// 只在缓存正好是这一部片时才清：别的片的缓存跟这次回写无关。
+    fn invalidate_play_cache(&self, item_id: &str) {
+        let mut cache = self
+            .play_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if cache.item == item_id {
+            *cache = PlayCache::default();
+        }
     }
 
     /// 拿条目对应的 media_guid：先用 `play_source` 记下的缓存，
@@ -747,6 +787,114 @@ impl FnOsSource {
         })
     }
 
+    /// 取 `/play/info` + `/stream` 的原始 JSON（10 秒缓存 + 单飞）。
+    ///
+    /// 详情页的「媒体信息」和「播放源」读的是同一份数据，以前各发一遍；
+    /// 现在第二条调用直接复用，并发进来时也只让一条真的发请求。
+    fn play_payload(&self, item_id: &str) -> Result<(serde_json::Value, serde_json::Value)> {
+        let mut cache = self
+            .play_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        if cache.item == item_id {
+            if cache.ready {
+                let fresh = cache
+                    .at
+                    .map(|at| at.elapsed() < PLAY_CACHE_TTL)
+                    .unwrap_or(false);
+                if fresh {
+                    if let (Some(info), Some(stream)) = (cache.info.clone(), cache.stream.clone()) {
+                        return Ok((info, stream));
+                    }
+                }
+            } else {
+                // 另一条线程正在取同一部片：等它，别重复打服务器。
+                let (guard, _) = self
+                    .play_idle
+                    .wait_timeout(cache, Duration::from_secs(30))
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                cache = guard;
+                if cache.item == item_id && cache.ready {
+                    if let (Some(info), Some(stream)) = (cache.info.clone(), cache.stream.clone()) {
+                        return Ok((info, stream));
+                    }
+                }
+            }
+        }
+
+        // 自己取：先把标记立起来，其它线程进来会等在上面。
+        cache.item = item_id.to_string();
+        cache.ready = false;
+        cache.info = None;
+        cache.stream = None;
+        drop(cache);
+
+        let result = self.fetch_play_payload(item_id);
+
+        let mut cache = self
+            .play_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match &result {
+            Ok((info, stream)) => {
+                cache.item = item_id.to_string();
+                cache.ready = true;
+                cache.info = Some(info.clone());
+                cache.stream = Some(stream.clone());
+                cache.at = Some(Instant::now());
+            }
+            Err(_) => {
+                cache.item.clear();
+                cache.ready = false;
+            }
+        }
+        drop(cache);
+        self.play_idle.notify_all();
+        result
+    }
+
+    /// 真正的两次请求：`/play/info` 拿 media_guid，`/stream` 拿轨道和文件信息。
+    fn fetch_play_payload(
+        &self,
+        item_id: &str,
+    ) -> Result<(serde_json::Value, serde_json::Value)> {
+        let body = compact_json(&serde_json::json!({ "item_guid": item_id }))?;
+        let env: ApiEnvelope<serde_json::Value> =
+            self.send(Method::POST, "/play/info", &BTreeMap::new(), Some(&body))?;
+        let info = env.data.ok_or_else(|| MediaError::Api {
+            code: env.code,
+            msg: env.msg.unwrap_or_else(|| "no play info".into()),
+        })?;
+
+        let media_guid = pick_str(&info, &["media_guid"]).unwrap_or_default();
+        if media_guid.is_empty() {
+            return Err(MediaError::Other("该条目没有可播放的媒体文件".into()));
+        }
+        if let Ok(mut cache) = self.media_cache.lock() {
+            cache.insert(item_id.to_string(), media_guid.clone());
+        }
+
+        // 只有带文件才需要 /stream；失败时退回 play/info 里的信息。
+        let stream_body = compact_json(&serde_json::json!({
+            "media_guid": media_guid,
+            "ip": "00000000-0000-4000-8000-000000000000",
+            "header": { "User-Agent": ["DVPlayer"] }
+        }))?;
+        let stream = self
+            .send::<serde_json::Value>(
+                Method::POST,
+                "/stream",
+                &BTreeMap::new(),
+                Some(&stream_body),
+            )
+            .ok()
+            .and_then(|e| e.data)
+            .unwrap_or(serde_json::Value::Null);
+
+        Ok((info, stream))
+    }
+
     /// 取播放所需的一切：直链、续播点、音轨/字幕轨、HDR 信息。
     ///
     /// 飞牛的原生播放链路是两步：
@@ -754,7 +902,7 @@ impl FnOsSource {
     ///   2. `POST /stream`（media_guid）→ 视频/音频/字幕轨详情；
     ///   3. 直链是 `GET /media/range/{media_guid}`，需要 `Authorization`，支持 Range。
     pub fn play_source(&self, item_id: &str) -> Result<PlaySource> {
-        #[derive(Deserialize)]
+        #[derive(Deserialize, Default)]
         struct InfoDto {
             #[serde(default)]
             media_guid: String,
@@ -820,6 +968,10 @@ impl FnOsSource {
             color_range_type: String,
             #[serde(default)]
             dv_profile: i32,
+            /// 片长（秒）。有些条目 `play/info` 的 `item.duration` 是 0
+            /// （刮削没写 / 短剧），只有 `/stream` 里这份是对的。
+            #[serde(default)]
+            duration: Option<i64>,
         }
 
         #[derive(Deserialize, Default)]
@@ -854,29 +1006,11 @@ impl FnOsSource {
             is_bitmap: i32,
         }
 
-        let body = compact_json(&serde_json::json!({ "item_guid": item_id }))?;
-        let env: ApiEnvelope<InfoDto> =
-            self.send(Method::POST, "/play/info", &BTreeMap::new(), Some(&body))?;
-        let info = env.data.ok_or_else(|| MediaError::Api {
-            code: env.code,
-            msg: env.msg.unwrap_or_else(|| "no play info".into()),
-        })?;
-
-        if info.media_guid.is_empty() {
-            return Err(MediaError::Other("该条目没有可播放的媒体文件".into()));
-        }
-
-        // 只有带文件才需要 /stream；失败时退回 play/info 里的信息。
-        let stream_body = compact_json(&serde_json::json!({
-            "media_guid": info.media_guid,
-            "ip": "00000000-0000-4000-8000-000000000000",
-            "header": { "User-Agent": ["DVPlayer"] }
-        }))?;
-        let stream: StreamDto = self
-            .send::<StreamDto>(Method::POST, "/stream", &BTreeMap::new(), Some(&stream_body))
-            .ok()
-            .and_then(|e| e.data)
-            .unwrap_or_default();
+        // 详情页同时要「媒体信息」和「播放源」：两者是同一对 /play/info + /stream，
+        // 走 play_payload 的短缓存，第二条请求不再打服务器。
+        let (info_value, stream_value) = self.play_payload(item_id)?;
+        let info: InfoDto = serde_json::from_value(info_value).unwrap_or_default();
+        let stream: StreamDto = serde_json::from_value(stream_value).unwrap_or_default();
 
         let detail = info.item.unwrap_or_else(|| DetailDto {
             title: String::new(),
@@ -967,7 +1101,10 @@ impl FnOsSource {
             audio_guid: empty_to_none(info.audio_guid),
             subtitle_guid: empty_to_none(info.subtitle_guid),
             position_seconds: info.ts.unwrap_or(0).max(0) as u64,
-            duration_seconds: detail.duration.unwrap_or(0).max(0) as u64,
+            // 优先 `play/info` 的片长；它是 0 时退到 `/stream` 的
+            // `video_stream.duration`——短剧 / 没刮削的条目只在那里给真值，
+            // 否则「资源」卡的进度恒为 0，永远显示「未看」。
+            duration_seconds: pick_duration(detail.duration, video.duration),
             overview: empty_to_none(detail.overview),
             poster_path: poster,
             resolution,
@@ -989,73 +1126,12 @@ impl FnOsSource {
     ///
     /// 飞牛给的字段没有 Emby 全，取不到的项留空，界面自动跳过。
     pub fn media_info(&self, item_id: &str) -> Result<MediaInfo> {
-        #[derive(Deserialize, Default)]
-        struct InfoDto {
-            #[serde(default)]
-            media_guid: String,
+        // 和播放源共用一次 /play/info + /stream（10 秒缓存）：详情页两条调用
+        // 只打一轮服务器，也不再单独问 /stream/list（实测该端点返回 null）。
+        let (_, data) = self.play_payload(item_id)?;
+        if data.is_null() {
+            return Err(MediaError::Other("服务器没有返回媒体信息".into()));
         }
-
-        // 播放过一次就有缓存，详情页不用再问一遍服务器。
-        let cached = self
-            .media_cache
-            .lock()
-            .ok()
-            .and_then(|c| c.get(item_id).cloned())
-            .unwrap_or_default();
-
-        let media_guid = if cached.is_empty() {
-            let body = compact_json(&serde_json::json!({ "item_guid": item_id }))?;
-            let env: ApiEnvelope<InfoDto> =
-                self.send(Method::POST, "/play/info", &BTreeMap::new(), Some(&body))?;
-            let info = env.data.ok_or_else(|| MediaError::Api {
-                code: env.code,
-                msg: env.msg.unwrap_or_else(|| "no play info".into()),
-            })?;
-
-            if info.media_guid.is_empty() {
-                return Err(MediaError::Other("该条目没有可播放的媒体文件".into()));
-            }
-
-            if let Ok(mut cache) = self.media_cache.lock() {
-                cache.insert(item_id.to_string(), info.media_guid.clone());
-            }
-
-            info.media_guid
-        } else {
-            cached
-        };
-
-        // 新版接口（界面「文件媒体信息」用的就是它）：GET /stream/list/<media_guid>，
-        // 字段是 ffprobe 那套 snake_case；老服务器没有这个端点时退回 POST /stream。
-        let list_path = format!("/stream/list/{}", media_guid);
-        let data = match self.send::<serde_json::Value>(
-            Method::GET,
-            &list_path,
-            &BTreeMap::new(),
-            None,
-        ) {
-            Ok(env) => env.data,
-            Err(_) => None,
-        };
-
-        let data = match data {
-            Some(value) if !value.is_null() => value,
-            _ => {
-                let stream_body = compact_json(&serde_json::json!({
-                    "media_guid": media_guid,
-                    "ip": "00000000-0000-4000-8000-000000000000",
-                    "header": { "User-Agent": ["DVPlayer"] }
-                }))?;
-                let raw: ApiEnvelope<serde_json::Value> = self.send(
-                    Method::POST,
-                    "/stream",
-                    &BTreeMap::new(),
-                    Some(&stream_body),
-                )?;
-                raw.data
-                    .ok_or_else(|| MediaError::Other("服务器没有返回媒体信息".into()))?
-            }
-        };
 
         let video = data.get("video_stream").map(|v| {
             let resolution = pick_str(v, &["resolution_type"]);
@@ -1288,6 +1364,16 @@ impl FnOsSource {
         })
     }
 
+    /// 飞牛图片接口支持 `?w=<像素>` 在服务端缩放（实测 300px 海报 9KB，
+    /// 原图 1.2MB）。界面按显示宽度的 2 倍传，别再把原图整张拉下来。
+    pub fn image_source_sized(&self, path: &str, width: u32) -> Result<ImageSource> {
+        let mut source = self.image_source(path)?;
+        if width > 0 {
+            source.url = format!("{}?w={}", source.url, width);
+        }
+        Ok(source)
+    }
+
     fn auth_headers(&self) -> Vec<HttpHeader> {
         self.token
             .as_ref()
@@ -1385,6 +1471,19 @@ fn empty_to_none(value: String) -> Option<String> {
     } else {
         Some(value)
     }
+}
+
+/// 片长取哪个：`play/info` 的 `item.duration` 优先，它是 0 / 缺失时退到
+/// `/stream` 的 `video_stream.duration`。
+///
+/// 短剧、刮削没写片长的条目只在前者给 0、后者给真值；不回退的话
+/// 「资源」卡的进度恒为 0，永远显示「未看」，而播放键上却是「第 11 集 00:06」。
+fn pick_duration(play_info: Option<i64>, video_stream: Option<i64>) -> u64 {
+    play_info
+        .filter(|v| *v > 0)
+        .or(video_stream.filter(|v| *v > 0))
+        .unwrap_or(0)
+        .max(0) as u64
 }
 
 /// 飞牛把 TMDB id 放在 `trim_id`：电影是 `tm<id>`、剧集是 `tt<id>`。
@@ -1704,5 +1803,70 @@ impl MediaSource for FnOsSource {
 
     fn image_source(&self, path: &str) -> Result<ImageSource> {
         FnOsSource::image_source(self, path)
+    }
+
+    fn image_source_sized(&self, path: &str, width: u32) -> Result<ImageSource> {
+        FnOsSource::image_source_sized(self, path, width)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source() -> FnOsSource {
+        FnOsSource::new(
+            "fnos-1".into(),
+            "test".into(),
+            "http://127.0.0.1:1".into(),
+            "u".into(),
+            "p".into(),
+            String::new(),
+        )
+    }
+
+    fn seed(source: &FnOsSource, item: &str) {
+        let mut cache = source.play_cache.lock().unwrap();
+        cache.item = item.to_string();
+        cache.ready = true;
+        cache.info = Some(serde_json::json!({ "ts": 10 }));
+        cache.stream = Some(serde_json::json!({}));
+        cache.at = Some(Instant::now());
+    }
+
+    /// 回写进度之后，`play_payload` 里那份「播放前的 ts」必须作废：
+    /// 否则关窗后 10 秒内回详情，续播点还是旧的。
+    #[test]
+    fn report_progress_clears_the_play_cache_for_that_item() {
+        let source = source();
+        seed(&source, "ep1");
+        source.invalidate_play_cache("ep1");
+
+        let cache = source.play_cache.lock().unwrap();
+        assert!(cache.item.is_empty(), "同一部片的缓存应被清掉");
+        assert!(!cache.ready);
+    }
+
+    /// 别的片正在播时清缓存，不能把它的数据一起丢了。
+    #[test]
+    fn invalidating_one_item_keeps_another_items_cache() {
+        let source = source();
+        seed(&source, "ep2");
+        source.invalidate_play_cache("ep1");
+
+        let cache = source.play_cache.lock().unwrap();
+        assert_eq!(cache.item, "ep2");
+        assert!(cache.ready);
+    }
+
+    /// 短剧的 `play/info` 只给 `duration=0`，片长在 `/stream` 里：
+    /// 不回退的话「资源」卡进度恒为 0，永远显示「未看」。
+    #[test]
+    fn duration_falls_back_to_the_video_stream() {
+        assert_eq!(pick_duration(Some(0), Some(166)), 166);
+        assert_eq!(pick_duration(None, Some(166)), 166);
+        assert_eq!(pick_duration(Some(7519), Some(166)), 7519);
+        assert_eq!(pick_duration(Some(0), None), 0);
+        assert_eq!(pick_duration(Some(-5), Some(-1)), 0);
     }
 }

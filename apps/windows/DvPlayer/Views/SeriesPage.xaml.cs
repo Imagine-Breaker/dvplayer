@@ -212,6 +212,24 @@ public partial class SeriesPage : Page
     /// <summary>截图巡检用：滚到底，看「链接 / 媒体信息」两块。</summary>
     public void ScrollToMediaInfoForShot() => PageScroll.ScrollToEnd();
 
+    /// <summary>
+    /// 截图巡检用：走「详情页 → 播放 → 关窗 → 回详情」这条真实路径。
+    /// 和点「播放」按钮完全一样（同一个 <see cref="PlayAndWaitAsync"/>），
+    /// 所以会触发 <see cref="RefreshAfterPlaybackAsync"/>。
+    /// </summary>
+    public async Task PlayForShotAsync(double? startSeconds, double? closeAfterSeconds)
+    {
+        if (string.IsNullOrEmpty(_playTargetId))
+        {
+            Trace.Write("series play shot skipped: 没有可播条目");
+            return;
+        }
+
+        await PlayAndWaitAsync(_playTargetId, startSeconds, closeAfterSeconds)
+            .ConfigureAwait(true);
+        Trace.Write($"series play shot done resume={_mergedStart} target={_playTargetId}");
+    }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         UpdateHeroBackdrop();
@@ -1536,7 +1554,8 @@ public partial class SeriesPage : Page
     }
 
     /// <summary>打开播放窗口，等它真的关掉再刷新：起播那一刻服务端还没收到新进度。</summary>
-    private async Task PlayAndWaitAsync(string itemId, double? startSeconds)
+    private async Task PlayAndWaitAsync(string itemId, double? startSeconds,
+        double? closeAfterSeconds = null)
     {
         Trace.Write($"series play open item={itemId}");
 
@@ -1548,6 +1567,14 @@ public partial class SeriesPage : Page
 
         if (player is not null)
         {
+            // 截图巡检用：播几秒自动关窗，走完「关窗 → 回写 → 回详情刷新」。
+            if (closeAfterSeconds is > 0)
+            {
+                _ = Task.Delay(TimeSpan.FromSeconds(closeAfterSeconds.Value))
+                    .ContinueWith(_ => Dispatcher.Invoke(() => player.Close()),
+                        TaskScheduler.Default);
+            }
+
             await player.WaitForCloseAsync().ConfigureAwait(true);
             Trace.Write($"series play closed item={itemId}");
         }
@@ -2050,22 +2077,17 @@ public partial class SeriesPage : Page
             _mediaInfoLoading = true;
             try
             {
-                // 媒体信息（轨道清单）和播放源（续播点）一起取：详情页的按钮
-                // 既要列出音轨 / 字幕，也要在播放键上显示「上次看到哪」。
-                // 两个请求互不依赖，并发发出去，不用等前一个回来再发后一个。
-                var infoTask = Task.Run(() => core.MediaInfo(id));
-                var playTask = Task.Run(() => core.PlaySource(id));
-                await Task.WhenAll(infoTask, playTask).ConfigureAwait(true);
+                // 媒体信息（轨道清单）和播放源（续播点）一次取全：核心里两者
+                // 读的是同一份数据（飞牛 `/play/info` + `/stream`），比分开取少一轮。
+                var bundle = await Task.Run(() => core.MediaBundle(id)).ConfigureAwait(true);
 
-                var infoResult = infoTask.Result;
-                var playResult = playTask.Result;
-
-                info = infoResult.Ok ? infoResult.Data : null;
+                info = bundle.Ok ? bundle.Data?.Info : null;
+                var play = bundle.Ok ? bundle.Data?.Play : null;
                 _mediaInfoCache[id] = info;
-                _resumeCache[id] = playResult.Ok ? playResult.Data?.PositionSeconds ?? 0 : 0;
-                _durationCache[id] = playResult.Ok ? playResult.Data?.DurationSeconds ?? 0 : 0;
+                _resumeCache[id] = play?.PositionSeconds ?? 0;
+                _durationCache[id] = play?.DurationSeconds ?? 0;
 
-                Trace.Write($"media info id={id} ok={infoResult.Ok} err={infoResult.Error} " +
+                Trace.Write($"media bundle id={id} ok={bundle.Ok} err={bundle.Error} " +
                             $"video={info?.Video is not null} audios={info?.Audios.Count} " +
                             $"subs={info?.Subtitles.Count} resume={_resumeCache[id]}");
             }

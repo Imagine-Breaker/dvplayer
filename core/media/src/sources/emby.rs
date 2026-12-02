@@ -849,13 +849,24 @@ impl EmbySource {
 
     /// 图片：`path` 形如 `{itemId}/Primary`、`{itemId}/Backdrop/0`、`{itemId}/Logo`。
     pub fn image_source(&self, path: &str) -> Result<ImageSource> {
+        self.image_source_sized(path, 0)
+    }
+
+    /// `width` 是界面要的显示宽度（像素）；0 表示按用途取默认（海报 800 / 横图 1600）。
+    pub fn image_source_sized(&self, path: &str, width: u32) -> Result<ImageSource> {
         let (item_id, kind) = path
             .split_once('/')
             .ok_or_else(|| {
                 MediaError::Other(format!("{} 图片路径不合法：{path}", self.label))
             })?;
 
-        let width = if kind.starts_with("Backdrop") { 1600 } else { 800 };
+        let width = if width > 0 {
+            width
+        } else if kind.starts_with("Backdrop") {
+            1600
+        } else {
+            800
+        };
 
         Ok(ImageSource {
             url: format!(
@@ -1226,6 +1237,10 @@ impl MediaSource for EmbySource {
 
     fn image_source(&self, path: &str) -> Result<ImageSource> {
         EmbySource::image_source(self, path)
+    }
+
+    fn image_source_sized(&self, path: &str, width: u32) -> Result<ImageSource> {
+        EmbySource::image_source_sized(self, path, width)
     }
 }
 

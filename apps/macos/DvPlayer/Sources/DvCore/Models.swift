@@ -316,6 +316,12 @@ public struct MediaInfo: Codable, Sendable {
     public let addedAt: Int64?
 }
 
+/// 详情页一次取全：媒体信息 + 播放源（两者都是可选，取不到不影响另一边）。
+public struct MediaBundle: Codable, Sendable {
+    public let info: MediaInfo?
+    public let play: PlaySource?
+}
+
 public struct VideoInfo: Codable, Sendable {
     public let title: String?
     public let codec: String?

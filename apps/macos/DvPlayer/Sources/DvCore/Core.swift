@@ -3,8 +3,9 @@ import DvCoreC
 
 /// 共享核心（Rust）的 Swift 绑定。
 ///
-/// 核心是阻塞式的（内部用 reqwest 跑同步请求），所以所有调用都丢到一条
-/// 串行队列上：既不挡主线程，也保证同一个 hub 句柄不会被并发访问。
+/// 核心是阻塞式的（内部用 reqwest 跑同步请求），所以调用都丢到后台队列上，
+/// 不挡主线程。队列是并发的：核心里的 `HubHandle` 用读写锁保护 `MediaHub`，
+/// 查询可以同时进出；并发上限由核心的闸门（列表 2 路 / 其它 8 路）控制。
 /// core 的统一返回：`{ok, data, error}`。
 private struct Envelope<T: Decodable>: Decodable {
     let ok: Bool
@@ -37,7 +38,8 @@ public struct DoviProbe: Decodable, Sendable {
 public final class Core: @unchecked Sendable {
     // 建连（connectQueue）和查询（queue）会并发读这个句柄，只在 init 里写一次。
     private let hub: DVHub?
-    private let queue = DispatchQueue(label: "com.dvplayer.core", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.dvplayer.core", qos: .userInitiated,
+                                      attributes: .concurrent)
     /// 建连单独一条队列：慢源可能几十秒才超时，不能占着 `queue`，
     /// 否则已经连上的源连首页都读不了（库 / 条目查询全排在它后面）。
     private let connectQueue =
@@ -186,8 +188,18 @@ public final class Core: @unchecked Sendable {
         try await perform { hub in itemId.withCString { dv_hub_play_source(hub, $0) } }
     }
 
-    public func imageSource(_ posterPath: String) async throws -> ImageSource {
-        try await perform { hub in posterPath.withCString { dv_hub_image_source(hub, $0) } }
+    /// 详情页一次取全：媒体信息 + 播放源。飞牛在核心里合并成一轮请求，
+    /// Emby / Jellyfin 并行各取一次。
+    public func mediaBundle(_ itemId: String) async throws -> MediaBundle {
+        try await perform { hub in itemId.withCString { dv_hub_media_bundle(hub, $0) } }
+    }
+
+    /// 取图片地址与鉴权头。`width` 是显示宽度（像素，0 = 按用途默认）：
+    /// 飞牛会在服务端缩放到这个宽度，别再把 1MB 的原图整张拉下来。
+    public func imageSource(_ posterPath: String, width: Int = 0) async throws -> ImageSource {
+        try await perform { hub in
+            posterPath.withCString { dv_hub_image_source_w(hub, $0, Int32(width)) }
+        }
     }
 
     // MARK: - 记录 / 收藏
@@ -216,8 +228,8 @@ public final class Core: @unchecked Sendable {
     /// 退出前的最后一次上报：**同步**等它发完。
     ///
     /// `NSApp.terminate` / 关窗会直接结束进程，异步 `Task` 常常还没跑到
-    /// 网络请求就被带走了（服务器位置停在旧值）。核心队列是一条独立的
-    /// 串行队列，主线程在这里等最多 `timeout` 秒，不会有死锁。
+    /// 网络请求就被带走了（服务器位置停在旧值）。核心队列是独立的并发队列，
+    /// 主线程在这里等最多 `timeout` 秒，不会有死锁。
     @discardableResult
     public func reportBlocking(
         _ itemId: String, position: Int, duration: Int, stopped: Bool,

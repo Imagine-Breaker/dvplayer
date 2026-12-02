@@ -38,6 +38,7 @@ char *dv_hub_item_sources(const DVHub handle, const char *item_id);
 char *dv_hub_people(const DVHub handle, const char *item_id);
 char *dv_hub_person_works(const DVHub handle, const char *person_id);
 char *dv_hub_media_info(const DVHub handle, const char *item_id);
+char *dv_hub_media_bundle(const DVHub handle, const char *item_id);
 char *dv_hub_play_source(const DVHub handle, const char *item_id);
 
 char *dv_hub_records(const DVHub handle);
@@ -54,6 +55,7 @@ char *dv_hub_remove_record(const DVHub handle, const char *item_id);
 char *dv_hub_favorites(const DVHub handle, int32_t page, int32_t page_size);
 
 char *dv_hub_image_source(const DVHub handle, const char *path);
+char *dv_hub_image_source_w(const DVHub handle, const char *path, int32_t width);
 char *dv_version(void);
 
 void dv_string_free(char *text);

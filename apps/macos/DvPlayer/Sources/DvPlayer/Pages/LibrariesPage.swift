@@ -672,19 +672,32 @@ struct LibrariesPage: View {
         }
 
         let targetLibraries = all ? state.libraries : state.libraries(of: scope)
-        var built: [LibrarySection] = []
         // 首页每行默认按「添加时间」倒序，和点进库里的默认排序一致。
         // 不传排序时各家服务器默认值不一样（飞牛入库倒序、Emby 按名称）。
         let addedQuery = ListQuery(sort: "added", descending: true)
-        for library in targetLibraries {
-            let page = try? await core.items(library.id, pageSize: 18, query: addedQuery)
-            // 等待期间换了范围：这一页是旧的，不能再铺上来。
-            guard !Task.isCancelled, loadedScopeKey == scopeKey else { return }
-            built.append(LibrarySection(library: library,
-                                        items: page?.items ?? [],
-                                        total: page?.total ?? 0))
+
+        // 各库并发取：飞牛单个库 0.8 秒，以前 for 循环串行，4 个库要等 3 秒多。
+        // 核心的列表闸门限 2 路，不会把 NAS 打满。
+        let pages = await withTaskGroup(of: (Int, Paged<MediaItem>?).self) { group in
+            for (index, library) in targetLibraries.enumerated() {
+                group.addTask {
+                    (index, try? await core.items(library.id, pageSize: 12, query: addedQuery))
+                }
+            }
+            var result = [Paged<MediaItem>?](repeating: nil, count: targetLibraries.count)
+            for await (index, page) in group {
+                result[index] = page
+            }
+            return result
         }
+        // 等待期间换了范围：这一页是旧的，不能再铺上来。
         guard !Task.isCancelled, loadedScopeKey == scopeKey else { return }
+
+        let built = zip(targetLibraries, pages).map { library, page in
+            LibrarySection(library: library,
+                           items: page?.items ?? [],
+                           total: page?.total ?? 0)
+        }
         sections = built
 
         heroes = buildHeroPool(from: built)
@@ -783,7 +796,8 @@ struct LibrariesPage: View {
     private var heroItemsPerLibrary: Int { 6 }
 
     /// 随机取样页大小（与 Windows 的 `SamplePageSize` 对齐）。
-    private var heroSamplePageSize: Int { 100 }
+    /// 每库只挑 6 条，以前取 100 条等于让服务器白算 94 条（飞牛 1.7 秒/库）。
+    private var heroSamplePageSize: Int { 24 }
 
     private func makeHero(_ item: MediaItem) -> HeroItem {
         var hero = heroItem(from: item)

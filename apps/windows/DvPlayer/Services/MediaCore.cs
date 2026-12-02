@@ -270,6 +270,16 @@ public sealed class MediaCore : IDisposable
         return Read(ptr, root => root.Deserialize<List<ItemSourceDto>>(Json) ?? new());
     }
 
+    /// <summary>
+    /// 详情页一次取全：媒体信息 + 播放源。核心里两者共用同一批请求
+    /// （飞牛 `/play/info` + `/stream`），比分开取少一轮。
+    /// </summary>
+    public ApiResult<MediaBundleDto> MediaBundle(string itemId)
+    {
+        var ptr = dv_hub_media_bundle(_handle, itemId);
+        return Read(ptr, root => root.Deserialize<MediaBundleDto>(Json)!);
+    }
+
     /// <summary>详情页「媒体信息」：编码、分辨率、比特率、音轨明细。</summary>
     public ApiResult<MediaInfoDto> MediaInfo(string itemId)
     {
@@ -291,10 +301,14 @@ public sealed class MediaCore : IDisposable
         return Read(ptr, root => root.Deserialize<List<PersonDto>>(Json) ?? new());
     }
 
-    /// <summary>海报地址与鉴权头（图片不能直接给 Image，要自己下载）。</summary>
-    public ApiResult<ImageSourceDto> ImageSource(string posterPath)
+    /// <summary>
+    /// 海报地址与鉴权头（图片不能直接给 Image，要自己下载）。
+    /// <paramref name="width"/> 是显示宽度（像素，0 = 按用途默认）：飞牛会在
+    /// 服务端缩放到这个宽度，别再把 1MB 的原图整张拉下来。
+    /// </summary>
+    public ApiResult<ImageSourceDto> ImageSource(string posterPath, int width = 0)
     {
-        var ptr = dv_hub_image_source(_handle, posterPath);
+        var ptr = dv_hub_image_source_w(_handle, posterPath, width);
         return Read(ptr, root => root.Deserialize<ImageSourceDto>(Json)!);
     }
 
@@ -562,6 +576,11 @@ public sealed class MediaCore : IDisposable
         HubHandle handle,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string itemId);
 
+    [DllImport(Lib, EntryPoint = "dv_hub_media_bundle", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr dv_hub_media_bundle(
+        HubHandle handle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string itemId);
+
     [DllImport(Lib, EntryPoint = "dv_hub_play_source", CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr dv_hub_play_source(
         HubHandle handle,
@@ -571,6 +590,12 @@ public sealed class MediaCore : IDisposable
     private static extern IntPtr dv_hub_image_source(
         HubHandle handle,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string posterPath);
+
+    [DllImport(Lib, EntryPoint = "dv_hub_image_source_w", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr dv_hub_image_source_w(
+        HubHandle handle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string posterPath,
+        int width);
 }
 
 public sealed record SourceConfig(
@@ -755,6 +780,9 @@ public sealed record MediaInfoDto(
     string? Path,
     long? SizeBytes,
     long? AddedAt);
+
+/// <summary>详情页一次取全：媒体信息 + 播放源；两边各自可能为空。</summary>
+public sealed record MediaBundleDto(MediaInfoDto? Info, PlaySourceDto? Play);
 
 public sealed record SubtitleInfoDto(
     string? Title,

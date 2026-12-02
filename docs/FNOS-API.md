@@ -396,6 +396,8 @@ GET /v/api/v1/play/list
 3. **图片地址（已解决）**：`poster` 是 `/94/05/xxx.webp` 这种相对路径，拼成
    `GET /v/api/v1/sys/img{poster}` 再带 `Authorization: <token>` 即可，返回真实 JPEG
    （服务端 `Content-Type` 写成 `image/webp`，实际字节是 `FF D8 FF E0`，按 JPEG 解码）。
+   **按显示尺寸取**：加 `?w=<像素>` 由服务端缩放（实测 300px 海报 9KB、原图 1.2MB），
+   客户端按 2 倍显示宽度传；不带 `?w=` 就是原图。`?width=` / `?h=` / `?size=` 都不认。
    **不能**把 URL 直接交给 `<img>` / `Image`，因为只认请求头，不认 `?token=` / `?authx=`。
    当前实现是 C# 自己下字节 + 落盘缓存 + `ImageBrush`（`Services/PosterLoader.cs`）。
 4. **多服务器聚合**：每个源一个适配器（`FnOsSource` / `EmbySource`），统一成

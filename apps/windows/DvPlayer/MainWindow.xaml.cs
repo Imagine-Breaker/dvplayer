@@ -1897,6 +1897,19 @@ public partial class MainWindow : FluentWindow
                     UiCapture.Save(this, Path.Combine(dir, "series-range.png"));
                 }
 
+                // --series-play [秒]：从详情页真的点一次「播放」，播几秒后关窗，
+                // 再等页面刷新完截图。验证「看完一集回详情，续播点/继续观看已更新」。
+                if (ArgumentAfter("--series-play") is { Length: > 0 } playArg &&
+                    ContentFrame.Content is SeriesPage playPage)
+                {
+                    var closeAfter = double.TryParse(playArg, out var secs) ? secs : 8;
+                    double? startAt = double.TryParse(ArgumentAfter("--series-play-start"),
+                        out var st) ? st : null;
+                    await playPage.PlayForShotAsync(startAt, closeAfter);
+                    await Task.Delay(1500);
+                    UiCapture.Save(this, Path.Combine(dir, "series-after-play.png"));
+                }
+
                 var name = seriesIds.Length == 1 ? "series.png" : $"series-{i + 1}.png";
                 UiCapture.Save(this, Path.Combine(dir, name));
 

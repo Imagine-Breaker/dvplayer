@@ -65,7 +65,9 @@ enum AmbientTint {
         if let hit = cache.object(forKey: key) as? [Double] {
             return hit.isEmpty ? nil : fromArray(hit)
         }
-        guard let image = await PosterStore.shared.image(path: path, core: core, proxy: proxy),
+        // 和 Hero 用同一个宽度，颜色取样和背景图共用缓存，不重复下载。
+        guard let image = await PosterStore.shared.image(path: path, core: core,
+                                                         proxy: proxy, width: 1600),
               let samples = sample(image) else {
             cache.setObject(NSArray(), forKey: key, cost: 1)
             return nil
@@ -200,7 +202,8 @@ struct AmbientArtwork: View {
         .task(id: url ?? "") {
             // 外链（TMDB）走设置里的代理；媒体服务器路径由核心自带代理。
             let loaded = await PosterStore.shared.image(path: url, core: state.core,
-                                                        proxy: state.settings.tmdbProxy)
+                                                        proxy: state.settings.tmdbProxy,
+                                                        width: 1600)
             withAnimation(.easeOut(duration: 0.15)) { image = loaded }
         }
     }

@@ -260,7 +260,9 @@ public static class PosterLoader
                 return null;
             }
 
-            var source = await Task.Run(() => core.ImageSource(posterPath)).ConfigureAwait(false);
+            // 带上解码宽度：飞牛 / Emby 会在服务端缩放，下载量能小两个数量级。
+            var source = await Task.Run(() => core.ImageSource(posterPath, width))
+                .ConfigureAwait(false);
             if (!source.Ok || source.Data is null)
             {
                 Trace.Write($"poster src fail {posterPath} {source.Error}");

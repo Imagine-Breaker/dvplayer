@@ -30,7 +30,8 @@ public partial class LibrariesPage : Page
     private const int HeroSampleBudget = 32;
 
     /// <summary>随机翻页时的页大小，越大一页里可挑的越多。</summary>
-    private const int SamplePageSize = 100;
+    /// <summary>Hero 随机取样页大小：每库只挑 6 条，取 100 条等于让服务器白算 94 条。</summary>
+    private const int SamplePageSize = 24;
 
     private const double ScrollStep = 262;
 
@@ -2416,8 +2417,10 @@ public partial class LibrariesPage : Page
     }
 
     /// <summary>
-    /// 从详情返回时重拉已经加载过的页并原地替换。筛选条件、分页和滚动位置
-    /// 都不动；刷新的页数按当前 <see cref="_page"/> 推回去。
+    /// 从详情返回时只重拉第一页并原地替换。筛选条件、分页和滚动位置都不动。
+    ///
+    /// 以前把已加载的每一页都重拉一遍：飞牛一页 1.3 秒，翻过 3 页就要等 4 秒。
+    /// 更深页的进度晚一点刷新没关系，滚到那儿会重新取。
     /// </summary>
     private async Task RefreshBrowseAsync()
     {
@@ -2427,49 +2430,46 @@ public partial class LibrariesPage : Page
         }
 
         var version = ++_browseVersion;
-        var pages = Math.Max(1, _page - 1);
         var parentId = _parentId;
         var children = _childrenMode;
         var query = BuildQuery();
         var offset = BrowseScroll.VerticalOffset;
-        var fresh = new List<ItemCard>();
-        var total = 0;
 
         // 清空 / 重建列表时 ScrollViewer 的 extent 会短暂变小，看起来像「滚到了底」。
         // 用 _loadingPage 挡住 OnBrowseScroll 的自动续页，别多拉一页。
         _loadingPage = true;
         try
         {
-            for (var page = 1; page <= pages; page++)
-            {
-                var result = await Task.Run(() => children
-                    ? core.Children(parentId, page, PageSize, query)
-                    : core.Items(parentId, page, PageSize, query)).ConfigureAwait(true);
-
-                if (version != _browseVersion)
-                {
-                    return;
-                }
-
-                if (!result.Ok || result.Data is null)
-                {
-                    // 刷新失败就保持原来的列表，返回详情不该弹错 / 清空。
-                    return;
-                }
-
-                fresh.AddRange(result.Data.Items.Select(ToCard));
-                total = result.Data.Total;
-            }
+            var result = await Task.Run(() => children
+                ? core.Children(parentId, 1, PageSize, query)
+                : core.Items(parentId, 1, PageSize, query)).ConfigureAwait(true);
 
             if (version != _browseVersion)
             {
                 return;
             }
 
+            if (!result.Ok || result.Data is null)
+            {
+                // 刷新失败就保持原来的列表，返回详情不该弹错 / 清空。
+                return;
+            }
+
+            var first = result.Data.Items.Select(ToCard).ToList();
+            var fresh = new List<ItemCard>(_allCards);
+            if (fresh.Count <= first.Count)
+            {
+                fresh = first;
+            }
+            else
+            {
+                fresh.RemoveRange(0, first.Count);
+                fresh.InsertRange(0, first);
+            }
+
             _allCards = fresh;
-            _total = total;
-            _page = pages + 1;
-            _hasMore = fresh.Count < total && fresh.Count < MaxBrowseCards;
+            _total = result.Data.Total;
+            _hasMore = fresh.Count < _total && fresh.Count < MaxBrowseCards;
             _visible.Clear();
             AppendVisible(fresh);
             UpdateBrowseStatus();
@@ -2482,8 +2482,8 @@ public partial class LibrariesPage : Page
                 BrowseScroll.ScrollToVerticalOffset(offset);
             }, DispatcherPriority.Loaded);
 
-            // 换了一批 ItemCard，海报得重新挂上（有缓存的直接命中）。
-            await FillMissingPostersAsync(fresh).ConfigureAwait(true);
+            // 只给这一页补海报（有缓存的直接命中）。
+            await FillMissingPostersAsync(first).ConfigureAwait(true);
         }
         finally
         {

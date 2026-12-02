@@ -313,6 +313,38 @@ struct DetailPage: View {
         .task(id: itemId) { await load() }
         // 续播集可能在后面的分页里：集数变多就再试一次定位。
         .onChange(of: episodes.count) { _ in autoJumpToResumeIfNeeded() }
+        // 播放窗关了：服务端已经改了续播点 / 已观看，本地快照是播放前的。
+        // 不清就重取，「继续观看」还指着播放前那一集（Windows 的
+        // `RefreshAfterPlaybackAsync` 做的是同一件事）。
+        .onReceive(NotificationCenter.default.publisher(for: .dvPlayerPlaybackClosed)) { _ in
+            DetailCache.shared.drop(itemId)
+            Task { await load() }
+        }
+        // 自检：`DVPLAYER_DETAIL_PLAY=<秒>` 详情读完后真的点一次「播放」，
+        // 播这么久自动关窗，走完「播放 → 回写 → 回详情刷新」再截图。
+        .task {
+            guard let raw = ProcessInfo.processInfo.environment["DVPLAYER_DETAIL_PLAY"],
+                  let seconds = Double(raw), seconds > 0 else { return }
+            // 等详情和续播点都到位，否则 playTargetId 还是 nil。
+            for _ in 0..<120 where detail == nil {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            guard let target = playTargetId else {
+                NSLog("[Detail] play shot skipped: 没有可播条目")
+                return
+            }
+
+            NSLog("[Detail] play shot start target=\(target) resume=\(resumeSeconds)")
+            play(target, startSeconds: mergedStart.map(Double.init))
+
+            // 等播放窗真的起来再计时，别把起播那几秒算进去。
+            for _ in 0..<80 where PlayerLauncher.shared.current == nil {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            NSLog("[Detail] play shot closing")
+            PlayerLauncher.shared.current?.requestClose()
+        }
         // 自检：`DVPLAYER_PICK_TRACK="subtitle:1"`，等详情读完按卡片点击的同一条路切轨，
         // 验证卡片打勾与顶部按钮联动（合成点击在手动滚动的 ScrollView 里不可靠）。
         .task {
@@ -1177,6 +1209,32 @@ struct DetailPage: View {
             return
         }
 
+        // 同一个 DetailPage 实例换 itemId 时（从人员作品 / 嵌套详情跳进来），
+        // SwiftUI 会保留 @State。不清的话「选集」还是上一部片的行，
+        // playTargetId 会指向旧条目——自检时曾播到另一部片，真实用户也可能
+        // 在详情切换的一瞬间点中它。加载新详情前先把旧条目状态丢掉。
+        if detail?.id != itemId {
+            detail = nil
+            seasons = []
+            seasonId = nil
+            episodes = []
+            episodeTotal = 0
+            people = []
+            mediaInfo = nil
+            sources = []
+            resumeSeconds = 0
+            ownResumeSeconds = 0
+            resumeDuration = 0
+            mergedStart = nil
+            traktProgress = nil
+            crossEpisodeProgress = nil
+            selectedRangeStart = 0
+            jumpEpisodeID = nil
+            jumpToken += 1
+            didAutoJumpResume = false
+            rangeShotDone = false
+        }
+
         // 同一部片两分钟内回来，直接用上次的结果，不再等 /item/list。
         if let cached = DetailCache.shared.get(itemId) {
             detail = cached.detail
@@ -1539,11 +1597,12 @@ struct DetailPage: View {
     private func loadMediaInfo() async {
         guard let core = state.core, let target = playTargetId else { return }
 
-        // 媒体信息（轨道清单）和播放源（续播位置）互不依赖，并发发出去。
+        // 媒体信息（轨道清单）和播放源（续播位置）一次取全：核心里两者
+        // 读的是同一份数据（飞牛 `/play/info` + `/stream`），以前要取两遍。
         // 续播位置决定「重头看」出不出现：没看过的片子不该有这一项。
-        async let infoTask = try? await core.mediaInfo(target)
-        async let playTask = try? await core.playSource(target)
-        let (info, play) = await (infoTask, playTask)
+        let bundle = try? await core.mediaBundle(target)
+        let info = bundle?.info
+        let play = bundle?.play
 
         mediaInfo = info
         ownResumeSeconds = max(0, play?.positionSeconds ?? 0)

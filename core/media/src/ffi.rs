@@ -18,8 +18,8 @@ use crate::hub::MediaHub;
 use crate::models::{
     Person,
     MediaInfo,
-    Envelope, Genre, ImageSource, ItemSource, ListQuery, MediaDetail, MediaItem, MediaLibrary,
-    Paged, PlayRecord, PlaySource,
+    Envelope, Genre, ImageSource, ItemSource, ListQuery, MediaBundle, MediaDetail, MediaItem,
+    MediaLibrary, Paged, PlayRecord, PlaySource,
 };
 use crate::sources::{self, MediaSource, SourceConfig};
 
@@ -57,20 +57,38 @@ fn reply<T: Serialize>(result: Result<T, MediaError>) -> *mut c_char {
     write_json(&envelope)
 }
 
-fn guard<F>(f: F) -> *mut c_char
+/// `DVPLAYER_TIMING=1` 时打印每次核心调用的耗时，排查「哪一步慢」用。
+fn timing_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("DVPLAYER_TIMING")
+            .map(|v| v != "0" && !v.is_empty())
+            .unwrap_or(false)
+    })
+}
+
+fn guard<F>(name: &'static str, f: F) -> *mut c_char
 where
     F: FnOnce() -> *mut c_char,
 {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
+    let started = std::time::Instant::now();
+    let out = catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
         let envelope: Envelope<()> = Envelope::err("rust panic", None);
         write_json(&envelope)
-    })
+    });
+    if timing_enabled() {
+        let ms = started.elapsed().as_millis();
+        if ms >= 3 {
+            eprintln!("[core] {name} {ms}ms");
+        }
+    }
+    out
 }
 
 /// 支持的适配器类型，返回 `["fnos"]`。界面用它填「添加源」的下拉框。
 #[no_mangle]
 pub extern "C" fn dv_source_kinds() -> *mut c_char {
-    guard(|| reply(Ok(sources::SUPPORTED_KINDS)))
+    guard("dv_source_kinds", || reply(Ok(sources::SUPPORTED_KINDS)))
 }
 
 /// 创建源。config 是 JSON：
@@ -118,7 +136,7 @@ pub extern "C" fn dv_string_free(text: *mut c_char) {
 /// 登录。成功返回 {"ok":true,"data":{"name":"..."}}。
 #[no_mangle]
 pub extern "C" fn dv_connect(handle: *mut SourceHandle) -> *mut c_char {
-    guard(|| {
+    guard("dv_connect", || {
         let Some(h) = (unsafe { handle.as_mut() }) else {
             return reply::<()>(Err(MediaError::Other("null handle".into())));
         };
@@ -135,7 +153,7 @@ pub extern "C" fn dv_connect(handle: *mut SourceHandle) -> *mut c_char {
 
 #[no_mangle]
 pub extern "C" fn dv_libraries(handle: *mut SourceHandle) -> *mut c_char {
-    guard(|| {
+    guard("dv_libraries", || {
         let Some(h) = (unsafe { handle.as_mut() }) else {
             return reply::<Vec<MediaLibrary>>(Err(MediaError::Other("null handle".into())));
         };
@@ -151,7 +169,7 @@ pub extern "C" fn dv_items(
     page_size: i32,
     query: *const c_char,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_items", || {
         let Some(h) = (unsafe { handle.as_mut() }) else {
             return reply::<Paged<MediaItem>>(Err(MediaError::Other("null handle".into())));
         };
@@ -171,7 +189,7 @@ pub extern "C" fn dv_children(
     page_size: i32,
     query: *const c_char,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_children", || {
         let Some(h) = (unsafe { handle.as_mut() }) else {
             return reply::<Paged<MediaItem>>(Err(MediaError::Other("null handle".into())));
         };
@@ -185,7 +203,7 @@ pub extern "C" fn dv_children(
 
 #[no_mangle]
 pub extern "C" fn dv_records(handle: *mut SourceHandle) -> *mut c_char {
-    guard(|| {
+    guard("dv_records", || {
         let Some(h) = (unsafe { handle.as_mut() }) else {
             return reply::<Vec<PlayRecord>>(Err(MediaError::Other("null handle".into())));
         };
@@ -200,7 +218,7 @@ pub extern "C" fn dv_report_progress(
     position: i64,
     duration: i64,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_report_progress", || {
         let Some(h) = (unsafe { handle.as_mut() }) else {
             return reply::<()>(Err(MediaError::Other("null handle".into())));
         };
@@ -218,7 +236,7 @@ pub extern "C" fn dv_report_stopped(
     position: i64,
     duration: i64,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_report_stopped", || {
         let Some(h) = (unsafe { handle.as_mut() }) else {
             return reply::<()>(Err(MediaError::Other("null handle".into())));
         };
@@ -240,7 +258,7 @@ pub extern "C" fn dv_probe_dovi(
     headers_json: *const c_char,
     proxy: *const c_char,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_probe_dovi", || {
         let Some(url) = read_cstr(url) else {
             return reply::<crate::dovi::DoviInfo>(Err(MediaError::Other("null url".into())));
         };
@@ -256,7 +274,7 @@ pub extern "C" fn dv_probe_dovi(
 /// 条目详情：背景图、简介、季集数、播放入口。
 #[no_mangle]
 pub extern "C" fn dv_item_detail(handle: *mut SourceHandle, item_id: *const c_char) -> *mut c_char {
-    guard(|| {
+    guard("dv_item_detail", || {
         let Some(h) = (unsafe { handle.as_mut() }) else {
             return reply::<MediaDetail>(Err(MediaError::Other("null handle".into())));
         };
@@ -270,7 +288,7 @@ pub extern "C" fn dv_item_detail(handle: *mut SourceHandle, item_id: *const c_ch
 /// 取播放源：直链 + 必须的请求头 + 续播点 + 音轨/字幕轨。
 #[no_mangle]
 pub extern "C" fn dv_play_source(handle: *mut SourceHandle, item_id: *const c_char) -> *mut c_char {
-    guard(|| {
+    guard("dv_play_source", || {
         let Some(h) = (unsafe { handle.as_mut() }) else {
             return reply::<PlaySource>(Err(MediaError::Other("null handle".into())));
         };
@@ -284,7 +302,7 @@ pub extern "C" fn dv_play_source(handle: *mut SourceHandle, item_id: *const c_ch
 /// 图片（海报）地址与鉴权头。
 #[no_mangle]
 pub extern "C" fn dv_image_source(handle: *mut SourceHandle, path: *const c_char) -> *mut c_char {
-    guard(|| {
+    guard("dv_image_source", || {
         let Some(h) = (unsafe { handle.as_mut() }) else {
             return reply::<ImageSource>(Err(MediaError::Other("null handle".into())));
         };
@@ -302,25 +320,94 @@ pub extern "C" fn dv_image_source(handle: *mut SourceHandle, path: *const c_char
 
 /// 聚合句柄：持有 0..N 个已登录的媒体源。
 pub struct HubHandle {
-    /// 同一句柄会被 UI、海报线程、进度上报并发调用：
-    /// 统一用锁串行进出，避免同时造出 `&mut MediaHub` / `&MediaHub`。
-    inner: std::sync::Mutex<MediaHub>,
+    /// 同一句柄会被 UI、海报线程、进度上报并发调用。
+    ///
+    /// 以前是 `Mutex<MediaHub>`：所有查询（连海报寻址）都排成一条队，后台预取
+    /// 一次列表就能把详情页挡住半秒。查询只读 `entries`，用读锁并发进出；
+    /// 只有添加源会改它，才需要写锁。
+    inner: std::sync::RwLock<MediaHub>,
+    /// 列表类请求（`items` / `children`）：服务端固定开销大，限 2 路。
+    lists: Gate,
+    /// 其它查询：详情、媒体信息、海报寻址等，限 8 路。
+    queries: Gate,
 }
 
 impl HubHandle {
-    fn hub(&self) -> std::sync::MutexGuard<'_, MediaHub> {
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, MediaHub> {
         self.inner
-            .lock()
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, MediaHub> {
+        self.inner
+            .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
+
+/// 计数闸门：std 没有稳定的 `Semaphore`，用 Mutex + Condvar 凑一个。
+///
+/// 放开并发不等于无限并发：飞牛的 `/item/list` 实测 4 个一起打时单请求从
+/// 0.8s 涨到 2.0s，列表请求反而更慢。所以列表类和其它查询分开限流。
+struct Gate {
+    limit: usize,
+    active: std::sync::Mutex<usize>,
+    idle: std::sync::Condvar,
+}
+
+impl Gate {
+    const fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            active: std::sync::Mutex::new(0),
+            idle: std::sync::Condvar::new(),
+        }
+    }
+
+    fn enter(&self) -> GateGuard<'_> {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while *active >= self.limit {
+            active = self
+                .idle
+                .wait(active)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        *active += 1;
+        GateGuard(self)
+    }
+}
+
+struct GateGuard<'a>(&'a Gate);
+
+impl Drop for GateGuard<'_> {
+    fn drop(&mut self) {
+        let mut active = self
+            .0
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *active = active.saturating_sub(1);
+        self.0.idle.notify_one();
+    }
+}
+
+/// 列表类（`/item/list`）并发上限：再多服务器会互相拖慢。
+const LIST_CONCURRENCY: usize = 2;
+/// 其它查询（详情 / 媒体信息 / 海报寻址）并发上限。
+const QUERY_CONCURRENCY: usize = 8;
 
 /// 新建一个空的聚合句柄（还没有源）。
 #[no_mangle]
 pub extern "C" fn dv_hub_new() -> *mut HubHandle {
     catch_unwind(AssertUnwindSafe(|| {
         Box::into_raw(Box::new(HubHandle {
-            inner: std::sync::Mutex::new(MediaHub::new()),
+            inner: std::sync::RwLock::new(MediaHub::new()),
+            lists: Gate::new(LIST_CONCURRENCY),
+            queries: Gate::new(QUERY_CONCURRENCY),
         }))
     }))
     .unwrap_or(ptr::null_mut())
@@ -340,7 +427,7 @@ pub extern "C" fn dv_hub_free(handle: *mut HubHandle) {
 /// 单个源失败不影响已经加进来的源；调用方按返回值决定提示。
 #[no_mangle]
 pub extern "C" fn dv_hub_add(handle: *mut HubHandle, config: *const c_char) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_add", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<()>(Err(MediaError::Other("null handle".into())));
         };
@@ -356,14 +443,26 @@ pub extern "C" fn dv_hub_add(handle: *mut HubHandle, config: *const c_char) -> *
             }
         };
 
-        match h.hub().add(&parsed) {
-            Ok(()) => reply(Ok(serde_json::json!({
-                "id": parsed.id,
-                "name": parsed.name,
-                "kind": parsed.kind,
-            }))),
-            Err(err) => reply::<()>(Err(err)),
+        // 登录是网络操作（慢源可能几十秒）：放在写锁外面，别让查询排队等它。
+        let mut source = match crate::sources::create(&parsed) {
+            Some(source) => source,
+            None => {
+                return reply::<()>(Err(MediaError::Other(format!(
+                    "不支持的源类型：{}",
+                    parsed.kind
+                ))));
+            }
+        };
+        if let Err(err) = source.login() {
+            return reply::<()>(Err(err));
         }
+        h.write().push_source(&parsed.id, source);
+
+        reply(Ok(serde_json::json!({
+            "id": parsed.id,
+            "name": parsed.name,
+            "kind": parsed.kind,
+        })))
     })
 }
 
@@ -373,7 +472,7 @@ pub extern "C" fn dv_hub_add(handle: *mut HubHandle, config: *const c_char) -> *
 /// 单个源失败不影响其它源。
 #[no_mangle]
 pub extern "C" fn dv_hub_add_many(handle: *mut HubHandle, configs: *const c_char) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_add_many", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<Vec<crate::hub::SourceConnect>>(Err(MediaError::Other(
                 "null handle".into(),
@@ -398,7 +497,7 @@ pub extern "C" fn dv_hub_add_many(handle: *mut HubHandle, configs: *const c_char
         // 和流式版本一样逐条挂：即便调用方不等回调，查询也不用整轮连完才通。
         let results = crate::hub::connect_many(&parsed, |config, result, _info| {
             if let Ok(source) = result {
-                h.hub().push_source(&config.id, source);
+                h.write().push_source(&config.id, source);
             }
         });
 
@@ -422,7 +521,7 @@ pub extern "C" fn dv_hub_add_many_stream(
     callback: Option<HubConnectCallback>,
     user_data: *mut c_void,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_add_many_stream", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<Vec<crate::hub::SourceConnect>>(Err(MediaError::Other(
                 "null handle".into(),
@@ -465,7 +564,7 @@ pub extern "C" fn dv_hub_add_many_stream(
         let results = crate::hub::connect_many(&parsed, |config, result, info| {
             emit(info);
             if let Ok(source) = result {
-                h.hub().push_source(&config.id, source);
+                h.write().push_source(&config.id, source);
             }
         });
 
@@ -476,11 +575,11 @@ pub extern "C" fn dv_hub_add_many_stream(
 /// 已连接的源，用于设置页显示状态。
 #[no_mangle]
 pub extern "C" fn dv_hub_sources(handle: *const HubHandle) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_sources", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<crate::hub::SourceInfo>(Err(MediaError::Other("null handle".into())));
         };
-        reply(Ok(h.hub().sources()))
+        reply(Ok(h.read().sources()))
     })
 }
 
@@ -493,11 +592,12 @@ fn read_query(ptr: *const c_char) -> ListQuery {
 
 #[no_mangle]
 pub extern "C" fn dv_hub_libraries(handle: *const HubHandle) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_libraries", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<Vec<MediaLibrary>>(Err(MediaError::Other("null handle".into())));
         };
-        reply(h.hub().libraries())
+        let _gate = h.queries.enter();
+        reply(h.read().libraries())
     })
 }
 
@@ -509,7 +609,7 @@ pub extern "C" fn dv_hub_items(
     page_size: i32,
     query: *const c_char,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_items", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<Paged<MediaItem>>(Err(MediaError::Other("null handle".into())));
         };
@@ -517,20 +617,22 @@ pub extern "C" fn dv_hub_items(
             return reply::<Paged<MediaItem>>(Err(MediaError::Other("null library id".into())));
         };
         let opts = read_query(query);
-        reply(h.hub().items(&id, page, page_size, &opts))
+        let _gate = h.lists.enter();
+        reply(h.read().items(&id, page, page_size, &opts))
     })
 }
 
 #[no_mangle]
 pub extern "C" fn dv_hub_search(handle: *const HubHandle, query: *const c_char) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_search", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<Vec<MediaItem>>(Err(MediaError::Other("null handle".into())));
         };
         let Some(q) = read_cstr(query) else {
             return reply::<Vec<MediaItem>>(Err(MediaError::Other("null query".into())));
         };
-        reply(h.hub().search(&q))
+        let _gate = h.queries.enter();
+        reply(h.read().search(&q))
     })
 }
 
@@ -539,14 +641,15 @@ pub extern "C" fn dv_hub_item_sources(
     handle: *const HubHandle,
     item_id: *const c_char,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_item_sources", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<Vec<ItemSource>>(Err(MediaError::Other("null handle".into())));
         };
         let Some(id) = read_cstr(item_id) else {
             return reply::<Vec<ItemSource>>(Err(MediaError::Other("null item id".into())));
         };
-        reply(h.hub().item_sources(&id))
+        let _gate = h.queries.enter();
+        reply(h.read().item_sources(&id))
     })
 }
 
@@ -558,7 +661,7 @@ pub extern "C" fn dv_hub_children(
     page_size: i32,
     query: *const c_char,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_children", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<Paged<MediaItem>>(Err(MediaError::Other("null handle".into())));
         };
@@ -566,33 +669,36 @@ pub extern "C" fn dv_hub_children(
             return reply::<Paged<MediaItem>>(Err(MediaError::Other("null parent id".into())));
         };
         let opts = read_query(query);
-        reply(h.hub().children(&id, page, page_size, &opts))
+        let _gate = h.lists.enter();
+        reply(h.read().children(&id, page, page_size, &opts))
     })
 }
 
 #[no_mangle]
 pub extern "C" fn dv_hub_genres(handle: *const HubHandle, scope_id: *const c_char) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_genres", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<Vec<Genre>>(Err(MediaError::Other("null handle".into())));
         };
         let Some(id) = read_cstr(scope_id) else {
             return reply::<Vec<Genre>>(Err(MediaError::Other("null scope id".into())));
         };
-        reply(h.hub().genres(&id))
+        let _gate = h.queries.enter();
+        reply(h.read().genres(&id))
     })
 }
 
 #[no_mangle]
 pub extern "C" fn dv_hub_detail(handle: *const HubHandle, item_id: *const c_char) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_detail", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<MediaDetail>(Err(MediaError::Other("null handle".into())));
         };
         let Some(id) = read_cstr(item_id) else {
             return reply::<MediaDetail>(Err(MediaError::Other("null item id".into())));
         };
-        reply(h.hub().detail(&id))
+        let _gate = h.queries.enter();
+        reply(h.read().detail(&id))
     })
 }
 
@@ -601,14 +707,15 @@ pub extern "C" fn dv_hub_person_works(
     handle: *const HubHandle,
     person_id: *const c_char,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_person_works", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<Vec<MediaItem>>(Err(MediaError::Other("null handle".into())));
         };
         let Some(id) = read_cstr(person_id) else {
             return reply::<Vec<MediaItem>>(Err(MediaError::Other("null person id".into())));
         };
-        reply(h.hub().person_works(&id))
+        let _gate = h.queries.enter();
+        reply(h.read().person_works(&id))
     })
 }
 
@@ -617,14 +724,15 @@ pub extern "C" fn dv_hub_people(
     handle: *const HubHandle,
     item_id: *const c_char,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_people", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<Vec<Person>>(Err(MediaError::Other("null handle".into())));
         };
         let Some(id) = read_cstr(item_id) else {
             return reply::<Vec<Person>>(Err(MediaError::Other("null item id".into())));
         };
-        reply(h.hub().people(&id))
+        let _gate = h.queries.enter();
+        reply(h.read().people(&id))
     })
 }
 
@@ -633,14 +741,33 @@ pub extern "C" fn dv_hub_media_info(
     handle: *const HubHandle,
     item_id: *const c_char,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_media_info", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<MediaInfo>(Err(MediaError::Other("null handle".into())));
         };
         let Some(id) = read_cstr(item_id) else {
             return reply::<MediaInfo>(Err(MediaError::Other("null item id".into())));
         };
-        reply(h.hub().media_info(&id))
+        let _gate = h.queries.enter();
+        reply(h.read().media_info(&id))
+    })
+}
+
+/// 详情页一次取全：媒体信息 + 播放源（续播点）。
+#[no_mangle]
+pub extern "C" fn dv_hub_media_bundle(
+    handle: *const HubHandle,
+    item_id: *const c_char,
+) -> *mut c_char {
+    guard("dv_hub_media_bundle", || {
+        let Some(h) = (unsafe { handle.as_ref() }) else {
+            return reply::<MediaBundle>(Err(MediaError::Other("null handle".into())));
+        };
+        let Some(id) = read_cstr(item_id) else {
+            return reply::<MediaBundle>(Err(MediaError::Other("null item id".into())));
+        };
+        let _gate = h.queries.enter();
+        reply(h.read().media_bundle(&id))
     })
 }
 
@@ -649,14 +776,15 @@ pub extern "C" fn dv_hub_play_source(
     handle: *const HubHandle,
     item_id: *const c_char,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_play_source", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<PlaySource>(Err(MediaError::Other("null handle".into())));
         };
         let Some(id) = read_cstr(item_id) else {
             return reply::<PlaySource>(Err(MediaError::Other("null item id".into())));
         };
-        reply(h.hub().play_source(&id))
+        let _gate = h.queries.enter();
+        reply(h.read().play_source(&id))
     })
 }
 
@@ -667,14 +795,14 @@ pub extern "C" fn dv_hub_report_progress(
     position: i64,
     duration: i64,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_report_progress", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<()>(Err(MediaError::Other("null handle".into())));
         };
         let Some(id) = read_cstr(item_id) else {
             return reply::<()>(Err(MediaError::Other("null item id".into())));
         };
-        reply(h.hub().report_progress(&id, position, duration))
+        reply(h.read().report_progress(&id, position, duration))
     })
 }
 
@@ -685,14 +813,14 @@ pub extern "C" fn dv_hub_report_stopped(
     position: i64,
     duration: i64,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_report_stopped", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<()>(Err(MediaError::Other("null handle".into())));
         };
         let Some(id) = read_cstr(item_id) else {
             return reply::<()>(Err(MediaError::Other("null item id".into())));
         };
-        reply(h.hub().report_stopped(&id, position, duration))
+        reply(h.read().report_stopped(&id, position, duration))
     })
 }
 
@@ -702,14 +830,14 @@ pub extern "C" fn dv_hub_set_favorite(
     item_id: *const c_char,
     favorite: i32,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_set_favorite", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<()>(Err(MediaError::Other("null handle".into())));
         };
         let Some(id) = read_cstr(item_id) else {
             return reply::<()>(Err(MediaError::Other("null item id".into())));
         };
-        reply(h.hub().set_favorite(&id, favorite != 0))
+        reply(h.read().set_favorite(&id, favorite != 0))
     })
 }
 
@@ -719,14 +847,14 @@ pub extern "C" fn dv_hub_set_watched(
     item_id: *const c_char,
     watched: i32,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_set_watched", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<()>(Err(MediaError::Other("null handle".into())));
         };
         let Some(id) = read_cstr(item_id) else {
             return reply::<()>(Err(MediaError::Other("null item id".into())));
         };
-        reply(h.hub().set_watched(&id, watched != 0))
+        reply(h.read().set_watched(&id, watched != 0))
     })
 }
 
@@ -735,14 +863,14 @@ pub extern "C" fn dv_hub_remove_record(
     handle: *const HubHandle,
     item_id: *const c_char,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_remove_record", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<()>(Err(MediaError::Other("null handle".into())));
         };
         let Some(id) = read_cstr(item_id) else {
             return reply::<()>(Err(MediaError::Other("null item id".into())));
         };
-        reply(h.hub().remove_play_record(&id))
+        reply(h.read().remove_play_record(&id))
     })
 }
 
@@ -752,21 +880,42 @@ pub extern "C" fn dv_hub_favorites(
     page: i32,
     page_size: i32,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_favorites", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<Paged<MediaItem>>(Err(MediaError::Other("null handle".into())));
         };
-        reply(h.hub().favorites(page, page_size))
+        let _gate = h.queries.enter();
+        reply(h.read().favorites(page, page_size))
     })
 }
 
 #[no_mangle]
 pub extern "C" fn dv_hub_records(handle: *const HubHandle) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_records", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<Vec<PlayRecord>>(Err(MediaError::Other("null handle".into())));
         };
-        reply(h.hub().records())
+        let _gate = h.queries.enter();
+        reply(h.read().records())
+    })
+}
+
+/// 带显示宽度的图片地址（像素）。`width <= 0` 等同旧接口。
+#[no_mangle]
+pub extern "C" fn dv_hub_image_source_w(
+    handle: *const HubHandle,
+    path: *const c_char,
+    width: i32,
+) -> *mut c_char {
+    guard("dv_hub_image_source_w", || {
+        let Some(h) = (unsafe { handle.as_ref() }) else {
+            return reply::<ImageSource>(Err(MediaError::Other("null handle".into())));
+        };
+        let Some(p) = read_cstr(path) else {
+            return reply::<ImageSource>(Err(MediaError::Other("null image path".into())));
+        };
+        let _gate = h.queries.enter();
+        reply(h.read().image_source_sized(&p, width.max(0) as u32))
     })
 }
 
@@ -775,14 +924,15 @@ pub extern "C" fn dv_hub_image_source(
     handle: *const HubHandle,
     path: *const c_char,
 ) -> *mut c_char {
-    guard(|| {
+    guard("dv_hub_image_source", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
             return reply::<ImageSource>(Err(MediaError::Other("null handle".into())));
         };
         let Some(p) = read_cstr(path) else {
             return reply::<ImageSource>(Err(MediaError::Other("null image path".into())));
         };
-        reply(h.hub().image_source(&p))
+        let _gate = h.queries.enter();
+        reply(h.read().image_source(&p))
     })
 }
 
@@ -795,3 +945,40 @@ pub extern "C" fn dv_version() -> *mut c_char {
 // 让编译器检查反序列化辅助没被误删（各端 DTO 不需要，保留占位）。
 #[allow(dead_code)]
 fn _assert_deserialize<T: DeserializeOwned>() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// 闸门真的限流：第 3 路要等前两路放掉才进得去。
+    #[test]
+    fn gate_limits_concurrent_entries() {
+        let gate = Gate::new(2);
+        let (tx, rx) = mpsc::channel();
+        let mut blocked = false;
+
+        std::thread::scope(|scope| {
+            let first = gate.enter();
+            let second = gate.enter();
+
+            let sender = tx.clone();
+            let gate_ref = &gate;
+            scope.spawn(move || {
+                let _third = gate_ref.enter();
+                let _ = sender.send(());
+            });
+
+            // 前两路还占着，第三路应该被挡住。
+            blocked = rx.recv_timeout(Duration::from_millis(100)).is_err();
+
+            drop(first);
+            let entered = rx.recv_timeout(Duration::from_secs(2)).is_ok();
+            drop(second);
+            assert!(entered, "放掉一路之后，等待的那一路应该进来");
+        });
+
+        assert!(blocked, "超过上限的请求不该直接放进去");
+    }
+}

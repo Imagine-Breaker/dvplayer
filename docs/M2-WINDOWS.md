@@ -251,6 +251,11 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   关窗时等一下这次上报（`wait: true`），否则进程退出会把后台任务带走。
   回归：播放 80 秒后关窗，`player.log` 出现 `report ok ... stopped=True`，
   服务器该条目的位置同步到 ~73 秒。
+- **播放结束回详情刷新**：详情页的 `PlayAndWaitAsync` 等播放窗真的关掉后才调用
+  `RefreshAfterPlaybackAsync`，清详情 / 播放源缓存并重取；否则起播那一刻服务端
+  还没收到新进度。自检：`--series-play [秒]`（可配 `--series-play-start <秒>`），
+  产物 `series-after-play.png`；日志应有 `series play open` → `series play closed`
+  → 新的 `detailMs`，续播秒数与「资源」卡进度一致。
 
 ### 3.3 服务器、详情与记录
 
@@ -279,6 +284,14 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   SMB / NFS / WebDAV 挂载和本地目录永远只用 `base`。建连超时 8 秒：
   拒绝连接 / 不可达的线路很快失败；能建连但服务端不回包的线路仍按 30 秒
   总超时算。
+- **详情页一次取全**：`MediaCore.MediaBundle` 一次拿媒体信息 + 播放源（核心
+  `dv_hub_media_bundle`），飞牛共用 `/play/info` + `/stream`；Emby / Jellyfin
+  仍是两次取数（`item` + `PlaybackInfo`），但在核心内并行发。轨道清单在核心缓存
+  30 分钟，重进详情只取续播点；播放回写后核心会清掉详情缓存，看完一集回详情
+  「继续观看」不会还指着上一集。
+- **海报按显示尺寸取**：`PosterLoader.LoadAsync(path, width)` 把宽度传给
+  `ImageSource(path, width)`（核心 `dv_hub_image_source_w`），飞牛走 `?w=`、
+  Emby / Jellyfin 走 `maxWidth`；磁盘缓存按完整 URL（含宽度）分开存。
 - **详情 / 海报缓存都有上限**：`DetailCache` 每个快照含详情 + 演职 + 季集，
   120 秒 TTL 之外再加 24 条上限，按最近最少使用淘汰（`Put` 时顺手清过期）。
   `PosterLoader` 的内存缓存留 240 张；磁盘缓存

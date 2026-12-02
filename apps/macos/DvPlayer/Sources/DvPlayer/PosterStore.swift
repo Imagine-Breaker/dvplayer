@@ -55,19 +55,23 @@ actor PosterStore {
         }
     }
 
-    func image(path: String?, core: Core?, proxy: String? = nil) async -> NSImage? {
+    /// `width` 是显示宽度（像素，0 = 按用途默认）。缓存键带宽度：
+    /// 同一张海报的网格缩略图和详情大图各存一份，不会互相顶掉。
+    func image(path: String?, core: Core?, proxy: String? = nil,
+               width: Int = 0) async -> NSImage? {
         guard let path, !path.isEmpty else { return nil }
+        let key = width > 0 ? "\(width):\(path)" : path
 
-        if let cached = memory.object(forKey: path as NSString) {
+        if let cached = memory.object(forKey: key as NSString) {
             return cached
         }
 
-        if let task = inflight[path] {
+        if let task = inflight[key] {
             return await task.value
         }
 
         let task = Task<NSImage?, Never> { [directory] in
-            if let disk = NSImage(contentsOf: directory.appendingPathComponent(Self.fileName(path))) {
+            if let disk = NSImage(contentsOf: directory.appendingPathComponent(Self.fileName(key))) {
                 return disk
             }
 
@@ -97,7 +101,8 @@ actor PosterStore {
                         request = req
                         proxyAddress = proxy
                     } else {
-                        guard let core, let source = try? await core.imageSource(path),
+                        guard let core,
+                              let source = try? await core.imageSource(path, width: width),
                               var req = URL(string: source.url).map({ URLRequest(url: $0) }) else {
                             return nil
                         }
@@ -113,7 +118,7 @@ actor PosterStore {
                         continue
                     }
                     // 先写临时文件再改名：下载中断不会留下半张坏图（一直空白）。
-                    try? data.write(to: directory.appendingPathComponent(Self.fileName(path)),
+                    try? data.write(to: directory.appendingPathComponent(Self.fileName(key)),
                                     options: .atomic)
                     return image
                 } catch {
@@ -123,11 +128,11 @@ actor PosterStore {
             return nil
         }
 
-        inflight[path] = task
+        inflight[key] = task
         let image = await task.value
-        inflight[path] = nil
+        inflight[key] = nil
         if let image {
-            memory.setObject(image, forKey: path as NSString)
+            memory.setObject(image, forKey: key as NSString)
         }
         return image
     }

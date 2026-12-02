@@ -196,8 +196,31 @@ pub trait MediaSource: Send + Sync {
         Err(MediaError::Other("这个服务器不支持媒体信息".into()))
     }
 
+    /// 详情页一次取全：媒体信息 + 播放源。
+    ///
+    /// 默认实现并行各调一次；飞牛两者读的是同一对 `/play/info` + `/stream`，
+    /// 由适配器里的 `play_payload` 短缓存 + 单飞合成一轮。
+    fn media_bundle(&self, item_id: &str) -> Result<crate::models::MediaBundle> {
+        // 两次取数互不依赖：并行发出去（界面以前就是 `async let` / `Task.WhenAll`），
+        // 串行会让 Emby / Jellyfin 首次进详情多等一轮。
+        // 两边各自失败都不该拖垮另一边：界面本来就把它们当两份可选数据用。
+        let (info, play) = std::thread::scope(|scope| {
+            let info = scope.spawn(|| self.media_info(item_id).ok());
+            let play = self.play_source(item_id).ok();
+            (info.join().unwrap_or(None), play)
+        });
+
+        Ok(crate::models::MediaBundle { info, play })
+    }
+
     /// 取图片地址与鉴权头。
     fn image_source(&self, path: &str) -> Result<ImageSource>;
+
+    /// 按显示宽度取图（像素）。飞牛拼 `?w=`，Emby / Jellyfin 换 `maxWidth`；
+    /// 默认忽略宽度（本地源直接读文件）。`0` 表示按用途取默认尺寸。
+    fn image_source_sized(&self, path: &str, _width: u32) -> Result<ImageSource> {
+        self.image_source(path)
+    }
 }
 
 /// 按 `kind` 造一个适配器。新增服务器时只在这里加一个分支。
