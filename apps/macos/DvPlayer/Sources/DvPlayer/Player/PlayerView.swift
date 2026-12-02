@@ -642,12 +642,12 @@ struct PlayerView: View {
 
     /// 弹幕开关：就在字幕后面，点一下切换。
     /// 放在「更多」里要展开两层菜单，看片时太麻烦。
+    /// 用文字「弹」而不是气泡图标：图标和字幕的 `captions.bubble` 太像。
     private var danmakuButton: some View {
         Button {
             session.setDanmaku(enabled: !session.danmakuEnabled)
         } label: {
-            PlayerMenuIcon(icon: session.danmakuEnabled ? "text.bubble.fill" : "text.bubble",
-                           active: session.danmakuEnabled)
+            PlayerMenuIcon(text: "弹", active: session.danmakuEnabled)
         }
         .buttonStyle(.plain)
         .help(session.danmakuEnabled ? "弹幕：开" : "弹幕：关")
@@ -1284,19 +1284,31 @@ private struct PlayerBarButton: View {
 }
 
 private struct PlayerMenuIcon: View {
-    let icon: String
+    var icon: String = ""
+    /// 文字按钮：弹幕用「弹」，和 Windows 一致，也和字幕的图标区分开。
+    var text: String?
     /// 开关类按钮（弹幕）：打开时用强调色，一眼能看出状态。
     var active = false
     @State private var hovering = false
 
     var body: some View {
-        Image(systemName: icon)
-            .font(.system(size: 14))
+        label
             .foregroundStyle(active ? Theme.accent : Color.white.opacity(0.9))
             .frame(width: 30, height: 26)
             .background(hovering ? Color.white.opacity(0.14) : Color.clear,
                         in: RoundedRectangle(cornerRadius: 7))
             .onHover { hovering = $0 }
+    }
+
+    @ViewBuilder
+    private var label: some View {
+        if let text {
+            Text(text)
+                .font(.system(size: 13, weight: .semibold))
+        } else {
+            Image(systemName: icon)
+                .font(.system(size: 14))
+        }
     }
 }
 
