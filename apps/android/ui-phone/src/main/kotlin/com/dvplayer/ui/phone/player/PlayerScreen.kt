@@ -119,6 +119,29 @@ fun PlayerScreen(
     /** 定时关闭到点：暂停并退出播放页。 */
     onSleepTimerFired: () -> Unit = {},
     /**
+     * 本剧（电影就是本片）的片头 / 片尾标记。片头在起播点落在片头里时自动跳
+     * 一次，片尾只在进入区间后浮出「跳过片尾」，不自动跳。
+     */
+    marker: SkipMarker = SkipMarker(),
+    /** 起播时自动跳过片头的一行提示；只弹一次。 */
+    startNotice: String? = null,
+    /**
+     * 换集时用来重放 [startNotice]：提示文字每集都一样，光靠字符串 key 第二集
+     * 不会重弹。
+     */
+    noticeKey: Any? = null,
+    /** 本剧的跳过总开关；关掉后标记保留但不生效。 */
+    onSetSkipEnabled: ((Boolean) -> Unit)? = null,
+    /** 片尾处理：true = 自动跳，false = 只浮「跳过片尾」按钮。 */
+    onSetAutoOutro: ((Boolean) -> Unit)? = null,
+    onMarkIntro: ((Long) -> Unit)? = null,
+    onClearIntro: (() -> Unit)? = null,
+    onMarkOutro: ((Long) -> Unit)? = null,
+    onClearOutro: (() -> Unit)? = null,
+    onClearMarkers: (() -> Unit)? = null,
+    /** 点了「跳过片尾」：上层负责切下一集（没有下一集就跳到末尾交给播完逻辑）。 */
+    onSkipOutro: () -> Unit = {},
+    /**
      * 画中画里：控制层全部隐藏，只留画面（PiP 小窗点不到这些按钮，
      * 露出来只会挡住画面）。
      */
@@ -212,6 +235,14 @@ fun PlayerScreen(
             demoPaused = !demoPaused
         }
     }
+
+    // 片头：起播点落在片头里就跳一次。只认本次起播位置——用户自己拖回片头
+    // 是想看，不能又被弹走。
+    LaunchedEffect(startNotice, noticeKey) {
+        if (startNotice != null) toast = startNotice
+    }
+    // 片尾：只浮按钮，不自动跳（和桌面端一致）。
+    val inOutro = marker.inOutro(shownPosition, durationMs) && !ended
 
     // 左侧上下滑调亮度（窗口级，不改系统设置）；右侧上下滑调媒体音量。
     val context = LocalContext.current
@@ -660,6 +691,26 @@ fun PlayerScreen(
             }
         }
 
+        // 片尾区间：浮一个「跳过片尾」，点了直接接下一集。不自动跳——片尾
+        // 标记可能是猜的，直接跳走会让人错过结尾彩蛋。选了「自动跳过」就
+        // 不再显示按钮，由上层到点直接切。菜单 / 面板打开时也收起来，免得
+        // 盖住菜单项。
+        if (inOutro && !inPip && !locked && !marker.autoOutro && !menuOpen && panel == PlayerPanel.None) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.BottomEnd,
+            ) {
+                PlayerPillButton(
+                    text = "跳过片尾",
+                    onClick = {
+                        onSkipOutro()
+                        chromeVisible = true
+                    },
+                    modifier = Modifier.padding(end = 16.dp, bottom = 104.dp),
+                )
+            }
+        }
+
         // 菜单打开时，点画面任意处先关菜单。透明层：不压暗画面。
         if (menuOpen) {
             Box(
@@ -752,6 +803,11 @@ fun PlayerScreen(
                     menuOpen = false
                     panel = PlayerPanel.Ratio
                 },
+                marker = marker,
+                onMarkers = {
+                    menuOpen = false
+                    panel = PlayerPanel.Markers
+                },
                 ratioLabel = aspectMode.label,
                 sleepLeftSeconds = sleepLeftSeconds,
                 onSleep = {
@@ -770,7 +826,9 @@ fun PlayerScreen(
             )
         }
 
-        if (panel != PlayerPanel.None && panel != PlayerPanel.Info && panel != PlayerPanel.Ratio) {
+        if (panel != PlayerPanel.None && panel != PlayerPanel.Info && panel != PlayerPanel.Ratio &&
+            panel != PlayerPanel.Markers
+        ) {
             PlayerBottomSheet(
                 panel = panel,
                 model = shownModel.copy(audios = shownAudios, subtitles = shownSubtitles),
@@ -821,6 +879,48 @@ fun PlayerScreen(
                 onPickSubtitle = { selectedSubtitle = it },
                 backdrop = panelBackdrop,
                 statusBarInset = !landscape,
+            )
+        }
+
+        if (panel == PlayerPanel.Markers) {
+            PlayerMarkersPanel(
+                marker = marker,
+                positionMs = shownPosition,
+                durationMs = durationMs,
+                onDismiss = { panel = PlayerPanel.None },
+                onToggle = { on ->
+                    onSetSkipEnabled?.invoke(on)
+                    toast = if (on) "已开启跳过片头片尾" else "已关闭跳过片头片尾"
+                },
+                onToggleAutoOutro = { auto ->
+                    onSetAutoOutro?.invoke(auto)
+                    toast = if (auto) "片尾将自动跳过" else "片尾改为提示按钮"
+                },
+                onMarkIntro = { at ->
+                    onMarkIntro?.invoke(at)
+                    toast = "片头结束：${formatTime(at)}"
+                    panel = PlayerPanel.None
+                },
+                onClearIntro = {
+                    onClearIntro?.invoke()
+                    toast = "已清除片头标记"
+                },
+                onMarkOutro = { at ->
+                    onMarkOutro?.invoke(at)
+                    toast = "片尾开始：${formatTime(at)}"
+                    panel = PlayerPanel.None
+                },
+                onClearOutro = {
+                    onClearOutro?.invoke()
+                    toast = "已清除片尾标记"
+                },
+                onClearAll = {
+                    onClearMarkers?.invoke()
+                    toast = "已清除本剧标记"
+                    panel = PlayerPanel.None
+                },
+                backdrop = panelBackdrop,
+                wide = landscape,
             )
         }
 

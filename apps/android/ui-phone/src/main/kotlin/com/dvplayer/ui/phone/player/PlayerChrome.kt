@@ -780,6 +780,38 @@ fun PlayerHintBubble(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/** 玻璃上的胶囊按钮：用于画面上浮出的「跳过片尾」这类轻操作。 */
+@Composable
+fun PlayerPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accent: Boolean = true,
+) {
+    val p = DvTheme.palette
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (accent) p.accent else glass)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            // 填充上的文字要用 onAccent：accentInk 是「强调色当文字」的色，
+            // 放在 accent 填充上会糊成一片（截图里就是一块没有字的橙色胶囊）。
+            color = if (accent) p.onAccent else Color.White,
+            fontSize = DvType.Caption.fontSize,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
 /** 占位画面：静态截图和没有视频时用。接内核后换成 SurfaceView。 */
 @Composable
 fun PlayerVideoPlaceholder(label: String, modifier: Modifier = Modifier) {

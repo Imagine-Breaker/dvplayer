@@ -59,12 +59,17 @@ import com.dvplayer.ui.phone.player.PlayerLoadingScreen
 import com.dvplayer.ui.phone.player.PlayerEpisode
 import com.dvplayer.ui.phone.player.PlayerPanel
 import com.dvplayer.ui.phone.player.PlayerScreen
+import com.dvplayer.ui.phone.player.SkipMarker
+import com.dvplayer.ui.phone.player.SkipMarkerStore
+import com.dvplayer.ui.phone.player.recordSeriesTitleFor
+import com.dvplayer.ui.phone.player.skipMarkerKey
 import com.dvplayer.ui.phone.ui.LocalStillLoader
 import com.dvplayer.ui.phone.ui.runtimeLabel
 import com.dvplayer.ui.phone.player.PlayerUiModel
 import com.dvplayer.ui.phone.player.PlayerUiModelFactory
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -149,6 +154,8 @@ class PlaybackActivity : ComponentActivity() {
             "audio" -> PlayerPanel.Audio
             "subtitle" -> PlayerPanel.Subtitle
             "episodes" -> PlayerPanel.Episodes
+            // 验收截图用：直接打开片头片尾面板。
+            "markers" -> PlayerPanel.Markers
             else -> PlayerPanel.None
         }
         // 横屏默认展示电影；要看剧集选集就加 `--es demo episode`。
@@ -349,6 +356,8 @@ class PlaybackActivity : ComponentActivity() {
              * 补语言、并按它决定默认选哪条字幕，这里照搬。
              */
             val info: MediaInfo?,
+            /** 片头片尾标记的键：剧用剧名（同一部剧所有集通用），电影用它自己的条目 id。 */
+            val markerKey: String,
         ) : Load
 
         data class Failed(val message: String) : Load
@@ -380,6 +389,7 @@ class PlaybackActivity : ComponentActivity() {
                 proxy = current.proxy,
                 allowSelfSigned = current.allowSelfSigned,
                 mediaInfo = current.info,
+                markerKey = current.markerKey,
                 panel = panel,
                 menuOpen = menuOpen,
                 autoHide = autoHide,
@@ -411,6 +421,7 @@ class PlaybackActivity : ComponentActivity() {
         proxy: String,
         allowSelfSigned: Boolean,
         mediaInfo: MediaInfo?,
+        markerKey: String,
         panel: PlayerPanel,
         menuOpen: Boolean,
         autoHide: Boolean,
@@ -436,6 +447,19 @@ class PlaybackActivity : ComponentActivity() {
         val startMs = remember(play.url) {
             PlaybackMemory(context).position(play.url).takeIf { it > 3_000 } ?: 0L
         }
+        // 片头片尾标记：先读出来，起播位置要按片头标记调整。会话本身已经在
+        // 第一次拿到时长时处理 pendingSeek，这里把目标位置交给它，避免 UI
+        // 在 mpv loading 阶段抢先 seek（会丢）。
+        val markerStore = remember { SkipMarkerStore(File(context.filesDir, "skip-markers.json")) }
+        var marker by remember(markerKey) { mutableStateOf(markerStore.marker(markerKey)) }
+        val launchStartMs = remember(play.url, marker.introEndMs) {
+            marker.introTarget(startMs, model.durationMs) ?: startMs
+        }
+        // 起播时跳没跳片头只算一次：中途标记 / 切内核不能补弹「已跳过片头」，
+        // 那时播放位置已经在走了。
+        val startNotice = remember(play.url) {
+            if (launchStartMs > startMs) "已跳过片头" else null
+        }
         // 用 State 包一层，让 remember 的 key 只跟内核走，读到的是最新位置。
         val resumePosition by rememberUpdatedState(lastKnownPositionMs)
         // 会话在 PlaybackHolder 上（进程级）：Activity 被回收 / 旋转都不中断播放，
@@ -443,7 +467,7 @@ class PlaybackActivity : ComponentActivity() {
         // 代理变了也要重建内核：mpv 的 http-proxy 只在打开流时读一次。
         val session = remember(play.url, currentEngine, proxy, sessionVersion) {
             // 切内核时从当前位置接着播，不要跳回片头。
-            val resumeMs = if (currentEngine == engineId) startMs else resumePosition
+            val resumeMs = if (currentEngine == engineId) launchStartMs else resumePosition
             PlaybackHolder.open(
                 context = context,
                 source = play,
@@ -494,8 +518,39 @@ class PlaybackActivity : ComponentActivity() {
             android.util.Log.i(TAG, "播完自动下一集：$nextId")
             onPlayEpisode(nextId)
         }
+
+        // 片头片尾：按剧记在本地 json 里（同一部剧所有集通用，电影用条目 id）。
+        // 标记改了要立刻反映到菜单和浮层，所以放 State。
+        fun saveMarker(next: SkipMarker) {
+            marker = next
+            markerStore.save(markerKey, next)
+        }
+        // 跳过片尾：有下一集就直接切（和桌面端一致），没有就跳到接近末尾，
+        // 交给正常的「播完」逻辑停在最后一帧。
+        val skipOutro: () -> Unit = {
+            val index = model.episodes.indexOfFirst { it.current }
+            val nextId = model.episodes.getOrNull(index + 1)?.id?.takeIf { it.isNotBlank() }
+            if (index >= 0 && nextId != null) {
+                android.util.Log.i(TAG, "跳过片尾 → 下一集：$nextId")
+                onPlayEpisode(nextId)
+            } else {
+                val duration = playback.durationMs
+                if (duration > 0) session.seekTo(duration - 400)
+            }
+        }
         LaunchedEffect(playback.positionMs) {
             if (playback.positionMs > 0) lastKnownPositionMs = playback.positionMs
+        }
+
+        // 「自动跳过」片尾：进了片尾区间直接走 skipOutro（切下一集 / 到末尾）。
+        // 每集只触发一次——自动跳走后位置就出去了，这个标记兜住拖动回看。
+        var outroAutoSkipped by remember(play.url) { mutableStateOf(false) }
+        LaunchedEffect(playback.positionMs, playback.durationMs, marker.enabled, marker.autoOutro) {
+            if (outroAutoSkipped || !marker.enabled || !marker.autoOutro) return@LaunchedEffect
+            if (!marker.inOutro(playback.positionMs, playback.durationMs)) return@LaunchedEffect
+            outroAutoSkipped = true
+            android.util.Log.i(TAG, "片尾自动跳过：${playback.positionMs}ms")
+            skipOutro()
         }
 
         // PiP 的窗口形状用内核报的真实比例；起播拿到时长后才允许按 Home 进 PiP。
@@ -652,6 +707,17 @@ class PlaybackActivity : ComponentActivity() {
                 },
                 initialAspect = aspectMode,
                 onSleepTimerFired = onBack,
+                marker = marker,
+                startNotice = startNotice,
+                noticeKey = play.url,
+                onMarkIntro = { at -> saveMarker(marker.copy(introEndMs = at)) },
+                onClearIntro = { saveMarker(marker.copy(introEndMs = null)) },
+                onMarkOutro = { at -> saveMarker(marker.copy(outroStartMs = at)) },
+                onClearOutro = { saveMarker(marker.copy(outroStartMs = null)) },
+                onClearMarkers = { saveMarker(SkipMarker()) },
+                onSetSkipEnabled = { on -> saveMarker(marker.copy(enabled = on)) },
+                onSetAutoOutro = { auto -> saveMarker(marker.copy(autoOutro = auto)) },
+                onSkipOutro = skipOutro,
                 // 根节点透明，黑底由窗口提供：SurfaceView 的视频才透得出来。
                 background = androidx.compose.ui.graphics.Color.Transparent,
                 video = {
@@ -730,14 +796,33 @@ class PlaybackActivity : ComponentActivity() {
                 // 剧集播放时 itemId 是某一集，父级（整部剧）由详情页随 intent 带进来；
                 // 没有父级就是电影 / 单集视频，选集为空。
                 val seriesId = intent.getStringExtra("series")?.takeIf { it.isNotBlank() }
-                val episodes = runCatching {
+                val episodeList = runCatching {
                     loadEpisodes(media, seriesId, detail, itemId)
-                }.getOrDefault(emptyList())
+                }.getOrDefault(EpisodeList(emptyList(), null))
+                val episodes = episodeList.items
                 val sources = runCatching { media.sources() }.getOrDefault(emptyList())
                 val source = sources.firstOrNull { it.id == sourceId }
                 val config = configs.firstOrNull { it.id == sourceId }
                 // 源配置里的代理（设置页 / 抽屉里填的）；没配就是空串，直连。
                 val proxy = config?.proxy.orEmpty()
+                // 片头片尾按剧名记（和桌面端一致）。播放记录的 parentId 只到季，
+                // 直接拿季标题会把同一部剧按季拆成几个键，所以剧名优先取记录里的
+                // seriesTitle；当前集没记录时用同季任一记录补，最后才退回选集标题
+                // （剧 id 入口就是剧名）和条目 id。从剧 id 进来时选集标题已经是
+                // 剧名，不用再拉一次记录。
+                val episodeRecords = if (detail?.kind == "episode" && episodeList.containerKind != "series") {
+                    runCatching { media.records() }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                val currentRecord = episodeRecords.firstOrNull { it.itemId == itemId }
+                val recordSeriesTitle = recordSeriesTitleFor(episodeRecords, itemId, seriesId)
+                val markerKey = skipMarkerKey(
+                    itemId = itemId,
+                    episodeSeriesTitle = episodeList.seriesTitle,
+                    recordSeriesTitle = recordSeriesTitle,
+                    recordTitle = currentRecord?.title?.takeIf { currentRecord?.episodeNumber != null },
+                )
                 // 设置里的「HDR10+ 切 Media3」关掉时直接给 mpv，省掉解码探测。
                 val hdr10PlusToMedia3 = PlaybackPrefs(this@PlaybackActivity).hdr10PlusToMedia3
 
@@ -781,12 +866,21 @@ class PlaybackActivity : ComponentActivity() {
                     proxy = proxy,
                     info = info,
                     allowSelfSigned = config?.allowSelfSigned ?: true,
+                    markerKey = markerKey,
                 )
             }
         } catch (err: Exception) {
             Load.Failed("${err.javaClass.simpleName}：${err.message ?: "未知错误"}")
         }
     }
+
+    /** 选集加载结果：集列表，以及它们所属的剧名（电影 / 单集为 null）。 */
+    private data class EpisodeList(
+        val items: List<PlayerEpisode>,
+        val seriesTitle: String?,
+        /** `seriesTitle` 取自哪个容器：`series` 是剧名，`season` 是季名，空是未知。 */
+        val containerKind: String? = null,
+    )
 
     /**
      * 选集：剧集先拿季、再拿这一季的集；电影返回空表。
@@ -797,21 +891,23 @@ class PlaybackActivity : ComponentActivity() {
         seriesId: String?,
         detail: MediaDetail?,
         itemId: String,
-    ): List<PlayerEpisode> {
+    ): EpisodeList {
         val first = seriesId
             ?: detail?.singleChildId
             ?: detail?.id
-            ?: return emptyList()
+            ?: return EpisodeList(emptyList(), null)
         // 剧名用来判断「分集名」是不是只是把剧名重复了一遍（飞牛这些源就是这么给的）。
-        val seriesTitle = runCatching { media.detail(first).title }.getOrNull()
-            ?: detail?.title
+        // 顺手记下容器的类型：`series` 说明拿到的标题就是剧名，不用再去查播放记录。
+        val firstDetail = runCatching { media.detail(first) }.getOrNull()
+        val seriesTitle = firstDetail?.title ?: detail?.title
+        val containerKind = firstDetail?.kind
         val kids = media.children(first, pageSize = 200).items
         val list = if (kids.any { it.kind == "season" }) {
             media.children(kids.first().id, pageSize = 500).items
         } else {
             kids
         }
-        return list
+        val items = list
             .filter { it.kind == "episode" || it.isPlayable }
             .sortedBy { it.episodeNumber ?: Int.MAX_VALUE }
             .mapIndexed { index, ep ->
@@ -828,6 +924,8 @@ class PlaybackActivity : ComponentActivity() {
                         .takeIf { it.isNotBlank() },
                 )
             }
+        // 有选集才算剧集；电影 / 单集视频即使详情有标题，也不该按标题共享标记。
+        return EpisodeList(items, seriesTitle?.takeIf { items.isNotEmpty() }, containerKind)
     }
 
     /** `SourceStore` + 命令行临时源；同 id 时命令行优先。 */

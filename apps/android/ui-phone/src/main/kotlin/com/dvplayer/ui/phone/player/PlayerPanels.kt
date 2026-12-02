@@ -1,6 +1,7 @@
 package com.dvplayer.ui.phone.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontFamily
@@ -42,10 +44,11 @@ import com.dvplayer.design.DvColors
 import com.dvplayer.design.DvGlassSurface
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
+import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.design.dvSafeTopPadding
 import com.kyant.backdrop.Backdrop
 
-enum class PlayerPanel { None, Audio, Subtitle, Episodes, Ratio, Info }
+enum class PlayerPanel { None, Audio, Subtitle, Episodes, Ratio, Info, Markers }
 
 private val card = Color(0xFF1F1F27)
 private val divider = Color(0xFF3B3B49)
@@ -60,6 +63,8 @@ private val muted = DvColors.Muted
 private val glassFog = Color(0xA6141419)
 private val glassFogDense = Color(0xD9141419)
 private val glassFallback = Color(0xF2141419)
+/** 设置面板：接近不透明（留一点画面透光），比毛玻璃清楚，又不像纯色那么死。 */
+private val solidFog = Color(0xF21C1C20)
 
 /**
  * 播放页弹出层的底：和 [DvGlassSurface] 同一块玻璃，只是把播放页固定的几档
@@ -72,13 +77,19 @@ private fun PlayerGlass(
     modifier: Modifier = Modifier,
     /** 大段文字的面板传 true：雾更厚，保证可读性。 */
     dense: Boolean = false,
+    /** 不透明面板（跳过片头片尾这类要「清楚、不糊」的设置页）。 */
+    solid: Boolean = false,
     content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
 ) {
     DvGlassSurface(
         backdrop = backdrop,
         shape = shape,
         modifier = modifier,
-        fog = if (dense) glassFogDense else glassFog,
+        fog = when {
+            solid -> solidFog
+            dense -> glassFogDense
+            else -> glassFog
+        },
         edge = Color.White.copy(alpha = 0.22f),
         fallback = glassFallback,
         content = content,
@@ -298,7 +309,7 @@ private fun TrackList(tracks: List<PlayerTrack>, onPick: (Int) -> Unit, maxHeigh
     }
 }
 
-/** 齿轮菜单：内核 / 媒体信息 / 比例 / 选集 / 定时关闭。 */
+/** 齿轮菜单：内核 / 媒体信息 / 比例 / 选集 / 片头片尾 / 定时关闭。 */
 @Composable
 fun PlayerSettingsMenu(
     model: PlayerUiModel,
@@ -314,6 +325,9 @@ fun PlayerSettingsMenu(
     ratioLabel: String = "适应",
     /** 定时关闭剩余秒数；0 表示关。 */
     sleepLeftSeconds: Int = 0,
+    /** 本剧片头 / 片尾标记；有标记时菜单里显示时间，方便确认。 */
+    marker: SkipMarker = SkipMarker(),
+    onMarkers: (() -> Unit)? = null,
 ) {
     PlayerGlass(
         backdrop = backdrop,
@@ -332,6 +346,18 @@ fun PlayerSettingsMenu(
             // 电影没有分集，不摆这一项（和底部的选集按钮一致）。
             if (model.episodes.isNotEmpty()) {
                 MenuRow("选集", "${model.episodes.size} 集", onEpisodes)
+            }
+            if (onMarkers != null) {
+                MenuRow(
+                    "片头片尾",
+                    when {
+                        marker.introEndMs != null && marker.outroStartMs != null -> "已标记"
+                        marker.introEndMs != null -> "仅片头"
+                        marker.outroStartMs != null -> "仅片尾"
+                        else -> null
+                    },
+                    onMarkers,
+                )
             }
             MenuRow(
                 "定时关闭",
@@ -578,6 +604,295 @@ private fun PickRow(track: PlayerTrack, onClick: () -> Unit) {
         if (track.selected) {
             DvIcon(DvIcon.Check, tint = DvTheme.palette.accentInk, sizeDp = 15)
         }
+    }
+}
+
+/**
+ * 片头片尾：不透明设置面板（参考主流播放器：实心深灰、开关 + 分段、区间文字）。
+ *
+ * 时间是「当前播放位置」，所以这一屏要在暂停或刚播到位置时打开。设完立刻生效：
+ * 片头是下次起播落在片头里才跳（本集不跳，免得刚标记就跳走）。
+ */
+@Composable
+fun PlayerMarkersPanel(
+    marker: SkipMarker,
+    positionMs: Long,
+    durationMs: Long,
+    onDismiss: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onToggleAutoOutro: (Boolean) -> Unit,
+    onMarkIntro: (Long) -> Unit,
+    onClearIntro: () -> Unit,
+    onMarkOutro: (Long) -> Unit,
+    onClearOutro: () -> Unit,
+    onClearAll: () -> Unit,
+    backdrop: Backdrop?,
+    wide: Boolean = false,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            ),
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = if (wide) Alignment.CenterEnd else Alignment.BottomCenter,
+        ) {
+            val shape = if (wide) {
+                RoundedCornerShape(18.dp)
+            } else {
+                RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+            }
+            val panelMax = if (wide) maxHeight * 0.9f else maxHeight * 0.66f
+            val outer = if (wide) {
+                Modifier
+                    .padding(end = 16.dp)
+                    .widthIn(max = maxWidth * 0.34f)
+                    .heightIn(max = panelMax)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = panelMax)
+            }
+            PlayerGlass(
+                backdrop = backdrop,
+                shape = shape,
+                modifier = outer
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                solid = true,
+            ) {
+                Column(
+                    modifier = if (wide) {
+                        Modifier.fillMaxWidth()
+                    } else {
+                        Modifier.fillMaxWidth().navigationBarsPadding()
+                    },
+                ) {
+                    // 标题 + 总开关（关掉后标记保留，但片头片尾都不再处理）。
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "跳过片头/片尾",
+                            color = text,
+                            fontSize = DvType.Body.fontSize,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        MarkerSwitch(marker.enabled, onToggle)
+                    }
+                    // 片尾处理方式：按钮 / 自动。片头始终自动跳（桌面端规则）。
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "片尾",
+                            color = muted,
+                            fontSize = DvType.Caption.fontSize,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        MarkerSegments(
+                            auto = marker.autoOutro,
+                            onToggle = onToggleAutoOutro,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = panelMax - 96.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        Spacer(Modifier.height(10.dp))
+                        PanelDivider()
+                        MarkerSection(
+                            title = "片头",
+                            range = marker.introEndMs?.let { "00:00 - ${formatTime(it)}" },
+                            action = "把当前位置设为片头结束",
+                            onSet = { onMarkIntro(positionMs) },
+                            onClear = onClearIntro.takeIf { marker.introEndMs != null },
+                        )
+                        PanelDivider()
+                        MarkerSection(
+                            title = "片尾",
+                            range = marker.outroStartMs?.let {
+                                val end = if (durationMs > 0) formatTime(durationMs) else "--:--"
+                                "${formatTime(it)} - $end"
+                            },
+                            action = "把当前位置设为片尾开始",
+                            onSet = { onMarkOutro(positionMs) },
+                            onClear = onClearOutro.takeIf { marker.outroStartMs != null },
+                        )
+                        if (!marker.isEmpty) {
+                            PanelDivider()
+                            Text(
+                                text = "清除本剧全部标记",
+                                color = DvTheme.palette.danger,
+                                fontSize = DvType.Caption.fontSize,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickableNoRipple(onClearAll)
+                                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 面板里的一条细分隔线。 */
+@Composable
+private fun PanelDivider() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp)
+            .height(1.dp)
+            .background(divider),
+    )
+}
+
+/** 开关：轨道 + 白色圆钮，和设置页的 [DvToggle] 同一套观感，尺寸按面板放大。 */
+@Composable
+private fun MarkerSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
+    val p = DvTheme.palette
+    Box(
+        modifier = Modifier
+            .width(44.dp)
+            .height(26.dp)
+            .clip(RoundedCornerShape(99.dp))
+            .background(if (on) p.accent else Color.White.copy(alpha = 0.16f))
+            .clickableNoRipple { onChange(!on) },
+    ) {
+        Box(
+            Modifier
+                .align(if (on) Alignment.CenterEnd else Alignment.CenterStart)
+                .padding(3.dp)
+                .size(20.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(Color.White),
+        )
+    }
+}
+
+/** 分段选择：跳过按钮 / 自动跳过。和参考播放器一样，选中项是浅色胶囊。 */
+@Composable
+private fun MarkerSegments(
+    auto: Boolean,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(99.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .padding(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SegmentButton("跳过按钮", selected = !auto, modifier = Modifier.weight(1f)) { onToggle(false) }
+        SegmentButton("自动跳过", selected = auto, modifier = Modifier.weight(1f)) { onToggle(true) }
+    }
+}
+
+@Composable
+private fun SegmentButton(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(99.dp))
+            .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+            .clickableNoRipple(onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) text else muted,
+            fontSize = DvType.Caption.fontSize,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+        )
+    }
+}
+
+/**
+ * 一段标记：标题 + 区间 + 整行「设为…」按钮；已标记时标题行右侧多一个「清除」。
+ */
+@Composable
+private fun MarkerSection(
+    title: String,
+    range: String?,
+    action: String,
+    onSet: () -> Unit,
+    onClear: (() -> Unit)?,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                title,
+                color = text,
+                fontSize = DvType.Body.fontSize,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(Modifier.weight(1f))
+            // 「设为…」是次要动作，收成标题行里的小胶囊，放在「清除」左边。
+            Text(
+                text = action,
+                color = DvTheme.palette.accentInk,
+                fontSize = DvType.Caption.fontSize,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .clickableNoRipple(onSet)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+            if (onClear != null) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "清除",
+                    color = muted,
+                    fontSize = DvType.Caption.fontSize,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickableNoRipple(onClear)
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = range ?: "未标记",
+            color = if (range != null) subtle else muted,
+            fontSize = DvType.Caption.fontSize,
+        )
     }
 }
 
