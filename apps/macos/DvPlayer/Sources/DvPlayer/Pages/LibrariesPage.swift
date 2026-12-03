@@ -41,12 +41,27 @@ struct HeroItem: Identifiable {
 /// 首页（docs/UI-DESIGN.md §6.3）：继续观看（当前源范围，「全部源」才跨源）→ 聚焦横幅 → 每库一行。
 /// 源范围由 `AppState.scope` 决定：「全部源」跨源聚合，选中单源只看该源；
 /// 卡片进详情 / 库网格都在这个页面里换路由，和 Windows 一样不另开窗口。
+/// 首页 Hero 当前帧已经取好的图：文字和海报 / 横版图靠它同帧切换。
+private struct HeroArtwork {
+    var poster: NSImage?
+    var backdrop: NSImage?
+}
+
 struct LibrariesPage: View {
     @EnvironmentObject private var state: AppState
 
     @State private var sections: [LibrarySection] = []
     @State private var heroes: [HeroItem] = []
     @State private var heroIndex = 0
+    /// 当前帧已经取好的图。切帧时先取图，取到后和 `heroIndex` 一起更新，
+    /// 不再让文字先渲染、图片随后异步补上。
+    @State private var heroArt = HeroArtwork()
+    /// 逻辑上的目标帧：连点箭头时按它累加，图片还在路上也不会退回去。
+    @State private var heroTarget = 0
+    /// 取图请求代号：切得快时只认最后一次，旧的加载结果直接丢掉。
+    @State private var heroLoadToken = 0
+    /// 换池请求代号：和取帧分开，用户切帧不会把在途的换池悄悄取消。
+    @State private var heroPoolToken = 0
     /// 用户手动点过箭头 / 圆点。之后补齐只能原地合并，不能重排池子。
     @State private var heroStepped = false
     @State private var loading = true
@@ -156,7 +171,9 @@ struct LibrariesPage: View {
             PageScroll {
                 LazyVStack(alignment: .leading, spacing: Theme.sectionGap) {
                     if !heroes.isEmpty, let hero = currentHero {
-                        heroBanner(hero, height: heroHeight(geo.size.height))
+                        // 切帧时文字和图片由同一份 `heroArt` 驱动，整块直接换，
+                        // 不做半截动画：不会出现文字先到、图后到。
+                        heroBanner(hero, height: heroHeight(geo.size.height), art: heroArt)
                     }
 
                     if !continueRecords.isEmpty {
@@ -196,7 +213,86 @@ struct LibrariesPage: View {
                     }
                 }
             }
+            // Hero 池一变：先把当前帧的图取好（文字与图同帧），
+            // 再把整池图塞进 PosterStore 缓存，切换时命中更快。
+            .task(id: heroes.map(\.id).joined(separator: ",")) {
+                await prefetchHeroArtwork()
+            }
         }
+    }
+
+    /// Hero 池变化后：先把当前这张的图取好并设为当前帧，再后台环绕预取其余。
+    private func prefetchHeroArtwork() async {
+        guard !heroes.isEmpty else { return }
+        let count = heroes.count
+        let start = min(max(heroIndex, 0), count - 1)
+
+        // 当前帧先就位：heroes 被详情数据替换时，别让文字先换、图后到。
+        // 正在切换（目标帧和显示帧不一致）时不动，免得把用户那一下顶掉。
+        if heroTarget == heroIndex {
+            heroLoadToken += 1
+            let token = heroLoadToken
+            let current = await loadHeroArt(heroes[start])
+            guard token == heroLoadToken, heroIndex == start, heroTarget == heroIndex else {
+                return
+            }
+            heroArt = current
+        }
+
+        // 其余图后台预热，只进缓存，不动当前帧。
+        for offset in 1..<count {
+            if Task.isCancelled { return }
+            _ = await loadHeroArt(heroes[(start + offset) % count])
+        }
+    }
+
+    /// 取一帧 Hero 需要的海报 + 横版图（宽 1600，和显示时一致，缓存键能对上）。
+    private func loadHeroArt(_ item: HeroItem) async -> HeroArtwork {
+        guard let core = state.core else { return HeroArtwork() }
+        async let poster = PosterStore.shared.image(path: item.poster, core: core,
+                                                    proxy: state.settings.tmdbProxy,
+                                                    width: 1600)
+        async let backdrop = PosterStore.shared.image(path: item.backdrop, core: core,
+                                                      width: 1600)
+        return HeroArtwork(poster: await poster, backdrop: await backdrop)
+    }
+
+    /// 换一池 Hero：先取好当前帧的图，再和池子、当前帧一起换。
+    /// 不这么做的池替换（详情补齐 / 刷新 / 换源）会出现新标题配旧图，
+    /// 而且是上一部片的图。
+    private func applyHeroPool(_ pool: [HeroItem], keeping id: String? = nil) async {
+        guard !pool.isEmpty else {
+            heroPoolToken += 1
+            heroLoadToken += 1
+            heroes = []
+            heroIndex = 0
+            heroTarget = 0
+            heroArt = HeroArtwork()
+            return
+        }
+
+        let index = id.flatMap { keep in pool.firstIndex(where: { $0.id == keep }) } ?? 0
+        heroPoolToken += 1
+        let token = heroPoolToken
+        let art = await loadHeroArt(pool[index])
+        guard token == heroPoolToken, !Task.isCancelled else { return }
+
+        // await 期间用户可能点了下一张：按用户此刻想看的帧重新定位，
+        // 别用 await 前的 keeping 把横幅顶回去。
+        let desiredId = (heroTarget != heroIndex && heroes.indices.contains(heroTarget))
+            ? heroes[heroTarget].id : currentHero?.id
+        let finalIndex = desiredId.flatMap { want in
+            pool.firstIndex(where: { $0.id == want })
+        } ?? index
+        let finalArt = finalIndex == index ? art : await loadHeroArt(pool[finalIndex])
+        guard token == heroPoolToken, !Task.isCancelled else { return }
+
+        // 池子落地时让在途的取帧结果失效：它算的是旧池的 index。
+        heroLoadToken += 1
+        heroes = pool
+        heroIndex = finalIndex
+        heroTarget = finalIndex
+        heroArt = finalArt
     }
 
     /// 横幅高度 ≈ 视口 52%，夹在 320–520（§6.4）。
@@ -294,18 +390,22 @@ struct LibrariesPage: View {
     /// 以前是「整张横版图铺满 + 文字压左下角」：横幅 2.87:1、横版图 16:9，
     /// 横图铺满要上下裁一截；没有横版图时只有竖海报，被裁成一条竖直窄图，
     /// 每帧都显得怪。海报卡露出来之后，竖图有地方好好显示，横图只管氛围。
-    private func heroBanner(_ item: HeroItem, height: CGFloat) -> some View {
+    private func heroBanner(_ item: HeroItem, height: CGFloat, art: HeroArtwork) -> some View {
         // 海报卡高度跟着横幅走，留出上下边距。
         let posterH = min(height - 56, 300)
         let posterW = (posterH / 1.5).rounded()
 
         return GeometryReader { geo in
             ZStack(alignment: .bottomLeading) {
-            bannerBackdrop(item)
+            bannerBackdrop(item, backdrop: art.backdrop, poster: art.poster)
+                // 换片 / 同片换了横版图路径时重建取图层：取图失败（override 为 nil）
+                // 宁可显示渐变，也不要回退到上一部片留在 @State 里的图。
+                .id("\(item.id)|\(item.backdrop ?? "")|\(item.poster ?? "")")
 
             // 文字压在左半边：海报卡占住左边，文字整体右移。
             HStack(alignment: .center, spacing: 24) {
-                heroPosterCard(item, width: posterW, height: posterH)
+                heroPosterCard(item, width: posterW, height: posterH, image: art.poster)
+                    .id("\(item.id)|\(item.poster ?? "")")
 
                 VStack(alignment: .leading, spacing: 9) {
                     // kicker：跨源轮播时标注这一帧来自哪台服务器。单源不标（同 Windows）。
@@ -398,7 +498,7 @@ struct LibrariesPage: View {
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 heroStepped = true
-                                withAnimation(.easeInOut(duration: 0.4)) { heroIndex = index }
+                                Task { await showHero(index) }
                             }
                     }
                 }
@@ -463,7 +563,6 @@ struct LibrariesPage: View {
             heroLeftArrowHovering = false
             heroRightArrowHovering = false
         }
-        .animation(.easeInOut(duration: 0.45), value: heroIndex)
     }
 
     /// 箭头立刻显示（鼠标进横幅 / 进箭头）。
@@ -492,10 +591,12 @@ struct LibrariesPage: View {
     }
 
     /// 左侧竖版海报卡：整张海报等比装进，不裁切（参考图的做法）。
-    private func heroPosterCard(_ item: HeroItem, width: CGFloat, height: CGFloat) -> some View {
+    private func heroPosterCard(_ item: HeroItem, width: CGFloat, height: CGFloat,
+                                image: NSImage?) -> some View {
         ZStack {
             if let poster = item.poster, !poster.isEmpty {
-                AmbientArtwork(url: poster, corner: 10, fallbackText: item.title)
+                AmbientArtwork(url: poster, corner: 10, fallbackText: item.title,
+                               overrideImage: image)
             } else {
                 Palette.gradient(for: item.title)
                 Text(Palette.initial(for: item.title))
@@ -514,16 +615,20 @@ struct LibrariesPage: View {
     /// 横幅底：有横版图就整张清晰铺满（用户 2026-12-02：有大图不能糊）；
     /// 只有竖海报时才虚化当氛围——竖图铺满会被裁成一条窄图，
     /// 完整海报已经在左侧卡片里露出来了。
-    private func bannerBackdrop(_ item: HeroItem) -> some View {
+    private func bannerBackdrop(_ item: HeroItem, backdrop: NSImage?, poster: NSImage?) -> some View {
         ZStack {
-            if let backdrop = item.backdrop, !backdrop.isEmpty {
+            if let backdropPath = item.backdrop, !backdropPath.isEmpty {
                 // Hero 铺满整窗宽：上限提到 1600，别被网格缩略图的 640 夹糊。
-                PosterImage(path: backdrop, title: item.title, maxWidth: 1600)
+                PosterImage(path: backdropPath, title: item.title, maxWidth: 1600,
+                            overrideImage: backdrop)
             } else {
+                // 没有横版图时拿竖海报虚化铺底：这里必须用**这一帧**的海报，
+                // 否则视图会先留着上一帧的 @State 图，看起来又是图慢半拍。
                 AmbientArtwork(url: item.poster,
                                corner: 0,
                                fallbackText: item.title,
-                               blurOnly: true)
+                               blurOnly: true,
+                               overrideImage: poster)
             }
 
             // 左侧压暗：文字区从 78% 降到中间 30%，右边留出画面。
@@ -607,14 +712,41 @@ struct LibrariesPage: View {
         .buttonStyle(.plain)
     }
 
+    /// 切到下一帧：先取目标帧的图，取到后和 `heroIndex` 一起更新。
+    /// 图没就绪前文字也不动，避免「右侧文字先换、左侧图和背景一秒后才到」。
     private func stepHero(_ delta: Int) {
         guard !heroes.isEmpty else { return }
         heroStepped = true
-        withAnimation(.easeInOut(duration: 0.4)) {
-            heroIndex = (heroIndex + delta + heroes.count) % heroes.count
-        }
-        let title = currentHero?.title ?? ""
-        NSLog("[HeroStep] pool=%ld index=%ld title=%@", heroes.count, heroIndex, title)
+        Task { await advanceHero(delta) }
+    }
+
+    /// 按逻辑目标帧前进 / 后退，连点时不会因为图还没到而退回去。
+    private func advanceHero(_ delta: Int) async {
+        guard !heroes.isEmpty else { return }
+        let target = (heroTarget + delta + heroes.count) % heroes.count
+        await showHero(target)
+    }
+
+    /// 取好目标帧的图后，一次性更新图和文字（同一个状态批次）。
+    private func showHero(_ target: Int) async {
+        guard heroes.indices.contains(target) else { return }
+        let item = heroes[target]
+        heroTarget = target
+
+        heroLoadToken += 1
+        let token = heroLoadToken
+        let began = Date()
+        let art = await loadHeroArt(item)
+        // 池子可能在这期间被换掉：index 已指向别的条目，按 id 丢掉过期结果。
+        guard token == heroLoadToken, heroTarget == target,
+              heroes.indices.contains(target), heroes[target].id == item.id else { return }
+
+        // 图和文字同一批状态更新：SwiftUI 下一次渲染时一起换，不分开两帧。
+        heroArt = art
+        heroIndex = target
+        let title = item.title
+        NSLog("[HeroStep] pool=%ld index=%ld load=%.0fms title=%@",
+              heroes.count, target, Date().timeIntervalSince(began) * 1000, title)
     }
 
     private func openHero() {
@@ -633,7 +765,7 @@ struct LibrariesPage: View {
         try? await Task.sleep(nanoseconds: UInt64(max(0.2, wait) * 1_000_000_000))
         for _ in 0..<count {
             guard !Task.isCancelled else { return }
-            stepHero(1)
+            await advanceHero(1)
             try? await Task.sleep(nanoseconds: 1_200_000_000)
         }
     }
@@ -644,10 +776,10 @@ struct LibrariesPage: View {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 8_000_000_000)
             guard !Task.isCancelled else { return }
-            if heroHovering { continue }
-            withAnimation(.easeInOut(duration: 0.45)) {
-                heroIndex = (heroIndex + 1) % heroes.count
-            }
+            // 手动切换还在取图时别插一脚：否则会从 heroTarget 再 +1，
+            // 把用户点的那一张顶掉。
+            if heroHovering || heroTarget != heroIndex { continue }
+            await advanceHero(1)
         }
     }
 
@@ -740,6 +872,10 @@ struct LibrariesPage: View {
             sections = []
             heroes = []
             heroIndex = 0
+            heroTarget = 0
+            heroArt = HeroArtwork()
+            heroLoadToken += 1
+            heroPoolToken += 1
             heroStepped = false
             // 上一条源的 Hero 补齐任务不能再往这一条上写。
             heroUpgradeTask?.cancel()
@@ -797,10 +933,13 @@ struct LibrariesPage: View {
                            items: page?.items ?? [],
                            total: page?.total ?? 0)
         }
-        sections = built
 
-        heroes = buildHeroPool(from: built)
-        heroIndex = 0
+        // 换池也先取好当前帧的图再一起换：否则新标题先出现，
+        // 上一池的海报 / 背景还挂在横幅上，又是一次「文字先到、图后到」。
+        // 库行等横幅一起落地：首次加载 / 换源时不会先画出库行、再被横幅顶一下。
+        await applyHeroPool(buildHeroPool(from: built))
+        guard !Task.isCancelled, loadedScopeKey == scopeKey else { return }
+        sections = built
         startHeroUpgrade(built, scopeKey: scopeKey)
 
         // 截图巡检：直接打开某个条目 / 某个库。
@@ -1101,25 +1240,26 @@ struct LibrariesPage: View {
             var byId: [String: HeroItem] = [:]
             for hero in incoming { byId[hero.id] = hero }
 
+            var updated = heroes
             var merged = 0
-            for index in heroes.indices {
-                if let detail = byId[heroes[index].id] {
-                    heroes[index] = detail
+            for index in updated.indices {
+                if let detail = byId[updated[index].id] {
+                    updated[index] = detail
                     merged += 1
                 }
             }
 
             // 详情里还有池子没覆盖到的：补在后面凑圆点。
             for hero in incoming {
-                guard heroes.count < heroPoolSize else { break }
-                if !heroes.contains(where: { $0.id == hero.id }) {
-                    heroes.append(hero)
+                guard updated.count < heroPoolSize else { break }
+                if !updated.contains(where: { $0.id == hero.id }) {
+                    updated.append(hero)
                     merged += 1
                 }
             }
 
             if merged == 0 { return }
-            restoreHeroIndex(currentHero?.id)
+            await applyHeroPool(updated, keeping: currentHero?.id)
             return
         }
 
@@ -1134,8 +1274,7 @@ struct LibrariesPage: View {
                 pool.append(hero)
             }
         }
-        heroes = Array(pool.prefix(heroPoolSize))
-        restoreHeroIndex(currentId)
+        await applyHeroPool(Array(pool.prefix(heroPoolSize)), keeping: currentId)
 
         // 补进来的占位条目还没取过详情，只有竖版海报——横幅里会被裁成一条
         // 竖直的窄图（用户报「每个都怪怪的」）。这里再补一次详情，把它们
@@ -1164,8 +1303,7 @@ struct LibrariesPage: View {
 
         // 原地换：圆点位置不动，正在看的那一帧也不跳。
         let currentId = currentHero?.id
-        heroes = heroes.map { fixed[$0.id] ?? $0 }
-        restoreHeroIndex(currentId)
+        await applyHeroPool(heroes.map { fixed[$0.id] ?? $0 }, keeping: currentId)
     }
 
     /// Hero 轮播池上限：8 个圆点是 mac 的规格（§6.4）。
@@ -1221,13 +1359,5 @@ struct LibrariesPage: View {
             return found
         }
         return details
-    }
-
-    private func restoreHeroIndex(_ id: String?) {
-        if let id, let index = heroes.firstIndex(where: { $0.id == id }) {
-            heroIndex = index
-        } else {
-            heroIndex = 0
-        }
     }
 }

@@ -158,15 +158,17 @@ struct AmbientArtwork: View {
     var fallbackText: String = ""
     /// 只画模糊氛围层，不叠完整图（Hero 横幅底：海报卡已经负责露出整张图了）。
     var blurOnly: Bool = false
+    /// 调用方已经取好的图：非 nil 时直接显示，不再走 `.task` 异步等图。
+    var overrideImage: NSImage? = nil
     @State private var image: NSImage?
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                if let image {
+                if let shown = overrideImage ?? image {
                     if blurOnly {
                         // 只铺氛围：放大裁切 + 高斯模糊。
-                        Image(nsImage: image)
+                        Image(nsImage: shown)
                             .resizable()
                             .scaledToFill()
                             .frame(width: geo.size.width, height: geo.size.height)
@@ -174,14 +176,14 @@ struct AmbientArtwork: View {
                             .opacity(0.85)
                     } else {
                         // 环境层：同源放大裁切 + 高斯模糊。
-                        Image(nsImage: image)
+                        Image(nsImage: shown)
                             .resizable()
                             .scaledToFill()
                             .frame(width: geo.size.width, height: geo.size.height)
                             .blur(radius: 48, opaque: true)
                             .opacity(0.85)
                         // 主体：完整图居中，不裁切。
-                        Image(nsImage: image)
+                        Image(nsImage: shown)
                             .resizable()
                             .scaledToFit()
                             .frame(width: geo.size.width, height: geo.size.height)
@@ -200,6 +202,8 @@ struct AmbientArtwork: View {
         .clipped()
         .clipShape(RoundedRectangle(cornerRadius: corner))
         .task(id: url ?? "") {
+            // 外部已经给了图（Hero 切换），别再多取一次。
+            guard overrideImage == nil else { return }
             // 外链（TMDB）走设置里的代理；媒体服务器路径由核心自带代理。
             let loaded = await PosterStore.shared.image(path: url, core: state.core,
                                                         proxy: state.settings.tmdbProxy,

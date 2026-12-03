@@ -38,6 +38,9 @@ struct PosterImage: View {
     var title: String = ""
     /// 取图宽度上限（像素）：网格缩略图 640 就够，Hero / 详情背景要更大的。
     var maxWidth: CGFloat = 640
+    /// 调用方已经取好的图：非 nil 时直接显示，不再走 `.task` 异步等图。
+    /// Hero 切换靠它把「换文字」和「换图」压在同一帧。
+    var overrideImage: NSImage? = nil
     @State private var image: NSImage?
 
     var body: some View {
@@ -50,8 +53,8 @@ struct PosterImage: View {
                                   weight: .semibold))
                     .foregroundStyle(.white.opacity(0.18))
 
-                if let image {
-                    Image(nsImage: image)
+                if let shown = overrideImage ?? image {
+                    Image(nsImage: shown)
                         .resizable()
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
@@ -60,6 +63,8 @@ struct PosterImage: View {
                 }
             }
             .task(id: path) {
+                // 外部已经给了图（Hero 切换），别再多取一次。
+                guard overrideImage == nil else { return }
                 // 按 2 倍显示宽度取图（Retina）：飞牛服务端缩放后一张 300px 海报约 9KB，
                 // 以前拉的是 1.2MB 原图，一屏几十张就把带宽和解码都吃满了。
                 // 上限按用途给：网格 640，Hero / 详情背景 1600（全窗宽铺满不糊）。
