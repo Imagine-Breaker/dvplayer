@@ -771,24 +771,51 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="MenuItem">
-          <Border x:Name="Bd" Background="Transparent" CornerRadius="7"
-                  Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="24" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
-              <ContentPresenter ContentSource="Icon" VerticalAlignment="Center"
-                                HorizontalAlignment="Center" />
-              <ContentPresenter Grid.Column="1" ContentSource="Header"
-                                RecognizesAccessKey="True" VerticalAlignment="Center"
-                                Margin="6,0,0,0" />
-            </Grid>
-          </Border>
+          <Grid>
+            <Border x:Name="Bd" Background="Transparent" CornerRadius="7"
+                    Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="24" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ContentPresenter ContentSource="Icon" VerticalAlignment="Center"
+                                  HorizontalAlignment="Center" />
+                <ContentPresenter Grid.Column="1" ContentSource="Header"
+                                  RecognizesAccessKey="True" VerticalAlignment="Center"
+                                  Margin="6,0,0,0" />
+                <!-- 有子项的项（比如字幕菜单里的「辅字幕」）右侧给个箭头。 -->
+                <TextBlock x:Name="SubmenuArrow" Grid.Column="2" Text="&#xE76C;"
+                           FontFamily="{StaticResource IconFont}" FontSize="10"
+                           Foreground="{DynamicResource FaintBrush}"
+                           VerticalAlignment="Center" Margin="8,0,0,0"
+                           Visibility="Collapsed" />
+              </Grid>
+            </Border>
+            <!-- 二级菜单：MenuItem 只认模板里这个 PART_Popup，缺了它子项永远不显示。 -->
+            <Popup x:Name="PART_Popup" AllowsTransparency="True" Focusable="False"
+                   IsOpen="{TemplateBinding IsSubmenuOpen}" Placement="Right"
+                   HorizontalOffset="2" VerticalOffset="-6" PopupAnimation="Fade">
+              <Border Background="{DynamicResource SurfaceBrush}"
+                      BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                      CornerRadius="10" Padding="5" MinWidth="184"
+                      SnapsToDevicePixels="True">
+                <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+              </Border>
+            </Popup>
+          </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsHighlighted" Value="True">
               <Setter TargetName="Bd" Property="Background"
                       Value="{DynamicResource SurfaceHoverBrush}" />
+            </Trigger>
+            <Trigger Property="IsSubmenuOpen" Value="True">
+              <Setter TargetName="Bd" Property="Background"
+                      Value="{DynamicResource SurfaceHoverBrush}" />
+            </Trigger>
+            <Trigger Property="Role" Value="SubmenuHeader">
+              <Setter TargetName="SubmenuArrow" Property="Visibility" Value="Visible" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter Property="Opacity" Value="0.45" />

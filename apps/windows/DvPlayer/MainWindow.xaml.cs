@@ -1524,6 +1524,19 @@ public partial class MainWindow : FluentWindow
                     }
                     break;
 
+                case "secondarymenu":
+                    player.ShowChromeForShot();
+                    await Task.Delay(600);
+                    if (player.OpenSecondarySubtitleMenuForShot() is { } secondaryMenu)
+                    {
+                        await Task.Delay(900);
+                        Trace.Write("secondarymenu " +
+                                    player.CaptureSecondarySubmenuForShot(dir));
+                        secondaryMenu.IsOpen = false;
+                        await Task.Delay(300);
+                    }
+                    break;
+
                 case "overlay":
                     player.ShowChromeForShot();
                     player.SetShotBackground(true);

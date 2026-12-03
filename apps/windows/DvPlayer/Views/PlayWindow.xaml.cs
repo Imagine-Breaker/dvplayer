@@ -6777,6 +6777,84 @@ public partial class PlayWindow : Window
     /// <summary>截图巡检用：直接打开字幕菜单（验证「语言 · 标题」文案）。</summary>
     public ContextMenu? OpenSubtitleMenuForShot() => OpenSubtitleMenu();
 
+    /// <summary>截图巡检：打开字幕菜单并把「辅字幕」二级菜单展开。</summary>
+    public ContextMenu? OpenSecondarySubtitleMenuForShot()
+    {
+        var menu = OpenSubtitleMenuForShot();
+        var secondary = menu?.Items.OfType<MenuItem>().FirstOrDefault(
+            item => string.Equals(item.Header as string, "辅字幕", StringComparison.Ordinal));
+        if (secondary is null)
+        {
+            Trace.Write("secondarymenu: 未找到「辅字幕」项");
+            return menu;
+        }
+
+        secondary.IsSubmenuOpen = true;
+        Trace.Write($"secondarymenu request items={secondary.Items.Count}");
+        return menu;
+    }
+
+    /// <summary>
+    /// 自检：把已展开的「辅字幕」二级菜单截图。二级菜单在 Popup 的独立
+    /// 窗口里，无交互桌面会话下 BitBlt 抓桌面只能是黑的（RDP / 服务会话），
+    /// 这里直接渲染 Popup 的面板内容，确认子项真的画出来了。
+    /// </summary>
+    public string CaptureSecondarySubmenuForShot(string dir)
+    {
+        var secondary = _openMenu?.Items.OfType<MenuItem>().FirstOrDefault(
+            item => string.Equals(item.Header as string, "辅字幕", StringComparison.Ordinal));
+        if (secondary is null)
+        {
+            return "secondary=null";
+        }
+
+        secondary.ApplyTemplate();
+        secondary.UpdateLayout();
+        if (secondary.Template.FindName("PART_Popup", secondary) is not Popup popup)
+        {
+            return "popup=missing";
+        }
+
+        // 没有真实鼠标悬停时，ContextMenu 的状态机会把程序化展开的子菜单关掉。
+        // 走 MenuItem 自己的键盘展开路径（真实用户按方向键时也走它）再抓图。
+        if (!popup.IsOpen)
+        {
+            typeof(MenuItem)
+                .GetMethod("OpenSubmenuWithKeyboard",
+                    System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.NonPublic)
+                ?.Invoke(secondary, null);
+            secondary.UpdateLayout();
+        }
+
+        if (popup.Child is not FrameworkElement child)
+        {
+            return $"child=null open={popup.IsOpen}";
+        }
+
+        if (!popup.IsOpen)
+        {
+            // 无交互桌面下 Popup 窗口可能拒绝打开；面板本身已经建好，
+            // 手动排版一次再渲染，仍然验证模板里的子项内容。
+            child.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            child.Arrange(new Rect(new Point(0, 0), child.DesiredSize));
+        }
+
+        child.UpdateLayout();
+        var labels = secondary.Items.OfType<MenuItem>()
+            .Select(item => item.Header as string)
+            .ToList();
+        // 有子项的项应该显示右侧箭头（Role=SubmenuHeader 触发器）。
+        var arrow = secondary.Template.FindName("SubmenuArrow", secondary) as FrameworkElement;
+        var shot = Path.Combine(dir, "play-secondary-popup.png");
+        UiCapture.Save(child, shot);
+        return $"popup open={popup.IsOpen} " +
+               $"size={child.ActualWidth:0}x{child.ActualHeight:0} " +
+               $"arrow={(arrow?.Visibility.ToString() ?? "missing")} " +
+               $"items={labels.Count} shot={File.Exists(shot)} " +
+               $"labels={string.Join(";", labels)}";
+    }
+
     /// <summary>
     /// 自检双字幕：把第一条非当前主字幕的轨挂成辅字幕，返回结果描述。
     /// 没有第二条轨时返回 null（片源只有一条字幕，验不了）。
