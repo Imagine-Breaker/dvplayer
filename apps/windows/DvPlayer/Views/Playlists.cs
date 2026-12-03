@@ -75,7 +75,7 @@ internal static class Playlists
     private const int ChildrenMaxPages = 30;
 
     private static async Task<(List<MediaItemDto> Items, bool Complete)> FetchAllChildrenAsync(
-        MediaCore core, string id)
+        MediaCore core, string id, ListQuery? query = null)
     {
         var all = new List<MediaItemDto>();
         var complete = true;
@@ -83,7 +83,7 @@ internal static class Playlists
         for (var page = 1; page <= ChildrenMaxPages; page++)
         {
             var pageClock = System.Diagnostics.Stopwatch.StartNew();
-            var result = await Task.Run(() => core.Children(id, page, ChildrenPageSize))
+            var result = await Task.Run(() => core.Children(id, page, ChildrenPageSize, query))
                 .ConfigureAwait(true);
             Trace.Write($"playlist page={page} id={id} ok={result.Ok} " +
                         $"n={result.Data?.Items?.Count ?? 0}/{result.Data?.Total ?? 0} " +
@@ -158,6 +158,13 @@ internal static class Playlists
     {
         try
         {
+            // 0) Emby 记录带剧集 id：直接跨季列出整部剧，前后集都在。
+            if (WithSource(record, record.SeriesId) is { } seriesContainerId &&
+                await TryLoadCrossSeasonAsync(core, seriesContainerId, record) is { } byWholeSeries)
+            {
+                return byWholeSeries;
+            }
+
             // 1) 记录的父条目能直接列出集。
             if (WithSource(record, record.ParentId) is { } parentId &&
                 await TryLoadAsync(core, parentId, record, record.SeriesTitle) is { } byParent)
@@ -250,6 +257,65 @@ internal static class Playlists
         Trace.Write($"record playlist {record.ItemId} -> {target.Id} " +
                     $"container={containerId} episodes={items.Count} complete={complete}");
         return (items, seriesTitle, complete);
+    }
+
+    /// <summary>
+    /// 按剧集 id 跨季列出所有集（Emby 递归查询）。不是 Emby / 不支持时返回 null，
+    /// 调用方继续用原来的「季」路径。
+    /// </summary>
+    private static async Task<(List<PlayEpisode> Items, string? Title, bool Complete)?> TryLoadCrossSeasonAsync(
+        MediaCore core,
+        string seriesId,
+        PlayRecordDto record)
+    {
+        var query = new ListQuery
+        {
+            Kinds = { "episode" },
+            Sort = "episode",
+            Recursive = true,
+        };
+
+        var (items, complete) = await FetchAllChildrenAsync(core, seriesId, query).ConfigureAwait(true);
+        items = items
+            .Where(item => string.Equals(item.Kind, "episode", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (items.Count < 2)
+        {
+            return null;
+        }
+
+        var target = items.FirstOrDefault(item => item.Id == record.ItemId)
+                     ?? items.FirstOrDefault(item => MatchByTitleItem(item, record));
+        if (target is null)
+        {
+            Trace.Write($"record {record.ItemId} not in series {seriesId} " +
+                        $"first={items[0].Id}/{items[0].Title}");
+            return null;
+        }
+
+        var detail = await Task.Run(() => core.ItemDetail(seriesId)).ConfigureAwait(true);
+        var title = detail.Ok ? MediaText.Clean(detail.Data?.Title) : record.SeriesTitle;
+
+        Trace.Write($"record playlist {record.ItemId} -> {target.Id} series={seriesId} " +
+                    $"episodes={items.Count} crossSeason=True complete={complete}");
+        return (ToEpisodes(items), title, complete);
+    }
+
+    /// <summary>按标题认集（跨季列表还只是 DTO 的时候用）。</summary>
+    private static bool MatchByTitleItem(MediaItemDto item, PlayRecordDto record)
+    {
+        var wanted = Normalize(record.Title);
+        if (wanted.Length == 0)
+        {
+            return false;
+        }
+
+        var title = Normalize(item.Title);
+        return title.Length > 0 &&
+               (string.Equals(title, wanted, StringComparison.OrdinalIgnoreCase) ||
+                title.Contains(wanted, StringComparison.OrdinalIgnoreCase) ||
+                wanted.Contains(title, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>按标题认集：记录的标题多半就是文件名，去掉扩展名后和列表对得上。</summary>

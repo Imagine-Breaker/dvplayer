@@ -1420,6 +1420,7 @@ impl MediaSource for LocalSource {
                 source_id: self.id.clone(),
                 series_title: entry.series.clone(),
                 parent_id: entry.parent.clone(),
+                series_id: None,
                 season_number: entry.season,
                 episode_number: entry.episode,
                 poster_path: entry.poster.clone(),

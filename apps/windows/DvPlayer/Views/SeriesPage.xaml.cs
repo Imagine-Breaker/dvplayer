@@ -30,6 +30,10 @@ public partial class SeriesPage : Page
 
     private readonly string _itemId;
     private readonly int _initialSeason;
+    /// <summary>首页 / 观看记录带来的那一集，进来优先选中它；匹配到后清空。</summary>
+    private string? _resumeItemId;
+    /// <summary>整部剧跨季连续列表；Emby 递归一次取全，其它源退回一季一页。</summary>
+    private bool _crossSeason;
     private readonly ObservableCollection<EpisodeTile> _episodeTiles = new();
     private readonly HashSet<int> _episodeNumbers = new();
     private readonly HashSet<string> _episodeIds = new();
@@ -52,18 +56,20 @@ public partial class SeriesPage : Page
     /// <summary>这一季服务器说有多少集（首屏可能只拿到一页）。</summary>
     private int _episodeTotal;
 
-    /// <summary>快捷选集一段几集（「1-30」「31-60」）。</summary>
-    private const int RangeSize = 30;
-
-    /// <summary>当前高亮的段（段的起始集号，0 表示还没点过）。</summary>
-    private int _rangeFrom;
+    /// <summary>当前视口 / 续播所在的季与集号，用来同步季选择器和区间高亮。</summary>
+    private int _activeSeason;
+    private int _activeEpisode;
     private readonly List<EpisodeRangeChip> _rangeChips = new();
 
     /// <summary>补页和「跳段」共用：同一时间只拉一页，别两边各拉一遍。</summary>
     private readonly SemaphoreSlim _fillGate = new(1, 1);
 
     private string? _playTargetId;
+    /// <summary>续播集在全剧列表里的序号（滚动 / 区间用）。</summary>
+    private int _resumeNumber;
+    /// <summary>续播集在本季里的集号（标题 / 播放按钮 / 跨源匹配用）。</summary>
     private int _resumeEpisode;
+    private int _resumeSeason;
 
     /// <summary>进详情后已经自动滚到续播集：只做一次。</summary>
     private bool _didAutoScrollResume;
@@ -114,11 +120,14 @@ public partial class SeriesPage : Page
     private int _localEpisodeCount;
 
     /// <param name="initialSeason">默认显示第几季（0 起，脚本截图用）。</param>
-    public SeriesPage(string itemId, int initialSeason = 0)
+    /// <param name="resumeItemId">首页 / 观看记录带来的那一集，进来优先选中它。</param>
+    public SeriesPage(string itemId, int initialSeason = 0, string? resumeItemId = null)
     {
         _itemId = itemId;
         _initialSeason = Math.Max(0, initialSeason);
+        _resumeItemId = resumeItemId;
         InitializeComponent();
+        EpisodeScroller.ScrollChanged += OnEpisodeScroll;
         Loaded += OnLoaded;
         ThemeService.Changed += OnThemeChanged;
         PageScroll.SizeChanged += (_, _) => UpdateHeroBackdrop();
@@ -332,10 +341,56 @@ public partial class SeriesPage : Page
                 .Select((s, i) => new SeasonChip(
                     s.Id,
                     string.IsNullOrWhiteSpace(s.Title) ? $"第 {s.SeasonNumber ?? i + 1} 季" : s.Title,
-                    i == start))
+                    i == start,
+                    s.SeasonNumber ?? i + 1))
                 .ToList();
 
+            _currentSeasonId = seasons[start].Id;
             UpdateSeasonPicker();
+
+            // Emby 支持按季 → 集号递归列出整部剧：一屏连续铺 S1E25 → S2E1。
+            // 别的源不认这组参数（仍返回季列表），检测不到单集就退回旧的一季一页。
+            var all = await Task.Run(() =>
+                    core.Children(_itemId, 1, EpisodePageSize, CrossSeasonQuery()))
+                .ConfigureAwait(true);
+
+            // 网络抖动时整剧查询偶尔会失败；失败一次就重试，别悄悄退回单季。
+            if (!all.Ok)
+            {
+                Trace.Write($"cross season retry id={_itemId} err={all.Error}");
+                await Task.Delay(250).ConfigureAwait(true);
+                all = await Task.Run(() =>
+                        core.Children(_itemId, 1, EpisodePageSize, CrossSeasonQuery()))
+                    .ConfigureAwait(true);
+            }
+
+            var allItems = all.Ok
+                ? all.Data?.Items ?? new List<MediaItemDto>()
+                : new List<MediaItemDto>();
+            var allTotal = all.Ok ? all.Data?.Total ?? allItems.Count : allItems.Count;
+
+            if (all.Ok && allItems.Any(k => k.Kind == "episode"))
+            {
+                Trace.Write($"cross season id={_itemId} ok={all.Ok} " +
+                            $"seasons={seasons.Count} eps={allItems.Count}/{allTotal} " +
+                            $"maxProgress={allItems.Select(i => i.Progress).DefaultIfEmpty(0).Max():P0}");
+                _crossSeason = true;
+                _episodesAreFlat = false;
+                _episodesError = null;
+                _episodesParentId = _itemId;
+                await RenderEpisodesAsync(allItems, allTotal).ConfigureAwait(true);
+
+                if (allItems.Count < allTotal)
+                {
+                    _ = FillEpisodesAsync(_itemId, 2);
+                }
+
+                return;
+            }
+
+            Trace.Write($"cross season unavailable id={_itemId} ok={all.Ok} " +
+                        $"err={all.Error} n={allItems.Count} " +
+                        $"kinds={string.Join(',', allItems.Select(i => i.Kind).Distinct())}");
             await LoadSeasonAsync(seasons[start].Id).ConfigureAwait(true);
             return;
         }
@@ -360,18 +415,21 @@ public partial class SeriesPage : Page
         _detail = snapshot.Detail;
         _localSeasonCount = snapshot.LocalSeasonCount;
         _localEpisodeCount = snapshot.LocalEpisodeCount;
+        _crossSeason = snapshot.CrossSeason;
         _episodesAreFlat = snapshot.Seasons.Count == 0;
-        _episodesParentId = snapshot.SeasonId ?? _itemId;
+        _episodesParentId = snapshot.CrossSeason ? _itemId : snapshot.SeasonId ?? _itemId;
 
         if (snapshot.Seasons.Count > 0)
         {
             var start = Math.Max(0, snapshot.Seasons.FindIndex(s => s.Id == snapshot.SeasonId));
+            _currentSeasonId = snapshot.SeasonId ?? snapshot.Seasons[start].Id;
             _seasonItems = snapshot.Seasons;
             _seasons = snapshot.Seasons
                 .Select((s, i) => new SeasonChip(
                     s.Id,
                     string.IsNullOrWhiteSpace(s.Title) ? $"第 {s.SeasonNumber ?? i + 1} 季" : s.Title,
-                    i == start))
+                    i == start,
+                    s.SeasonNumber ?? i + 1))
                 .ToList();
             UpdateSeasonPicker();
         }
@@ -397,6 +455,7 @@ public partial class SeriesPage : Page
         }
 
         _currentSeasonId = seasonId;
+        _crossSeason = false;
         StatusText.Text = "正在读取…";
         await LoadEpisodesAsync(seasonId).ConfigureAwait(true);
     }
@@ -414,10 +473,12 @@ public partial class SeriesPage : Page
         }
 
         _episodesParentId = parentId;
-        _rangeFrom = 0;
+        _activeSeason = 0;
+        _activeEpisode = 0;
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        var result = await Task.Run(() => core.Children(parentId, 1, EpisodePageSize))
+        var query = _crossSeason ? CrossSeasonQuery() : null;
+        var result = await Task.Run(() => core.Children(parentId, 1, EpisodePageSize, query))
             .ConfigureAwait(true);
 
         // 等待期间切了季：这一页是旧季的，晚到不能再覆盖新季（也不能写进详情缓存）。
@@ -472,7 +533,8 @@ public partial class SeriesPage : Page
             return false;
         }
 
-        var result = await Task.Run(() => core.Children(parentId, page, EpisodePageSize))
+        var query = _crossSeason ? CrossSeasonQuery() : null;
+        var result = await Task.Run(() => core.Children(parentId, page, EpisodePageSize, query))
             .ConfigureAwait(true);
         var items = result.Ok
             ? result.Data?.Items ?? new List<MediaItemDto>()
@@ -542,9 +604,19 @@ public partial class SeriesPage : Page
         EpisodeList.ItemsSource = _episodeTiles;
         EpisodeList.Visibility = _episodeTiles.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        // 有看到一半的集就接着看，否则从第 1 集开始。
+        // 首页 / 观看记录带来的那一集优先，哪怕进度是 0%；否则照旧找看到一半的集。
         // 阈值和 macOS 一致：≥99.5% 算看完，既不续播也不画进度条。
-        var resume = _episodeTiles.FirstOrDefault(t => t.Progress is > 0.01 and < 0.995);
+        EpisodeTile? resume = null;
+        if (_resumeItemId is { Length: > 0 } wanted)
+        {
+            resume = _episodeTiles.FirstOrDefault(t => t.Id == wanted);
+            if (resume is not null)
+            {
+                _resumeItemId = null;
+            }
+        }
+
+        resume ??= _episodeTiles.FirstOrDefault(t => t.Progress is > 0.01 and < 0.995);
 
         // 换季 / 重渲染：自动定位重新来一次。
         _didAutoScrollResume = false;
@@ -553,10 +625,26 @@ public partial class SeriesPage : Page
         if (_episodeTiles.Count > 0)
         {
             _playTargetId = resume?.Id ?? _episodeTiles[0].Id;
-            _resumeEpisode = resume?.Number ?? 0;
+            _resumeNumber = resume?.Number ?? 0;
+            _resumeEpisode = resume?.EpisodeNumber ?? 0;
+            _resumeSeason = resume?.SeasonNumber ?? 0;
+
+            if (_crossSeason)
+            {
+                _activeSeason = _resumeSeason > 0 ? _resumeSeason : _episodeTiles[0].SeasonNumber;
+                _activeEpisode = _resumeSeason == _activeSeason ? _resumeEpisode : 0;
+                SetActiveSeason(_activeSeason);
+            }
+            else
+            {
+                _activeSeason = _resumeSeason;
+                _activeEpisode = _resumeEpisode;
+            }
 
             EpisodeSection.Visibility = Visibility.Visible;
-            EpisodeCountText.Text = $"{_episodeTotal} 集";
+            EpisodeCountText.Text = _crossSeason
+                ? $"共 {_episodeTotal} 集"
+                : $"{_episodeTotal} 集";
             BuildRangeChips();
 
             // 未刮削目录没有季，按钮就退化成一行静态标题。
@@ -575,7 +663,11 @@ public partial class SeriesPage : Page
             // 没有子项：电影或单集，直接播自己。
             SeasonPickerText.Text = "全部剧集";
             SeasonPicker.IsEnabled = false;
+            _resumeNumber = 0;
             _resumeEpisode = 0;
+            _resumeSeason = 0;
+            _activeSeason = 0;
+            _activeEpisode = 0;
             EpisodeSection.Visibility = Visibility.Collapsed;
 
             if (_episodesError is not null)
@@ -624,26 +716,51 @@ public partial class SeriesPage : Page
                 continue;
             }
 
-            var number = EpisodeNumberOf(item);
-            if (number is not > 0)
+            var season = item.SeasonNumber ?? CurrentSeasonNumber();
+            var episode = EpisodeNumberOf(item);
+            int number;
+            string badge;
+
+            if (_crossSeason)
             {
-                var candidate = 1;
-                while (_episodeNumbers.Contains(candidate))
+                if (episode is not > 0)
                 {
-                    candidate++;
+                    episode = _episodeTiles
+                        .Where(t => t.SeasonNumber == season)
+                        .Select(t => t.EpisodeNumber)
+                        .DefaultIfEmpty(0)
+                        .Max() + 1;
                 }
-                number = candidate;
+
+                number = _episodeTiles.Count + 1;
+                badge = season > 0 ? $"S{season}E{episode:00}" : $"E{episode:00}";
+            }
+            else
+            {
+                if (episode is not > 0)
+                {
+                    var candidate = 1;
+                    while (_episodeNumbers.Contains(candidate))
+                    {
+                        candidate++;
+                    }
+                    episode = candidate;
+                }
+
+                number = episode.Value;
+                _episodeNumbers.Add(number);
+                badge = season > 0 ? $"S{season}E{number:00}" : $"E{number:00}";
             }
 
-            var value = number.Value;
-            _episodeNumbers.Add(value);
-
+            var localEpisode = episode.Value;
             var tile = new EpisodeTile
             {
-                Number = value,
+                Number = number,
+                SeasonNumber = season,
+                EpisodeNumber = localEpisode,
                 Id = item.Id,
-                Title = EpisodeTitle(item, value),
-                Badge = $"E{value:00}",
+                Title = EpisodeTitle(item, localEpisode),
+                Badge = badge,
                 Duration = FormatDuration(item.RuntimeSeconds),
                 RuntimeSeconds = item.RuntimeSeconds ?? 0,
                 Resolution = item.Resolution,
@@ -659,12 +776,20 @@ public partial class SeriesPage : Page
             };
             tile.UseGradient(tile.Id + tile.Title);
 
-            var index = _episodeTiles.Count;
-            while (index > 0 && _episodeTiles[index - 1].Number > value)
+            if (_crossSeason)
             {
-                index--;
+                // 服务器已按季 → 集号排好，直接追加，全剧序号自然递增。
+                _episodeTiles.Add(tile);
             }
-            _episodeTiles.Insert(index, tile);
+            else
+            {
+                var index = _episodeTiles.Count;
+                while (index > 0 && _episodeTiles[index - 1].Number > number)
+                {
+                    index--;
+                }
+                _episodeTiles.Insert(index, tile);
+            }
             fresh.Add(tile);
         }
 
@@ -682,13 +807,37 @@ public partial class SeriesPage : Page
         BuildRangeChips();
         Trace.Write($"episodes append n={fresh.Count} rows={_episodeTiles.Count}/{_episodeTotal}");
 
-        // 续播点可能正好落在后面这页里。
-        var resume = _episodeTiles.FirstOrDefault(t => t.Progress is > 0.01 and < 0.995);
+        // 首页 / 记录带来的那一集可能正好落在后面这页里，找到就优先。
+        EpisodeTile? resume = null;
+        if (_resumeItemId is { Length: > 0 } wanted)
+        {
+            resume = _episodeTiles.FirstOrDefault(t => t.Id == wanted);
+            if (resume is not null)
+            {
+                _resumeItemId = null;
+            }
+        }
+
+        // 已经有续播点（包括首页带来的 0% 集）时，补页不能把它改成别的集。
+        if (resume is null && _resumeNumber <= 0)
+        {
+            resume = _episodeTiles.FirstOrDefault(t => t.Progress is > 0.01 and < 0.995);
+        }
+
         if (resume is not null)
         {
             _playTargetId = resume.Id;
-            _resumeEpisode = resume.Number;
+            _resumeNumber = resume.Number;
+            _resumeEpisode = resume.EpisodeNumber;
+            _resumeSeason = resume.SeasonNumber;
+            _activeSeason = resume.SeasonNumber > 0 ? resume.SeasonNumber : _activeSeason;
+            _activeEpisode = resume.EpisodeNumber;
             MarkActiveEpisode(resume);
+            if (_crossSeason)
+            {
+                SetActiveSeason(_activeSeason);
+            }
+            BuildRangeChips();
             UpdatePlayButton();
             AutoScrollToResume();
         }
@@ -696,33 +845,38 @@ public partial class SeriesPage : Page
         await Task.WhenAll(fresh.Select(t => t.ApplyPosterAsync(t.PosterPath)));
     }
 
-    // —— 快捷选集：集数多时按 30 集一段 ——
-
-    private static int RangeStartOf(int number) => Math.Max(1, (number - 1) / RangeSize * RangeSize + 1);
+    // —— 快捷选集：每季单独按 100 集一段，不跨季累加 ——
 
     /// <summary>
-    /// 按当前集数铺「1-30 / 31-60 …」。高亮优先用用户点过的那段，
-    /// 没点过就跟续播点所在的那段（都没有就第一段）。
+    /// 只有某一季超过 100 集才铺区间；每个区间都用本季集号，
+    /// 不把上一季的集数加进来。49 集这种两季都不足 100 的剧直接隐藏。
     /// </summary>
     private void BuildRangeChips()
     {
-        var active = _rangeFrom > 0
-            ? RangeStartOf(_rangeFrom)
-            : _resumeEpisode > 0 ? RangeStartOf(_resumeEpisode) : 1;
-
         _rangeChips.Clear();
-        if (_episodeTotal > RangeSize)
+
+        var ranges = EpisodeRanges.Build(
+            _episodeTiles.Select(t => (t.SeasonNumber, t.EpisodeNumber)));
+
+        foreach (var range in ranges)
         {
-            for (var from = 1; from <= _episodeTotal; from += RangeSize)
-            {
-                var to = Math.Min(from + RangeSize - 1, _episodeTotal);
-                _rangeChips.Add(new EpisodeRangeChip(from, to, from == active));
-            }
+            _rangeChips.Add(new EpisodeRangeChip(
+                range.Season,
+                range.From,
+                range.To,
+                IsActiveRange(range.Season, range.From, range.To)));
         }
 
-        RangeRow.Visibility = _rangeChips.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        RangeRow.Visibility = _rangeChips.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         RangeRow.ItemsSource = null;
         RangeRow.ItemsSource = _rangeChips;
+    }
+
+    private bool IsActiveRange(int seasonNumber, int from, int to)
+    {
+        var season = _activeSeason > 0 ? _activeSeason : _resumeSeason;
+        var episode = _activeSeason > 0 ? _activeEpisode : _resumeEpisode;
+        return season == seasonNumber && episode >= from && episode <= to;
     }
 
     private async void OnRangeClick(object sender, MouseButtonEventArgs e)
@@ -736,35 +890,42 @@ public partial class SeriesPage : Page
         await JumpToRangeAsync(chip).ConfigureAwait(true);
     }
 
-    /// <summary>滚到这一段的第 1 集；还没拉到的页先补出来。</summary>
+    /// <summary>滚到这一季这一段的第 1 集；还没拉到的页先补出来。</summary>
     private async Task JumpToRangeAsync(EpisodeRangeChip chip)
     {
-        _rangeFrom = chip.From;
+        _activeSeason = chip.SeasonNumber;
+        _activeEpisode = chip.From;
         BuildRangeChips();
 
         var parentId = _episodesParentId;
-        var need = Math.Min(chip.To, _episodeTotal);
-        if (string.IsNullOrEmpty(parentId) || need <= 0)
+        if (string.IsNullOrEmpty(parentId))
         {
             return;
         }
 
-        if (_episodeTiles.Count < need)
+        EpisodeTile? target = _episodeTiles.FirstOrDefault(t =>
+            t.SeasonNumber == chip.SeasonNumber && t.EpisodeNumber >= chip.From);
+
+        while (target is null && _episodesParentId == parentId &&
+               _episodeTiles.Count < _episodeTotal)
         {
-            StatusText.Text = $"正在加载第 {chip.From}-{chip.To} 集…";
+            StatusText.Text = $"正在加载 {chip.Title}…";
+            var need = Math.Min(_episodeTotal, _episodeTiles.Count + EpisodePageSize);
             await EnsureEpisodesAsync(parentId, need).ConfigureAwait(true);
-            if (_episodesParentId == parentId)
+            if (_episodesParentId != parentId)
             {
-                StatusText.Text = string.Empty;
+                return;
             }
+
+            target = _episodeTiles.FirstOrDefault(t =>
+                t.SeasonNumber == chip.SeasonNumber && t.EpisodeNumber >= chip.From);
         }
 
-        if (_episodesParentId != parentId)
+        StatusText.Text = string.Empty;
+        if (target is not null)
         {
-            return;
+            ScrollEpisodeRowTo(target.Number);
         }
-
-        ScrollEpisodeRowTo(chip.From);
     }
 
     /// <summary>把「看到一半」的那一集标成 active（其余取消），集卡描边跟着变。</summary>
@@ -782,7 +943,7 @@ public partial class SeriesPage : Page
     /// </summary>
     private void AutoScrollToResume()
     {
-        if (_didAutoScrollResume || _resumeEpisode <= 0)
+        if (_didAutoScrollResume || _resumeNumber <= 0)
         {
             return;
         }
@@ -790,8 +951,8 @@ public partial class SeriesPage : Page
         _didAutoScrollResume = true;
         Dispatcher.InvokeAsync(() =>
         {
-            ScrollEpisodeRowTo(_resumeEpisode);
-            Trace.Write($"auto scroll resume E{_resumeEpisode}");
+            ScrollEpisodeRowTo(_resumeNumber);
+            Trace.Write($"auto scroll resume #{_resumeNumber} S{_resumeSeason}E{_resumeEpisode}");
         }, DispatcherPriority.Loaded);
     }
 
@@ -849,6 +1010,7 @@ public partial class SeriesPage : Page
             _currentSeasonId,
             _episodeItems.ToList(),
             _episodeTotal,
+            _crossSeason,
             _localSeasonCount,
             _localEpisodeCount,
             DateTime.UtcNow));
@@ -1106,10 +1268,12 @@ public partial class SeriesPage : Page
 
         RestartButton.IsEnabled = !string.IsNullOrEmpty(_playTargetId);
 
-        // 续播时把集号写出来，和详情页集卡的强调描边对得上；
-        // 时间紧跟在后面（`播放 第 20 集 01:53`）。
+        // 续播时把季集号写出来，和详情页集卡的强调描边对得上；
+        // 时间紧跟在后面（`播放 S1E18 01:53`）。
         var text = _resumeEpisode > 0
-            ? $"播放 第 {_resumeEpisode} 集"
+            ? _resumeSeason > 0
+                ? $"播放 S{_resumeSeason}E{_resumeEpisode:00}"
+                : $"播放 第 {_resumeEpisode} 集"
             : _episodesAreFlat ? "播放" : "从第 1 集开始";
 
         // 有进度就把时间也显示出来。
@@ -1153,12 +1317,10 @@ public partial class SeriesPage : Page
             return new List<PlayEpisode>();
         }
 
-        var season = _seasons.Count > 0 ? _seasons.FindIndex(c => c.Active) + 1 : 0;
-
         return tiles
             .Select(t => new PlayEpisode(
                 t.Id,
-                season > 0 ? $"S{season:00}{t.Badge}" : t.Badge,
+                t.Badge,
                 string.Join(" · ", new[] { t.Resolution, t.Duration }
                     .Where(part => !string.IsNullOrWhiteSpace(part))),
                 t.PosterPath,
@@ -1579,18 +1741,28 @@ public partial class SeriesPage : Page
             Trace.Write($"series play closed item={itemId}");
         }
 
-        await RefreshAfterPlaybackAsync().ConfigureAwait(true);
+        await RefreshAfterPlaybackAsync(itemId).ConfigureAwait(true);
     }
 
     /// <summary>
     /// 播放窗口关闭后刷新本页：服务端已经改了续播点 / 已观看状态，
     /// 不清缓存的话「继续观看」还指向播放前那一集。
     /// </summary>
-    private async Task RefreshAfterPlaybackAsync()
+    /// <param name="playedItemId">
+    /// 刚刚播放的那一集。进度回写有延迟，刷新时它可能还是 0%；
+    /// 用它作优先选中项，避免页面退回第一集。
+    /// </param>
+    private async Task RefreshAfterPlaybackAsync(string? playedItemId = null)
     {
         if (!IsLoaded)
         {
             return;
+        }
+
+        if (!string.IsNullOrEmpty(playedItemId))
+        {
+            _resumeItemId = playedItemId;
+            Trace.Write($"resume after play item={playedItemId}");
         }
 
         DetailCache.Drop(_itemId);
@@ -1611,6 +1783,26 @@ public partial class SeriesPage : Page
         SeasonPickerChevron.Visibility = _seasons.Count > 1
             ? Visibility.Visible
             : Visibility.Collapsed;
+    }
+
+    /// <summary>Emby 的整剧递归查询：只要单集，按季 → 集号排。</summary>
+    private static ListQuery CrossSeasonQuery() => new()
+    {
+        Kinds = { "episode" },
+        Sort = "episode",
+        Recursive = true,
+    };
+
+    /// <summary>当前季选择器对应的季号；没分季时返回 0。</summary>
+    private int CurrentSeasonNumber()
+    {
+        var chip = _seasons.FirstOrDefault(c => c.Active);
+        if (chip is not null && chip.SeasonNumber > 0)
+        {
+            return chip.SeasonNumber;
+        }
+
+        return _seasonItems.FirstOrDefault(s => s.Id == _currentSeasonId)?.SeasonNumber ?? 0;
     }
 
     private void OnSeasonPickerClick(object sender, RoutedEventArgs e)
@@ -1677,19 +1869,138 @@ public partial class SeriesPage : Page
 
     private async void OnSeasonMenuClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not MenuItem { Tag: string id } || id == _currentSeasonId)
+        if (sender is not MenuItem { Tag: string id })
         {
             return;
         }
 
-        foreach (var chip in _seasons)
+        var chip = _seasons.FirstOrDefault(c => c.Id == id);
+        if (chip is null)
         {
-            chip.Active = chip.Id == id;
+            return;
         }
 
-        UpdateSeasonPicker();
-        EpisodeScroller.ScrollToLeftEnd();
-        await LoadSeasonAsync(id).ConfigureAwait(true);
+        if (!_crossSeason)
+        {
+            // 非 Emby / 老的一季一页路径：仍然重新加载这一季。
+            if (id == _currentSeasonId)
+            {
+                return;
+            }
+
+            SetActiveSeason(chip.SeasonNumber);
+            EpisodeScroller.ScrollToLeftEnd();
+            await LoadSeasonAsync(id).ConfigureAwait(true);
+            return;
+        }
+
+        // 跨季连续列表：菜单只负责滚到该季第一集，不重新加载。
+        SetActiveSeason(chip.SeasonNumber);
+        await ScrollToSeasonAsync(chip).ConfigureAwait(true);
+    }
+
+    /// <summary>把季选择器切到某一季（菜单点击 / 横向滚动同步都走这里）。</summary>
+    private void SetActiveSeason(int seasonNumber)
+    {
+        if (seasonNumber <= 0)
+        {
+            return;
+        }
+
+        var active = _seasons.FirstOrDefault(c => c.SeasonNumber == seasonNumber);
+        if (active is null)
+        {
+            return;
+        }
+
+        var changed = _seasons.Any(c => c.Active && c.Id != active.Id);
+        foreach (var chip in _seasons)
+        {
+            chip.Active = ReferenceEquals(chip, active);
+        }
+
+        _currentSeasonId = active.Id;
+        if (changed || SeasonPickerText.Text != active.Title)
+        {
+            UpdateSeasonPicker();
+        }
+    }
+
+    /// <summary>滚到某一季第一集；还没加载到就按页补出来。</summary>
+    private async Task ScrollToSeasonAsync(SeasonChip chip)
+    {
+        var ordinal = FirstOrdinalOfSeason(chip.SeasonNumber);
+        if (ordinal <= 0 && _crossSeason)
+        {
+            StatusText.Text = $"正在加载{chip.Title}…";
+            while (ordinal <= 0 && _episodeTiles.Count < _episodeTotal)
+            {
+                var need = Math.Min(_episodeTotal, _episodeTiles.Count + EpisodePageSize);
+                await EnsureEpisodesAsync(_itemId, need).ConfigureAwait(true);
+                ordinal = FirstOrdinalOfSeason(chip.SeasonNumber);
+                if (_episodesParentId != _itemId)
+                {
+                    return;
+                }
+            }
+
+            StatusText.Text = string.Empty;
+        }
+
+        if (ordinal > 0)
+        {
+            ScrollEpisodeRowTo(ordinal);
+        }
+    }
+
+    /// <summary>某一季第一集在全剧行里的序号；还没加载到就是 0。</summary>
+    private int FirstOrdinalOfSeason(int seasonNumber) =>
+        _episodeTiles.FirstOrDefault(t => t.SeasonNumber == seasonNumber)?.Number ?? 0;
+
+    /// <summary>横向滚动时，季选择器和区间高亮跟着视口中线所在集卡切换。</summary>
+    private void OnEpisodeScroll(object sender, ScrollChangedEventArgs e)
+    {
+        if (_episodeTiles.Count == 0 || EpisodeScroller.ViewportWidth <= 0)
+        {
+            return;
+        }
+
+        var step = TileWidth + 18;
+        var center = EpisodeScroller.HorizontalOffset + EpisodeScroller.ViewportWidth / 2;
+        var index = (int)Math.Round((center - step / 2) / step);
+        index = Math.Clamp(index, 0, _episodeTiles.Count - 1);
+
+        var tile = _episodeTiles[index];
+        if (tile.SeasonNumber <= 0)
+        {
+            return;
+        }
+
+        var seasonChanged = tile.SeasonNumber != _activeSeason;
+        if (!seasonChanged && tile.EpisodeNumber == _activeEpisode)
+        {
+            return;
+        }
+
+        _activeSeason = tile.SeasonNumber;
+        _activeEpisode = tile.EpisodeNumber;
+
+        if (seasonChanged && _crossSeason && _seasons.Count > 1)
+        {
+            SetActiveSeason(tile.SeasonNumber);
+        }
+
+        if (_rangeChips.Count > 0)
+        {
+            var activeChip = _rangeChips.FirstOrDefault(c => c.Active);
+            var nextChip = _rangeChips.FirstOrDefault(c =>
+                c.SeasonNumber == tile.SeasonNumber &&
+                tile.EpisodeNumber >= c.From && tile.EpisodeNumber <= c.To);
+            if (!ReferenceEquals(activeChip, nextChip))
+            {
+                BuildRangeChips();
+            }
+        }
     }
 
     // —— 集横向行 ——
@@ -2585,17 +2896,19 @@ public partial class SeriesPage : Page
         ? TimeSpan.FromSeconds(seconds.Value).ToString(seconds >= 3600 ? @"h\:mm\:ss" : @"m\:ss")
         : "";
 
-    /// <summary>「1-30」这种快捷选集段的按钮数据。</summary>
+    /// <summary>「S2 1-100」这种快捷选集段的按钮数据；区间按季各算各的。</summary>
     private sealed class EpisodeRangeChip
     {
-        public EpisodeRangeChip(int from, int to, bool active)
+        public EpisodeRangeChip(int seasonNumber, int from, int to, bool active)
         {
+            SeasonNumber = seasonNumber;
             From = from;
             To = to;
             Active = active;
-            Title = $"{from}-{to}";
+            Title = seasonNumber > 0 ? $"S{seasonNumber} {from}-{to}" : $"{from}-{to}";
         }
 
+        public int SeasonNumber { get; }
         public int From { get; }
         public int To { get; }
         public string Title { get; }
@@ -2604,16 +2917,19 @@ public partial class SeriesPage : Page
 
     private sealed class SeasonChip
     {
-        public SeasonChip(string id, string title, bool active)
+        public SeasonChip(string id, string title, bool active, int seasonNumber)
         {
             Id = id;
             Title = title;
             Active = active;
+            SeasonNumber = seasonNumber;
         }
 
         public string Id { get; }
         public string Title { get; }
         public bool Active { get; set; }
+        /// <summary>服务器给的季号；跨季列表按它同步选择器。0 表示未知。</summary>
+        public int SeasonNumber { get; }
     }
 
     /// <summary>点头像进这个人的作品页。</summary>
@@ -2670,6 +2986,10 @@ public partial class SeriesPage : Page
         }
 
         public int Number { get; init; }
+        /// <summary>这一集自己的季号（0 表示未分季目录）。</summary>
+        public int SeasonNumber { get; init; }
+        /// <summary>这一集在本季里的集号；标题和续播显示用。</summary>
+        public int EpisodeNumber { get; init; }
         public string Id { get; init; } = "";
         public string Title { get; init; } = "";
         public string Badge { get; init; } = "";

@@ -328,6 +328,7 @@ impl EmbySource {
             let types = match kind.as_str() {
                 "tv" | "series" => vec!["Series"],
                 "movie" => vec!["Movie"],
+                "episode" => vec!["Episode"],
                 "folder" => vec!["Folder", "BoxSet", "CollectionFolder"],
                 _ => Vec::new(),
             };
@@ -341,7 +342,8 @@ impl EmbySource {
         // 库 / 分类页要穿过中间目录，直接取已经刮削好的媒体条目；文件夹分类
         // 仍只列直接目录。children() 用于剧集层级，始终保持直接子级。
         let folder_only = !opts.kinds.is_empty() && opts.kinds.iter().all(|kind| kind == "folder");
-        let recursive = mode == ListMode::Library && !folder_only;
+        // 详情页跨季列集显式要求递归；媒体库/分类页仍按原规则平铺。
+        let recursive = opts.recursive || (mode == ListMode::Library && !folder_only);
         if include_types.is_empty() && recursive {
             include_types.extend(["Movie", "Series", "Video", "MusicVideo", "Trailer"]);
         }
@@ -351,6 +353,8 @@ impl EmbySource {
             Some("added") => "DateCreated",
             Some("release") => "PremiereDate",
             Some("rating") => "CommunityRating",
+            // 整部剧的集按季、集号排，跨季连续列表靠它。
+            Some("episode") => "ParentIndexNumber,IndexNumber",
             _ => "SortName",
         };
 
@@ -370,6 +374,8 @@ impl EmbySource {
                 .into(),
             ),
             ("Fields", LIST_FIELDS.into()),
+            // 递归列集时 Emby 默认可能不带观看进度；续播高亮要靠它。
+            ("EnableUserData", "true".into()),
             ("EnableImages", "true".into()),
             ("ImageTypeLimit", "1".into()),
             ("EnableImageTypes", "Primary,Backdrop".into()),
@@ -472,6 +478,7 @@ impl EmbySource {
                     source_id: self.id.clone(),
                     series_title: d.series_name.clone().filter(|s| !s.is_empty()),
                     parent_id: d.parent_id.clone().filter(|s| !s.is_empty()),
+                    series_id: d.series_id.clone().filter(|s| !s.is_empty()),
                     season_number: d.parent_index_number.filter(|v| *v > 0),
                     episode_number: d.index_number.filter(|v| *v > 0),
                     poster_path: item.poster_path,
@@ -1334,6 +1341,8 @@ struct ItemDto {
     #[serde(default)]
     parent_id: Option<String>,
     #[serde(default)]
+    series_id: Option<String>,
+    #[serde(default)]
     series_name: Option<String>,
     #[serde(default)]
     season_name: Option<String>,
@@ -1628,6 +1637,7 @@ mod tests {
             "Name": "第 3 集",
             "Type": "Episode",
             "SeriesName": "某剧",
+            "SeriesId": "series-9",
             "IndexNumber": 3,
             "ParentIndexNumber": 1,
             "RunTimeTicks": 1500000000,
@@ -1654,6 +1664,7 @@ mod tests {
         assert_eq!(item.backdrop_path.as_deref(), Some("abc123/Backdrop/0"));
         assert_eq!(item.last_played, parse_iso8601_seconds("2026-11-19T12:00:00Z"));
         assert_eq!(item.parent_title.as_deref(), Some("某剧"));
+        assert_eq!(dto.series_id.as_deref(), Some("series-9"));
     }
 
     #[test]
@@ -1807,6 +1818,28 @@ mod tests {
         assert_eq!(param(&query, "IncludeItemTypes"), None);
         assert_eq!(param(&query, "GroupItemsIntoCollections"), None);
         assert_eq!(param(&query, "CollapseBoxSetItems"), None);
+    }
+
+    #[test]
+    fn whole_series_episodes_recurse_by_season_then_episode() {
+        let query = EmbySource::list_query(
+            "series-1",
+            1,
+            100,
+            &ListQuery {
+                kinds: vec!["episode".into()],
+                sort: Some("episode".into()),
+                recursive: true,
+                ..Default::default()
+            },
+            ListMode::Children,
+        );
+
+        assert_eq!(param(&query, "ParentId"), Some("series-1"));
+        assert_eq!(param(&query, "Recursive"), Some("true"));
+        assert_eq!(param(&query, "IncludeItemTypes"), Some("Episode"));
+        assert_eq!(param(&query, "SortBy"), Some("ParentIndexNumber,IndexNumber"));
+        assert_eq!(param(&query, "EnableUserData"), Some("true"));
     }
 
     #[test]

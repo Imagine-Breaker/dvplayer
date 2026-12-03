@@ -683,10 +683,13 @@ public sealed record ListQuery
     /// <summary>风格 id，来自 Genres()。</summary>
     public string? Genre { get; init; }
 
-    /// <summary>name / added / release / rating。</summary>
+    /// <summary>name / added / release / rating / episode。</summary>
     public string? Sort { get; init; }
 
     public bool Descending { get; init; }
+
+    /// <summary>是否穿过中间层级递归取子项（整部剧一次列出所有集）。</summary>
+    public bool Recursive { get; init; }
 }
 
 public sealed record GenreDto(string Id, string Title);
@@ -827,6 +830,8 @@ public sealed record PlayRecordDto(
     string SourceId,
     string? SeriesTitle,
     string? ParentId,
+    /// <summary>单集所属剧集 id：续播时用它打开剧集页并跨季拼选集。</summary>
+    string? SeriesId,
     int? SeasonNumber,
     int? EpisodeNumber,
     string? PosterPath,

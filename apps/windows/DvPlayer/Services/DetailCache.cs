@@ -11,6 +11,7 @@ public sealed record DetailSnapshot(
     string? SeasonId,
     List<MediaItemDto> Episodes,
     int EpisodesTotal,
+    bool CrossSeason,
     int LocalSeasonCount,
     int LocalEpisodeCount,
     DateTime At);
