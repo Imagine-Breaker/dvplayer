@@ -1263,6 +1263,44 @@ Android 的纯函数，`ImageDecodeTest` 3 条覆盖「取能覆盖显示宽度�
 "http://10.0.0.5:8005"]`，源卡片菜单里的「切换线路」也按新顺序列出。
 空剪贴板点「粘贴多行」不崩、不改列表。
 
+#### 7.9.11 续播位置与进度上报（2026-12-03）
+
+详情页显示「播放 第 22 集 00:20」，点进去却从 0 开始：起播位置只读本地
+`PlaybackMemory`，完全没看服务端 `play.positionSeconds`；播放中也不上报，
+服务端 `ts` 永远停在第一次写入的值。桌面版 `PlayerSession` 有完整链路
+（续播只读服务端、每 10 秒 `report`、关窗 `stop(flush:)`），手机端这次对齐：
+
+- **续播取较晚值**：本地 `PlaybackMemory.position(url)` 与服务端
+  `positionSeconds * 1000` 取 `maxOf`。本地按完整 URL 存、换线路 / 换设备就
+  对不上，服务端补这一块；服务端上报慢半拍时本地也不会回退。门槛 5 秒，
+  和桌面 `resumeThreshold` 一致。
+- **片尾从头播**：`model.durationMs`（`play.durationSeconds` →
+  `detail.runtimeSeconds` 兜底）不为 0 且位置落在片尾 5 秒内 → 0 起播，
+  和 `PlaybackMemory` 的 `END_MARGIN_MS` 一致；时长为 0 时不判断，等内核
+  报出时长后在 `PlaybackSession` 的 `pendingSeek` 里再兜一次。
+- **每 10 秒上报**：`PlaybackSession.reportProgress` 按
+  `REPORT_EVERY_MS = 10_000` 节流，位置没变不重复报；`close()` 补一次
+  `reportStopped`，用独立 scope，不随 `reportScope.cancel()` 丢掉。
+- **起播不覆盖续播点**：位置为 0 或 `pendingSeekMs > 0` 时不上报；消费
+  `pendingSeek` 的那次事件把节流时钟从 0 起算，避免把 1–999ms 的 seek 前
+  位置写成 0（对齐桌面「从 load 起算 10 秒」）。
+- **退出读写竞态**：`reportStopped` 的 Job 暴露给 `PlaybackHolder`，关播放
+  时 `join()` 落地后再发 `PlaybackEvents` 事件；详情页把 revision 当
+  `LaunchedEffect` 的 key 整页重取（对应桌面 `dvPlayerPlaybackClosed` →
+  `DetailCache.drop` + `load()`）。`PlaybackHolder.close()` 用 `closed`
+  标记幂等：返回键路径会 close 两次，第二次不能再提前发通知。
+- **退出快照兜底**：mpv 在 seek / EOF 瞬间 `duration` 会短暂为 0，
+  `snapshot()` 退到 `_state`（已含 `lastDurationMs`）；只有时长和位置同时
+  为 0 才回退位置，用户拖回开头（位置 0）照实保存。`save()` 在 `close()`
+  之后不再写，避免 `ON_STOP` 用关闭前的内核缓存把 0 盖回旧位置。
+
+**验证**（OnePlus NE2210，飞牛源，mpv 内核）：删本地记录、只有服务端 89 秒
+时起播 `续播位置 local=0 server=89000 -> 89000`；中途退出
+`上报进度 pos=90 → 100`、`上报停止 pos=101`，本地写 101700，再进从 101 秒
+续上；片尾记录命中 `nearEnd` 从头播；详情页 `播放` → 播到 06:09 退出 →
+变 `播放 06:09`，再进从 06:17 起（含缓冲）；片尾退出
+`上报停止 pos=6186 dur=6186`。单测 `:player` 35 条、`:ui-phone` 84 条 0 失败。
+
 ### 7.10 工程化（单测 / CI / 凭据 / 控制器）
 
 **单测**（纯 JVM，不依赖设备与 native）：

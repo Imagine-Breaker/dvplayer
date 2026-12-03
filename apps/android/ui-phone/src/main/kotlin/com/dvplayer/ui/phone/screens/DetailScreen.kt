@@ -32,6 +32,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,7 @@ import com.dvplayer.design.TabReserve
 import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.design.pressScale
 import com.dvplayer.ui.phone.data.PhoneRepository
+import com.dvplayer.ui.phone.data.PlaybackEvents
 import com.dvplayer.ui.phone.data.TrackLabels
 import com.dvplayer.ui.phone.data.TrackPrefs
 import com.dvplayer.ui.phone.ui.HeroBackdrop
@@ -140,8 +142,12 @@ private fun DetailBody(
     // 续播那一集的 id：集卡就靠它描边高亮（macOS 的 EpisodeCard.active）。
     var resumeEpisodeId by remember(itemId) { mutableStateOf<String?>(null) }
     var didAutoJumpEpisode by remember(itemId) { mutableStateOf(false) }
+    // 播放结束的版本号：播放中进度只写到服务端 / 本地，详情页这份是播放前的
+    // 快照。每 +1 就重取一次，让「播放 第 22 集 01:30」跟上真实进度
+    // （对齐桌面版的 dvPlayerPlaybackClosed → DetailCache.drop + load()）。
+    val playbackRevision by PlaybackEvents.revision.collectAsState()
 
-    LaunchedEffect(itemId) {
+    LaunchedEffect(itemId, playbackRevision) {
         runCatching { repo.detail(itemId) }
             .onSuccess { d ->
                 detail = d
@@ -149,6 +155,7 @@ private fun DetailBody(
                 watched = d.isWatched == true
 
                 // 选集：剧集先拿季，再拿这一季的集；单季（singleChildId）少走一步。
+                // 每次都重取：播放结束后集的 progress 变了，续播集要跟着换。
                 runCatching {
                     val first = d.singleChildId ?: d.id
                     val kids = repo.children(first, pageSize = 200).items

@@ -6,6 +6,7 @@ import com.dvplayer.core.PlaySource
 import com.dvplayer.player.EngineId
 import com.dvplayer.player.MediaSessionController
 import com.dvplayer.player.PlaybackForegroundService
+import com.dvplayer.ui.phone.data.PlaybackEvents
 import com.dvplayer.ui.phone.player.PlayerPlaybackState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +44,14 @@ object PlaybackHolder {
 
     /** 当前会话走的代理；同一个 URL 换了代理也要重建内核。 */
     private var currentProxy: String? = null
+
+    /**
+     * 是否已经真正退出过。[close] 在返回键路径上会被调两次（先 close 再 finish，
+     * `onDestroy` 里 `isFinishing` 又兜一次）：第二次 session 已经是 null，
+     * 不能再发一次「播放结束」——那会在第一次的「等上报落地再通知」之前
+     * 就触发详情页重取，读回旧的续播点。下一轮 [open] 建新会话时复位。
+     */
+    private var closed = false
 
     /**
      * 切内核时被「挂起」的旧会话。
@@ -128,6 +137,7 @@ object PlaybackHolder {
             allowSelfSigned = allowSelfSigned,
         )
         session = created
+        closed = false
         currentUrl = source.url
         currentProxy = proxyValue
 
@@ -243,6 +253,8 @@ object PlaybackHolder {
 
     /** 用户真正退出播放：存进度、停服务、释放内核。 */
     fun close() {
+        if (closed) return
+        closed = true
         ticker?.cancel()
         ticker = null
         scope?.cancel()
@@ -251,7 +263,15 @@ object PlaybackHolder {
         // MediaSession 也还挂着「正在播放」，系统面板会显示过期状态。
         mediaSession?.release()
         mediaSession = null
-        session?.close()
+        // 退出时那次「上报停止」的 Job：要等它落地再通知详情页刷新，否则
+        // 「回详情重取」和「写续播点」并发，网络慢时会读回旧的续播点
+        // （桌面版 PlayerWindow 关窗时也是先 await 上报再发通知）。
+        val stopReport = session?.let { s ->
+            // close 里要 JNI / 释放播放器，异常不能把整个退出路径带下去：退出通知
+            // 和后面的前台服务停止都还得做（挂起会话的关闭也是这么兜的）。
+            runCatching { s.close() }
+            s.stopReportJob
+        }
         session = null
         suspended?.let { runCatching { it.close() } }
         suspended = null
@@ -260,6 +280,23 @@ object PlaybackHolder {
         currentProxy = null
         lastState = null
         runCatching { PlaybackForegroundService.stop(AppContextHolder.get()) }
+        notifyPlaybackClosed(stopReport)
+    }
+
+    /**
+     * 上报落地后通知详情页「播放结束了」。
+     *
+     * 没有上报（位置 / 时长还是 0）就直接发：那种情况下服务端本来就没变化。
+     */
+    private fun notifyPlaybackClosed(stopReport: Job?) {
+        if (stopReport == null) {
+            PlaybackEvents.notifyPlaybackClosed()
+            return
+        }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { stopReport.join() }
+            PlaybackEvents.notifyPlaybackClosed()
+        }
     }
 }
 

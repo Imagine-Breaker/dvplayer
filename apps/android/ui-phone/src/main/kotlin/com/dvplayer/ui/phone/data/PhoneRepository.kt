@@ -365,6 +365,27 @@ class PhoneRepository(context: Context) {
         h.setWatched(itemId, watched)
     }
 
+    /**
+     * 上报播放进度。失败只记日志：网络抖动不该影响播放，也不该弹错。
+     *
+     * 桌面端每 10 秒上报一次、关窗时再报 stopped。服务端 `records()` /
+     * `play_source()` 的 `ts` 就是靠这个更新的——换线路后本地记录按 URL
+     * 对不上，续播点只能从服务端拿。
+     */
+    suspend fun reportProgress(itemId: String, positionSeconds: Long, durationSeconds: Long) =
+        withContext(Dispatchers.IO) {
+            val h = ensureHub() ?: return@withContext
+            runCatching { h.reportProgress(itemId, positionSeconds, durationSeconds) }
+                .onFailure { Log.w("DvRepo", "上报播放进度失败：${it.message}") }
+        }
+
+    suspend fun reportStopped(itemId: String, positionSeconds: Long, durationSeconds: Long) =
+        withContext(Dispatchers.IO) {
+            val h = ensureHub() ?: return@withContext
+            runCatching { h.reportStopped(itemId, positionSeconds, durationSeconds) }
+                .onFailure { Log.w("DvRepo", "上报播放停止失败：${it.message}") }
+        }
+
     // ---------------------------------------------------------------- 图片
 
     /**
