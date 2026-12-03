@@ -356,7 +356,7 @@
                         <Border Background="{Binding BadgeBackground}" CornerRadius="4"
                                 Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center"
                                 Visibility="{Binding BadgeVisibility}">
-                          <TextBlock Text="{Binding Badge}" FontSize="10.5"
+                          <TextBlock Text="{Binding Badge}" FontSize="11.5"
                                      Foreground="{Binding BadgeBrush}" />
                         </Border>
                       </StackPanel>

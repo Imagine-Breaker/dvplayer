@@ -108,7 +108,7 @@
                   <TextBlock Text="{Binding StatusText}" FontSize="12.5"
                              Foreground="{DynamicResource MutedBrush}" Margin="0,6,0,0"
                              TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
-                             MaxHeight="32" />
+                             MaxHeight="34" ToolTip="{Binding StatusText}" />
                 </StackPanel>
               </Border>
             </DataTemplate>

@@ -70,6 +70,13 @@ public partial class SettingsPage : Page
         CoreVersionText.Text = AppServices.Instance.CoreVersion ?? "未加载";
     }
 
+    private void OnSettingsScrollSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // 内容列最多 880：宽屏居中、窄屏占满。列上的 MaxWidth 只限制上限，
+        // 不会把整列居中，所以宽度按视口算，外层 Grid 用 Center 对齐。
+        SettingsContent.Width = Math.Min(880, Math.Max(0, e.NewSize.Width));
+    }
+
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         AppServices.Instance.ConnectionChanged -= OnConnectionChanged;

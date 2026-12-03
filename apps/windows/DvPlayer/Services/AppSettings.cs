@@ -145,6 +145,15 @@ public sealed class AppSettings
     /// <summary>MoviePilot API Token；媒体源里没有的推荐条目用它订阅。</summary>
     public string? MoviePilotToken { get; set; }
 
+    /// <summary>上次退出时的窗口尺寸与位置（DIP）。缺省 = 设计稿 1440×900 居中。</summary>
+    public double? WindowWidth { get; set; }
+    public double? WindowHeight { get; set; }
+    public double? WindowLeft { get; set; }
+    public double? WindowTop { get; set; }
+
+    /// <summary>上次退出时是否最大化。</summary>
+    public bool WindowMaximized { get; set; }
+
     public static string FilePath
     {
         get

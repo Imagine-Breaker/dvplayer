@@ -43,9 +43,11 @@
       </Border>
     </StackPanel>
 
-    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Hidden" Margin="0,18,0,0">
-      <!-- 内容列最多 880，左边留白由右边的星号列吃掉（Stretch + MaxWidth 会居中）。 -->
-      <Grid>
+    <ScrollViewer x:Name="SettingsScroll" Grid.Row="2" VerticalScrollBarVisibility="Hidden"
+                  Margin="0,18,0,0" SizeChanged="OnSettingsScrollSizeChanged">
+      <!-- 内容列最多 880：宽屏居中、窄屏占满（列上的 MaxWidth 只限制上限，
+           不会自己居中，宽度由 OnSettingsScrollSizeChanged 按视口宽设置）。 -->
+      <Grid x:Name="SettingsContent" HorizontalAlignment="Center">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*" MaxWidth="880" />
           <ColumnDefinition Width="Auto" />

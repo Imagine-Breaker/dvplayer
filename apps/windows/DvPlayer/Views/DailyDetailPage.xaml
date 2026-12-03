@@ -50,7 +50,7 @@
             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
               <Border Background="{DynamicResource AccentBrush}" CornerRadius="5" Padding="7,2"
                       VerticalAlignment="Center">
-                <TextBlock x:Name="SourceText" Text="豆瓣" FontSize="10.5" FontWeight="SemiBold"
+                <TextBlock x:Name="SourceText" Text="豆瓣" FontSize="11.5" FontWeight="SemiBold"
                            Foreground="{DynamicResource OnAccentBrush}" />
               </Border>
               <TextBlock x:Name="LoadingText" Text="正在读取资料…" Style="{StaticResource Caption}"

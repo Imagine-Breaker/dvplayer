@@ -31,6 +31,12 @@ public partial class MainWindow : FluentWindow
     private bool _trayTest;
 
     /// <summary>
+    /// 最近一次非最小化的状态。最小化后从任务栏「关闭窗口」退出时，
+    /// WindowState 已经是 Minimized，不能拿它判断上次是不是最大化。
+    /// </summary>
+    private WindowState _lastVisibleState = WindowState.Normal;
+
+    /// <summary>
     /// 截图 / 播放 / 各种 -- 自检都是「跑完就退」，不能被托盘留住。
     /// 正常双击启动没有命令行参数。
     /// </summary>
@@ -45,6 +51,15 @@ public partial class MainWindow : FluentWindow
         // 工作区只有 1000×600 多 DIP，窗口按原尺寸居中就会顶出屏幕上方，
         // 标题区和右上角的窗口按钮都点不到。启动时先收一次。
         FitToWorkArea();
+
+        // 2K 屏上 1440×900 只占中间一块：记住用户上次调好的尺寸 / 最大化状态。
+        // 放在 FitToWorkArea 之后：先保证能放得下，再套用保存值。
+        ApplySavedWindowBounds();
+
+        // 页面的 Loaded 早于窗口的 Loaded：这里先按当前 DPI 设一次海报解码比例，
+        // 否则第一屏海报会按 100% 请求；窗口落到目标屏后再在
+        // OnSourceInitialized / OnLoaded 里修正。
+        PosterLoader.DpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
 
         // v3.1 外壳：开合只认点击（☰ 胶囊 / 面板头部 ☰ / Ctrl+B），
         // 悬停不做预览展开——展开态一旦可被悬停收回，用户就找不到收回入口。
@@ -88,6 +103,9 @@ public partial class MainWindow : FluentWindow
         {
             source.AddHook(OnAppMessage);
         }
+
+        // 窗口已经在目标显示器上创建：按真实 DPI 修正海报解码比例。
+        PosterLoader.DpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
     }
 
     /// <summary>第二个实例启动后广播「把主窗口叫出来」，这里接住。</summary>
@@ -128,6 +146,72 @@ public partial class MainWindow : FluentWindow
         Height = size.Height;
     }
 
+    /// <summary>套用上次退出时的窗口尺寸 / 位置；没有记录就保持 XAML 的设计尺寸。</summary>
+    private void ApplySavedWindowBounds()
+    {
+        var settings = AppServices.Instance.Settings;
+
+        if (settings.WindowWidth is double width &&
+            settings.WindowHeight is double height)
+        {
+            // 只按主显示器工作区收拢：副屏上保存的尺寸 / 位置会被拉回主屏。
+            // 单屏笔记本是当前目标环境；多屏记忆要按保存矩形选显示器，
+            // 等真有多屏需求再做。
+            var area = SystemParameters.WorkArea;
+            Width = Math.Max(MinWidth,
+                Math.Min(width, Math.Max(320, area.Width - WindowMargin * 2)));
+            Height = Math.Max(MinHeight,
+                Math.Min(height, Math.Max(240, area.Height - WindowMargin * 2)));
+
+            if (settings.WindowLeft is double left && settings.WindowTop is double top)
+            {
+                // 显示器换了 / 拔了：位置收回工作区，别让窗口出现在屏幕外。
+                // CenterScreen 会在显示时重新居中，手动定位要改成 Manual。
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                Left = Math.Clamp(left, area.Left, Math.Max(area.Left, area.Right - Width));
+                Top = Math.Clamp(top, area.Top, Math.Max(area.Top, area.Bottom - Height));
+            }
+        }
+
+        // 先还原 Normal 尺寸 / 位置，再进入最大化：最大化状态下关闭时
+        // RestoreBounds 取的是这里设好的 Normal 矩形，顺序反了就会把设计稿
+        // 尺寸（1440×900）当成「还原尺寸」存下来。
+        if (settings.WindowMaximized)
+        {
+            WindowState = WindowState.Maximized;
+            // 窗口还没显示时 StateChanged 不一定发：显式记下，
+            // 「最大化启动 → 最小化 → 关闭」才不会丢最大化偏好。
+            _lastVisibleState = WindowState.Maximized;
+        }
+    }
+
+    /// <summary>退出 / 收进托盘时记下窗口尺寸与位置（自检不写，别污染真实配置）。</summary>
+    private void SaveWindowBounds()
+    {
+        if (SelfCheckRun)
+        {
+            return;
+        }
+
+        var bounds = WindowState == WindowState.Normal
+            ? new Rect(Left, Top, Width, Height)
+            : RestoreBounds;
+        if (bounds.Width < 320 || bounds.Height < 240)
+        {
+            return;
+        }
+
+        // 只看最近一次非最小化的状态：最小化后从任务栏关闭时 WindowState
+        // 可能已经是 Minimized，或者还没同步，都不能拿它判断最大化。
+        var settings = AppServices.Instance.Settings;
+        settings.WindowWidth = bounds.Width;
+        settings.WindowHeight = bounds.Height;
+        settings.WindowLeft = bounds.Left;
+        settings.WindowTop = bounds.Top;
+        settings.WindowMaximized = _lastVisibleState == WindowState.Maximized;
+        settings.Save();
+    }
+
     /// <summary>窗口四周留出的空隙（DIP），别贴死屏幕边缘和任务栏。</summary>
     private const double WindowMargin = 16;
 
@@ -146,6 +230,9 @@ public partial class MainWindow : FluentWindow
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        // 海报按物理像素请求：125% / 150% 缩放下载 / 解码得更大，显示不虚。
+        PosterLoader.DpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+
         // 托盘图标跟设置走：打开「关闭时最小化到托盘」就常驻。
         SyncTrayIcon();
 
@@ -3577,6 +3664,9 @@ public partial class MainWindow : FluentWindow
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
+        // 不管这次是真退出还是收进托盘，都把窗口尺寸 / 位置记下来。
+        SaveWindowBounds();
+
         if (_exiting || (SelfCheckRun && !_trayTest) ||
             !AppServices.Instance.Settings.CloseToTray)
         {
@@ -3626,6 +3716,13 @@ public partial class MainWindow : FluentWindow
 
     private void OnWindowStateChanged(object sender, EventArgs e)
     {
+        // 最小化不算：从任务栏「关闭窗口」退出时状态是 Minimized，
+        // 不能因此丢掉「上次最大化」的偏好。
+        if (WindowState != WindowState.Minimized)
+        {
+            _lastVisibleState = WindowState;
+        }
+
         if (MaximizeGlyph is null)
         {
             return;
@@ -3634,6 +3731,14 @@ public partial class MainWindow : FluentWindow
         var maximized = WindowState == WindowState.Maximized;
         MaximizeGlyph.Text = maximized ? "\uE923" : "\uE922";
         MaximizeButton.ToolTip = maximized ? "还原" : "最大化";
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        // 只影响后续的取图请求：已经解码好的图留在内存缓存里，
+        // 拖到别的缩放后旧图会一直用到下次进页面。
+        PosterLoader.DpiScale = newDpi.DpiScaleX;
     }
 
     /// <summary>

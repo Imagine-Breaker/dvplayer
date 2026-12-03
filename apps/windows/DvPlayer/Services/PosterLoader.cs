@@ -58,6 +58,12 @@ public static class PosterLoader
     private static readonly object Gate = new();
 
     /// <summary>
+    /// 界面 DPI 比例（1 = 100%）。调用方传的是 DIP 宽度，实际解码 / 服务端
+    /// 缩放要按物理像素来，125% / 150% 下才不会放大发虚。
+    /// </summary>
+    public static double DpiScale { get; set; } = 1;
+
+    /// <summary>
     /// 每个磁盘缓存文件一把锁。同一张海报会被不同解码宽度同时请求
     /// （Hero 底图 1280 + 海报卡 400），<see cref="Pending"/> 的 key 带宽度挡不住，
     /// 两个下载会抢同一个 <c>.img.part</c>，后到的那个报
@@ -80,7 +86,7 @@ public static class PosterLoader
         }
     }
 
-    /// <summary>内存里最多留多少张：翻几十页也不会一直涨。</summary>
+    /// <summary>100% 缩放下内存里最多留多少张；高 DPI 会按面积折算减少。</summary>
     private const int MemoryLimit = 240;
 
     /// <summary>磁盘缓存上限；只看写入时间，超出就丢最旧的。海报都是重新下得来的。</summary>
@@ -101,7 +107,11 @@ public static class PosterLoader
             MemoryOrder.Remove(key);
             MemoryOrder.AddLast(key);
 
-            while (MemoryOrder.Count > MemoryLimit)
+            // 高 DPI 下每张图按面积更大：按 DpiScale² 折算张数，
+            // 内存上限和 100% 时大致持平，别让 150% / 200% 涨到 GB 级。
+            var scale = Math.Clamp(DpiScale, 0.5, 4);
+            var limit = Math.Max(40, (int)Math.Round(MemoryLimit / (scale * scale)));
+            while (MemoryOrder.Count > limit)
             {
                 var oldest = MemoryOrder.First!.Value;
                 MemoryOrder.RemoveFirst();
@@ -218,8 +228,9 @@ public static class PosterLoader
     }
 
     /// <summary>
-    /// 取图。<paramref name="width"/> 是解码宽度：卡片 400 就够，
+    /// 取图。<paramref name="width"/> 是 DIP 宽度：卡片 400 就够，
     /// 详情页的横版背景要 1280，不然铺满窗口会糊。
+    /// 实际请求按 <see cref="DpiScale"/> 换成物理像素。
     /// </summary>
     public static Task<BitmapSource?> LoadAsync(string? posterPath, int width = 400)
     {
@@ -230,7 +241,9 @@ public static class PosterLoader
 
         ScheduleCleanup();
 
-        var key = $"{width}:{posterPath}";
+        var scale = Math.Clamp(DpiScale, 0.5, 4);
+        var pixels = Math.Max(1, (int)Math.Round(width * scale));
+        var key = $"{pixels}:{posterPath}";
 
         lock (Gate)
         {
@@ -244,7 +257,7 @@ public static class PosterLoader
                 return running;
             }
 
-            var task = Task.Run(() => LoadCoreAsync(posterPath, key, width));
+            var task = Task.Run(() => LoadCoreAsync(posterPath, key, pixels));
             Pending[key] = task;
             return task;
         }

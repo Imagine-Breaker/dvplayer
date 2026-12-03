@@ -35,7 +35,7 @@
             <!-- 来源 -->
             <Border VerticalAlignment="Top" HorizontalAlignment="Left" Margin="8"
                     Background="{DynamicResource OnImagePillBrush}" CornerRadius="5" Padding="6,2">
-              <TextBlock Text="{Binding Trend}" FontSize="10.5"
+              <TextBlock Text="{Binding Trend}" FontSize="11.5"
                          Foreground="{DynamicResource OnImageSecondaryBrush}" />
             </Border>
 
@@ -46,7 +46,7 @@
               <StackPanel Orientation="Horizontal">
                 <Ellipse Width="5" Height="5" Fill="{DynamicResource SuccessOnImageBrush}"
                          VerticalAlignment="Center" />
-                <TextBlock Text="在库" FontSize="10.5" FontWeight="SemiBold"
+                <TextBlock Text="在库" FontSize="11.5" FontWeight="SemiBold"
                            Foreground="{DynamicResource SuccessOnImageBrush}" Margin="4,0,0,0" />
               </StackPanel>
             </Border>
