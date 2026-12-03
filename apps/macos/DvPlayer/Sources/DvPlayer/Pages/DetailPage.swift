@@ -46,7 +46,8 @@ private struct SourceCard: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+            // 半透明：详情页的模糊横版图透一点上来，别切出一块死板的实色。
+            .background(Theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 10))
             .overlay {
                 RoundedRectangle(cornerRadius: 10)
                     .stroke(current ? Theme.accent : Theme.line.opacity(0.6),
