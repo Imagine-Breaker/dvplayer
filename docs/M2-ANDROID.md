@@ -1168,6 +1168,41 @@ seek——那时 seek 会被丢掉（实测位置不动、`duration` 却已经�
 剧 id 无记录、电影退回条目 id / 记录选取：当前集优先、季 id 用同季记录、
 无季上下文不误用空 parentId / 空标记 / 存储读写与空标记删除）。
 
+#### 7.9.8 图片加载与滚动性能（2026-12-03）
+
+源首页在 HBY 5502（Android 9）上滑几屏后会明显发卡，真机 `dumpsys meminfo`
+看到 Native Heap 涨到 **575 MB**、滚动时连续 `GC freed ... LOS objects`。
+原因是三处叠在一起：
+
+1. `PhoneRepository` 的图片 `LruCache(32 * 1024 * 1024)` 没重写 `sizeOf`，
+   Android 默认每张图记 1 个单位——等于**永不淘汰**，滑过的海报全留在内存里；
+2. 海报按服务器原图解码（横版图单张 4–12 MB），小卡片也解大图；
+3. hero 的 `progressiveFadeCover` 每次重新组合都重算一遍（80–250 ms），
+   `LazyColumn` 把滚出屏幕的 hero 释放后，滚回来正好又算一次。
+
+修法：
+
+| 位置 | 做法 |
+| --- | --- |
+| `PhoneRepository.images` | 重写 `sizeOf = byteCount`，32 MB 按真实字节淘汰 |
+| `PhoneRepository.bitmap(path, targetWidth)` | 按显示宽度算 `inSampleSize`（2 的幂）再解码；缓存键带目标宽度，hero 的大图和卡片的小图互不挤占 |
+| `RemoteImage` | `BoxWithConstraints` 拿到实际宽度传给仓库；占位渐变只在没有图时画，图到了不再多一层整块渐变 |
+| `HeroBackdrop` | 处理后的 hero 位图进 12 MB 的 `LruCache`（键含尺寸 / 渐隐起点 / 页面底色），滚回顶部直接复用 |
+| `pressScale` / `appearStagger` | `graphicsLayer` 只在按压 / 淡入动画期间挂，静止时摘掉，列表里不再每张卡常驻一层 |
+
+**验证**（HBY 5502，肥牛源）：
+
+- Native Heap：575 MB → **约 40–50 MB**（滚动全程稳定，不再有连续 GC 日志）；
+- 海报 / hero 清晰度肉眼无变化（海报按 2 的幂降到 ≥ 显示宽度）；
+- 上下滑 6 个来回，长帧从 500 ms 级降到 250 ms / 300 ms 级，主要落在 hero
+  可见时；hero 以下的列表段 99th 约 60 ms。该机设置页同样的注入滑动也有
+  30–50% 的 >16ms 帧，帧率统计受注入滑动影响较大，内存和长帧更有参考价值。
+
+**单测**：采样因子（`imageSampleSize`）和缓存键（`imageCacheKey`）抽成不依赖
+Android 的纯函数，`ImageDecodeTest` 3 条覆盖「取能覆盖显示宽度的最小 2 的幂」
+「宽度无效不采样」「不同目标宽度分键」。真正的 `BitmapFactory` 解码与内存曲线
+仍靠真机验证。
+
 ### 7.10 工程化（单测 / CI / 凭据 / 控制器）
 
 **单测**（纯 JVM，不依赖设备与 native）：

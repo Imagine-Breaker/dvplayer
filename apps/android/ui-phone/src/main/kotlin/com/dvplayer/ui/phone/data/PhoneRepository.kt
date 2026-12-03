@@ -85,7 +85,14 @@ class PhoneRepository(context: Context) {
     private var hubDirty = false
     private val hubLock = Mutex()
 
-    private val images = LruCache<String, Bitmap>(32 * 1024 * 1024)
+    /**
+     * 图片缓存按**字节**计数（32 MB）。之前只写 maxSize、没重写 [LruCache.sizeOf]，
+     * 默认每张图记 1 个「单位」——等于永远不淘汰，滑过的海报全留在内存里，
+     * 原生堆一路涨到几百 MB，GC 和纹理上传把滚动拖卡。
+     */
+    private val images = object : LruCache<String, Bitmap>(32 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
     private val imageLock = Mutex()
 
     // ---------------------------------------------------------------- 连接
@@ -350,19 +357,41 @@ class PhoneRepository(context: Context) {
      * 图片按 URL 缓存：Emby 的海报 URL 里带 token，同一个条目的 URL 是稳定的，
      * 所以 URL 当 key 比自己拼 `sourceId:itemId` 更省事。
      */
-    suspend fun bitmap(path: String?): Bitmap? {
+    /**
+     * 取图片位图。[targetWidth] 是显示宽度（像素）：会按它做 2 的幂降采样，
+     * 别为了 104dp 的海报解码一张 2000px 的原图——内存、GC、纹理上传都吃不消。
+     * 传 0 表示不降采样（播放页的剧照这类单张大图）。
+     *
+     * 缓存键带上目标宽度：同一张图在 hero（大）和卡片（小）各留一份，
+     * 避免小图被大图挤掉。
+     */
+    suspend fun bitmap(path: String?, targetWidth: Int = 0): Bitmap? {
         val trimmed = path?.takeIf { it.isNotBlank() } ?: return null
-        images.get(trimmed)?.let { return it }
+        val key = imageCacheKey(trimmed, targetWidth)
+        images.get(key)?.let { return it }
         return imageLock.withLock {
-            images.get(trimmed)?.let { return@withLock it }
+            images.get(key)?.let { return@withLock it }
             withContext(Dispatchers.IO) {
                 runCatching {
                     val src = resolveImage(trimmed) ?: return@runCatching null
                     val bytes = fetch(src) ?: return@runCatching null
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { images.put(trimmed, it) }
+                    decodeSampled(bytes, targetWidth)?.also { images.put(key, it) }
                 }.getOrNull()
             }
         }
+    }
+
+    /** 先读尺寸算 `inSampleSize`，再真正解码；目标宽度为 0 时按原图解码。 */
+    private fun decodeSampled(bytes: ByteArray, targetWidth: Int): Bitmap? {
+        if (targetWidth <= 0) return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        // 读不出尺寸（坏图 / 不认识的格式）就别再解一遍原图了。
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = imageSampleSize(bounds.outWidth, targetWidth)
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }
 
     private fun resolveImage(path: String): ImageSource? {
@@ -434,3 +463,21 @@ object PhoneRepoHolder {
     @Volatile
     var repo: PhoneRepository? = null
 }
+
+/**
+ * 目标显示宽度 → `BitmapFactory.Options.inSampleSize`（2 的幂）。
+ *
+ * 保证结果是「解码宽度仍 ≥ 目标宽度」的最小采样：1000 px 的图给 166 px 的卡
+ * 返回 4（250 px），给 720 px 的 hero 返回 1。宽度无效时退回 1（不采样）。
+ */
+internal fun imageSampleSize(sourceWidth: Int, targetWidth: Int): Int {
+    if (sourceWidth <= 0 || targetWidth <= 0) return 1
+    var sample = 1
+    while (sourceWidth / (sample * 2) >= targetWidth) sample *= 2
+    return sample
+}
+
+/** 图片缓存键：目标宽度不同要分开存，hero 的大图和卡片的小图互不挤占。 */
+internal fun imageCacheKey(path: String, targetWidth: Int): String =
+    if (targetWidth > 0) "$path@$targetWidth" else path
+

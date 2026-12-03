@@ -3,6 +3,7 @@ package com.dvplayer.ui.phone.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,25 +46,31 @@ fun RemoteImage(
 ) {
     val repo = LocalRepo.current
     val p = DvTheme.palette
-    var bitmap by remember(path) { mutableStateOf<android.graphics.Bitmap?>(null) }
 
-    LaunchedEffect(path) {
-        if (path == null) {
-            bitmap = null
-        } else {
-            bitmap = repo.bitmap(path)
+    BoxWithConstraints(modifier = modifier) {
+        // 用显示宽度给解码降采样：104dp 的海报不必解一张 2000px 的原图。
+        // 没有确定宽度（少见）时才按原图解码。
+        val targetPx = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+        var bitmap by remember(path, targetPx) { mutableStateOf<android.graphics.Bitmap?>(null) }
+
+        LaunchedEffect(path, targetPx) {
+            bitmap = if (path == null) null else repo.bitmap(path, targetPx)
         }
-    }
 
-    Box(
-        modifier = if (drawPlaceholder) {
-            modifier.background(Brush.linearGradient(listOf(p.surfaceAlt, p.surface)))
-        } else {
-            modifier
-        },
-    ) {
         if (bitmap == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            // 占位渐变只在没图时画：图加载完还留着这层，每帧多一次整块渐变绘制。
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (drawPlaceholder) {
+                            Modifier.background(Brush.linearGradient(listOf(p.surfaceAlt, p.surface)))
+                        } else {
+                            Modifier
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
                 DvGlyph(
                     glyph = DvGlyph.Media,
                     tint = p.faint.copy(alpha = 0.32f),
