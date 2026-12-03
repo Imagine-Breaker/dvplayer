@@ -158,7 +158,10 @@ struct LibrariesPage: View {
                         sectionBlock(section)
                     }
 
-                    if continueRecords.isEmpty, heroes.isEmpty, sections.isEmpty {
+                    // 首屏还没内容：连接中 / 正在读库时只留中间的加载动画，
+                    // 不要同时压一张「接入第一个媒体库」的引导卡。
+                    if continueRecords.isEmpty, heroes.isEmpty, sections.isEmpty,
+                       !loading, emptyHint == nil, !awaitingLibraries {
                         emptyArea
                             .padding(.top, 24)
                     }
@@ -170,9 +173,12 @@ struct LibrariesPage: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .overlay(alignment: .center) {
-                if loading && sections.isEmpty {
+                // 已经有内容（比如「继续观看」）就别在页面中间再浮一个转圈：
+                // 库行会自己补齐。只有整页真的空着时才显示加载 / 状态文字。
+                let nothingYet = continueRecords.isEmpty && heroes.isEmpty
+                if nothingYet, (loading || awaitingLibraries), sections.isEmpty {
                     ProgressView().controlSize(.large)
-                } else if sections.isEmpty, let hint = emptyHint {
+                } else if nothingYet, sections.isEmpty, let hint = emptyHint {
                     VStack(spacing: 10) {
                         if hint.spinner {
                             ProgressView().controlSize(.small)
@@ -189,6 +195,12 @@ struct LibrariesPage: View {
         min(520, max(320, viewport * 0.52))
     }
 
+    /// 源已连上、核心就绪，但这一轮的库列表还没读回来（`refresh()` 尚未结束）。
+    /// 这段时间首页应该显示加载动画，而不是「接入第一个媒体库」。
+    private var awaitingLibraries: Bool {
+        state.hasSources && state.core != nil && !state.librariesLoaded
+    }
+
     /// 首页还没内容时解释一下：连接中 / 这个源离线 / 读库失败 / 没有源。
     /// 不能只看 `core == nil`：多个源里只有一个离线时，core 仍然非空，
     /// 点那个离线源会得到一个空首页。
@@ -199,7 +211,8 @@ struct LibrariesPage: View {
 
         if state.core == nil {
             if !state.hasSources {
-                return ("还没有媒体源，去「服务器」添加一个。", false)
+                // 一个源都没有：页面中间的引导卡负责，不再叠一条状态文字。
+                return nil
             }
             if let error = state.coreError {
                 return (error, false)

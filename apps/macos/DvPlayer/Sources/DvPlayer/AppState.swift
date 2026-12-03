@@ -150,6 +150,9 @@ final class AppState: ObservableObject {
     /// 还在建连的源。卡片 / 侧栏据此显示「正在连接…」和灰点。
     @Published var pendingConnections: Set<String> = []
     @Published var libraries: [MediaLibrary] = []
+    /// 连接完成后的第一轮库列表是否已经读回来（成功或失败都算）。
+    /// 首页用它区分「还没读回来」和「真的一个库都没有」。
+    @Published private(set) var librariesLoaded = false
     @Published var records: [PlayRecord] = []
     @Published var favorites: [MediaItem] = []
     @Published var connecting = false
@@ -401,6 +404,8 @@ final class AppState: ObservableObject {
         }
 
         connecting = true
+        // 新一轮连接开始：库列表要等这一轮的 refresh() 读回来。
+        librariesLoaded = false
         defer {
             // 旧的一轮结束不能把新的一轮标成「已连完」。
             if generation == connectGeneration {
@@ -649,6 +654,8 @@ final class AppState: ObservableObject {
         } catch {
             coreError = "读取媒体库失败：\(error.localizedDescription)"
         }
+        // 成功 / 失败都算读过一轮：之后首页可以断定「真的没有库」或展示错误。
+        librariesLoaded = true
 
         do {
             records = try await core.records()
