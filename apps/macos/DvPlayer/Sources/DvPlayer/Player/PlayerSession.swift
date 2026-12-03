@@ -1641,6 +1641,9 @@ final class PlayerSession: ObservableObject {
         // @Published 不判等：鼠标每动一下就赋值会让整个播放页 body 重算。
         if !chromeVisible {
             chromeVisible = true
+            // 控制条回来时把光标也放出来：键盘操作（空格 / Esc）唤出控制条时
+            // 鼠标可能还没动，不能让它继续藏着。
+            NSCursor.setHiddenUntilMouseMoves(false)
         }
 
         // 连续移动每秒几十次：每次都 cancel + 新建 3 秒计时太浪费，
@@ -1658,6 +1661,9 @@ final class PlayerSession: ObservableObject {
             guard !Task.isCancelled else { return }
             guard let self, self.panel == .none, !self.isScrubbing else { return }
             self.chromeVisible = false
+            // 控制条收掉后光标也一起藏：鼠标再动时系统会自动恢复，
+            // 静止满 3 秒又走到这里重新藏。全屏 / 非全屏是同一套逻辑。
+            NSCursor.setHiddenUntilMouseMoves(true)
         }
     }
 
@@ -2213,6 +2219,9 @@ final class PlayerSession: ObservableObject {
         danmakuTask = nil
         hideTask?.cancel()
         toastTask?.cancel()
+
+        // 关窗时把可能藏起来的光标放出来，别把「光标不见了」留到详情页。
+        NSCursor.setHiddenUntilMouseMoves(false)
         loadTimeoutTask?.cancel()
         loadTimeoutTask = nil
         reportTimer?.invalidate()
