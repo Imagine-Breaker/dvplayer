@@ -135,7 +135,7 @@ public sealed class AppSettings
     /// 只影响 TMDB 的 API 与海报，豆瓣 / MoviePilot 不走它。</summary>
     public string? TmdbProxy { get; set; }
 
-    /// <summary>GitHub 加速代理前缀（如 https://v4.gh-proxy.com/）：更新包下载走它。
+    /// <summary>GitHub 加速代理前缀（如 https://v4.gh-proxy.org/）：更新包下载走它。
     /// 空 = 直连。缺省给默认代理，老配置也自动用上。</summary>
     public string? GithubProxy { get; set; } = UpdateProxy.Default;
 

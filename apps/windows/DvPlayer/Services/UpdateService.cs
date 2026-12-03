@@ -24,11 +24,11 @@ public sealed record UpdateCheckResult(
 
 /// <summary>
 /// GitHub 加速代理：拼在 GitHub 地址前面（如
-/// <c>https://v4.gh-proxy.com/https://github.com/...</c>）。空 = 直连。
+/// <c>https://v4.gh-proxy.org/https://github.com/...</c>）。空 = 直连。
 /// </summary>
 public static class UpdateProxy
 {
-    public const string Default = "https://v4.gh-proxy.com/";
+    public const string Default = "https://v4.gh-proxy.org/";
 
     public static string Normalize(string? raw)
     {

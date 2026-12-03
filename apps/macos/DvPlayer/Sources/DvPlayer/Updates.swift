@@ -1,4 +1,5 @@
 import Foundation
+import DvCore
 
 /// 项目主页与发布页：设置页「关于」里点得开，更新检查也读这里的 Releases。
 enum ProjectInfo {
@@ -19,9 +20,9 @@ enum ProjectInfo {
 }
 
 /// GitHub 加速代理：拼在 GitHub 地址前面（如
-/// `https://v4.gh-proxy.com/https://github.com/...`）。空 = 直连。
+/// `https://v4.gh-proxy.org/https://github.com/...`）。空 = 直连。
 enum UpdateProxy {
-    static let defaultValue = "https://v4.gh-proxy.com/"
+    static let defaultValue = AppSettings.defaultGithubProxy
 
     static func normalized(_ raw: String?) -> String {
         let value = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

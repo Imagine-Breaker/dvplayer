@@ -70,9 +70,13 @@ public struct AppSettings: Codable, Sendable {
     /// 每日推荐：TMDB v3 API Key。留空 = 只显示豆瓣热门。
     public var tmdbApiKey: String?
 
-    /// GitHub 加速代理前缀（如 `https://v4.gh-proxy.com/`）：更新包下载走它。
+    /// GitHub 加速代理的默认前缀。属性初始值、解码回退、设置页占位都引用它，
+    /// 别在几处各写一份地址，改默认值时漏一处。
+    public static let defaultGithubProxy = "https://v4.gh-proxy.org/"
+
+    /// GitHub 加速代理前缀（如 `https://v4.gh-proxy.org/`）：更新包下载走它。
     /// 空字符串 = 直连。缺省给默认代理，老配置也自动用上。
-    public var githubProxy: String? = "https://v4.gh-proxy.com/"
+    public var githubProxy: String? = AppSettings.defaultGithubProxy
 
     /// TMDB 专用代理（如 `http://127.0.0.1:7897`）。留空跟随系统代理；
     /// 只影响 TMDB 的 API 与海报，豆瓣 / MoviePilot 不走它。
@@ -122,7 +126,7 @@ public struct AppSettings: Codable, Sendable {
         // 缺键（老配置）补默认代理；显式 null / 空串都表示直连。
         githubProxy = c.contains(.githubProxy)
             ? try c.decodeIfPresent(String.self, forKey: .githubProxy)
-            : "https://v4.gh-proxy.com/"
+            : AppSettings.defaultGithubProxy
         tmdbProxy = try c.decodeIfPresent(String.self, forKey: .tmdbProxy)
         moviePilotUrl = try c.decodeIfPresent(String.self, forKey: .moviePilotUrl)
         moviePilotToken = try c.decodeIfPresent(String.self, forKey: .moviePilotToken)
