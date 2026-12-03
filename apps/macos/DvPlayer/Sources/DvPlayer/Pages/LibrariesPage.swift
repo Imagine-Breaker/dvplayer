@@ -57,6 +57,15 @@ struct LibrariesPage: View {
     /// 截图巡检：`DVPLAYER_HERO_HOVER=1` 强制显示横幅左右箭头（平时只在悬停时出现）。
     @State private var heroHovering =
         ProcessInfo.processInfo.environment["DVPLAYER_HERO_HOVER"] == "1"
+    /// 箭头是否显示。和 `heroHovering` 分开：鼠标离开横幅后**延迟**再隐藏，
+    /// 父级 onHover 因子按钮插入 / 移出闪一下 false 时，箭头不会当场消失。
+    @State private var heroArrowsVisible =
+        ProcessInfo.processInfo.environment["DVPLAYER_HERO_HOVER"] == "1"
+    /// 鼠标就在箭头上时也算「悬停」，这是最可靠的保持条件。
+    @State private var heroLeftArrowHovering = false
+    @State private var heroRightArrowHovering = false
+    /// 延迟隐藏箭头的任务：新的 hover 进来时取消上一次。
+    @State private var heroHideTask: Task<Void, Never>?
     /// 这份页面状态属于哪个范围：切源时要把详情 / 网格清掉。
     @State private var loadedScopeKey: String?
     /// 上次加载时的连接代号：重连后库数据要重新拉。
@@ -398,14 +407,35 @@ struct LibrariesPage: View {
                 .padding(.bottom, 14)
             }
 
-            // 箭头用 position 精确落在左右边缘：只有 40×40 按钮参与命中。
-            // 以前用 overlay / HStack+Spacer，容器会连中间空白一起吃掉点击，
-            // 悬停时点海报 / 文字 / 空白都进不了详情。
-            if heroHovering && heroes.count > 1 {
+            // 箭头常驻在视图树里，只用 opacity / 命中开关控制显隐。
+            // 以前是 `if 悬停 { 插入 Button }`：鼠标靠近时插入视图会重建
+            // tracking area，父级 onHover 随即收到 false，箭头刚出现就消失，
+            // 左侧那颗根本够不到。常驻后视图身份稳定，悬停不再被打断。
+            //
+            // 常驻必须配三条约束，否则会吃掉横幅点击 / 留下不可见焦点：
+            // 1. 标签用 `.contentShape(Circle())`，命中区只留 40×40 圆钮；
+            // 2. 隐藏时 `.allowsHitTesting(false)`，彻底退出鼠标命中；
+            // 3. 隐藏时 `.accessibilityHidden(true)`，别让 VoiceOver /
+            //    全键盘聚焦到看不见的按钮（条件渲染时本来不在树里）。
+            if heroes.count > 1 {
                 bannerArrow("chevron.left") { stepHero(-1) }
+                    .onHover { hovering in
+                        heroLeftArrowHovering = hovering
+                        hovering ? showHeroArrows() : scheduleHeroArrowsHide()
+                    }
                     .position(x: 36, y: geo.size.height / 2)
+                    .opacity(heroArrowsVisible ? 1 : 0)
+                    .allowsHitTesting(heroArrowsVisible)
+                    .accessibilityHidden(!heroArrowsVisible)
                 bannerArrow("chevron.right") { stepHero(1) }
+                    .onHover { hovering in
+                        heroRightArrowHovering = hovering
+                        hovering ? showHeroArrows() : scheduleHeroArrowsHide()
+                    }
                     .position(x: geo.size.width - 36, y: geo.size.height / 2)
+                    .opacity(heroArrowsVisible ? 1 : 0)
+                    .allowsHitTesting(heroArrowsVisible)
+                    .accessibilityHidden(!heroArrowsVisible)
             }
             }
         }
@@ -417,8 +447,48 @@ struct LibrariesPage: View {
             NSLog("[HeroTap] banner")
             openHero()
         }
-        .onHover { heroHovering = $0 }
+        .onHover { hovering in
+            heroHovering = hovering
+            hovering ? showHeroArrows() : scheduleHeroArrowsHide()
+        }
+        .onDisappear {
+            heroHideTask?.cancel()
+            heroHideTask = nil
+            // 离开页面（进详情 / 库网格）时复位：延迟隐藏的任务被取消后，
+            // 若不复位，`heroArrowsVisible` 会停在 true，回到首页箭头一直亮着。
+            // `DVPLAYER_HERO_HOVER=1` 是自检强制显示，复位回它的值。
+            let forced = ProcessInfo.processInfo.environment["DVPLAYER_HERO_HOVER"] == "1"
+            heroArrowsVisible = forced
+            heroHovering = forced
+            heroLeftArrowHovering = false
+            heroRightArrowHovering = false
+        }
         .animation(.easeInOut(duration: 0.45), value: heroIndex)
+    }
+
+    /// 箭头立刻显示（鼠标进横幅 / 进箭头）。
+    private func showHeroArrows() {
+        heroHideTask?.cancel()
+        heroHideTask = nil
+        if !heroArrowsVisible {
+            heroArrowsVisible = true
+            NSLog("[HeroArrows] show")
+        }
+    }
+
+    /// 延迟隐藏：鼠标刚离开横幅时父级可能还会闪 true，留 260ms 观察窗，
+    /// 期间鼠标若落到箭头上（onHover true）就取消这次隐藏。
+    private func scheduleHeroArrowsHide() {
+        heroHideTask?.cancel()
+        heroHideTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 260_000_000)
+            guard !Task.isCancelled else { return }
+            guard !heroHovering, !heroLeftArrowHovering, !heroRightArrowHovering else { return }
+            if heroArrowsVisible {
+                heroArrowsVisible = false
+                NSLog("[HeroArrows] hide")
+            }
+        }
     }
 
     /// 左侧竖版海报卡：整张海报等比装进，不裁切（参考图的做法）。
@@ -531,6 +601,8 @@ struct LibrariesPage: View {
                 .foregroundStyle(Theme.onImageText)
                 .frame(width: 40, height: 40)
                 .background(Theme.onImagePillBg, in: Circle())
+                // 命中区严格等于圆钮：`.position` 之后别让按钮的布局框扩大。
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
     }

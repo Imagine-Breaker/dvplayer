@@ -243,6 +243,9 @@ private struct RailView: View {
             }
             .frame(width: Theme.railExpandedWidth)
             .clipped()
+            // 纯装饰：镜像副本比面板宽 120px（给模糊采样留余量），clipped 只裁
+            // 绘制不改命中，溢出段会压住正文左缘（详情页返回按钮）的点击。
+            .allowsHitTesting(false)
         }
         .overlay(alignment: .trailing) {
             Rectangle()

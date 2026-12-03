@@ -437,6 +437,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
 
+            // `DVPLAYER_HOVER="x,y;x2,y2"`：只移鼠标、不点击。用来验证
+            // 「鼠标从左往右 / 从中间往左移动时，横幅箭头会不会刚出现就消失」。
+            // 多个点用分号分隔，依次移动，中间留出 SwiftUI 更新 hover 的时间。
+            if let spec = env["DVPLAYER_HOVER"] {
+                for part in spec.split(separator: ";") {
+                    await Self.hover(in: String(part))
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                }
+                try? await Task.sleep(nanoseconds: 800_000_000)
+            }
+
             // `DVPLAYER_TAP="x,y"`：滚动之后在窗口里合成一次点击（左上角原点），
             // 用来验证「点画面进详情 / 点底部条续播」这种命中区拆分。
             // 多个坐标用分号隔开（`x,y;x2,y2`）：依次点击，中间留出页面切换时间，
@@ -865,6 +876,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSApp.terminate(nil)
             }
         }
+    }
+
+    /// 只把鼠标移到窗口里的某个点（左上角原点），不点击。
+    /// 供 `DVPLAYER_HOVER` 验证悬停态：横幅箭头是否稳定出现在鼠标下。
+    @MainActor
+    static func hover(in spec: String) async {
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
+              let view = window.contentView else {
+            NSLog("[Hover] 找不到窗口")
+            return
+        }
+
+        let parts = spec.split(separator: ",").compactMap { Double($0) }
+        guard parts.count == 2 else {
+            NSLog("[Hover] 坐标格式应为 x,y")
+            return
+        }
+
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        for _ in 0..<20 where !window.isKeyWindow {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+
+        let point = NSPoint(x: parts[0], y: view.bounds.height - parts[1])
+        let screenPoint = window.convertPoint(toScreen: point)
+        let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+        let cgPoint = CGPoint(x: screenPoint.x, y: mainHeight - screenPoint.y)
+
+        // 走系统级鼠标移动（和真人移动一样），而不是只往窗口里塞事件：
+        // tracking area 对「窗口内合成事件」的反应和真实鼠标不同，验证不准。
+        window.acceptsMouseMovedEvents = true
+        CGWarpMouseCursorPosition(cgPoint)
+        if let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                              mouseCursorPosition: cgPoint, mouseButton: .left) {
+            move.post(tap: .cghidEventTap)
+        }
+        NSLog("[Hover] at \(parts[0]),\(parts[1]) point=\(point) cg=\(cgPoint)")
     }
 
     /// 在窗口里合成一次点击（参数按左上角原点给），不退出进程，
