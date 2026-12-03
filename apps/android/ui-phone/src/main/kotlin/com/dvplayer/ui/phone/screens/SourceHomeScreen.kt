@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -149,8 +150,16 @@ fun SourceHomeScreen(
             val heroHeight =
                 if (window.compact) 392.dp else (window.width * 0.58f).coerceIn(340.dp, 520.dp)
             // 源里没有带图的条目（本地目录常见）时别留一整屏空白：只留一条
-            // 放返回键和源名的窄栏，下面的列表整体上移。
-            val heroPresent = hero != null
+            // 放返回键和源名的窄栏，下面的列表整体上移。首屏数据回来前先按
+            // 正常高度铺骨架，免得一进来只有一条细缝。
+            val heroPresent = hero != null || !loaded
+            // 首屏数据回来前后 hero 会从骨架高度收到 96dp（没有带图条目时），
+            // 直接跳会像页面塌了一下；过渡一下。
+            val heroSlotHeight by animateDpAsState(
+                targetValue = if (heroPresent) heroHeight else 96.dp,
+                animationSpec = tween(220),
+                label = "heroSlotHeight",
+            )
             // Ken Burns：每换一张图，从 1.0 在 6.5 秒里慢慢推到 1.045。只给 hero，
             // 列表不动——低端机上整屏缩放会掉帧。换图时归位，所以看不到回弹。
             val kenBurns = remember { Animatable(1f) }
@@ -161,7 +170,7 @@ fun SourceHomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (heroPresent) heroHeight else 96.dp)
+                    .height(heroSlotHeight)
                     .clipToBounds()
                     // 左右滑动切换 hero：左滑下一张、右滑上一张。
                     // 用横向拖拽而不是 Pager，是因为这块已经有 Crossfade + Ken Burns
@@ -428,89 +437,97 @@ fun SourceHomeScreen(
             }
         }
 
-        if (watches.isNotEmpty()) {
-            item {
-                SectionHeader(
-                    "继续观看",
-                    trailing = if (watches.size > 2) "全部 ${watches.size} 个" else null,
-                    modifier = Modifier.padding(top = 14.dp, bottom = 8.dp),
-                )
-            }
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    itemsIndexed(watches, key = { _, it -> it.itemId }) { index, record ->
-                        WideCard(
-                            record = record,
-                            modifier = Modifier.appearStagger(index, maxIndex = 4),
-                            // 和桌面一致：点卡进详情（剧集用 parentId 回到整部剧），
-                            // 想看就点详情里的播放。
-                            onClick = { onOpenDetail(record.parentId ?: record.itemId) },
-                        )
+        if (!loaded) {
+            // 首屏数据（继续观看 / 我的媒体 / 每库第一行）要按库逐个请求，
+            // 慢的时候会空好几秒：先按真实版式铺骨架，数据回来位置不跳。
+            item { HomeSkeleton(libs) }
+        } else {
+            if (watches.isNotEmpty()) {
+                item {
+                    SectionHeader(
+                        "继续观看",
+                        trailing = if (watches.size > 2) "全部 ${watches.size} 个" else null,
+                        modifier = Modifier.padding(top = 14.dp, bottom = 8.dp),
+                    )
+                }
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(watches, key = { _, it -> it.itemId }) { index, record ->
+                            WideCard(
+                                record = record,
+                                modifier = Modifier.appearStagger(index, maxIndex = 4),
+                                // 和桌面一致：点卡进详情（剧集用 parentId 回到整部剧），
+                                // 想看就点详情里的播放。
+                                onClick = { onOpenDetail(record.parentId ?: record.itemId) },
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        if (libs.isNotEmpty()) {
-            item {
-                SectionHeader(
-                    "我的媒体",
-                    modifier = Modifier.padding(top = 15.dp, bottom = 8.dp),
-                )
-            }
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    items(libs, key = { it.id }) { lib ->
-                        LibraryCard(
-                            title = lib.title,
-                            arts = libArts[lib.id].orEmpty(),
-                            onClick = { onOpenCategory(lib.id, lib.title) },
-                        )
+            if (libs.isNotEmpty()) {
+                item {
+                    SectionHeader(
+                        "我的媒体",
+                        modifier = Modifier.padding(top = 15.dp, bottom = 8.dp),
+                    )
+                }
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        items(libs, key = { it.id }) { lib ->
+                            LibraryCard(
+                                title = lib.title,
+                                arts = libArts[lib.id].orEmpty(),
+                                onClick = { onOpenCategory(lib.id, lib.title) },
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        // 每个库一行（参考图里的「影视 2416 ›」）：不再放一条笼统的「最近添加」。
-        libs.forEach { lib ->
-            val row = libRows[lib.id].orEmpty()
-            if (row.isEmpty()) return@forEach
-            val count = repo.counts[lib.id]?.takeIf { it > 0 } ?: row.size.toLong()
+            // 每个库一行（参考图里的「影视 2416 ›」）：不再放一条笼统的「最近添加」。
+            libs.forEach { lib ->
+                val row = libRows[lib.id].orEmpty()
+                if (row.isEmpty()) return@forEach
+                val count = repo.counts[lib.id]?.takeIf { it > 0 } ?: row.size.toLong()
 
-            item(key = "lib-header-${lib.id}") {
-                SectionHeader(
-                    cleanTitle(lib.title),
-                    trailing = "$count ›",
-                    onTrailing = { onOpenCategory(lib.id, lib.title) },
-                    modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-                )
-            }
-            item(key = "lib-row-${lib.id}") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    itemsIndexed(row, key = { _, it -> it.id }) { index, item ->
-                        PosterCard(
-                            item = item,
-                            onClick = { onOpenDetail(item.id) },
-                            modifier = Modifier.appearStagger(index),
-                        )
+                item(key = "lib-header-${lib.id}") {
+                    SectionHeader(
+                        cleanTitle(lib.title),
+                        trailing = "$count ›",
+                        onTrailing = { onOpenCategory(lib.id, lib.title) },
+                        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+                    )
+                }
+                item(key = "lib-row-${lib.id}") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(row, key = { _, it -> it.id }) { index, item ->
+                            PosterCard(
+                                item = item,
+                                onClick = { onOpenDetail(item.id) },
+                                modifier = Modifier.appearStagger(index),
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        if (loaded && heroes.isEmpty()) {
-            item {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    Text("这个源里还没有内容", style = DvType.Caption, color = p.faint)
+            // 「这个源里还没有内容」只在真的任何一行都没有内容时出现：
+            // 本地源常常没有带图的条目（heroes 为空），但列表里是有东西的。
+            if (watches.isEmpty() && libRows.values.all { it.isEmpty() }) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                        Text("这个源里还没有内容", style = DvType.Caption, color = p.faint)
+                    }
                 }
             }
         }
@@ -574,6 +591,114 @@ private fun LibraryCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+/**
+ * 源首页首屏骨架：继续观看 / 我的媒体 / 每个库一行，尺寸和真实卡片一致。
+ *
+ * [libs] 是连接源时已经拿到的，用来决定铺几行；还没拿到就铺一行泛型。
+ * 每块都用 [DvSkeleton]（呼吸明暗），数据回来时排版不跳。
+ */
+@Composable
+private fun HomeSkeleton(libs: List<MediaLibrary>) {
+    Column(Modifier.fillMaxWidth()) {
+        // 继续观看：16:9 大卡，和 WideCard 同宽。
+        SkeletonSectionTitle(Modifier.padding(top = 14.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = DvSpace.Gutter),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            repeat(2) { SkeletonWideCard() }
+        }
+
+        // 我的媒体：和 LibraryCard 同尺寸（232×126）。
+        SkeletonSectionTitle(Modifier.padding(top = 15.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = DvSpace.Gutter),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            repeat(2) {
+                DvSkeleton(
+                    Modifier
+                        .width(232.dp)
+                        .height(126.dp),
+                    corner = 14.dp,
+                )
+            }
+        }
+
+        // 每库一行：有些源库很多，骨架只铺前两行，剩下的等数据回来再出。
+        val rows = libs.size.coerceIn(1, 2)
+        repeat(rows) {
+            SkeletonSectionTitle(Modifier.padding(top = 16.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = DvSpace.Gutter),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                repeat(5) { SkeletonPoster() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkeletonSectionTitle(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .padding(horizontal = DvSpace.Gutter)
+            .padding(bottom = 8.dp),
+    ) {
+        DvSkeleton(
+            Modifier
+                .width(84.dp)
+                .height(15.dp),
+            corner = 5.dp,
+        )
+    }
+}
+
+@Composable
+private fun SkeletonWideCard() {
+    Column(Modifier.width(200.dp)) {
+        DvSkeleton(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f),
+            corner = 10.dp,
+        )
+        DvSkeleton(
+            Modifier
+                .padding(top = 8.dp)
+                .fillMaxWidth(0.7f)
+                .height(10.dp),
+            corner = 4.dp,
+        )
+    }
+}
+
+@Composable
+private fun SkeletonPoster() {
+    Column(Modifier.width(104.dp)) {
+        DvSkeleton(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f),
+            corner = DvSpace.PosterRadius,
+        )
+        DvSkeleton(
+            Modifier
+                .padding(top = 8.dp)
+                .fillMaxWidth(0.72f)
+                .height(10.dp),
+            corner = 4.dp,
+        )
     }
 }
 

@@ -37,6 +37,16 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
+ * 首页 hero 处理结果的缓存（按字节计 12 MB）：progressiveFadeCover 要逐行
+ * 模糊混合，一张 720×637 的图要几十到两百多毫秒。LazyColumn 把滚出屏幕的
+ * hero 释放后，滚回来会重新组合，没有这层缓存就会再算一遍——上下滑动时
+ * 正好卡在这里。8 张候选 × ~1.8 MB 也放得下几张。
+ */
+private val fadeImages = object : android.util.LruCache<String, ImageBitmap>(12 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+}
+
+/**
  * 详情 / 首页的大图背景，照 macOS 的 `DetailPage.backdrop` 做：
  *
  * **一张图**，上半清晰、往下逐渐变模糊。清晰和模糊直接在位图里按行混合，
@@ -148,7 +158,9 @@ fun HeroBackdrop(
         }.coerceIn(startRatio + 0.01f, 1f)
 
         LaunchedEffect(path, widthPx, heightPx, startRatio, endRatio, fitWhole) {
-            val raw = path?.let { repo.bitmap(it) } ?: return@LaunchedEffect
+            // makeBackdrop 内部最多按 720 px 宽出图，解码到 720 就够。
+            val raw = path?.let { repo.bitmap(it, widthPx.coerceAtMost(720)) }
+                ?: return@LaunchedEffect
             if (widthPx <= 0 || heightPx <= 0) return@LaunchedEffect
             val fitPx = widthPx.toFloat() * raw.height / raw.width
             imageBottomRatio = (fitPx / heightPx).coerceIn(0.05f, 1f)
@@ -464,12 +476,24 @@ private fun ProgressiveFadeBackdrop(
         val widthPx = constraints.maxWidth
         val heightPx = constraints.maxHeight
         LaunchedEffect(path, widthPx, heightPx, p.background) {
-            val raw = path?.let { repo.bitmap(it) } ?: return@LaunchedEffect
             if (widthPx <= 0 || heightPx <= 0) return@LaunchedEffect
-            image = withContext(Dispatchers.Default) {
+            // 先查成品缓存：命中就不必再取原图 / 解码（卡片会把 32 MB 原图缓存
+            // 冲刷掉，滚回顶部时 hero 原图往往已经不在了）。
+            val key = "$path|${widthPx}x$heightPx|$fadeStart|${p.background.value}"
+            fadeImages.get(key)?.let { cached ->
+                image = cached
+                return@LaunchedEffect
+            }
+            // progressiveFadeCover 内部最多按 720 px 宽出图，解码到 720 就够，
+            // 1080p 手机上没必要先解一张 1080 的再缩。
+            val raw = path?.let { repo.bitmap(it, widthPx.coerceAtMost(720)) }
+                ?: return@LaunchedEffect
+            val built = withContext(Dispatchers.Default) {
                 progressiveFadeCover(raw, widthPx, heightPx, fadeStart, p.background)
                     .asImageBitmap()
             }
+            fadeImages.put(key, built)
+            image = built
         }
 
         image?.let {
@@ -534,7 +558,7 @@ private fun ImageOnlyBackdrop(
         LaunchedEffect(path, widthPx, drawnH) {
             image = null
             aspect = 0f
-            val raw = path?.let { repo.bitmap(it) } ?: return@LaunchedEffect
+            val raw = path?.let { repo.bitmap(it, widthPx) } ?: return@LaunchedEffect
             val ratio = raw.height.toFloat() / raw.width
             aspect = ratio
             val imgPxH = with(density) { drawnH.roundToPx() }.coerceAtLeast(1)

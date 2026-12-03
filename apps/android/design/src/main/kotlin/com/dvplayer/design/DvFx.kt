@@ -34,7 +34,9 @@ fun Modifier.pressScale(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 900f),
         label = "pressScale",
     )
-    return this.scale(scale)
+    // 静止时不挂 graphicsLayer：列表里每张卡都带一层离屏层，滚动时白白多一层
+    // 合成；只有按下 / 回弹的那一百多毫秒才需要。
+    return if (scale == 1f) this else this.scale(scale)
 }
 
 /**
@@ -60,5 +62,6 @@ fun Modifier.appearStagger(
         animationSpec = tween(durationMs, easing = FastOutSlowInEasing),
         label = "appearStagger",
     )
-    return this.graphicsLayer { this.alpha = alpha }
+    // 淡入结束后把层摘掉：列表里几十张卡各留一层，滚动时都是额外的合成开销。
+    return if (alpha >= 1f) this else this.graphicsLayer { this.alpha = alpha }
 }
