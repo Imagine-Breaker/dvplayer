@@ -3,8 +3,13 @@ package com.dvplayer.ui.phone.screens
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -19,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,9 +34,14 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshState
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +56,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.Shadow
@@ -85,6 +98,7 @@ import com.dvplayer.ui.phone.ui.WideCard
  * 四段：最新入库（hero）→ 继续观看 → 我的媒体（库入口）→ 每个库一行。
  * 分类直接用服务器返回的库名和顺序，不做统一映射。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SourceHomeScreen(
     repo: PhoneRepository,
@@ -122,7 +136,7 @@ fun SourceHomeScreen(
             refreshWatches(repo, state, sourceId)
         }
         if (state.heroUpgraded) return@LaunchedEffect
-        upgradeHeroes(repo = repo, state = state, libs = libs)
+        upgradeHeroes(repo = repo, state = state, libs = libs, generation = ++state.heroGeneration)
     }
 
     // 有多个时每 6 秒换一张（桌面版也是自动轮播）。
@@ -136,403 +150,452 @@ fun SourceHomeScreen(
         }
     }
 
-    LazyColumn(
-        state = state.list,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = TabReserve),
-    ) {
-        // 顶部大图：和详情页同一套「上半清晰、往下渐模糊」，标题压在图的下沿。
-        item {
-            val hero = heroes.getOrNull(heroIndex) ?: heroes.firstOrNull()
-            // 手机上沿用设计定稿的 392dp；平板按宽度折算，避免 720dp 宽时
-            // 一张 16:9 图被拉成一条、或者 4:3 屏上 hero 占掉半屏。
-            val window = LocalDvWindow.current
-            val heroHeight =
-                if (window.compact) 392.dp else (window.width * 0.58f).coerceIn(340.dp, 520.dp)
-            // 源里没有带图的条目（本地目录常见）时别留一整屏空白：只留一条
-            // 放返回键和源名的窄栏，下面的列表整体上移。首屏数据回来前先按
-            // 正常高度铺骨架，免得一进来只有一条细缝。
-            val heroPresent = hero != null || !loaded
-            // 首屏数据回来前后 hero 会从骨架高度收到 96dp（没有带图条目时），
-            // 直接跳会像页面塌了一下；过渡一下。
-            val heroSlotHeight by animateDpAsState(
-                targetValue = if (heroPresent) heroHeight else 96.dp,
-                animationSpec = tween(220),
-                label = "heroSlotHeight",
-            )
-            // Ken Burns：每换一张图，从 1.0 在 6.5 秒里慢慢推到 1.045。只给 hero，
-            // 列表不动——低端机上整屏缩放会掉帧。换图时归位，所以看不到回弹。
-            val kenBurns = remember { Animatable(1f) }
-            LaunchedEffect(hero?.id) {
-                kenBurns.snapTo(1f)
-                kenBurns.animateTo(1.045f, tween(6_500, easing = LinearEasing))
+    // 下拉刷新：下拉超过阈值松手，tick +1 触发下面这一段重拉。
+    // 用 tick 而不是在 onRefresh 里直接起协程，组合里只负责改状态。
+    // consumedTick 记已经处理过的 tick：从详情返回时 LaunchedEffect 会带着同一个
+    // tick 重启一次，不记就会每回来一次都自动刷一次。
+    val pull = rememberPullToRefreshState()
+    LaunchedEffect(state.refreshTick) {
+        if (state.refreshTick == state.consumedTick || !state.loaded) {
+            return@LaunchedEffect
+        }
+        state.consumedTick = state.refreshTick
+        try {
+            // 失败时保留原内容：网络断了不该把首页刷成「这个源里还没有内容」，
+            // 也不该用没补过详情的旧行重建 hero。
+            val fresh = loadSourceHome(repo, state, sourceId, libs, preserveOnFailure = true)
+            if (fresh) {
+                // 作废还在跑的首屏 hero 补全：它拿的是刷新前的候选，晚回来会把
+                // 刚刷新的 hero 覆盖回旧数据。放在确认有数据之后，失败时就不
+                // 会白白作废还没跑完的首屏补全（那一轮还能把 hero 补完）。
+                val generation = ++state.heroGeneration
+                runCatching { repo.refreshCounts(sourceId) }
+                state.heroUpgraded = false
+                upgradeHeroes(repo, state, libs, generation)
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(heroSlotHeight)
-                    .clipToBounds()
-                    // 左右滑动切换 hero：左滑下一张、右滑上一张。
-                    // 用横向拖拽而不是 Pager，是因为这块已经有 Crossfade + Ken Burns
-                    // 的换图动画；只要在松手时按拖动方向切 index 就能复用它们。
-                    // 竖向滑动不拦截，LazyColumn 照常滚动。
-                    .then(
-                        if (heroPresent && heroes.size > 1) {
-                            Modifier.pointerInput(heroes.size) {
-                                var dragged = 0f
-                                detectHorizontalDragGestures(
-                                    onDragStart = { dragged = 0f },
-                                    onHorizontalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        dragged += dragAmount
-                                    },
-                                    onDragEnd = {
-                                        val threshold = size.width * 0.12f
-                                        val count = heroes.size
-                                        if (count > 1) {
-                                            when {
-                                                dragged <= -threshold -> {
-                                                    state.heroIndex = (state.heroIndex + 1) % count
-                                                    state.heroManualTick++
-                                                }
-                                                dragged >= threshold -> {
-                                                    state.heroIndex =
-                                                        (state.heroIndex - 1 + count) % count
-                                                    state.heroManualTick++
+        } finally {
+            state.refreshing = false
+        }
+    }
+
+    PullToRefreshBox(
+        isRefreshing = state.refreshing,
+        onRefresh = {
+            if (state.loaded && !state.refreshing) {
+                // 同步置位：下一帧 PullToRefreshBox 就把指示器停在刷新位，
+                // 不会先弹回去再浮出来（effect 跑起来要晚一帧）。
+                state.refreshing = true
+                state.refreshTick++
+            }
+        },
+        state = pull,
+        modifier = Modifier.fillMaxSize(),
+        indicator = {
+            RefreshIndicator(
+                state = pull,
+                refreshing = state.refreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        },
+    ) {
+        LazyColumn(
+            state = state.list,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = TabReserve),
+        ) {
+            // 顶部大图：和详情页同一套「上半清晰、往下渐模糊」，标题压在图的下沿。
+            item {
+                val hero = heroes.getOrNull(heroIndex) ?: heroes.firstOrNull()
+                // 手机上沿用设计定稿的 392dp；平板按宽度折算，避免 720dp 宽时
+                // 一张 16:9 图被拉成一条、或者 4:3 屏上 hero 占掉半屏。
+                val window = LocalDvWindow.current
+                val heroHeight =
+                    if (window.compact) 392.dp else (window.width * 0.58f).coerceIn(340.dp, 520.dp)
+                // 源里没有带图的条目（本地目录常见）时别留一整屏空白：只留一条
+                // 放返回键和源名的窄栏，下面的列表整体上移。首屏数据回来前先按
+                // 正常高度铺骨架，免得一进来只有一条细缝。
+                val heroPresent = hero != null || !loaded
+                // 首屏数据回来前后 hero 会从骨架高度收到 96dp（没有带图条目时），
+                // 直接跳会像页面塌了一下；过渡一下。
+                val heroSlotHeight by animateDpAsState(
+                    targetValue = if (heroPresent) heroHeight else 96.dp,
+                    animationSpec = tween(220),
+                    label = "heroSlotHeight",
+                )
+                // Ken Burns：每换一张图，从 1.0 在 6.5 秒里慢慢推到 1.045。只给 hero，
+                // 列表不动——低端机上整屏缩放会掉帧。换图时归位，所以看不到回弹。
+                val kenBurns = remember { Animatable(1f) }
+                LaunchedEffect(hero?.id) {
+                    kenBurns.snapTo(1f)
+                    kenBurns.animateTo(1.045f, tween(6_500, easing = LinearEasing))
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(heroSlotHeight)
+                        .clipToBounds()
+                        // 左右滑动切换 hero：左滑下一张、右滑上一张。
+                        // 用横向拖拽而不是 Pager，是因为这块已经有 Crossfade + Ken Burns
+                        // 的换图动画；只要在松手时按拖动方向切 index 就能复用它们。
+                        // 竖向滑动不拦截，LazyColumn 照常滚动。
+                        .then(
+                            if (heroPresent && heroes.size > 1) {
+                                Modifier.pointerInput(heroes.size) {
+                                    var dragged = 0f
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { dragged = 0f },
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragged += dragAmount
+                                        },
+                                        onDragEnd = {
+                                            val threshold = size.width * 0.12f
+                                            val count = heroes.size
+                                            if (count > 1) {
+                                                when {
+                                                    dragged <= -threshold -> {
+                                                        state.heroIndex = (state.heroIndex + 1) % count
+                                                        state.heroManualTick++
+                                                    }
+                                                    dragged >= threshold -> {
+                                                        state.heroIndex =
+                                                            (state.heroIndex - 1 + count) % count
+                                                        state.heroManualTick++
+                                                    }
                                                 }
                                             }
-                                        }
-                                        dragged = 0f
+                                            dragged = 0f
+                                        },
+                                        onDragCancel = { dragged = 0f },
+                                    )
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        // 整块都能点进详情：之前只有底部那几行字挂了 clickable，
+                        // 点图片中间没反应。
+                        .then(
+                            if (hero != null) {
+                                Modifier.clickableNoRipple { onOpenDetail(hero.id) }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    if (!loaded && hero == null) {
+                        // 首屏还没拉到数据：先铺一块呼吸的骨架，避免「黑一下再蹦出来」。
+                        DvSkeleton(Modifier.fillMaxSize(), corner = 0.dp)
+                    } else {
+                        Crossfade(
+                            targetState = heroIndex,
+                            animationSpec = tween(650),
+                            label = "heroCrossfade",
+                        ) { index ->
+                            val shown = heroes.getOrNull(index)
+                            HeroBackdrop(
+                                path = shown?.backdrop ?: shown?.poster,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = kenBurns.value
+                                        scaleY = kenBurns.value
                                     },
-                                    onDragCancel = { dragged = 0f },
-                                )
-                            }
-                        } else {
-                            Modifier
-                        },
-                    )
-                    // 整块都能点进详情：之前只有底部那几行字挂了 clickable，
-                    // 点图片中间没反应。
-                    .then(
-                        if (hero != null) {
-                            Modifier.clickableNoRipple { onOpenDetail(hero.id) }
-                        } else {
-                            Modifier
-                        },
-                    ),
-            ) {
-                if (!loaded && hero == null) {
-                    // 首屏还没拉到数据：先铺一块呼吸的骨架，避免「黑一下再蹦出来」。
-                    DvSkeleton(Modifier.fillMaxSize(), corner = 0.dp)
-                } else {
-                    Crossfade(
-                        targetState = heroIndex,
-                        animationSpec = tween(650),
-                        label = "heroCrossfade",
-                    ) { index ->
-                        val shown = heroes.getOrNull(index)
-                        HeroBackdrop(
-                            path = shown?.backdrop ?: shown?.poster,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = kenBurns.value
-                                    scaleY = kenBurns.value
-                                },
-                            // 和详情页同一套：上半清晰，下半渐变模糊 + 渐隐到页面
-                            // 底色，标题压在柔软的画面上、和下面的列表连成一片。
-                            progressiveFade = true,
-                            progressiveFadeStart = 0.46f,
-                        )
-                    }
-                }
-
-                if (hero != null) {
-                    // hero 底部已经渐隐到页面底色，所以文字颜色要跟着主题走：
-                    // 深色下白字，浅色下深字——否则浅色主题里标题是一白片。
-                    val p = DvTheme.palette
-                    val onHero = if (p.isDark) DvOnImage.Primary else p.text
-                    val onHeroSub = if (p.isDark) DvOnImage.Secondary else p.muted
-                    // 玻璃小胶囊：半透明底 + 一圈发丝边。实心 0.22 的白是一块
-                    // 灰方块，压在剧照上很硬；描边才让它像一片玻璃片。
-                    val chipBg =
-                        if (p.isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.62f)
-                    val chipLine =
-                        if (p.isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.05f)
-                    // 照 macOS 首页 hero：标题 / meta / chips / 简介水平居中贴底，
-                    // 下面是轮播指示（可点，也可以等它自己轮播）。
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .clickableNoRipple { onOpenDetail(hero.id) }
-                            .padding(
-                                start = 24.dp,
-                                end = 24.dp,
-                                bottom = if (heroes.size > 1) 40.dp else 16.dp,
-                            ),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            hero.title,
-                            fontSize = DvType.PageTitle.fontSize,
-                            lineHeight = 32.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = onHero,
-                            // 深色下白字压在亮剧照上时，渐隐未必够：补一层软阴影。
-                            // 浅色下是深字压在浅底上，加阴影反而发脏。
-                            style = TextStyle(
-                                shadow = if (p.isDark) {
-                                    Shadow(Color.Black.copy(alpha = 0.45f), blurRadius = 14f)
-                                } else {
-                                    null
-                                },
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
-
-                        if (hero.meta.isNotBlank()) {
-                            Text(
-                                hero.meta,
-                                fontSize = DvType.CardTitle.fontSize,
-                                color = onHeroSub,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(top = 7.dp),
+                                // 和详情页同一套：上半清晰，下半渐变模糊 + 渐隐到页面
+                                // 底色，标题压在柔软的画面上、和下面的列表连成一片。
+                                progressiveFade = true,
+                                progressiveFadeStart = 0.46f,
                             )
                         }
+                    }
 
-                        if (hero.chips.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier.padding(top = 9.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                hero.chips.take(3).forEach { text ->
-                                    val chipShape = RoundedCornerShape(6.dp)
-                                    Text(
-                                        text,
-                                        fontSize = DvType.Caption.fontSize,
-                                        color = onHero,
+                    if (hero != null) {
+                        // hero 底部已经渐隐到页面底色，所以文字颜色要跟着主题走：
+                        // 深色下白字，浅色下深字——否则浅色主题里标题是一白片。
+                        val p = DvTheme.palette
+                        val onHero = if (p.isDark) DvOnImage.Primary else p.text
+                        val onHeroSub = if (p.isDark) DvOnImage.Secondary else p.muted
+                        // 玻璃小胶囊：半透明底 + 一圈发丝边。实心 0.22 的白是一块
+                        // 灰方块，压在剧照上很硬；描边才让它像一片玻璃片。
+                        val chipBg =
+                            if (p.isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.62f)
+                        val chipLine =
+                            if (p.isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.05f)
+                        // 照 macOS 首页 hero：标题 / meta / chips / 简介水平居中贴底，
+                        // 下面是轮播指示（可点，也可以等它自己轮播）。
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .clickableNoRipple { onOpenDetail(hero.id) }
+                                .padding(
+                                    start = 24.dp,
+                                    end = 24.dp,
+                                    bottom = if (heroes.size > 1) 40.dp else 16.dp,
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                hero.title,
+                                fontSize = DvType.PageTitle.fontSize,
+                                lineHeight = 32.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = onHero,
+                                // 深色下白字压在亮剧照上时，渐隐未必够：补一层软阴影。
+                                // 浅色下是深字压在浅底上，加阴影反而发脏。
+                                style = TextStyle(
+                                    shadow = if (p.isDark) {
+                                        Shadow(Color.Black.copy(alpha = 0.45f), blurRadius = 14f)
+                                    } else {
+                                        null
+                                    },
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+
+                            if (hero.meta.isNotBlank()) {
+                                Text(
+                                    hero.meta,
+                                    fontSize = DvType.CardTitle.fontSize,
+                                    color = onHeroSub,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(top = 7.dp),
+                                )
+                            }
+
+                            if (hero.chips.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.padding(top = 9.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    hero.chips.take(3).forEach { text ->
+                                        val chipShape = RoundedCornerShape(6.dp)
+                                        Text(
+                                            text,
+                                            fontSize = DvType.Caption.fontSize,
+                                            color = onHero,
+                                            modifier = Modifier
+                                                .clip(chipShape)
+                                                .background(chipBg)
+                                                .border(1.dp, chipLine, chipShape)
+                                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            hero.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                                Text(
+                                    overview,
+                                    fontSize = DvType.Caption.fontSize,
+                                    lineHeight = 18.sp,
+                                    color = onHeroSub,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(top = 9.dp),
+                                )
+                            }
+
+                        }
+                    }
+
+                    if (heroes.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 13.dp),
+                            horizontalArrangement = Arrangement.spacedBy(0.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            heroes.indices.forEach { index ->
+                                val active = index == heroIndex
+                                val dotWidth by animateDpAsState(
+                                    targetValue = if (active) 16.dp else 6.dp,
+                                    label = "heroDot",
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clickableNoRipple {
+                                            state.heroIndex = index
+                                            state.heroManualTick++
+                                        }
+                                        // 视觉上只有 6dp，可点区撑到 48dp。
+                                        .minimumInteractiveComponentSize(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
                                         modifier = Modifier
-                                            .clip(chipShape)
-                                            .background(chipBg)
-                                            .border(1.dp, chipLine, chipShape)
-                                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                                            .width(dotWidth)
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(percent = 50))
+                                            .background(
+                                                (if (DvTheme.palette.isDark) Color.White else DvTheme.palette.text)
+                                                    .copy(alpha = if (active) 0.92f else 0.30f),
+                                            ),
                                     )
                                 }
                             }
                         }
-
-                        hero.overview?.takeIf { it.isNotBlank() }?.let { overview ->
-                            Text(
-                                overview,
-                                fontSize = DvType.Caption.fontSize,
-                                lineHeight = 18.sp,
-                                color = onHeroSub,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(top = 9.dp),
-                            )
-                        }
-
                     }
-                }
 
-                if (heroes.size > 1) {
+                    // 没有带图条目时 hero 只剩一条 96dp 的窄栏（本地目录常见）。
+                    // 此时底下不是剧照，而是页面底色：返回键和白字都要换成普通页
+                    // 的样式，否则白字压在浅色底上几乎看不见。
+                    val onImage = hero != null
+                    // 左上角只有一枚「媒体库图标 + 源名 ⌄」胶囊，点开从底部弹出媒体库
+                    // 列表，既能直接切到别的源，也能回媒体库列表——所以顶部不再放
+                    // 单独的返回键（系统返回手势 / 返回键仍然能回媒体库列表）。
                     Row(
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 13.dp),
-                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                            .align(Alignment.TopStart)
+                            // 沉浸式下状态栏 inset 是 0，靠刘海安全边把它压到镜头下面。
+                            .padding(start = 16.dp, top = 10.dp + DvSafeTop)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(
+                                if (onImage) Color.Black.copy(alpha = 0.40f) else p.surface,
+                            )
+                            .border(
+                                1.dp,
+                                if (onImage) Color.White.copy(alpha = 0.18f) else p.divider,
+                                RoundedCornerShape(percent = 50),
+                            )
+                            .clickableNoRipple(onOpenSwitcher)
+                            .padding(start = 7.dp, end = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        heroes.indices.forEach { index ->
-                            val active = index == heroIndex
-                            val dotWidth by animateDpAsState(
-                                targetValue = if (active) 16.dp else 6.dp,
-                                label = "heroDot",
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clickableNoRipple {
-                                        state.heroIndex = index
-                                        state.heroManualTick++
-                                    }
-                                    // 视觉上只有 6dp，可点区撑到 48dp。
-                                    .minimumInteractiveComponentSize(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(dotWidth)
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(percent = 50))
-                                        .background(
-                                            (if (DvTheme.palette.isDark) Color.White else DvTheme.palette.text)
-                                                .copy(alpha = if (active) 0.92f else 0.30f),
-                                        ),
+                        // 源的种类图标（飞牛牛头 / Emby 绿三角 …），和媒体库列表的卡片同一张图。
+                        SourceIcon(
+                            kind = config?.kind ?: "local",
+                            size = 28.dp,
+                            modifier = Modifier
+                                // 图标本身是圆角方块，这里再裁一次圆，让它在胶囊里像枚徽章。
+                                .clip(RoundedCornerShape(percent = 30)),
+                        )
+                        Text(
+                            config?.name ?: sourceId,
+                            fontSize = DvType.SectionTitle.fontSize,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (onImage) Color.White else p.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(start = 9.dp)
+                                // 源名太长时别把胶囊撑满整行，留出右边下拉箭头的位置。
+                                .widthIn(max = 200.dp),
+                        )
+                        DvGlyph(
+                            glyph = DvGlyph.ChevronDown,
+                            tint = if (onImage) DvOnImage.Icon else p.text,
+                            sizeDp = 13,
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
+                    }
+
+                }
+            }
+
+            if (!loaded) {
+                // 首屏数据（继续观看 / 我的媒体 / 每库第一行）要按库逐个请求，
+                // 慢的时候会空好几秒：先按真实版式铺骨架，数据回来位置不跳。
+                item { HomeSkeleton(libs) }
+            } else {
+                if (watches.isNotEmpty()) {
+                    item {
+                        SectionHeader(
+                            "继续观看",
+                            trailing = if (watches.size > 2) "全部 ${watches.size} 个" else null,
+                            modifier = Modifier.padding(top = 14.dp, bottom = 8.dp),
+                        )
+                    }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            itemsIndexed(watches, key = { _, it -> it.itemId }) { index, record ->
+                                WideCard(
+                                    record = record,
+                                    modifier = Modifier.appearStagger(index, maxIndex = 4),
+                                    // 和桌面一致：点卡进详情（剧集用 parentId 回到整部剧），
+                                    // 想看就点详情里的播放。
+                                    onClick = { onOpenDetail(record.parentId ?: record.itemId) },
                                 )
                             }
                         }
                     }
                 }
 
-                // 没有带图条目时 hero 只剩一条 96dp 的窄栏（本地目录常见）。
-                // 此时底下不是剧照，而是页面底色：返回键和白字都要换成普通页
-                // 的样式，否则白字压在浅色底上几乎看不见。
-                val onImage = hero != null
-                // 左上角只有一枚「媒体库图标 + 源名 ⌄」胶囊，点开从底部弹出媒体库
-                // 列表，既能直接切到别的源，也能回媒体库列表——所以顶部不再放
-                // 单独的返回键（系统返回手势 / 返回键仍然能回媒体库列表）。
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        // 沉浸式下状态栏 inset 是 0，靠刘海安全边把它压到镜头下面。
-                        .padding(start = 16.dp, top = 10.dp + DvSafeTop)
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(percent = 50))
-                        .background(
-                            if (onImage) Color.Black.copy(alpha = 0.40f) else p.surface,
+                if (libs.isNotEmpty()) {
+                    item {
+                        SectionHeader(
+                            "我的媒体",
+                            modifier = Modifier.padding(top = 15.dp, bottom = 8.dp),
                         )
-                        .border(
-                            1.dp,
-                            if (onImage) Color.White.copy(alpha = 0.18f) else p.divider,
-                            RoundedCornerShape(percent = 50),
+                    }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            items(libs, key = { it.id }) { lib ->
+                                LibraryCard(
+                                    title = lib.title,
+                                    arts = libArts[lib.id].orEmpty(),
+                                    onClick = { onOpenCategory(lib.id, lib.title) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 每个库一行（参考图里的「影视 2416 ›」）：不再放一条笼统的「最近添加」。
+                libs.forEach { lib ->
+                    val row = libRows[lib.id].orEmpty()
+                    if (row.isEmpty()) return@forEach
+                    val count = repo.counts[lib.id]?.takeIf { it > 0 } ?: row.size.toLong()
+
+                    item(key = "lib-header-${lib.id}") {
+                        SectionHeader(
+                            cleanTitle(lib.title),
+                            trailing = "$count ›",
+                            onTrailing = { onOpenCategory(lib.id, lib.title) },
+                            modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
                         )
-                        .clickableNoRipple(onOpenSwitcher)
-                        .padding(start = 7.dp, end = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // 源的种类图标（飞牛牛头 / Emby 绿三角 …），和媒体库列表的卡片同一张图。
-                    SourceIcon(
-                        kind = config?.kind ?: "local",
-                        size = 28.dp,
-                        modifier = Modifier
-                            // 图标本身是圆角方块，这里再裁一次圆，让它在胶囊里像枚徽章。
-                            .clip(RoundedCornerShape(percent = 30)),
-                    )
-                    Text(
-                        config?.name ?: sourceId,
-                        fontSize = DvType.SectionTitle.fontSize,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (onImage) Color.White else p.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .padding(start = 9.dp)
-                            // 源名太长时别把胶囊撑满整行，留出右边下拉箭头的位置。
-                            .widthIn(max = 200.dp),
-                    )
-                    DvGlyph(
-                        glyph = DvGlyph.ChevronDown,
-                        tint = if (onImage) DvOnImage.Icon else p.text,
-                        sizeDp = 13,
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
+                    }
+                    item(key = "lib-row-${lib.id}") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            itemsIndexed(row, key = { _, it -> it.id }) { index, item ->
+                                PosterCard(
+                                    item = item,
+                                    onClick = { onOpenDetail(item.id) },
+                                    modifier = Modifier.appearStagger(index),
+                                )
+                            }
+                        }
+                    }
                 }
 
+                // 「这个源里还没有内容」只在真的任何一行都没有内容时出现：
+                // 本地源常常没有带图的条目（heroes 为空），但列表里是有东西的。
+                if (watches.isEmpty() && libRows.values.all { it.isEmpty() }) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            Text("这个源里还没有内容", style = DvType.Caption, color = p.faint)
+                        }
+                    }
+                }
             }
+
+            item { Spacer(Modifier.height(8.dp)) }
         }
-
-        if (!loaded) {
-            // 首屏数据（继续观看 / 我的媒体 / 每库第一行）要按库逐个请求，
-            // 慢的时候会空好几秒：先按真实版式铺骨架，数据回来位置不跳。
-            item { HomeSkeleton(libs) }
-        } else {
-            if (watches.isNotEmpty()) {
-                item {
-                    SectionHeader(
-                        "继续观看",
-                        trailing = if (watches.size > 2) "全部 ${watches.size} 个" else null,
-                        modifier = Modifier.padding(top = 14.dp, bottom = 8.dp),
-                    )
-                }
-                item {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        itemsIndexed(watches, key = { _, it -> it.itemId }) { index, record ->
-                            WideCard(
-                                record = record,
-                                modifier = Modifier.appearStagger(index, maxIndex = 4),
-                                // 和桌面一致：点卡进详情（剧集用 parentId 回到整部剧），
-                                // 想看就点详情里的播放。
-                                onClick = { onOpenDetail(record.parentId ?: record.itemId) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (libs.isNotEmpty()) {
-                item {
-                    SectionHeader(
-                        "我的媒体",
-                        modifier = Modifier.padding(top = 15.dp, bottom = 8.dp),
-                    )
-                }
-                item {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        items(libs, key = { it.id }) { lib ->
-                            LibraryCard(
-                                title = lib.title,
-                                arts = libArts[lib.id].orEmpty(),
-                                onClick = { onOpenCategory(lib.id, lib.title) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 每个库一行（参考图里的「影视 2416 ›」）：不再放一条笼统的「最近添加」。
-            libs.forEach { lib ->
-                val row = libRows[lib.id].orEmpty()
-                if (row.isEmpty()) return@forEach
-                val count = repo.counts[lib.id]?.takeIf { it > 0 } ?: row.size.toLong()
-
-                item(key = "lib-header-${lib.id}") {
-                    SectionHeader(
-                        cleanTitle(lib.title),
-                        trailing = "$count ›",
-                        onTrailing = { onOpenCategory(lib.id, lib.title) },
-                        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-                    )
-                }
-                item(key = "lib-row-${lib.id}") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = DvSpace.Gutter),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        itemsIndexed(row, key = { _, it -> it.id }) { index, item ->
-                            PosterCard(
-                                item = item,
-                                onClick = { onOpenDetail(item.id) },
-                                modifier = Modifier.appearStagger(index),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 「这个源里还没有内容」只在真的任何一行都没有内容时出现：
-            // 本地源常常没有带图的条目（heroes 为空），但列表里是有东西的。
-            if (watches.isEmpty() && libRows.values.all { it.isEmpty() }) {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        Text("这个源里还没有内容", style = DvType.Caption, color = p.faint)
-                    }
-                }
-            }
-        }
-
-        item { Spacer(Modifier.height(8.dp)) }
     }
 }
 
@@ -766,8 +829,11 @@ private suspend fun loadSourceHome(
     state: SourceHomeState,
     sourceId: String,
     libs: List<MediaLibrary>,
-) {
+    /** 下拉刷新用：某个库这次没拉到（断网 / 超时）时保留上一次的内容。 */
+    preserveOnFailure: Boolean = false,
+): Boolean {
     var allItems: List<MediaItem> = emptyList()
+    var anyPage = false
 
     if (libs.isNotEmpty()) {
         val rows = mutableMapOf<String, List<MediaItem>>()
@@ -776,7 +842,16 @@ private suspend fun loadSourceHome(
                 // 多取一页：hero 的候选从这里来，取太少圆点只有几个。
                 repo.items(lib.id, page = 1, pageSize = 24, query = ListQuery(sort = "added", descending = true))
             }.getOrNull()
-            rows[lib.id] = page?.items.orEmpty()
+            if (page != null) anyPage = true
+            rows[lib.id] = page?.items
+                ?: (if (preserveOnFailure) state.libRows[lib.id].orEmpty() else emptyList())
+        }
+        // 整轮都没拿到（断网 / 源离线）：保留旧的 rows / heroes / candidates，
+        // 别用旧行重建一份没补过详情的 hero，也别把 refreshCounts 再打一遍。
+        if (preserveOnFailure && !anyPage) {
+            // 整段都不动：包括「继续观看」——核心在断网时 records() 会返回空表
+            // 而不是抛错，照常刷新会把这一整段清掉。
+            return false
         }
         // 下面每库一行只展示前 12 个，其余留给 hero 当候选。
         state.libRows = rows.mapValues { (_, items) -> items.take(12) }
@@ -791,8 +866,20 @@ private suspend fun loadSourceHome(
             .distinctBy { it.id }
             .shuffled()
 
-        state.heroes = allItems.take(8).map { heroOf(it) }
-        state.heroIndex = 0
+        // 下拉刷新时把原来那张 hero 挪到当前 index 上：index 一变，Crossfade
+        // 会换一个 slot，新 slot 还没图，会先黑一下。位置不动、条目也尽量不动，
+        // 旧图就能一直垫着直到新图解码完。
+        val previousId = state.heroes.getOrNull(state.heroIndex)?.id
+        val next = allItems.take(8).map { heroOf(it) }.toMutableList()
+        if (previousId != null) {
+            val at = next.indexOfFirst { it.id == previousId }
+            val keep = state.heroIndex
+            if (at >= 0 && at != keep && keep in next.indices) {
+                next.add(keep, next.removeAt(at))
+            }
+        }
+        state.heroes = next
+        if (state.heroIndex !in next.indices) state.heroIndex = 0
         android.util.Log.d(
             "DvHero",
             "候选 ${allItems.size} 条：${allItems.take(8).map { "${it.kind}/${it.backdropPath != null}" }}",
@@ -803,14 +890,15 @@ private suspend fun loadSourceHome(
     state.loaded = true
 
     state.candidates = allItems
+    return true
 }
 
 /** 继续观看取本地播放记录，很便宜；每次进页面都刷，播放进度不会停在旧值。 */
 private suspend fun refreshWatches(repo: PhoneRepository, state: SourceHomeState, sourceId: String) {
-    state.watches = runCatching { repo.records() }
-        .getOrDefault(emptyList())
-        .filter { it.sourceId == sourceId }
-        .take(8)
+    // 读失败（核心正忙 / 刚断网）就保留上一次的列表：下拉刷新失败时
+    // 「继续观看」不该整段消失。
+    val records = runCatching { repo.records() }.getOrNull() ?: return
+    state.watches = records.filter { it.sourceId == sourceId }.take(8)
 }
 
 /** 照 macOS 的 `upgradeHeroes`：分批拉详情，补横版图 / 简介 / 评分。 */
@@ -818,10 +906,12 @@ private suspend fun upgradeHeroes(
     repo: PhoneRepository,
     state: SourceHomeState,
     libs: List<MediaLibrary>,
+    /** 调用时的世代号；中途有更新的刷新就作废，旧结果不再写回。 */
+    generation: Int,
 ) {
     val allItems = state.candidates
     if (allItems.isEmpty()) {
-        state.heroUpgraded = true
+        if (state.heroGeneration == generation) state.heroUpgraded = true
         return
     }
 
@@ -830,8 +920,10 @@ private suspend fun upgradeHeroes(
     val fallback = state.heroes
     val upgraded = mutableListOf<HeroCard>()
     var publishedBackdrops = -1
+    var enrichedAny = false
 
     fun publish() {
+        if (state.heroGeneration != generation) return
         if (upgraded.isEmpty()) return
         // 横版图数量没变就不重设：每次重设都会让背景位图重算一遍，换得太勤会卡。
         val backdropNow = upgraded.count { !it.backdrop.isNullOrBlank() }
@@ -851,7 +943,9 @@ private suspend fun upgradeHeroes(
 
     suspend fun enrich(items: List<MediaItem>) {
         for (item in items) {
+            if (state.heroGeneration != generation) return
             val d = runCatching { repo.detail(item.id) }.getOrNull() ?: continue
+            enrichedAny = true
             val card = heroOf(item, d)
             if (!card.backdrop.isNullOrBlank() || !card.poster.isNullOrBlank()) {
                 upgraded += card
@@ -865,6 +959,7 @@ private suspend fun upgradeHeroes(
     // 第一轮：候选池里分批取详情。
     var processed = 0
     for (batch in allItems.take(24).chunked(3)) {
+        if (state.heroGeneration != generation) return
         processed += batch.size
         enrich(batch)
         if (processed >= 24) break
@@ -875,6 +970,7 @@ private suspend fun upgradeHeroes(
     // 再查一批（打散），凑够 4 张横版图就停。
     if (backdropCount() < 4) {
         outer@ for (lib in libs.take(8)) {
+            if (state.heroGeneration != generation) return
             for (kind in listOf("movie", "tv")) {
                 val page = runCatching {
                     repo.items(
@@ -887,17 +983,20 @@ private suspend fun upgradeHeroes(
                 if (page.items.isEmpty()) continue
                 for (batch in page.items.shuffled().chunked(3)) {
                     enrich(batch)
+                    if (state.heroGeneration != generation) return
                     if (backdropCount() >= 4) break@outer
                 }
             }
         }
     }
+    if (state.heroGeneration != generation) return
     android.util.Log.i(
         "DvHero",
         "候选 ${allItems.size}，补到 ${backdropCount()} 张横版图，heroes=${state.heroes.size}",
     )
     publish()
-    state.heroUpgraded = true
+    // 一条详情都没补到（断网 / 源离线）就别标成「已升级」，下次进页面还能再试。
+    if (enrichedAny) state.heroUpgraded = true
 }
 
 /**
@@ -917,6 +1016,14 @@ private class SourceHomeState {
     var candidates by mutableStateOf<List<MediaItem>>(emptyList())
     var loaded by mutableStateOf(false)
     var heroUpgraded by mutableStateOf(false)
+    /** hero 补全的世代号：下拉刷新 +1，让还在跑的旧一轮结果作废。 */
+    var heroGeneration by mutableIntStateOf(0)
+    /** 正在下拉刷新：转圈显示到首屏数据（含 hero 补详情）都回来。 */
+    var refreshing by mutableStateOf(false)
+    /** 每次下拉松手 +1，触发一次重新拉取。 */
+    var refreshTick by mutableIntStateOf(0)
+    /** 已经处理过的 refreshTick，防止从详情返回时把同一 tick 再刷一遍。 */
+    var consumedTick by mutableIntStateOf(0)
     val list = LazyListState()
 }
 
@@ -925,3 +1032,74 @@ private val sourceHomeStates = mutableMapOf<String, SourceHomeState>()
 @Composable
 private fun rememberSourceHomeState(sourceId: String): SourceHomeState =
     remember(sourceId) { sourceHomeStates.getOrPut(sourceId) { SourceHomeState() } }
+
+/**
+ * 下拉刷新的小转圈：玻璃圆片 + 主题色圆弧。
+ *
+ * 底板和 hero 上的标签同一套材质（深色半透明白 + 发丝描边），不再用不透明的
+ * 页面色——那种压在剧照上像一块黑饼。下拉时弧线随拉动比例变长，刷新时匀速转。
+ */
+@Composable
+private fun RefreshIndicator(
+    state: PullToRefreshState,
+    refreshing: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val fraction = state.distanceFraction.coerceIn(0f, 1f)
+    if (!refreshing && fraction <= 0.01f) return
+
+    val p = DvTheme.palette
+    // 和 hero 胶囊同款：深色下淡白玻璃，浅色下更实的白 + 淡黑描边。
+    val glassBg = if (p.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.62f)
+    val glassLine = if (p.isDark) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.06f)
+    // 下拉时从指示器上方 18dp 处滑进来；刷新开始后固定住。
+    val appear = if (refreshing) 1f else fraction
+    Box(
+        modifier = modifier
+            .padding(top = 8.dp + DvSafeTop)
+            .offset(y = if (refreshing) 0.dp else (appear * 18f - 18f).dp)
+            .graphicsLayer { alpha = (appear * 3f).coerceIn(0f, 1f) }
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(glassBg)
+            .border(1.dp, glassLine, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (refreshing) {
+            SpinningArc(p.accent)
+        } else {
+            Canvas(Modifier.size(16.dp)) {
+                drawArc(
+                    color = p.accent,
+                    startAngle = -90f,
+                    sweepAngle = 40f + 260f * fraction,
+                    useCenter = false,
+                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpinningArc(color: Color) {
+    val spin = rememberInfiniteTransition(label = "refreshSpin")
+    val angle by spin.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "refreshAngle",
+    )
+    Canvas(Modifier.size(16.dp)) {
+        drawArc(
+            color = color,
+            startAngle = angle - 90f,
+            sweepAngle = 110f,
+            useCenter = false,
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+        )
+    }
+}
