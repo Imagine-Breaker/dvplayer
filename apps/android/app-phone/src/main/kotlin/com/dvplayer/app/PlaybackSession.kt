@@ -1,8 +1,9 @@
 package com.dvplayer.app
 
 import android.content.Context
-import android.os.Looper
 import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import android.view.SurfaceView
@@ -15,13 +16,20 @@ import com.dvplayer.player.TrackInfo
 import com.dvplayer.player.TrackKind
 import com.dvplayer.player.media3.Media3Player
 import com.dvplayer.player.mpv.MpvPlayer
+import com.dvplayer.ui.phone.data.PhoneRepoHolder
 import com.dvplayer.ui.phone.data.TrackLabels
 import com.dvplayer.ui.phone.data.TrackPrefs
 import com.dvplayer.ui.phone.player.PlayerAspect
 import com.dvplayer.ui.phone.player.PlayerPlaybackState
 import com.dvplayer.ui.phone.player.PlayerTrack
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 /**
  * 播放页和内核之间的一层薄壳。
@@ -58,10 +66,32 @@ class PlaybackSession(
 
     private companion object {
         const val TAG = "DvTracks"
+
+        /** 进度上报间隔，和桌面端 `PlayerSession.reportEvery` 一致。 */
+        const val REPORT_EVERY_MS = 10_000L
     }
 
     private val appContext = context.applicationContext
     private val memory = PlaybackMemory(appContext)
+
+    /** 进度上报的后台 scope；[close] 时取消。 */
+    private val reportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** 上次上报的时间和位置：暂停时位置不动，不重复上报同一个点。 */
+    @Volatile private var lastReportAtMs = 0L
+    @Volatile private var lastReportedMs = -1L
+
+    /** 防止 close 被重复调用（切换内核 / 退栈都可能走到）。 */
+    private var closed = false
+
+    /**
+     * 退出播放时那次「上报停止」的 Job。`PlaybackHolder` 等它落地后再通知
+     * 详情页刷新（对齐桌面版：先写完续播点再重取，免得读回旧值）。
+     * 值为 null 表示没有需要上报的进度（位置或时长还是 0）。
+     */
+    @Volatile
+    var stopReportJob: Job? = null
+        private set
 
     /** 挂起 / 回滚时 [PlaybackHolder] 要按原样把这些挂回去。 */
     val sourceUrl: String get() = source.url
@@ -279,18 +309,86 @@ class PlaybackSession(
 
     fun selectTrack(kind: TrackKind, id: String) = engine.selectTrack(kind, id)
 
+    /**
+     * 退出 / 进后台时读一次位置和时长。
+     *
+     * 不能直接用 `engine.state()`：mpv 在 seek / EOF 的瞬间 duration 会短暂
+     * 变 0（[onEvent] 用 [lastDurationMs] 给 UI 兜过），这里不兜的话最后一次
+     * 保存 / 上报会被跳过，详情页就停在旧时间。
+     */
+    private fun snapshot(): Pair<Long, Long> {
+        val now = engine.state()
+        val duration = if (now.durationMs > 0) now.durationMs else _state.value.durationMs
+        // 位置只在「内核什么都没报」（时长和位置同时为 0，mpv 在 seek / EOF 的
+        // 那一瞬）时回退；否则信任内核，用户拖回开头（位置正好 0）也照实保存，
+        // 别写回旧位置。判断口径和 [onEvent] 里的 `unknown` 一致。
+        val position =
+            if (now.durationMs > 0 || now.positionMs > 0) now.positionMs else _state.value.positionMs
+        return position to duration
+    }
+
     /** 写回本地续播位置（退出、进后台时调用）。 */
     fun save() {
-        val now = engine.state()
-        if (now.durationMs > 0) {
-            memory.save(source.url, now.positionMs, now.durationMs)
-        }
+        // 已经 close 过就别再写：内核释放后 `state()` 是关闭前的缓存，
+        // 「拖回开头后立刻退出」会在 close 里存 0、再被 ON_STOP 这次存回旧位置。
+        if (closed) return
+        val (position, duration) = snapshot()
+        if (duration > 0) memory.save(source.url, position, duration)
     }
 
     override fun close() {
-        save()
+        if (closed) return
+        closed = true
+        val (position, duration) = snapshot()
+        if (duration > 0) memory.save(source.url, position, duration)
+        reportStopped(position, duration)
+        reportScope.cancel()
         audioControl.release()
         engine.close()
+    }
+
+    /**
+     * 上报播放进度。桌面端每 10 秒一次，暂停时位置不动就不重复报。
+     *
+     * 服务端 `records()` / `play_source()` 的 `ts` 靠这个更新：本地记录按
+     * 完整 URL 存，换线路 / 换设备后对不上，续播点只能从服务端拿。
+     */
+    private fun reportProgress(positionMs: Long, durationMs: Long) {
+        // 位置为 0 / 时长未知时不报：起播那一瞬间内核还没 seek 到续播点，
+        // 这时上报会把服务端刚读出来的续播点清成 0。
+        if (positionMs <= 0 || durationMs <= 0) return
+        // 续播 seek 还没落地（`pendingSeekMs` 非 0）也不报，理由同上。
+        if (pendingSeekMs > 0) return
+        // 单调时钟：墙钟被 NTP / 手动改时间时不会把节流算错。
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastReportAtMs < REPORT_EVERY_MS) return
+        if (lastReportedMs >= 0 && kotlin.math.abs(positionMs - lastReportedMs) < 1_000) return
+        lastReportAtMs = now
+        lastReportedMs = positionMs
+        val itemId = source.itemId
+        val position = positionMs / 1000
+        val duration = durationMs / 1000
+        Log.i(TAG, "上报进度 $itemId pos=$position dur=$duration")
+        reportScope.launch {
+            runCatching { PhoneRepoHolder.repo?.reportProgress(itemId, position, duration) }
+        }
+    }
+
+    /**
+     * 退出播放时的最后一次上报。
+     *
+     * 用独立 scope：close 会取消 [reportScope]，这次上报不能跟着丢。退出播放
+     * 只是回到列表，进程还在，异步发完即可（不像桌面退出 App 要同步等）。
+     */
+    private fun reportStopped(positionMs: Long, durationMs: Long) {
+        if (positionMs <= 0 || durationMs <= 0) return
+        val itemId = source.itemId
+        val position = positionMs / 1000
+        val duration = durationMs / 1000
+        Log.i(TAG, "上报停止 $itemId pos=$position dur=$duration")
+        stopReportJob = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { PhoneRepoHolder.repo?.reportStopped(itemId, position, duration) }
+        }
     }
 
     private fun onEvent(event: PlayerEvent) {
@@ -298,7 +396,16 @@ class PlaybackSession(
             is PlayerEvent.State -> {
                 val s = event.state
                 if (pendingSeekMs > 0 && s.durationMs > 0) {
-                    engine.seekTo(pendingSeekMs)
+                    // 片尾 5 秒内当已看完：从头播。服务端 ts 可能停在片尾
+                    // （上一轮播到结尾），不这么兜会直接落在最后一帧。
+                    val target = if (pendingSeekMs >= s.durationMs - 5_000) 0L else pendingSeekMs
+                    engine.seekTo(target)
+                    // 上报的起点跟着实际 seek 走：否则「起播即 0」会把服务端
+                    // 刚读出来的续播点覆盖掉。这一次事件里的位置还是 seek 前的
+                    // （可能是 0~999ms），节流时钟也从这里起算，对齐桌面版
+                    // 「从 load 开始计 10 秒」，10 秒后位置才是真的。
+                    lastReportedMs = target
+                    lastReportAtMs = SystemClock.elapsedRealtime()
                     pendingSeekMs = 0
                 }
                 val duration = if (s.durationMs > 0) s.durationMs else lastDurationMs
@@ -319,6 +426,9 @@ class PlaybackSession(
                     bufferedMs = maxOf(s.bufferedMs, position),
                     bufferSpeedBps = s.cacheSpeedBps,
                 )
+
+                // 每 10 秒回写一次服务端进度（暂停时位置不动，不重复报）。
+                reportProgress(position, duration)
 
                 // 解码方式一般不中途变：还没报过就问一次，拿到就写进状态（规格行 HW/SW）。
                 if (_state.value.hardwareDecode == null) {

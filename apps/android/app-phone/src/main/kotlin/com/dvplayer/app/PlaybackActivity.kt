@@ -99,6 +99,9 @@ class PlaybackActivity : ComponentActivity() {
          * 播放时拉到 1f（100%），退出时还原成这个值。
          */
         const val BrightnessFollowSystem = -1f
+
+        /** 续播门槛，和桌面版 `PlayerSession.resumeThreshold` 一致（5 秒）。 */
+        const val RESUME_MIN_MS = 5_000L
     }
 
     /** 最近一次内核报出的视频宽高比，PiP 窗口按它定形状。 */
@@ -441,18 +444,39 @@ class PlaybackActivity : ComponentActivity() {
         // 切内核重建 session 时，用这个把位置接上。
         var lastKnownPositionMs by remember(play.url) { mutableStateOf(0L) }
 
-        // 续播：读本地记录，内核真正打开文件后再 seek。
+        // 续播：本地记录和服务端记录取较晚的那个。
+        // 桌面版只读服务端（`PlayerSession.resumePoint(for:)` 用 `source.positionSeconds`，
+        // 门槛 `resumeThreshold` = 5 秒）。Android 另有本地 `PlaybackMemory`，按
+        // 完整 URL 存、退出时写；取较晚的那个既不会丢掉服务端的进度（换线路 /
+        // 换设备后本地 key 对不上），也不会因为服务端上报慢半拍而回退。
         // 不能走 PlaybackController.resume：local 源首播的 durationSeconds 是 0，
         // 会被它当成「时长未知」直接放弃续播。
-        val startMs = remember(play.url) {
-            PlaybackMemory(context).position(play.url).takeIf { it > 3_000 } ?: 0L
+        val startMs = remember(play.url, play.positionSeconds) {
+            val local = PlaybackMemory(context).position(play.url)
+            val server = play.positionSeconds.coerceAtLeast(0) * 1000
+            val saved = maxOf(local, server)
+            // 停在片尾就从头放，和桌面版同一个意图（`start >= duration - 1` 秒）。
+            // 时长用 [model.durationMs]：它已经是「play.durationSeconds →
+            // detail.runtimeSeconds」的兜底结果；仍是 0 表示服务端没给时长，
+            // 这时不做片尾判断（桌面版也是 `source.durationSeconds > 0` 才算）。
+            // 飞牛短剧集常常两个都没值，那种情况由内核报出时长后，在
+            // [PlaybackSession] 的 pendingSeek 里再兜一次。
+            val knownDuration = model.durationMs
+            val nearEnd = knownDuration > 0 && saved >= knownDuration - 5_000
+            val result = saved.takeIf { it >= RESUME_MIN_MS && !nearEnd } ?: 0L
+            android.util.Log.i(
+                TAG,
+                "续播位置 local=$local server=$server duration=$knownDuration " +
+                    "nearEnd=$nearEnd -> $result",
+            )
+            result
         }
         // 片头片尾标记：先读出来，起播位置要按片头标记调整。会话本身已经在
         // 第一次拿到时长时处理 pendingSeek，这里把目标位置交给它，避免 UI
         // 在 mpv loading 阶段抢先 seek（会丢）。
         val markerStore = remember { SkipMarkerStore(File(context.filesDir, "skip-markers.json")) }
         var marker by remember(markerKey) { mutableStateOf(markerStore.marker(markerKey)) }
-        val launchStartMs = remember(play.url, marker.introEndMs) {
+        val launchStartMs = remember(play.url, marker.introEndMs, startMs) {
             marker.introTarget(startMs, model.durationMs) ?: startMs
         }
         // 起播时跳没跳片头只算一次：中途标记 / 切内核不能补弹「已跳过片头」，

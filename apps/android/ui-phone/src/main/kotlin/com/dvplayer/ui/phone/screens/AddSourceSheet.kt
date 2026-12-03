@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -45,12 +46,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -114,10 +118,14 @@ fun AddSourceSheet(
     // 上一次地址栏里的文本。用来区分「逐字符输入」和「整段粘贴」：只有粘贴
     // （一次跳变很多）才拆进三栏，逐字符输入时拆会把后面的字符接到错的地方。
     var lastHostTyped by remember { mutableStateOf(host) }
-    // 网络源的备用线路：一行一个地址，保存时拼成 `lines`。
+    // 网络源的备用线路：每行和主线路一样拆成「协议 / 主机 / 端口」，
+    // 免得在小屏上改一条长 URL。平时收进一张摘要卡，点开才展开编辑。
     var extraLines by remember {
-        mutableStateOf(initial?.lines.orEmpty())
+        mutableStateOf(initial?.lines.orEmpty().map(::lineDraftOf))
     }
+    var linesExpanded by remember { mutableStateOf(false) }
+    // 刚添加的那一行：展开后请求焦点，键盘直接弹出来。
+    var focusLineId by remember { mutableStateOf<String?>(null) }
     // 本地源的多目录：第一行就是 `base`，第二个起放这里；保存时多目录再拼成
     // `paths`（和桌面一致：单目录只写 base，paths 留空）。
     var moreDirs by remember { mutableStateOf(initial?.paths?.drop(1).orEmpty()) }
@@ -152,8 +160,8 @@ fun AddSourceSheet(
         )
     }
     val addressError = if (isLocal) null else SourceAddress.validate(host, portText)
-    // 备用线路同样要能解析；任何一条不合法就不让提交。
-    val lineErrors = extraLines.map { SourceAddress.validate(it, "") }
+    // 备用线路同样要能解析；任何一条不合法就不让提交，并就地标出来。
+    val lineErrors = extraLines.map { SourceAddress.validate(it.host, it.port) }
     val canSubmit = name.isNotBlank() && host.isNotBlank() &&
         addressError == null && lineErrors.all { it == null }
 
@@ -194,11 +202,12 @@ fun AddSourceSheet(
                 dataDir = initial?.dataDir.orEmpty(),
                 proxy = proxy.trim(),
                 allowSelfSigned = allowSelfSigned,
-                // 备用线路也统一拼成完整 URL，去掉和主线路重复的。
+                // 备用线路也统一拼成完整 URL，去掉空行、和主线路重复的。
                 lines = if (isLocal) {
                     emptyList()
                 } else {
-                    extraLines.mapNotNull { SourceAddress.parse(it)?.toUrl() }
+                    val fallback = if (editing) null else SourceAddress.defaultPort(kind)
+                    extraLines.map { it.toUrl(fallback) }
                         .filter { it.isNotBlank() && it != base.trim() }
                         .distinct()
                 },
@@ -443,48 +452,46 @@ fun AddSourceSheet(
                         )
                     }
                     if (!isLocal) {
-                        // 备用线路：和桌面一样，连不上主线路就按顺序往下试。
-                        extraLines.forEachIndexed { index, line ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(Modifier.weight(1f)) {
-                                    Field(
-                                        "备用线路 ${index + 1}",
-                                        line,
-                                        { value ->
-                                            extraLines = extraLines.toMutableList().also {
-                                                it[index] = value
-                                            }
-                                        },
-                                        "https://备用的域名或 IP:端口",
-                                    )
+                        BackupLines(
+                            lines = extraLines,
+                            errors = lineErrors,
+                            expanded = linesExpanded,
+                            focusId = focusLineId,
+                            kind = kind,
+                            onExpand = { linesExpanded = true },
+                            onCollapse = { linesExpanded = false },
+                            onFocusConsumed = { focusLineId = null },
+                            onChange = { index, next ->
+                                extraLines = extraLines.toMutableList().also {
+                                    it[index] = next
                                 }
-                                Text(
-                                    "删除",
-                                    style = DvType.Micro,
-                                    color = p.muted,
-                                    modifier = Modifier
-                                        .padding(start = 4.dp)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .clickableNoRipple {
-                                            extraLines = extraLines.toMutableList().also {
-                                                it.removeAt(index)
-                                            }
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                                )
-                            }
-                        }
-                        Text(
-                            "＋ 添加备用线路",
-                            style = DvType.Micro,
-                            color = p.accentInk,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(9.dp))
-                                .clickableNoRipple { extraLines = extraLines + "" }
-                                .padding(vertical = 6.dp, horizontal = 2.dp),
+                            },
+                            onRemove = { index ->
+                                extraLines = extraLines.toMutableList().also {
+                                    it.removeAt(index)
+                                }
+                            },
+                            onMove = { from, to ->
+                                if (to in extraLines.indices && from in extraLines.indices) {
+                                    extraLines = extraLines.toMutableList().also {
+                                        it.add(to, it.removeAt(from))
+                                    }
+                                }
+                            },
+                            onAdd = {
+                                val draft = LineDraft()
+                                extraLines = extraLines + draft
+                                linesExpanded = true
+                                focusLineId = draft.id
+                            },
+                            onPaste = { urls ->
+                                val drafts = urls.map(::lineDraftOf)
+                                if (drafts.isNotEmpty()) {
+                                    // 空行让给刚粘贴的内容，别在列表里留一排空格子。
+                                    extraLines = extraLines.filter { it.host.isNotBlank() } + drafts
+                                    linesExpanded = true
+                                }
+                            },
                         )
                     }
                     if (!isLocal) {
@@ -599,69 +606,344 @@ private fun AddressFields(
     onScheme: (String) -> Unit,
     onHost: (String) -> Unit,
     onPort: (String) -> Unit,
+    /** 备用线路行：省掉重复说明，主地址下面已经写过一次。 */
+    compact: Boolean = false,
+    /** 新加一行时把焦点放进主机栏。 */
+    hostFocus: FocusRequester? = null,
 ) {
     val p = DvTheme.palette
+    // 端口栏只收数字，所以「超出范围」一定是端口的问题；其余错误归到地址栏。
+    val portValue = port.trim().toIntOrNull()
+    val portBad = error != null && portValue != null && portValue !in 1..65535
+    val hostBad = error != null && !portBad
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            // 协议：两个小胶囊，比下拉顺手。
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("http", "https").forEach { value ->
-                    DvPill(
-                        value,
-                        selected = scheme == value,
-                        onClick = { onScheme(value) },
-                    )
-                }
-            }
-            Box(Modifier.weight(1f)) {
-                OutlinedTextField(
-                    value = host,
-                    onValueChange = onHost,
-                    singleLine = true,
-                    isError = error != null,
-                    label = { Text("服务器地址", style = DvType.Micro, color = p.faint) },
-                    placeholder = {
-                        Text(
-                            "192.168.1.10",
-                            style = DvType.Caption,
-                            color = p.faint,
-                        )
-                    },
-                    textStyle = DvType.Caption.copy(color = p.text),
-                    shape = RoundedCornerShape(9.dp),
-                    modifier = Modifier.fillMaxWidth(),
+        // 协议、地址、端口竖着排：小屏上并排会把地址栏挤得只剩几十 dp，
+        // 长一点的主机名根本看不全。三样各占一行，地址栏用满宽度。
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("http", "https").forEach { value ->
+                DvPill(
+                    value,
+                    selected = scheme == value,
+                    onClick = { onScheme(value) },
                 )
             }
-            OutlinedTextField(
-                value = port,
-                onValueChange = onPort,
-                singleLine = true,
-                label = { Text("端口", style = DvType.Micro, color = p.faint) },
-                placeholder = {
-                    Text(
-                        SourceAddress.portHint(kind),
-                        style = DvType.Caption,
-                        color = p.faint,
-                    )
+        }
+        OutlinedTextField(
+            value = host,
+            onValueChange = onHost,
+            singleLine = true,
+            isError = hostBad,
+            label = { Text("服务器地址", style = DvType.Micro, color = p.faint) },
+            placeholder = {
+                Text(
+                    "192.168.1.10",
+                    style = DvType.Caption,
+                    color = p.faint,
+                )
+            },
+            textStyle = DvType.Caption.copy(color = p.text),
+            shape = RoundedCornerShape(9.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (hostFocus != null) {
+                        Modifier.focusRequester(hostFocus)
+                    } else {
+                        Modifier
+                    },
+                ),
+        )
+        OutlinedTextField(
+            value = port,
+            onValueChange = onPort,
+            singleLine = true,
+            isError = portBad,
+            label = { Text("端口", style = DvType.Micro, color = p.faint) },
+            placeholder = {
+                Text(
+                    SourceAddress.portHint(kind),
+                    style = DvType.Caption,
+                    color = p.faint,
+                )
+            },
+            textStyle = DvType.Caption.copy(color = p.text),
+            shape = RoundedCornerShape(9.dp),
+            modifier = Modifier.width(140.dp),
+        )
+        if (!compact) {
+            Text(
+                buildString {
+                    append("只填域名或 IP 就行，协议和端口在上面选；从浏览器复制的完整地址直接粘贴也会自动拆开。")
+                    SourceAddress.defaultPort(kind)?.let { append("端口留空就用 $it。") }
                 },
-                textStyle = DvType.Caption.copy(color = p.text),
-                shape = RoundedCornerShape(9.dp),
-                modifier = Modifier.width(92.dp),
+                style = DvType.Micro,
+                color = p.faint,
             )
         }
+    }
+}
+
+/**
+ * 备用线路的草稿：和主线路一样拆成「协议 / 主机 / 端口」。
+ *
+ * [id] 只用来在列表里认人（重排、聚焦），不写进配置；[lastTyped] 记上一次
+ * 主机栏的文本，用来区分逐字符输入和整段粘贴。
+ */
+private data class LineDraft(
+    val id: String = UUID.randomUUID().toString().take(8),
+    val scheme: String = "http",
+    val host: String = "",
+    val port: String = "",
+    val lastTyped: String = "",
+) {
+    fun toUrl(fallbackPort: Int?): String =
+        SourceAddress.compose(scheme, host, port, fallbackPort)
+}
+
+private fun lineDraftOf(url: String): LineDraft {
+    val parts = SourceAddress.parse(url)
+    return LineDraft(
+        scheme = parts?.scheme ?: "http",
+        host = parts?.host ?: url,
+        port = parts?.port?.toString().orEmpty(),
+        lastTyped = parts?.host ?: url,
+    )
+}
+
+/**
+ * 备用线路区：收起时是一张摘要卡，展开后逐条编辑。
+ *
+ * 每条和主线路用同一套三栏（协议 / 主机 / 端口），不用在小屏上改一整条 URL；
+ * 错误就地标红，新加的一行自动聚焦。多条地址可以直接从剪贴板一次粘进来。
+ */
+@Composable
+private fun BackupLines(
+    lines: List<LineDraft>,
+    errors: List<String?>,
+    expanded: Boolean,
+    focusId: String?,
+    kind: String,
+    onExpand: () -> Unit,
+    onCollapse: () -> Unit,
+    onFocusConsumed: () -> Unit,
+    onChange: (Int, LineDraft) -> Unit,
+    onRemove: (Int) -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onAdd: () -> Unit,
+    onPaste: (List<String>) -> Unit,
+) {
+    val p = DvTheme.palette
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+
+    val filled = lines.filter { it.host.isNotBlank() }
+    val errorCount = errors.count { it != null }
+    val preview = filled.take(2).joinToString(" · ") {
+        it.host + if (it.port.isNotBlank()) ":${it.port}" else ""
+    }
+
+    if (!expanded) {
+        // 收起：一张摘要卡。没有备用线路时点一下直接加一行并展开。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(p.surfaceAlt.copy(alpha = if (p.isDark) 0.8f else 0.75f))
+                .border(
+                    1.dp,
+                    if (errorCount > 0) p.danger.copy(alpha = 0.55f) else p.divider,
+                    RoundedCornerShape(10.dp),
+                )
+                .clickableNoRipple { if (lines.isEmpty()) onAdd() else onExpand() }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("备用线路", style = DvType.Caption, color = p.text)
+                    when {
+                        filled.isNotEmpty() -> Text(
+                            " ${filled.size} 条",
+                            style = DvType.Micro,
+                            color = p.accentInk,
+                        )
+                        lines.isNotEmpty() -> Text(
+                            " 未填写",
+                            style = DvType.Micro,
+                            color = p.faint,
+                        )
+                    }
+                }
+                Text(
+                    when {
+                        errorCount > 0 -> "有 $errorCount 条地址需要修改"
+                        lines.isEmpty() -> "可选：连不上主线路时按顺序尝试"
+                        filled.isEmpty() -> "点开填写第一条备用地址"
+                        else -> preview + if (filled.size > 2) " …" else ""
+                    },
+                    style = DvType.Micro,
+                    color = if (errorCount > 0) p.danger else p.faint,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Text(
+                if (lines.isEmpty()) "＋ 添加" else "展开",
+                style = DvType.Micro,
+                color = p.accentInk,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        }
+        return
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("备用线路", style = DvType.Caption, color = p.text)
+        Spacer(Modifier.weight(1f))
         Text(
-            buildString {
-                append("只填域名或 IP 就行，协议和端口在上面选；从浏览器复制的完整地址直接粘贴也会自动拆开。")
-                SourceAddress.defaultPort(kind)?.let { append("端口留空就用 $it。") }
-            },
+            "收起",
             style = DvType.Micro,
-            color = p.faint,
+            color = p.muted,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickableNoRipple(onCollapse)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
         )
     }
+
+    lines.forEachIndexed { index, line ->
+        val error = errors.getOrNull(index)
+        val focusRequester = remember(line.id) { FocusRequester() }
+        LaunchedEffect(focusId) {
+            if (focusId == line.id) {
+                // 新行刚挂上，聚焦后键盘会自己把它滚进可见区。
+                runCatching { focusRequester.requestFocus() }
+                onFocusConsumed()
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(p.surfaceAlt.copy(alpha = if (p.isDark) 0.65f else 0.6f))
+                .border(
+                    1.dp,
+                    if (error != null) p.danger.copy(alpha = 0.55f) else p.divider,
+                    RoundedCornerShape(10.dp),
+                )
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "备用线路 ${index + 1}",
+                    style = DvType.Micro,
+                    color = p.muted,
+                    modifier = Modifier.weight(1f),
+                )
+                LineAction("上移", index > 0) { onMove(index, index - 1) }
+                LineAction("下移", index < lines.lastIndex) { onMove(index, index + 1) }
+                LineAction("删除", true) { onRemove(index) }
+            }
+            if (error != null) {
+                // 放在地址栏上面：键盘弹起时下面容易被挡住，这里始终看得见。
+                Text(error, style = DvType.Micro, color = p.danger)
+            }
+            AddressFields(
+                scheme = line.scheme,
+                host = line.host,
+                port = line.port,
+                kind = kind,
+                error = error,
+                compact = true,
+                hostFocus = focusRequester,
+                onScheme = { onChange(index, line.copy(scheme = it)) },
+                onHost = { value ->
+                    // 和主地址一样：整段粘贴才拆协议 / 端口，逐字符输入不拆。
+                    val pasted = value.length > line.lastTyped.length + 1 ||
+                        !value.startsWith(line.lastTyped)
+                    val parsed = SourceAddress.parse(value)
+                    if (parsed != null && pasted && SourceAddress.shouldSplit(value)) {
+                        onChange(
+                            index,
+                            line.copy(
+                                scheme = parsed.scheme,
+                                host = parsed.host,
+                                port = parsed.port?.toString().orEmpty(),
+                                lastTyped = parsed.host,
+                            ),
+                        )
+                    } else {
+                        onChange(index, line.copy(host = value, lastTyped = value))
+                    }
+                },
+                onPort = { value ->
+                    onChange(index, line.copy(port = value.filter(Char::isDigit)))
+                },
+            )
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            "＋ 添加线路",
+            style = DvType.Micro,
+            color = p.accentInk,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickableNoRipple(onAdd)
+                .padding(vertical = 6.dp, horizontal = 2.dp),
+        )
+        Text(
+            "粘贴多行",
+            style = DvType.Micro,
+            color = p.muted,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .border(1.dp, p.divider, RoundedCornerShape(8.dp))
+                .clickableNoRipple {
+                    scope.launch {
+                        val text = runCatching {
+                            clipboard.getClipEntry()
+                                ?.clipData
+                                ?.getItemAt(0)
+                                ?.text
+                                ?.toString()
+                        }.getOrNull().orEmpty()
+                        val urls = text.lines()
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() && SourceAddress.parse(it) != null }
+                        onPaste(urls)
+                    }
+                }
+                .padding(vertical = 6.dp, horizontal = 8.dp),
+        )
+    }
+    Text(
+        "连不上主线路时按顺序自动尝试；也可以点源卡片上的线路按钮手动切换。",
+        style = DvType.Micro,
+        color = p.faint,
+    )
+}
+
+@Composable
+private fun LineAction(label: String, enabled: Boolean, onClick: () -> Unit) {
+    val p = DvTheme.palette
+    Text(
+        label,
+        style = DvType.Micro,
+        color = if (enabled) p.muted else p.faint.copy(alpha = 0.4f),
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .then(if (enabled) Modifier.clickableNoRipple(onClick) else Modifier)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+    )
 }
 
 @Composable

@@ -205,7 +205,12 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
                                 stack[stack.lastIndex] = PhoneRoute.SourceHome(config.id)
                             }
                         },
-                        onBackToLibrary = { stack.removeAt(stack.lastIndex) },
+                        onBackToLibrary = {
+                            // 先复位再退栈：不然 switchingSource 还是 true，下次
+                            // 再进源首页时这个面板会自己又弹出来。
+                            switchingSource = false
+                            stack.removeAt(stack.lastIndex)
+                        },
                         onAddSource = {
                             switchingSource = false
                             addingSource = true
