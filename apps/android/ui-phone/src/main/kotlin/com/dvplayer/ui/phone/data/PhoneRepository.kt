@@ -216,6 +216,20 @@ class PhoneRepository(context: Context) {
         if (changed) configs = store.load().sortedBy { it.name }
     }
 
+    /**
+     * 重新取某个源各库的条目数（下拉刷新用）。
+     *
+     * 只覆盖这个源的库，别的源保持原值；某个库请求失败就保留旧数字。
+     */
+    suspend fun refreshCounts(sourceId: String) {
+        val h = ensureHub() ?: return
+        val libs = libraries.filter { it.sourceId == sourceId }
+        if (libs.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            counts = counts + loadCounts(h, libs, connections)
+        }
+    }
+
     private fun loadCounts(
         h: MediaHub,
         libs: List<MediaLibrary>,
