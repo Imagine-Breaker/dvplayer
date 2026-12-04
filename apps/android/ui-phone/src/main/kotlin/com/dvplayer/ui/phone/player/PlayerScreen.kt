@@ -94,6 +94,18 @@ fun PlayerScreen(
     onSetSpeed: (Float) -> Unit = {},
     onSelectAudio: (String) -> Unit = {},
     onSelectSubtitle: (String) -> Unit = {},
+    /** 弹幕当前是否开着。 */
+    danmakuEnabled: Boolean = false,
+    /** 弹幕显示区域（画面高度百分比 10–100）。 */
+    danmakuArea: Int = 50,
+    /** 当前内核是否支持弹幕（只有 mpv）。 */
+    danmakuAvailable: Boolean = true,
+    /** 弹幕加载状态 / 失败原因。 */
+    danmakuStatus: String? = null,
+    /** 设置弹幕开关；为 null 时不显示弹幕入口（预览）。 */
+    onSetDanmakuEnabled: ((Boolean) -> Unit)? = null,
+    /** 改弹幕显示区域。 */
+    onSetDanmakuArea: ((Int) -> Unit)? = null,
     /** 选集面板里点了某一集：带上这一集的条目 id 去换片。 */
     onPlayEpisode: ((String) -> Unit)? = null,
     /** 换内核（重建 session）。为 null 表示只改本地状态（Demo）。 */
@@ -778,6 +790,45 @@ fun PlayerScreen(
             )
         }
 
+        // 弹幕：点画面任意处收起（透明层，不压暗画面）。
+        if (panel == PlayerPanel.Danmaku) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { panel = PlayerPanel.None },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = panel == PlayerPanel.Danmaku,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(
+                    top = if (landscape) 44.dp else 88.dp,
+                    end = 8.dp,
+                ),
+        ) {
+            PlayerDanmakuMenu(
+                enabled = danmakuEnabled,
+                area = danmakuArea,
+                available = danmakuAvailable,
+                status = danmakuStatus,
+                onToggle = { onSetDanmakuEnabled?.invoke(it) },
+                onPickArea = { onSetDanmakuArea?.invoke(it) },
+                backdrop = panelBackdrop,
+                // 面板本身吃掉空白处的点击，否则会穿透到后面的全屏收起层。
+                modifier = Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) {},
+            )
+        }
+
         // 齿轮菜单：锚在右上，不挡画面主体。
         AnimatedVisibility(
             visible = menuOpen,
@@ -822,6 +873,14 @@ fun PlayerScreen(
                     menuOpen = false
                     panel = PlayerPanel.Ratio
                 },
+                onDanmaku = onSetDanmakuEnabled?.let {
+                    {
+                        menuOpen = false
+                        panel = PlayerPanel.Danmaku
+                    }
+                },
+                danmakuEnabled = danmakuEnabled,
+                danmakuAvailable = danmakuAvailable,
                 marker = marker,
                 onMarkers = {
                     menuOpen = false
@@ -846,7 +905,7 @@ fun PlayerScreen(
         }
 
         if (panel != PlayerPanel.None && panel != PlayerPanel.Info && panel != PlayerPanel.Ratio &&
-            panel != PlayerPanel.Markers
+            panel != PlayerPanel.Markers && panel != PlayerPanel.Danmaku
         ) {
             PlayerBottomSheet(
                 panel = panel,
