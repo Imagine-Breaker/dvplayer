@@ -36,6 +36,9 @@ class DiscoverStore(
     var matching by mutableStateOf(false)
         private set
 
+    /** 当前选中的栏目：从详情页返回发现页时仍是刚才那一栏。 */
+    var section by mutableStateOf(DiscoverSection.HotMovie)
+
     private fun today(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
 

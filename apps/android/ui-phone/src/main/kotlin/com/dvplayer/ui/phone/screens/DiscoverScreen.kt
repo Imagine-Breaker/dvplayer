@@ -3,6 +3,12 @@ package com.dvplayer.ui.phone.screens
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +68,9 @@ import com.dvplayer.ui.phone.ui.PrimaryButton
 import com.dvplayer.ui.phone.ui.RoundIconButton
 import com.dvplayer.ui.phone.ui.SoftButton
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** 发现：豆瓣 / TMDB 热门，按栏目分栏；命中媒体源进资源详情，没命中进外部资料页。 */
 @Composable
@@ -73,8 +83,15 @@ fun DiscoverScreen(
     onDetailOpenChange: (Boolean) -> Unit,
 ) {
     val p = DvTheme.palette
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var section by remember { mutableStateOf(DiscoverSection.HotMovie) }
+    // 转动只在拉取中显示：热门榜单一天内常常没变化，给个明确的「在干活」反馈。
+    val spin by rememberInfiniteTransition(label = "discover-refresh").animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+        label = "spin",
+    )
     var detailItem by remember { mutableStateOf<DiscoverItem?>(null) }
     var searchingId by remember { mutableStateOf<String?>(null) }
 
@@ -114,16 +131,29 @@ fun DiscoverScreen(
                             color = p.text,
                             modifier = Modifier.padding(top = 10.dp),
                         )
+                        val updated = store.feed.fetchedAt.takeIf { it > 0 }?.let {
+                            SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(it))
+                        }
                         Text(
-                            "豆瓣 / TMDB 热门 · 点卡片查看媒体源或资料",
+                            if (updated != null) "豆瓣 / TMDB 热门 · 更新于 $updated"
+                            else "豆瓣 / TMDB 热门 · 点卡片查看媒体源或资料",
                             style = DvType.Micro,
                             color = p.faint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = 4.dp),
                         )
                     }
                     RoundIconButton(
                         glyph = DvGlyph.Refresh,
-                        onClick = { scope.launch { store.refresh(prefs, force = true) } },
+                        onClick = {
+                            scope.launch {
+                                store.refresh(prefs, force = true)
+                                val count = store.feed.items.values.sumOf { it.size }
+                                Toast.makeText(context, "已刷新，共 $count 条", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.graphicsLayer { rotationZ = if (store.loading) spin else 0f },
                     )
                 }
 
@@ -136,9 +166,9 @@ fun DiscoverScreen(
                     DiscoverSection.entries.forEach { s ->
                         DvPill(
                             text = s.label,
-                            selected = s == section,
+                            selected = s == store.section,
                             badge = store.feed.items[s.name]?.size ?: 0,
-                            onClick = { section = s },
+                            onClick = { store.section = s },
                         )
                     }
                 }
@@ -158,7 +188,7 @@ fun DiscoverScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            val items = store.feed.items[section.name].orEmpty()
+            val items = store.feed.items[store.section.name].orEmpty()
             when {
                 store.loading && items.isEmpty() -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -177,7 +207,7 @@ fun DiscoverScreen(
                             title = "暂时没有内容",
                             message = when {
                                 !prefs.tmdbConfigured &&
-                                    (section == DiscoverSection.Bangumi || section == DiscoverSection.Upcoming) ->
+                                    (store.section == DiscoverSection.Bangumi || store.section == DiscoverSection.Upcoming) ->
                                     "这一栏来自 TMDB，去设置 → 发现 填 API Key 后再刷新。"
                                 !prefs.tmdbConfigured ->
                                     "豆瓣热门会自动显示；要看 TMDB 的动漫 / 即将上映，去设置里填 API Key。"

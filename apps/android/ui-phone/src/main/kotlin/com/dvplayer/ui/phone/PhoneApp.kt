@@ -119,6 +119,8 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
     var watchRevision by remember { mutableIntStateOf(0) }
     // 发现页盖着外部资料页时，顶部 inset 要让位，行为对齐媒体库详情页。
     var discoverDetailOpen by remember { mutableStateOf(false) }
+    // 发现页命中的资源详情：盖在根层而不是切到媒体 tab，返回时自然留在发现页。
+    var discoverResourceId by remember { mutableStateOf<String?>(null) }
 
     // 键盘弹起时收起浮空 tab：它要么挡住键盘，要么浮在键盘上沿，两种都不好看。
     // 用 isImeVisible 而不是量 ime 高度——API 28 上 ime inset 拿不到高度。
@@ -179,7 +181,7 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
                         2 -> DiscoverScreen(
                             prefs = discoverPrefs,
                             store = discoverStore,
-                            onOpenDetail = { stack.add(PhoneRoute.Detail(it)); tab = 0 },
+                            onOpenDetail = { discoverResourceId = it },
                             onDetailOpenChange = { discoverDetailOpen = it },
                         )
                         3 -> SearchScreen(
@@ -197,6 +199,19 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
                             onRemoveSource = { deletingSource = it },
                         )
                     }
+                }
+
+                // 注册在 DvScaffold 之后：详情盖着时返回键先关它，不会把 tab 切到媒体首页。
+                BackHandler(enabled = discoverResourceId != null) {
+                    discoverResourceId = null
+                }
+                discoverResourceId?.let { id ->
+                    DetailScreen(
+                        repo = repo,
+                        itemId = id,
+                        onBack = { discoverResourceId = null },
+                        onPlay = onPlay,
+                    )
                 }
 
                 // 源首页左上角「源名 ▾」的切换面板：挂在根层级，蒙层盖住整个窗口。
