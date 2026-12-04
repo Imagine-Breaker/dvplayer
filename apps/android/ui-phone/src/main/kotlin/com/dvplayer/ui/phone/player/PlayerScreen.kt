@@ -3,6 +3,10 @@ package com.dvplayer.ui.phone.player
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import android.app.Activity
 import android.content.Context
 import android.media.AudioManager
@@ -574,7 +578,9 @@ fun PlayerScreen(
         // 手势盖满整屏：画面外的黑边也能点出控制层、滑动调亮度音量。
         Box(modifier = Modifier.fillMaxSize().then(gestures))
 
-        if (!locked && chromeVisible && !inPip) {
+        // 媒体信息是全高抽屉，玻璃再厚也会把底下的顶栏 / 进度条透出来（重影）。
+        // 抽屉打开时先把控制层收掉：这些按钮本来也被抽屉盖住点不到，画面更干净。
+        if (!locked && chromeVisible && !inPip && panel != PlayerPanel.Info) {
             // 上下各压一层渐变：亮画面上顶栏图标和底部时间码才不会糊成一片。
             PlayerScrim(top = true, modifier = Modifier.align(Alignment.TopCenter))
             PlayerScrim(top = false, modifier = Modifier.align(Alignment.BottomCenter))
@@ -884,14 +890,44 @@ fun PlayerScreen(
             )
         }
 
-        if (panel == PlayerPanel.Info) {
+        // 媒体信息：横屏从右侧滑出，竖屏从底部滑出；点画面任意处收起。
+        // 遮罩单独淡入淡出，抽屉本体只做位移，两者一起走完退出动画。
+        AnimatedVisibility(
+            visible = panel == PlayerPanel.Info,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { panel = PlayerPanel.None },
+            )
+        }
+        AnimatedVisibility(
+            visible = panel == PlayerPanel.Info,
+            enter = if (landscape) {
+                slideInHorizontally(initialOffsetX = { it })
+            } else {
+                slideInVertically(initialOffsetY = { it })
+            },
+            exit = if (landscape) {
+                slideOutHorizontally(targetOffsetX = { it })
+            } else {
+                slideOutVertically(targetOffsetY = { it })
+            },
+            modifier = Modifier.align(if (landscape) Alignment.CenterEnd else Alignment.BottomCenter),
+        ) {
             PlayerInfoPanel(
                 model = model.copy(audios = shownAudios, subtitles = shownSubtitles),
                 onDismiss = { panel = PlayerPanel.None },
                 onPickAudio = { selectedAudio = it },
                 onPickSubtitle = { selectedSubtitle = it },
                 backdrop = panelBackdrop,
-                statusBarInset = !landscape,
+                wide = landscape,
             )
         }
 
