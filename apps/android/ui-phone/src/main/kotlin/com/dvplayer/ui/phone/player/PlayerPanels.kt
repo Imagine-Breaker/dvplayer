@@ -57,11 +57,13 @@ private val subtle = DvColors.Subtle
 private val muted = DvColors.Muted
 
 // 播放页的弹出层都压在视频上，所以底色是「深色雾」而不是实心色：玻璃取景
-// 把底下的画面模糊后透上来，雾只负责压暗到能看清白字。
-// 小面板（齿轮 / 比例 / 音轨列表）雾淡一些，让画面明显透出来；媒体信息这种
-// 大段文字的面板雾要厚一些，否则字和底下的进度条、顶栏叠在一起看不清。
-private val glassFog = Color(0xA6141419)
-private val glassFogDense = Color(0xD9141419)
+// 把底下的画面模糊后透上来，雾负责压暗到能看清白字。
+// 小面板（齿轮 / 比例 / 音轨列表）也要压得住画面：之前只压到 65%，
+// 菜单文字和视频里的高光、人物脸部叠在一起（用户反馈「太透」）。现在留
+// 5% 透光，只够看出底下是画面，不再影响读字。
+// 媒体信息这种大段文字的面板雾再厚一档。
+private val glassFog = Color(0xF2141419)
+private val glassFogDense = Color(0xF8141419)
 private val glassFallback = Color(0xF2141419)
 /** 设置面板：接近不透明（留一点画面透光），比毛玻璃清楚，又不像纯色那么死。 */
 private val solidFog = Color(0xF21C1C20)

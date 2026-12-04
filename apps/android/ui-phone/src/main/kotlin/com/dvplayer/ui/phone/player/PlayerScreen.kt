@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -213,9 +214,16 @@ fun PlayerScreen(
         scrubbing -> seekPreviewMs
         else -> pendingSeekMs ?: playback?.positionMs ?: demoPosition
     }
+    // 手势的 pointerInput 只在 key 变化时才重启，闭包里读到的普通 val 会一直停在
+    // 第一次触摸时的值（Compose 只比较 handler 的类，同类 lambda 不会重开）。
+    // 拖动起点必须取「此刻」的位置，所以走 State：每次重组都会刷新。
+    val livePosition by rememberUpdatedState(shownPosition)
 
     fun commitSeek(target: Long) {
-        val ms = target.coerceIn(0, durationMs.coerceAtLeast(0))
+        // 时长还没报出来（刚打开流 / 切内核）时任何 seek 都会被夹成 0，看着就是
+        // 「一划归零」，干脆不动。
+        if (durationMs <= 0) return
+        val ms = target.coerceIn(0, durationMs)
         if (playback != null) {
             pendingSeekMs = ms
             onSeek(ms)
@@ -451,7 +459,7 @@ fun PlayerScreen(
                     totalX = 0f
                     totalY = 0f
                     mode = 0
-                    basePosition = shownPosition
+                    basePosition = livePosition
                     baseBrightness = brightness
                     baseVolume = volume
                 },
@@ -471,9 +479,14 @@ fun PlayerScreen(
                     }
                     when (mode) {
                         1 -> {
-                            val next = basePosition +
-                                (totalX / size.width * durationMs).toLong()
-                            seekPreviewMs = next.coerceIn(0, durationMs)
+                            // 相对当前位置增减：整屏宽度 ≈ 2 分钟（短视频按整片），
+                            // 不是「手指在屏幕上的位置 = 全片进度」。
+                            seekPreviewMs = gestureSeekTarget(
+                                basePositionMs = basePosition,
+                                totalX = totalX,
+                                widthPx = size.width.toFloat(),
+                                durationMs = durationMs,
+                            )
                         }
                         2 -> {
                             brightness = (baseBrightness - totalY / size.height * 1.1f)
