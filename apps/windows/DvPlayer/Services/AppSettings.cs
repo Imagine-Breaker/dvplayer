@@ -122,6 +122,13 @@ public sealed class AppSettings
     /// （见 Services/DanmakuCredential.cs），用户不用填。</summary>
     public bool? DanmakuEnabled { get; set; }
 
+    /// <summary>
+    /// 弹幕显示区域：占画面高度的百分比（10–100，默认 50 = 半屏）。
+    /// 预设为 100 / 75 / 50 / 25，其它值就是设置页的自定义百分比。
+    /// 旧配置没有这个字段，反序列化时走默认值 50。
+    /// </summary>
+    public int DanmakuAreaPercent { get; set; } = 50;
+
     /// <summary>Trakt 观看记录同步：播放时自动 scrobble。</summary>
     public bool? TraktEnabled { get; set; }
 

@@ -252,6 +252,19 @@ public partial class PlayWindow : Window
     private int _sidBeforeDanmaku;
     private CancellationTokenSource? _danmakuCts;
     private bool _danmakuNoticeShown;
+
+    /// <summary>
+    /// 最近解析过的弹幕，按 episodeId 缓存：改区域时只重生成 ASS，不再联网拉全量。
+    /// 最多留几集，免得连续切集一直堆内存。
+    /// </summary>
+    private const int DanmakuCacheLimit = 8;
+    private readonly Dictionary<int, List<DanmakuComment>> _danmakuCommentsCache = new();
+    private int _danmakuEpisodeId;
+    /// <summary>区域重载：ASS 生成 / 写盘在线程池，写完回 UI 线程换轨。</summary>
+    private CancellationTokenSource? _danmakuReloadCts;
+    /// <summary>拖区域滑杆时去抖：停手约 350ms 才重建一次 ASS。</summary>
+    private readonly DispatcherTimer _danmakuReloadTimer =
+        new() { Interval = TimeSpan.FromMilliseconds(350) };
     private readonly List<SubtitleResult> _subtitleResults = new();
     private bool _subtitleSearching;
     private CancellationTokenSource? _subtitleCts;
@@ -382,6 +395,7 @@ public partial class PlayWindow : Window
         _hideTimer.Tick += OnHideTick;
         _volumeSaveTimer.Tick += OnVolumeSaveTick;
         _subtitleStyleSaveTimer.Tick += OnSubtitleStyleSaveTick;
+        _danmakuReloadTimer.Tick += OnDanmakuReloadTick;
         _dragTimer.Tick += OnDragTick;
         _ticker.Start();
         ResetHideTimer();
@@ -1957,6 +1971,9 @@ public partial class PlayWindow : Window
         _danmakuCount = 0;
         _danmakuBoundTrack = -1;
         _danmakuTrackId = -1;
+        _danmakuEpisodeId = 0;
+        _danmakuReloadTimer.Stop();
+        _danmakuReloadCts?.Cancel();
         _videoAspect = 0;
         _videoWidth = 0;
         _videoHeight = 0;
@@ -2680,6 +2697,12 @@ public partial class PlayWindow : Window
             {
                 subtitles.Remove(danmaku);
             }
+            else
+            {
+                // 旧弹幕轨已被 sub-remove（关弹幕 / 换区域）：记着的 id 成了幽灵，
+                // 清掉，别让后续绑定又命中它。
+                _danmakuTrackId = -1;
+            }
         }
 
         _subtitleTracks.AddRange(subtitles);
@@ -2711,7 +2734,14 @@ public partial class PlayWindow : Window
         if (danmaku is not null)
         {
             _danmakuTrackId = danmaku.Id;
-            if (_danmakuEnabled && _secondarySubtitleId >= 0)
+            if (!_danmakuEnabled)
+            {
+                // 关弹幕早于 track-list 回报时，RemoveDanmakuTrack 还没拿到 id；
+                // 这里补删幽灵轨，别让它留在 mpv / 字幕菜单里。
+                _ipc?.Command("sub-remove", danmaku.Id);
+                _danmakuTrackId = -1;
+            }
+            else if (_secondarySubtitleId >= 0)
             {
                 Trace.Write("danmaku skipped: secondary subtitle holds the slot");
             }
@@ -5204,6 +5234,12 @@ public partial class PlayWindow : Window
                 _danmakuBoundTrack = _danmakuTrackId;
                 _ipc?.Command("set_property", "secondary-sid", _danmakuTrackId);
             }
+            else if (_danmakuEpisodeId > 0 &&
+                     _danmakuCommentsCache.TryGetValue(_danmakuEpisodeId, out var cached))
+            {
+                // 关掉时把轨移除了，再开用内存里的原弹幕按当前区域重生成，不再联网。
+                _ = ReloadDanmakuAsync(cached);
+            }
             else
             {
                 _ = LoadDanmakuAsync();
@@ -5213,10 +5249,13 @@ public partial class PlayWindow : Window
         {
             Trace.Write("danmaku disabled");
             _danmakuCts?.Cancel();
-            _danmakuBoundTrack = -1;
+            _danmakuReloadCts?.Cancel();
+            _danmakuReloadTimer.Stop();
 
             // 开弹幕时辅字幕已经被关掉了（后开的赢），这里只需要清空槽位。
             _ipc?.Command("set_property", "secondary-sid", "no");
+            // 顺手移除旧轨：同集不累积轨道，再开时从缓存按当前区域重新挂。
+            RemoveDanmakuTrack();
 
             // 加弹幕时把主字幕可能的「未选」状态改过，关掉时按记下的值还原。
             if (_sidBeforeDanmaku > 0)
@@ -5447,6 +5486,8 @@ public partial class PlayWindow : Window
     private async Task LoadDanmakuAsync()
     {
         _danmakuCts?.Cancel();
+        _danmakuReloadCts?.Cancel();
+        _danmakuReloadTimer.Stop();
 
         if (!_danmakuEnabled)
         {
@@ -5503,17 +5544,27 @@ public partial class PlayWindow : Window
                 return;
             }
 
-            var path = DanmakuAss.Write(comments, episodeId);
-            _danmakuFile = path.Replace('\\', '/');
-            _danmakuCount = comments.Count;
-            _danmakuTrackId = -1;
-            _danmakuBoundTrack = -1;
-            _sidBeforeDanmaku = _primarySubtitleId > 0 ? _primarySubtitleId : 0;
+            // 记住原始弹幕：改区域时只重生成 ASS，不再联网拉全量。
+            _danmakuEpisodeId = episodeId;
+            _danmakuCommentsCache[episodeId] = comments;
+            if (_danmakuCommentsCache.Count > DanmakuCacheLimit)
+            {
+                _danmakuCommentsCache.Remove(_danmakuCommentsCache.Keys.First());
+            }
 
-            // auto：别抢主字幕；加完 track-list 会推一次，ParseTracks 里挂 secondary-sid。
-            _ipc?.Command("sub-add", _danmakuFile, "auto");
+            // ASS 生成 + 写盘丢到线程池：上千条排序 / 分道 / 格式化不该卡 UI。
+            var area = AppServices.Instance.Settings.DanmakuAreaPercent;
+            var path = await Task.Run(() => DanmakuAss.Write(comments, episodeId, area))
+                .ConfigureAwait(true);
+            if (cts.IsCancellationRequested || _closed || _itemId != item)
+            {
+                return;
+            }
 
-            Trace.Write($"danmaku loaded {comments.Count} item={item} episodeId={episodeId}");
+            AttachDanmaku(path, comments.Count);
+
+            Trace.Write($"danmaku loaded {comments.Count} item={item} " +
+                        $"episodeId={episodeId} area={area}");
             UpdateChips();
         }
         catch (OperationCanceledException)
@@ -5529,6 +5580,115 @@ public partial class PlayWindow : Window
             Trace.Write($"danmaku failed: {ex.Message} item={item}");
             ShowToast(ex.Message);
         }
+    }
+
+    /// <summary>首次挂弹幕：记下主字幕槽位，再让 track-list 回调去绑定 secondary-sid。</summary>
+    private void AttachDanmaku(string path, int count)
+    {
+        _danmakuFile = path.Replace('\\', '/');
+        _danmakuCount = count;
+        _danmakuTrackId = -1;
+        _danmakuBoundTrack = -1;
+        _sidBeforeDanmaku = _primarySubtitleId > 0 ? _primarySubtitleId : 0;
+
+        // auto：别抢主字幕；加完 track-list 会推一次，ParseTracks 里挂 secondary-sid。
+        _ipc?.Command("sub-add", _danmakuFile, "auto");
+    }
+
+    /// <summary>移除当前弹幕轨，清掉记着的 id（关弹幕 / 换区域前都走这里）。</summary>
+    private void RemoveDanmakuTrack()
+    {
+        if (_danmakuTrackId > 0)
+        {
+            _ipc?.Command("sub-remove", _danmakuTrackId);
+        }
+
+        _danmakuTrackId = -1;
+        _danmakuBoundTrack = -1;
+    }
+
+    /// <summary>区域变了：先移除旧轨再挂新轨，避免同集轨道累积 / 绑定到旧轨。</summary>
+    private void SwapDanmakuTrack(string path)
+    {
+        if (_ipc is null)
+        {
+            return;
+        }
+
+        // 让开槽位：移除轨时 mpv 会推 track-list，ParseTracks 不再重新绑旧轨。
+        _ipc.Command("set_property", "secondary-sid", "no");
+        RemoveDanmakuTrack();
+
+        _danmakuFile = path.Replace('\\', '/');
+        _ipc.Command("sub-add", _danmakuFile, "auto");
+
+        Trace.Write($"danmaku reloaded file={_danmakuFile}");
+        UpdateChips();
+    }
+
+    /// <summary>用内存里的原弹幕按当前区域重生成 ASS（不联网），写完回 UI 线程换轨。</summary>
+    private async Task ReloadDanmakuAsync(List<DanmakuComment> comments)
+    {
+        if (!_danmakuEnabled || _ipc is null)
+        {
+            return;
+        }
+
+        _danmakuReloadCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _danmakuReloadCts = cts;
+
+        var item = _itemId;
+        var episodeId = _danmakuEpisodeId;
+        var area = AppServices.Instance.Settings.DanmakuAreaPercent;
+        try
+        {
+            var path = await Task.Run(
+                () => DanmakuAss.Write(comments, episodeId, area), cts.Token).ConfigureAwait(true);
+            if (cts.IsCancellationRequested || _closed || _itemId != item || !_danmakuEnabled)
+            {
+                return;
+            }
+
+            SwapDanmakuTrack(path);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!_closed && _itemId == item)
+            {
+                Trace.Write($"danmaku reload failed: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// 设置页改了弹幕区域：复用音量 / 字幕那套同步机制，但这里做 350ms 去抖，
+    /// 拖滑杆不会每帧都重新生成 ASS。区域变化只用缓存的原弹幕，不会重新联网。
+    /// </summary>
+    public void ApplyDanmakuAreaFromSettings()
+    {
+        if (!_danmakuEnabled || _danmakuEpisodeId <= 0)
+        {
+            return;
+        }
+
+        _danmakuReloadTimer.Stop();
+        _danmakuReloadTimer.Start();
+    }
+
+    private void OnDanmakuReloadTick(object? sender, EventArgs e)
+    {
+        _danmakuReloadTimer.Stop();
+        if (!_danmakuEnabled ||
+            !_danmakuCommentsCache.TryGetValue(_danmakuEpisodeId, out var comments))
+        {
+            return;
+        }
+
+        _ = ReloadDanmakuAsync(comments);
     }
 
     /// <summary>搜索当前这一集的在线字幕（OpenSubtitles）。</summary>
@@ -5898,6 +6058,9 @@ public partial class PlayWindow : Window
         _danmakuCount = 0;
         _danmakuBoundTrack = -1;
         _danmakuTrackId = -1;
+        _danmakuEpisodeId = 0;
+        _danmakuReloadTimer.Stop();
+        _danmakuReloadCts?.Cancel();
         // 上一集弹幕记下的主字幕 id 对新集无效；否则自动恢复辅字幕让弹幕让位时，
         // SetDanmaku(false) 会把旧 id 写回 sid，顶掉刚按偏好恢复的主字幕。
         _sidBeforeDanmaku = 0;
@@ -5985,6 +6148,7 @@ public partial class PlayWindow : Window
         _dragTimer.Stop();
         _volumeSaveTimer.Stop();
         _subtitleStyleSaveTimer.Stop();
+        _danmakuReloadTimer.Stop();
         // 关窗时补存一次：500ms 去抖里的最后一次音量 / 字幕样式不能丢。
         SavePlaybackVolume();
         SaveSubtitleStyle();
@@ -6008,6 +6172,7 @@ public partial class PlayWindow : Window
         }
 
         _danmakuCts?.Cancel();
+        _danmakuReloadCts?.Cancel();
         _subtitleCts?.Cancel();
         _ipc?.Dispose();
         _mpv.Dispose();
@@ -6640,6 +6805,14 @@ public partial class PlayWindow : Window
         foreach (var element in ChromeElements)
         {
             element.BeginAnimation(OpacityProperty, fade);
+        }
+
+        // 鼠标点过控制条按钮（比如「弹」）后按钮还留着键盘焦点，焦点环画在
+        // AdornerLayer，不跟着 Chrome 的 Opacity 淡出，会残留在画面上。
+        // 隐藏时清掉焦点即可，不必全局关掉 FocusRing（Tab 导航还要用）。
+        if (target <= 0)
+        {
+            Keyboard.ClearFocus();
         }
 
         // 淡出后控件看不见，但 WPF 里 Opacity=0 照样接鼠标：不收命中测试
@@ -7669,8 +7842,8 @@ public partial class PlayWindow : Window
         var fromXml = DanmakuParser.Parse(xml);
         var fromJson = DanmakuParser.Parse(json);
         var comments = fromXml.Concat(fromJson).ToList();
-        var ass = DanmakuAss.Build(comments);
-        var path = DanmakuAss.Write(comments, 999999);
+        var ass = DanmakuAss.Build(comments, 100);
+        var path = DanmakuAss.Write(comments, 999999, 100);
 
         var valid = fromXml.Count == 3 &&
                     fromJson.Count == 3 &&

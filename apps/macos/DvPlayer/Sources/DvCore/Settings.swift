@@ -60,6 +60,9 @@ public struct AppSettings: Codable, Sendable {
 
     /// 弹幕默认开关。凭据不在这里：打包时写进 Info.plist（见 DanmakuCredential）。
     public var danmakuEnabled: Bool?
+    /// 弹幕显示区域占画面的百分比（10–100，默认 50 = 半屏）。
+    /// 可选值是为了老配置（没有这个键）能直接解出来，读的时候用 `?? 50`。
+    public var danmakuAreaPercent: Int?
 
     /// Trakt 观看记录同步：播放时自动 scrobble。token 不在这里，
     /// 单独存 `trakt.json`（见 TraktTokenStore）。
@@ -128,6 +131,7 @@ public struct AppSettings: Codable, Sendable {
         secondarySubtitleRatio = try c.decodeIfPresent(Double.self, forKey: .secondarySubtitleRatio)
         secondarySubtitlePosition = try c.decodeIfPresent(Double.self, forKey: .secondarySubtitlePosition)
         danmakuEnabled = try c.decodeIfPresent(Bool.self, forKey: .danmakuEnabled)
+        danmakuAreaPercent = try c.decodeIfPresent(Int.self, forKey: .danmakuAreaPercent) ?? 50
         traktEnabled = try c.decodeIfPresent(Bool.self, forKey: .traktEnabled)
         traktClientId = try c.decodeIfPresent(String.self, forKey: .traktClientId)
         traktClientSecret = try c.decodeIfPresent(String.self, forKey: .traktClientSecret)

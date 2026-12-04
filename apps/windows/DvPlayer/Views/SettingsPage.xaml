@@ -581,6 +581,44 @@
                               Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
               </Grid>
 
+              <Grid Margin="0,18,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                  <TextBlock Text="弹幕显示区域" FontSize="14"
+                             Foreground="{DynamicResource TextBrush}" />
+                  <TextBlock Text="限制弹幕占用的画面高度；选自定义后可用下面的滑杆微调"
+                             FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
+                             Margin="0,4,0,0" />
+                </StackPanel>
+                <ComboBox x:Name="DanmakuAreaBox" Grid.Column="1" Width="140" Height="34"
+                          Style="{StaticResource Select}" VerticalAlignment="Center"
+                          SelectionChanged="OnDanmakuAreaComboChanged">
+                  <ComboBoxItem Content="全屏" Tag="100" />
+                  <ComboBoxItem Content="3/4 屏" Tag="75" />
+                  <ComboBoxItem Content="半屏" Tag="50" />
+                  <ComboBoxItem Content="1/4 屏" Tag="25" />
+                  <ComboBoxItem Content="自定义" Tag="custom" />
+                </ComboBox>
+              </Grid>
+
+              <Grid Margin="0,12,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="52" />
+                </Grid.ColumnDefinitions>
+                <Slider x:Name="DanmakuAreaSlider" Minimum="10" Maximum="100"
+                        SmallChange="5" LargeChange="10" TickFrequency="5"
+                        IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                        Style="{StaticResource AccentSlider}"
+                        ValueChanged="OnDanmakuAreaSliderValueChanged" />
+                <TextBlock x:Name="DanmakuAreaText" Grid.Column="1" Text="50%"
+                           FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
+                           HorizontalAlignment="Right" VerticalAlignment="Center" />
+              </Grid>
+
               <TextBlock x:Name="DanmakuHint" FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                          Margin="0,10,0,0" TextWrapping="Wrap" />
             </StackPanel>

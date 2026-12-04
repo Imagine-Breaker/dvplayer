@@ -331,6 +331,14 @@ final class PlayerSession: ObservableObject {
     @Published private(set) var danmakuStatus: String?
     private var danmakuTask: Task<Void, Never>?
     private var danmakuNoticeShown = false
+    /// 本会话内按 episodeId 缓存最近解析的弹幕：改区域只重生成 ASS，不再联网。
+    /// 和 Windows 一样最多留 8 集，长剧连续切集不会一直堆内存。
+    private static let danmakuCacheLimit = 8
+    private var danmakuCommentsCache: [Int: [DanmakuComment]] = [:]
+    /// 当前弹幕对应的 episodeId，区域重载时复用上面的缓存。
+    private var danmakuEpisodeId: Int?
+    /// 区域调整的防抖任务。
+    private var danmakuAreaTask: Task<Void, Never>?
 
     // —— Trakt 观看记录 ——
     /// 剧名对应的首播年份（详情页带下来），同名重拍版靠它区分。
@@ -679,6 +687,7 @@ final class PlayerSession: ObservableObject {
         bufferedPosition = 0
         markers = SkipMarkerStore.marker(for: markerKey)
         danmakuTask?.cancel()
+        danmakuEpisodeId = nil
         danmakuStatus = nil
 
         source = nil
@@ -765,6 +774,7 @@ final class PlayerSession: ObservableObject {
         bufferedPosition = 0
         markers = SkipMarkerStore.marker(for: markerKey)
         danmakuTask?.cancel()
+        danmakuEpisodeId = nil
         danmakuStatus = nil
 
         NSLog("[Play] open \(itemId) playlist=\(playlist.count) start=\(startSeconds.map { String($0) } ?? "resume")")
@@ -1917,6 +1927,10 @@ final class PlayerSession: ObservableObject {
             guard !Task.isCancelled else { return }
             guard let self, self.panel == .none, !self.isScrubbing else { return }
             self.chromeVisible = false
+            // 控制条是盖在视频上的透明浮层：刚点过的按钮（弹幕等）还是
+            // NSButton 的 first responder，AppKit 会把橙色 focus ring 画在
+            // 浮层上，控制条淡出后环就留在画面里。收条时把焦点交回去。
+            PlayerLauncher.shared.window?.makeFirstResponder(nil)
             // 控制条收掉后光标也一起藏：鼠标再动时系统会自动恢复，
             // 静止满 3 秒又走到这里重新藏。全屏 / 非全屏是同一套逻辑。
             NSCursor.setHiddenUntilMouseMoves(true)
@@ -2208,6 +2222,8 @@ final class PlayerSession: ObservableObject {
 
     func setDanmaku(enabled: Bool, persist: Bool = true) {
         danmakuEnabled = enabled
+        // 还没触发的区域重载别在开关后冒出来覆盖新状态。
+        danmakuAreaTask?.cancel()
         if persist {
             var settings = AppSettings.load()
             settings.danmakuEnabled = enabled
@@ -2234,8 +2250,8 @@ final class PlayerSession: ObservableObject {
             NSLog("[Danmaku] disabled")
             danmakuTask?.cancel()
             danmakuStatus = nil
-            // 开弹幕时辅字幕已经被关掉了（后开的赢），这里只需要清空槽位。
-            mpv.clearSecondarySubtitle()
+            // 关弹幕要把弹幕轨本身删掉；只清槽会让轨留在 mpv 里累积。
+            mpv.removeDanmakuTrack()
         }
         if !yielded {
             toast(enabled ? "弹幕：开" : "弹幕：关")
@@ -2281,16 +2297,34 @@ final class PlayerSession: ObservableObject {
                     episodeId = movie
                 }
                 try Task.checkCancellation()
-                let comments = try await DanmakuService.shared.comments(
-                    episodeId: episodeId, appId: appId, appSecret: secret)
+
+                // 同一会话里改区域 / 重开弹幕直接复用已解析的弹幕，不再联网。
+                let comments: [DanmakuComment]
+                if let cached = self?.danmakuCommentsCache[episodeId] {
+                    comments = cached
+                } else {
+                    comments = try await DanmakuService.shared.comments(
+                        episodeId: episodeId, appId: appId, appSecret: secret)
+                }
                 try Task.checkCancellation()
 
-                guard let self, self.itemId == item else { return }
-                if let url = DanmakuAss.write(comments: comments, episodeId: episodeId) {
-                    self.mpv.addSecondarySubtitle(url.path)
-                    self.danmakuStatus = "弹幕 \(comments.count)"
-                    NSLog("[Danmaku] loaded \(comments.count) item=\(item) episodeId=\(episodeId)")
+                let area = Self.clampArea(AppSettings.load().danmakuAreaPercent)
+                // 排序 + 取样 + 拼接 + 同步写盘都在后台，别卡首帧。
+                let url = await Task.detached(priority: .userInitiated) {
+                    DanmakuAss.write(comments: comments, episodeId: episodeId, area: area)
+                }.value
+                try Task.checkCancellation()
+
+                guard let self, self.itemId == item, let url else { return }
+                self.danmakuCommentsCache[episodeId] = comments
+                if self.danmakuCommentsCache.count > Self.danmakuCacheLimit,
+                   let oldest = self.danmakuCommentsCache.keys.min() {
+                    self.danmakuCommentsCache.removeValue(forKey: oldest)
                 }
+                self.danmakuEpisodeId = episodeId
+                self.mpv.addSecondarySubtitle(url.path)
+                self.danmakuStatus = "弹幕 \(comments.count)"
+                NSLog("[Danmaku] loaded \(comments.count) item=\(item) episodeId=\(episodeId) area=\(area)")
             } catch is CancellationError {
                 return
             } catch {
@@ -2300,6 +2334,44 @@ final class PlayerSession: ObservableObject {
                 self.toast(error.localizedDescription)
             }
         }
+    }
+
+    /// 设置页 / 播放页改弹幕区域：写全局设置，防抖 350ms 后只重生成 ASS，
+    /// 不重新联网（弹幕已在 `danmakuCommentsCache` 里）。
+    func setDanmakuArea(_ percent: Int) {
+        let area = Self.clampArea(percent)
+        // 改共享设置实例再落盘：另 load 一份整份写回会覆盖主界面未落盘的字段。
+        AppState.shared.settings.danmakuAreaPercent = area
+        AppState.shared.settings.save()
+        guard danmakuEnabled else { return }
+        danmakuAreaTask?.cancel()
+        danmakuAreaTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.reloadDanmakuArea(area: area)
+        }
+    }
+
+    /// 用内存里的弹幕重新生成 ASS 再挂上；`addSecondarySubtitle` 会先移除旧轨。
+    private func reloadDanmakuArea(area: Int) async {
+        guard danmakuEnabled,
+              let episodeId = danmakuEpisodeId,
+              let comments = danmakuCommentsCache[episodeId] else {
+            // 弹幕还在解析中：走正常加载，生成的 ASS 用的是最新区域。
+            loadDanmakuIfNeeded()
+            return
+        }
+        let item = itemId
+        let url = await Task.detached(priority: .userInitiated) {
+            DanmakuAss.write(comments: comments, episodeId: episodeId, area: area)
+        }.value
+        guard !Task.isCancelled, self.itemId == item, let url else { return }
+        self.mpv.addSecondarySubtitle(url.path)
+        NSLog("[Danmaku] 区域重载 area=\(area) episodeId=\(episodeId)")
+    }
+
+    private static func clampArea(_ value: Int?) -> Int {
+        min(100, max(10, value ?? 50))
     }
 
     private func clock(_ seconds: Double) -> String {

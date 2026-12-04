@@ -369,7 +369,9 @@ public static class DanmakuAss
 {
     private const double Width = 1920;
     private const double Height = 1080;
-    private const double LineHeight = 62;
+
+    /// <summary>全片均匀取样上限：旧的 Take(3000) 把弹幕全堆在片头，后面整段是空的。</summary>
+    private const int MaxComments = 1000;
 
     public static string CacheFolder
     {
@@ -383,16 +385,27 @@ public static class DanmakuAss
         }
     }
 
-    /// <summary>写进缓存目录，返回文件路径。</summary>
-    public static string Write(IReadOnlyList<DanmakuComment> comments, int episodeId)
+    /// <summary>写进缓存目录，返回文件路径。缓存名带区域：区域变了就是另一份 ASS。</summary>
+    public static string Write(IReadOnlyList<DanmakuComment> comments, int episodeId,
+        int areaPercent = 50)
     {
-        var path = Path.Combine(CacheFolder, $"DVPlayer-danmaku-{episodeId}.ass");
-        File.WriteAllText(path, Build(comments), new UTF8Encoding(false));
+        var area = Math.Clamp(areaPercent, 10, 100);
+        var path = Path.Combine(CacheFolder, $"DVPlayer-danmaku-{episodeId}-a{area}.ass");
+        File.WriteAllText(path, Build(comments, area), new UTF8Encoding(false));
         return path;
     }
 
-    public static string Build(IReadOnlyList<DanmakuComment> comments)
+    public static string Build(IReadOnlyList<DanmakuComment> comments, int areaPercent = 50)
     {
+        var area = Math.Clamp(areaPercent, 10, 100);
+        var scale = area / 100.0;
+        // 只用画面上方这一条带：B 站的 1/4 / 半屏 / 3/4 / 全屏就是按高度收缩。
+        var usableHeight = Height * scale;
+        // 小区域把字号 / 行高按比例收敛；全屏（100）保持原有 48/62 和坐标起点。
+        var lineHeight = (int)Math.Clamp(Math.Round(62 * scale), 28, 62);
+        var edgeInset = (int)Math.Clamp(Math.Round(40 * scale), 8, 40);
+        var scrollInset = (int)Math.Clamp(Math.Round(30 * scale), 6, 30);
+
         var sb = new StringBuilder();
         sb.AppendLine("[Script Info]");
         sb.AppendLine("ScriptType: v4.00+");
@@ -408,12 +421,15 @@ public static class DanmakuAss
         sb.AppendLine("[Events]");
         sb.AppendLine("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text");
 
-        var lanes = Math.Max(1, (int)((Height - 120) / LineHeight));
+        var lanes = Math.Max(1, (int)((usableHeight - 120 * scale) / lineHeight));
         var scrollFree = new double[lanes];
         var topFree = new double[Math.Max(1, lanes / 2)];
         var bottomFree = new double[Math.Max(1, lanes / 2)];
 
-        foreach (var comment in comments.OrderBy(c => c.Time).Take(3000))
+        // 字号 / 颜色的组合就那么几种，缓存整段 {\fs..\c..}，别让 1000 条各格式化一次。
+        var styleCache = new Dictionary<(int Size, int Color), string>();
+
+        foreach (var comment in Sample(comments))
         {
             var text = Sanitize(comment.Text);
             if (text.Length == 0)
@@ -421,8 +437,19 @@ public static class DanmakuAss
                 continue;
             }
 
-            var size = comment.Size > 0 ? Math.Clamp(comment.Size * 2, 28, 64) : 48;
-            var color = AssColor(comment.Color);
+            // 全屏档不缩字号；只有区域受限时才收敛到 24–48。
+            var nominal = comment.Size > 0 ? Math.Clamp(comment.Size * 2, 28, 64) : 48;
+            var size = scale >= 1
+                ? (int)nominal
+                : (int)Math.Clamp(Math.Round(nominal * scale), 24, 48);
+            var styleKey = (size, comment.Color);
+            if (!styleCache.TryGetValue(styleKey, out var style))
+            {
+                style = "{\\fs" + size.ToString(CultureInfo.InvariantCulture)
+                        + "\\c" + AssColor(comment.Color) + "}";
+                styleCache[styleKey] = style;
+            }
+
             var start = Math.Max(0, comment.Time);
 
             if (comment.Mode is 4 or 5)
@@ -435,13 +462,13 @@ public static class DanmakuAss
                     lane = 0;
                 }
 
-                var y = 40 + lane * LineHeight;
+                var y = edgeInset + lane * lineHeight;
                 free[lane] = start + 4;
 
                 var position = isTop
                     ? "{\\an8\\pos(" + (int)(Width / 2) + "," + (int)y + ")}"
-                    : "{\\an2\\pos(" + (int)(Width / 2) + "," + (int)(Height - y) + ")}";
-                AppendDialogue(sb, start, start + 4, position + text, size, color);
+                    : "{\\an2\\pos(" + (int)(Width / 2) + "," + (int)(usableHeight - y) + ")}";
+                AppendDialogue(sb, start, start + 4, position + text, style);
                 continue;
             }
 
@@ -453,20 +480,43 @@ public static class DanmakuAss
                 scrollLane = 0;
             }
 
-            var laneY = 30 + scrollLane * LineHeight;
+            var laneY = scrollInset + scrollLane * lineHeight;
             scrollFree[scrollLane] = start + duration * 0.45;
 
             var effect = "{\\move(" + (int)Width + "," + (int)laneY + "," + (int)-textWidth + "," + (int)laneY + ")}";
-            AppendDialogue(sb, start, start + duration, effect + text, size, color);
+            AppendDialogue(sb, start, start + duration, effect + text, style);
         }
 
         return sb.ToString();
     }
 
+    /// <summary>
+    /// 按时间排序后全片均匀取样，最多 <see cref="MaxComments"/> 条。
+    /// 索引严格递增：不重复、时间顺序不变；Count 不够时保留全部。
+    /// </summary>
+    private static IEnumerable<DanmakuComment> Sample(IReadOnlyList<DanmakuComment> comments)
+    {
+        if (comments.Count <= MaxComments)
+        {
+            foreach (var comment in comments.OrderBy(c => c.Time))
+            {
+                yield return comment;
+            }
+
+            yield break;
+        }
+
+        var ordered = comments.OrderBy(c => c.Time).ToList();
+        for (var i = 0; i < MaxComments; i++)
+        {
+            yield return ordered[(int)((long)i * ordered.Count / MaxComments)];
+        }
+    }
+
     private static void AppendDialogue(StringBuilder sb, double start, double end, string text,
-        int size, string color)
+        string style)
         => sb.AppendLine($"Dialogue: 0,{Timestamp(start)},{Timestamp(end)},DM,,0,0,0,,"
-                         + $"{{\\fs{size}\\c{color}}}" + text);
+                         + style + text);
 
     private static string Timestamp(double seconds)
     {

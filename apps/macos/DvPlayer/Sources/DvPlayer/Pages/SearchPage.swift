@@ -279,6 +279,9 @@ struct SettingsPage: View {
     @State private var subtitleSaveTask: Task<Void, Never>?
     @State private var subtitleStyleDirty = false
 
+    /// 弹幕区域是否在自定义模式：不能从百分比反推，否则默认 50 会立刻把选择器弹回「半屏」。
+    @State private var danmakuAreaCustom = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageTitle(text: "设置")
@@ -553,6 +556,36 @@ struct SettingsPage: View {
                                 .font(.system(size: 14))
                                 .foregroundStyle(Theme.text)
                                 .toggleStyle(DvSwitchStyle())
+
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("弹幕显示区域")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(Theme.text)
+                                    Text("只在这个高度范围内显示弹幕；播放中改了立即生效。")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(Theme.faint)
+                                }
+                                Spacer()
+                                Picker("", selection: danmakuAreaTag) {
+                                    Text("全屏").tag(100)
+                                    Text("3/4 屏").tag(75)
+                                    Text("半屏").tag(50)
+                                    Text("1/4 屏").tag(25)
+                                    Text("自定义").tag(-1)
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .frame(width: 120)
+                            }
+
+                            if danmakuAreaTag.wrappedValue == -1 {
+                                subtitleSlider(
+                                    title: "自定义区域高度",
+                                    value: danmakuAreaBinding,
+                                    range: 10...100, step: 5,
+                                    valueText: "\(state.settings.danmakuAreaPercent ?? 50)%")
+                            }
 
                             Text(danmakuHint)
                                 .font(.system(size: 12.5))
@@ -1055,6 +1088,43 @@ struct SettingsPage: View {
         DanmakuCredential.isConfigured
             ? "已内置：播放页打开弹幕时会按「剧名 + 集号」自动匹配。"
             : "这个构建没有内置弹幕凭据（开发版）：打开弹幕不会联网。"
+    }
+
+    /// 区域 Picker：预设档直接用百分比，-1 = 自定义（不在预设里的值也算自定义）。
+    private var danmakuAreaTag: Binding<Int> {
+        Binding(
+            get: {
+                let value = state.settings.danmakuAreaPercent ?? 50
+                if danmakuAreaCustom || ![100, 75, 50, 25].contains(value) { return -1 }
+                return value
+            },
+            set: { tag in
+                if tag == -1 {
+                    // 只切模式，不改数值：否则 50 会被反推回预设，滑杆立刻消失。
+                    danmakuAreaCustom = true
+                } else {
+                    danmakuAreaCustom = false
+                    commitDanmakuArea(tag)
+                }
+            })
+    }
+
+    private var danmakuAreaBinding: Binding<Double> {
+        Binding(
+            get: { Double(state.settings.danmakuAreaPercent ?? 50) },
+            set: { value in
+                // 拖自定义滑杆时保持自定义模式，别因落到 25/50/75/100 而跳回预设、滑杆消失。
+                danmakuAreaCustom = true
+                commitDanmakuArea(Int(value.rounded()))
+            })
+    }
+
+    private func commitDanmakuArea(_ percent: Int) {
+        let value = min(100, max(10, percent))
+        state.settings.danmakuAreaPercent = value
+        state.settings.save()
+        // 播放窗开着就立刻重新生成 ASS 挂上去（内部防抖 350ms）。
+        PlayerLauncher.shared.current?.setDanmakuArea(value)
     }
 
     private var subtitleHint: String {

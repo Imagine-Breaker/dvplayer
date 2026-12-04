@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -146,6 +147,7 @@ public partial class SettingsPage : Page
         LoadVideoAdapters();
 
         DanmakuSwitch.IsChecked = settings.DanmakuEnabled ?? false;
+        LoadDanmakuArea(settings.DanmakuAreaPercent);
         TraktEnabledSwitch.IsChecked = settings.TraktEnabled ?? true;
         TraktIdBox.Text = settings.TraktClientId ?? "";
         TraktSecretBox.Password = settings.TraktClientSecret ?? "";
@@ -178,6 +180,99 @@ public partial class SettingsPage : Page
         }
 
         box.SelectedIndex = 0;
+    }
+
+    /// <summary>回填弹幕区域：命中 B 站四档就选预设，否则落到自定义百分比。</summary>
+    private void LoadDanmakuArea(int percent)
+    {
+        var value = Math.Clamp(percent, 10, 100);
+        DanmakuAreaSlider.Value = value;
+        DanmakuAreaText.Text = $"{value}%";
+
+        var preset = value is 100 or 75 or 50 or 25;
+        SelectTag(DanmakuAreaBox, preset
+            ? value.ToString(CultureInfo.InvariantCulture)
+            : "custom");
+        // 预设档位不让拖滑杆：要改就先切到「自定义」。
+        DanmakuAreaSlider.IsEnabled = !preset;
+    }
+
+    private void OnDanmakuAreaComboChanged(object sender, SelectionChangedEventArgs e)
+    {
+        // XAML 初始化期间控件字段可能还没赋值，先挡住。
+        if (!_ready || DanmakuAreaBox is null)
+        {
+            return;
+        }
+
+        var tag = (DanmakuAreaBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (tag is null)
+        {
+            return;
+        }
+
+        var settings = AppServices.Instance.Settings;
+        if (tag == "custom")
+        {
+            DanmakuAreaSlider.IsEnabled = true;
+            settings.DanmakuAreaPercent = (int)Math.Round(DanmakuAreaSlider.Value / 5) * 5;
+        }
+        else if (int.TryParse(tag, NumberStyles.Integer, CultureInfo.InvariantCulture, out var preset))
+        {
+            DanmakuAreaSlider.IsEnabled = false;
+            DanmakuAreaSlider.Value = preset;
+            settings.DanmakuAreaPercent = preset;
+        }
+        else
+        {
+            return;
+        }
+
+        DanmakuAreaText.Text = $"{settings.DanmakuAreaPercent}%";
+        settings.Save();
+        StatusText.Text = "已保存";
+        NotifyDanmakuAreaChanged();
+    }
+
+    private void OnDanmakuAreaSliderValueChanged(
+        object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        // XAML 加载时 Slider 首次赋值就会触发 ValueChanged，此时 TextBlock 还没生成；
+        // 不挡住会在设置页构造阶段空引用崩溃。
+        if (!_ready || DanmakuAreaText is null || DanmakuAreaSlider is null)
+        {
+            return;
+        }
+
+        UpdateDanmakuAreaText();
+        if (!DanmakuAreaSlider.IsEnabled)
+        {
+            return;
+        }
+
+        var value = (int)Math.Round(DanmakuAreaSlider.Value / 5) * 5;
+        var settings = AppServices.Instance.Settings;
+        if (settings.DanmakuAreaPercent == value)
+        {
+            return;
+        }
+
+        // 拖滑块时每帧都写盘太频繁：走已有的 500ms 去抖保存。
+        settings.DanmakuAreaPercent = value;
+        ScheduleExtraSave();
+        NotifyDanmakuAreaChanged();
+    }
+
+    private void UpdateDanmakuAreaText() =>
+        DanmakuAreaText.Text = $"{(int)Math.Round(DanmakuAreaSlider.Value / 5) * 5}%";
+
+    /// <summary>设置页改了弹幕区域：复用音量 / 字幕那套同步，让开着的播放窗立刻重载。</summary>
+    private static void NotifyDanmakuAreaChanged()
+    {
+        foreach (var window in Application.Current.Windows.OfType<PlayWindow>())
+        {
+            window.ApplyDanmakuAreaFromSettings();
+        }
     }
 
     private static void SelectContent(ComboBox box, string content)
