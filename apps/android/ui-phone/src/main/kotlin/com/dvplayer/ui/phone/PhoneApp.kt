@@ -39,6 +39,7 @@ import com.dvplayer.ui.phone.data.AppearancePrefs
 import com.dvplayer.ui.phone.data.DiscoverPrefs
 import com.dvplayer.ui.phone.data.LibraryPrefs
 import com.dvplayer.ui.phone.data.PlaybackPrefs
+import com.dvplayer.ui.phone.data.SearchPrefs
 import com.dvplayer.ui.phone.data.PhoneRepoHolder
 import com.dvplayer.ui.phone.data.PhoneRepository
 import com.dvplayer.ui.phone.data.discover.DiscoverStore
@@ -94,6 +95,7 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
     val libraryPrefs = remember { LibraryPrefs(context) }
     val playbackPrefs = remember { PlaybackPrefs(context) }
     val discoverPrefs = remember { DiscoverPrefs(context) }
+    val searchPrefs = remember { SearchPrefs(context) }
     val discoverStore = remember { DiscoverStore(context, repo) }
     val darkTheme = when (appearance.mode) {
         AppearanceMode.System -> isSystemInDarkTheme()
@@ -186,6 +188,7 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
                         )
                         3 -> SearchScreen(
                             repo = repo,
+                            search = searchPrefs,
                             onOpenDetail = { stack.add(PhoneRoute.Detail(it)); tab = 0 },
                         )
                         else -> SettingsScreen(

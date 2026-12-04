@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,15 +44,16 @@ import com.dvplayer.design.LocalDvWindow
 import com.dvplayer.design.TabReserve
 import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.ui.phone.data.PhoneRepository
+import com.dvplayer.ui.phone.data.SearchPrefs
 import com.dvplayer.ui.phone.ui.DvPill
 import com.dvplayer.ui.phone.ui.PosterCard
 import kotlinx.coroutines.delay
 
-private val HotKeywords = listOf("沙丘", "诺兰", "4K 原盘", "杜比视界", "科幻", "剧集")
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
     repo: PhoneRepository,
+    search: SearchPrefs,
     onOpenDetail: (String) -> Unit,
 ) {
     val p = DvTheme.palette
@@ -70,6 +73,8 @@ fun SearchScreen(
             return@LaunchedEffect
         }
         delay(300)
+        // 防抖结束才算一次真正的搜索：只记最终词，不记每个中间输入。
+        search.remember(q)
         searching = true
         runCatching { repo.search(q) }
             .onSuccess {
@@ -145,25 +150,32 @@ fun SearchScreen(
             }
         }
 
-        if (!searched) {
+        if (!searched && search.history.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(modifier = Modifier.padding(top = 16.dp)) {
-                    Text(
-                        "试试这些",
-                        style = DvType.Micro,
-                        color = p.faint,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        HotKeywords.take(3).forEach { word ->
-                            DvPill(word, selected = false, onClick = { query = word })
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "搜索历史",
+                            style = DvType.Micro,
+                            color = p.faint,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "清空",
+                            style = DvType.Micro,
+                            color = p.faint,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickableNoRipple { search.clear() }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
                     }
-                    Row(
-                        modifier = Modifier.padding(top = 6.dp),
+                    FlowRow(
+                        modifier = Modifier.padding(top = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        HotKeywords.drop(3).forEach { word ->
+                        search.history.forEach { word ->
                             DvPill(word, selected = false, onClick = { query = word })
                         }
                     }

@@ -82,6 +82,10 @@ fun DiscoverSettingsCard(prefs: DiscoverPrefs) {
     }
 }
 
+/**
+ * 和「添加媒体源」里的输入框保持同一套尺寸：标签 11sp、正文 12sp、9dp 圆角。
+ * Material3 默认正文是 16sp，放在设置卡片里会明显比旁边的文字大一号。
+ */
 @Composable
 private fun Field(
     label: String,
@@ -89,16 +93,19 @@ private fun Field(
     isSecret: Boolean = false,
     onChange: (String) -> Unit,
 ) {
+    val p = DvTheme.palette
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
-        label = { Text(label) },
         singleLine = true,
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        label = { Text(label, style = DvType.Micro, color = p.faint) },
+        textStyle = DvType.Caption.copy(color = p.text),
         visualTransformation = if (isSecret) {
             PasswordVisualTransformation()
         } else {
             androidx.compose.ui.text.input.VisualTransformation.None
         },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(9.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
     )
 }
