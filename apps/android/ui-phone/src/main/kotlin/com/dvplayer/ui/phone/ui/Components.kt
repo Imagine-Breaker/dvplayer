@@ -526,7 +526,7 @@ fun HeroCard(
     }
 }
 
-/** 16:9 的继续观看卡。 */
+/** 16:9 的继续观看卡。`fillWidth` 用于竖向网格：宽度交给单元格，不再写死。 */
 @Composable
 fun WideCard(
     title: String,
@@ -537,9 +537,14 @@ fun WideCard(
     subtitle: String? = null,
     progress: Float = 0f,
     width: Dp = 200.dp,
+    fillWidth: Boolean = false,
 ) {
     val p = DvTheme.palette
-    Column(modifier = modifier.width(width).clickableNoRipple(onClick)) {
+    Column(
+        modifier = modifier
+            .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(width))
+            .clickableNoRipple(onClick),
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -603,6 +608,7 @@ fun WideCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     width: Dp = 200.dp,
+    fillWidth: Boolean = false,
 ) {
     val remain = record.durationSeconds - record.positionSeconds
     val badge = when {
@@ -620,6 +626,7 @@ fun WideCard(
         subtitle = runtimeLabel(remain)?.let { "剩 $it" },
         progress = record.progress.toFloat(),
         width = width,
+        fillWidth = fillWidth,
     )
 }
 
