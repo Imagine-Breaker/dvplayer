@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -142,9 +143,9 @@ private fun DetailBody(
     var subtitleChoice by remember { mutableIntStateOf(TrackPrefs.subtitleIndex(context)) }
     var pickingAudio by remember { mutableStateOf(false) }
     var pickingSubtitle by remember { mutableStateOf(false) }
-    // 选集：快捷分段（1-30 / 31-60 …）要能把这一行滚过去。
+    // 选集：按季动态分出的快捷段要能把这一行滚过去。
     val episodeListState = rememberLazyListState()
-    var selectedRangeStart by remember(itemId) { mutableIntStateOf(0) }
+    var selectedRangeFrom by remember(itemId) { mutableIntStateOf(0) }
     // 上次看到的位置（秒）和那一集的集号，照桌面的「播放 第 20 集 01:53」。
     var resumeSeconds by remember(itemId) { mutableIntStateOf(0) }
     var resumeEpisode by remember(itemId) { mutableStateOf<Int?>(null) }
@@ -550,7 +551,7 @@ private fun DetailBody(
                                             onClick = {
                                                 if (season.id != selectedSeasonId) {
                                                     selectedSeasonId = season.id
-                                                    selectedRangeStart = 0
+                                                    selectedRangeFrom = 0
                                                     didAutoJumpEpisode = false
                                                     // 新季没有续播集时不要停在旧季的横向偏移上。
                                                     scope.launch { episodeListState.scrollToItem(0) }
@@ -573,30 +574,27 @@ private fun DetailBody(
                                     modifier = Modifier.padding(top = 18.dp),
                                 )
 
-                                // 集数多时给一排「1-30 / 31-60 …」：点一下滚到那一段
-                                // （照 macOS 的 episodeRangeChips）。段大小 30。
-                                val ranges = episodeRanges(episodes.size)
+                                // 集数够多才分段：照桌面端按季动态切 3–10 段，
+                                // 按钮自动换行（段数再多也能点回前面的段）。
+                                val ranges = buildEpisodeRanges(episodes)
                                 if (ranges.isNotEmpty()) {
-                                    val activeStart = if (selectedRangeStart > 0) {
-                                        selectedRangeStart
-                                    } else {
-                                        val n = resumeEpisode ?: 1
-                                        ((n - 1) / EpisodeRangeSize) * EpisodeRangeSize + 1
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .padding(top = 10.dp)
-                                            .horizontalScroll(rememberScrollState()),
+                                    val activeRange = ranges.firstOrNull {
+                                        selectedRangeFrom > 0 && it.from == selectedRangeFrom
+                                    } ?: ranges.firstOrNull { (resumeEpisode ?: 1) in it.from..it.to }
+                                    ?: ranges.first()
+                                    FlowRow(
+                                        modifier = Modifier.padding(top = 10.dp),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        ranges.forEach { (from, to) ->
+                                        ranges.forEach { range ->
                                             RangeChip(
-                                                label = "$from-$to",
-                                                active = activeStart == from,
+                                                label = range.label,
+                                                active = range == activeRange,
                                                 onClick = {
-                                                    selectedRangeStart = from
+                                                    selectedRangeFrom = range.from
                                                     val target = episodes.indexOfFirst {
-                                                        (it.episodeNumber ?: 0) >= from
+                                                        (it.episodeNumber ?: 0) >= range.from
                                                     }
                                                     if (target >= 0) {
                                                         scope.launch {
@@ -1535,15 +1533,48 @@ private fun seasonLabel(season: MediaItem, index: Int): String {
     return "S${n.toString().padStart(2, '0')}"
 }
 
-/** 快捷选集一段多少集（和 macOS 的 `episodeRangeSize` 一致）。 */
-private const val EpisodeRangeSize = 30
+/** 一个选集分段，标签与桌面端 Windows 一致：S2 1-34。 */
+internal data class EpisodeRange(val season: Int, val from: Int, val to: Int) {
+    val label: String get() = if (season > 0) "S$season $from-$to" else "$from-$to"
+}
 
-/** 集数超过一段时才分段：1-30 / 31-60 / 61-70。 */
-private fun episodeRanges(total: Int): List<Pair<Int, Int>> {
-    if (total <= EpisodeRangeSize) return emptyList()
-    return (1..total step EpisodeRangeSize).map { from ->
-        from to minOf(from + EpisodeRangeSize - 1, total)
-    }
+/** 不足这么多集不分段，直接看整行选集。 */
+private const val MinEpisodesToSplit = 20
+/** 每段大约多少集：一段差不多一屏。 */
+private const val PreferredEpisodesPerRange = 100
+/** 够长的季至少 / 最多切几段。 */
+private const val MinEpisodeRanges = 3
+private const val MaxEpisodeRanges = 10
+
+/**
+ * 按桌面端 Windows `EpisodeRanges.Build` 的规则分段：
+ * 按季分组、集号去重，≥20 集才分；段数按 100 集/段夹到 3–10，
+ * 边界从这一季**最小真实集号**起算，避免 101–120 这种绝对编号写出不存在的 1-30。
+ * 段内没有任何真实集号就不生成按钮。
+ */
+internal fun buildEpisodeRanges(episodes: List<MediaItem>): List<EpisodeRange> {
+    val ranges = mutableListOf<EpisodeRange>()
+    episodes.groupBy { it.seasonNumber ?: 0 }
+        .toSortedMap()
+        .forEach { (season, items) ->
+            val numbers = items
+                .mapNotNull { it.episodeNumber?.takeIf { n -> n > 0 } }
+                .distinct()
+                .sorted()
+            if (numbers.size < MinEpisodesToSplit) return@forEach
+            val first = numbers.first()
+            val span = numbers.last() - first + 1
+            val segments = ((numbers.size + PreferredEpisodesPerRange - 1) / PreferredEpisodesPerRange)
+                .coerceIn(MinEpisodeRanges, MaxEpisodeRanges)
+            for (i in 0 until segments) {
+                val from = first + span * i / segments
+                val to = first + span * (i + 1) / segments - 1
+                if (from <= to && numbers.any { it in from..to }) {
+                    ranges += EpisodeRange(season, from, to)
+                }
+            }
+        }
+    return ranges
 }
 
 /** 选集分段按钮：压在图上的半透明胶囊，选中段用更亮的底。 */

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dvplayer.core.Genre
 import com.dvplayer.core.ListQuery
 import com.dvplayer.core.MediaItem
 import com.dvplayer.design.DvGlyph
@@ -46,7 +48,10 @@ import com.dvplayer.ui.phone.ui.DvPill
 import com.dvplayer.ui.phone.ui.ScreenHeader
 import com.dvplayer.ui.phone.ui.cleanTitle
 import com.dvplayer.ui.phone.ui.PosterCard
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+private val CategoryOptions = listOf("全部", "剧集", "电影", "风格", "文件夹")
 
 private val SortOptions = listOf(
     "added" to "最近添加",
@@ -54,6 +59,47 @@ private val SortOptions = listOf(
     "rating" to "评分",
     "release" to "年份",
 )
+
+/**
+ * 飞牛返回的是 TMDB 英文风格名，界面上按桌面端 Windows `GenreLabel` 显示中文。
+ * 没收录的名字原样显示（Emby / 本地源可能直接给中文或自定义风格）。
+ */
+internal fun genreLabel(title: String): String = when (title) {
+    "Action" -> "动作"
+    "Adventure" -> "冒险"
+    "Animation" -> "动画"
+    "Comedy" -> "喜剧"
+    "Crime" -> "犯罪"
+    "Documentary" -> "纪录"
+    "Drama" -> "剧情"
+    "Family" -> "家庭"
+    "Fantasy" -> "奇幻"
+    "History" -> "历史"
+    "Horror" -> "恐怖"
+    "Music" -> "音乐"
+    "Mystery" -> "悬疑"
+    "Romance" -> "爱情"
+    "Science Fiction" -> "科幻"
+    "TV Movie" -> "电视电影"
+    "Thriller" -> "惊悚"
+    "War" -> "战争"
+    "War & Politics" -> "战争与政治"
+    "Western" -> "西部"
+    "Action & Adventure" -> "动作冒险"
+    "Sci-Fi & Fantasy" -> "科幻奇幻"
+    "Kids" -> "儿童"
+    "News" -> "新闻"
+    "Reality" -> "真人秀"
+    "Soap" -> "肥皂剧"
+    "Talk" -> "脱口秀"
+    "Sports" -> "体育"
+    "Finance" -> "财经"
+    "Education" -> "教育"
+    "Lifestyle" -> "生活"
+    "Local" -> "本地"
+    "Others" -> "其他"
+    else -> title
+}
 
 /**
  * 分类列表：一个库里的全部条目。
@@ -78,21 +124,52 @@ fun CategoryScreen(
     var page by remember(libraryId) { mutableStateOf(1) }
     var sort by remember(libraryId) { mutableStateOf("added") }
     var desc by remember(libraryId) { mutableStateOf(true) }
+    // 照 macOS 浏览页：全部 / 剧集 / 电影 / 风格 / 文件夹，风格再按 genre 筛。
+    var category by remember(libraryId) { mutableStateOf("全部") }
+    var genre by remember(libraryId) { mutableStateOf<String?>(null) }
+    var genres by remember(libraryId) { mutableStateOf<List<Genre>>(emptyList()) }
     var loading by remember(libraryId) { mutableStateOf(true) }
     var hasMore by remember(libraryId) { mutableStateOf(false) }
     var error by remember(libraryId) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(libraryId, sort, desc) {
+    val kinds = when (category) {
+        "剧集" -> listOf("tv", "series")
+        "电影" -> listOf("movie")
+        "文件夹" -> listOf("folder")
+        else -> emptyList()
+    }
+    val query = ListQuery(
+        kinds = kinds,
+        genre = genre.takeIf { category == "风格" },
+        sort = sort,
+        descending = desc,
+    )
+
+    // 风格列表按需取：桌面端也是切到「风格」才拉 genres。
+    LaunchedEffect(libraryId, category) {
+        if (category == "风格" && genres.isEmpty()) {
+            genres = runCatching { repo.genres(libraryId) }.getOrDefault(emptyList())
+        }
+    }
+
+    LaunchedEffect(libraryId, category, genre, sort, desc) {
+        // 换筛选条件就先清掉旧列表 / 分页：请求期间不能拿上一屏冒充结果，
+        // 失败后也不能让「加载更多」按旧 page 追加到新 query 上。
+        items = emptyList()
+        total = 0
+        page = 1
+        hasMore = false
         loading = true
         error = null
         val res = runCatching {
-            repo.items(libraryId, page = 1, pageSize = 60, query = ListQuery(sort = sort, descending = desc))
+            repo.items(libraryId, page = 1, pageSize = 60, query = query)
         }
+        // repo.items 是阻塞 JNI，旧协程取消后仍可能晚到；别让它写回错误 / loading。
+        if (!isActive) return@LaunchedEffect
         res.onSuccess {
             items = it.items
             total = it.total
             hasMore = it.hasMore
-            page = 1
         }.onFailure {
             error = it.message
         }
@@ -104,7 +181,7 @@ fun CategoryScreen(
         scope.launch {
             loading = true
             runCatching {
-                repo.items(libraryId, page = page + 1, pageSize = 60, query = ListQuery(sort = sort, descending = desc))
+                repo.items(libraryId, page = page + 1, pageSize = 60, query = query)
             }.onSuccess {
                 items = items + it.items
                 page += 1
@@ -139,29 +216,71 @@ fun CategoryScreen(
         }
 
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(bottom = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SortOptions.forEach { (value, label) ->
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // 类型筛选：和桌面浏览页一致，切类型时清掉旧的风格选择。
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CategoryOptions.forEach { name ->
+                        DvPill(
+                            text = name,
+                            selected = category == name,
+                            onClick = {
+                                category = name
+                                genre = null
+                            },
+                        )
+                    }
+                }
+                if (category == "风格" && genres.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        genres.forEach { g ->
+                            DvPill(
+                                text = genreLabel(g.title),
+                                selected = genre == g.id,
+                                onClick = { genre = if (genre == g.id) null else g.id },
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(top = 8.dp, bottom = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SortOptions.forEach { (value, label) ->
+                        DvPill(
+                            text = label,
+                            selected = sort == value,
+                            onClick = { sort = value },
+                        )
+                    }
+                    Spacer(Modifier.width(2.dp))
                     DvPill(
-                        text = label,
-                        selected = sort == value,
-                        onClick = { sort = value },
+                        text = if (desc) "降序" else "升序",
+                        selected = false,
+                        onClick = { desc = !desc },
                     )
                 }
-                Spacer(Modifier.width(2.dp))
-                DvPill(
-                    text = if (desc) "降序" else "升序",
-                    selected = false,
-                    onClick = { desc = !desc },
-                )
             }
         }
+
+            // 换筛选 / 排序后旧列表已清空，请求期间给个提示，别让页面像是被清掉了。
+            if (loading && items.isEmpty() && error == null) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
+                        Text("加载中…", style = DvType.Caption, color = p.faint)
+                    }
+                }
+            }
 
             if (error != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -174,7 +293,7 @@ fun CategoryScreen(
             if (items.isEmpty() && !loading && error == null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
-                        Text("这个库里还没有条目", style = DvType.Caption, color = p.faint)
+                        Text("没有匹配的条目", style = DvType.Caption, color = p.faint)
                     }
                 }
             }
