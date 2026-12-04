@@ -79,10 +79,17 @@ Gitee 官方文档说海外访问需要特殊 DNS，runner 在海外会随机失
 - **私有仓库额度不够**：Actions 免费 2000 分钟/月，macOS runner 按 10 倍计费，
   等于只有 200 分钟。这套依赖栈首次编译约 40-60 分钟，两种架构就是两份，
   缓存失效就超标。所以需要**公开仓库**（公开仓库的 Actions 不计费）。
-- **依赖栈很慢**：ffmpeg + libplacebo + libass + mpv 全从源码编。`prefix/` 有缓存
+- **依赖栈很慢**：ffmpeg + libplacebo + libass + mpv，以及 libpng / freetype /
+  fontconfig / fribidi / harfbuzz / lcms2 / libjpeg-turbo，全部从源码编进
+  `prefix/`（不再从 Homebrew 拷运行库，版本与 `minos` 由
+  `scripts/build-deps-macos.sh` 钉死）。`prefix/` 有缓存
   （key 在 workflow 的 `DEPS_CACHE_KEY`，按架构分开），命中时几分钟完成；
   改了 mpv commit 或依赖版本就把那个数字加一。
 - **产物必须全是目标架构**：workflow 会逐文件 `lipo -archs` 检查，混架构直接失败。
+- **产物必须兼容 macOS 13.0**：workflow 会逐个 Mach-O 检查最低系统版本
+  （同时读 `LC_BUILD_VERSION` 的 `minos` 和旧式 `LC_VERSION_MIN_MACOSX`
+  的 `version`），高于 `Info.plist` 的 `LSMinimumSystemVersion` 就失败。
+  高于才失败而不是必须相等：Rust 核心写的是 10.12，合法。
 - **两种架构互不阻塞**：`fail-fast: false`，一边挂了另一边照常跑完。
 
 本机构建仍按 `uname -m` 出对应架构的包（`build-release.sh` 的 `ARCH`）。

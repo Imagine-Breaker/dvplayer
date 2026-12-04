@@ -317,18 +317,35 @@ core.playSource() ──► PlaySource(url, headers, position, duration, 轨道)
 | 来源 | 内容 |
 | --- | --- |
 | `prefix/lib` | libmpv + libass / libav* / libsw* / libplacebo（进程内播放，ADR-0011） |
-| Homebrew 的 fribidi / harfbuzz / fontconfig / freetype / jpeg | 上面那几个的依赖，一起拷进去 |
+| 同目录的 libpng / freetype / fontconfig / fribidi / harfbuzz / lcms2 / libjpeg-turbo | libass 与 mpv 的字体、JPEG、ICC 依赖；`scripts/build-deps-macos.sh` 从源码编，版本和部署目标钉死 |
 | `core/target/release/libdvplayer_media.dylib` | 共享核心 |
 | `assets/branding/` + `assets/sources/` | 应用图标、侧栏品牌图、各协议源图标 |
 
+- **依赖只能来自 `prefix/`**：`build.sh` 里不再有 `brew --prefix` 的兜底，
+  扫到 `prefix/lib` 之外的绝对路径依赖会直接失败。以前 fribidi / harfbuzz /
+  fontconfig / freetype / jpeg 是从 Homebrew 直接 `cp` 的，会同时把
+  「444 只读」和「minos 跟着 runner 走」带进发布包（见下面两条）。
 - 所有 dylib 的 install name 都是本机绝对路径，统一改写成 `@rpath/<真实文件名>`
   （`libavcodec.63.dylib` 是软链，真实文件叫 `libavcodec.63.1.102.dylib`，
   用 `realpath` 映射），再补 `@executable_path/../Frameworks` 的 rpath。
 - 成品 ~39MB，`otool -L` 全过一遍没有 `prefix*` / 本机路径残留。
 - **签名必须自内向外**：先 `Contents/Frameworks/*.dylib`，再整个 `.app`。
   直接签 `.app` 会报 `code object is not signed at all`（内层还没签）。
-  默认 ad-hoc（`codesign --sign -`），没有公证证书，别人首次打开要右键「打开」。
+  默认 ad-hoc（`codesign --sign -`），没有公证证书；macOS 15+ 右键「打开」不一定
+  够用，分发说明里要给 `xattr -dr com.apple.quarantine` 的应急命令。
   有证书时 `SIGN_IDENTITY="Developer ID Application: xxx"`，公证自己跑 `notarytool`。
+- **包内文件必须可写**：`xattr -dr` 修改扩展属性要求文件本身可写，只读的
+  dylib 会让整条命令报 `[Errno 13] Permission denied` 并中断。依赖栈现在都是
+  自己编的（755），`build.sh` / `build-release.sh` 仍在签名前统一
+  `chmod -R u+rwX`、dylib 归一到 755，CI 里也会拒绝任何不可写的文件。
+- **最低系统版本**：`MACOSX_DEPLOYMENT_TARGET=13.0`（和 `Info.plist` 的
+  `LSMinimumSystemVersion`、`Package.swift` 的 `.macOS(.v13)` 对齐）。
+  `scripts/build-deps-macos.sh` 给自己的依赖栈传 `-mmacosx-version-min`；
+  CI 会逐个检查 `prefix/lib/*.dylib` 必须是 13.0，包内所有 Mach-O 的
+  最低系统版本不得高于 13.0（同时读 `LC_BUILD_VERSION` 的 `minos` 和旧式
+  `LC_VERSION_MIN_MACOSX` 的 `version`——Rust 核心用的是后者，只读 `minos`
+  会漏掉它）。**不要再从 Homebrew 拷运行库**——bottle 的 minos
+  是编它的系统版本，`macos-26` 上就是 26.0。
 - zip 用 `ditto` 而不是 `zip`，否则会破坏代码签名；包名统一成 `DV Player.app`
   （和 Finder / Dock 显示名一致）。
 

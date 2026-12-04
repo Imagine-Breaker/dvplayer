@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # 从源码构建 M0 所需的最小栈：
 #   FFmpeg 9.0.2 + libplacebo 7.387.0 + libass 0.17.4 + mpv master（gpu-next render backend）
+#   libpng / freetype / fontconfig / fribidi / harfbuzz / lcms2 / libjpeg-turbo
+#   （libass 与 mpv 的字体、JPEG、ICC 依赖，版本与 minos 都在脚本里钉死）
 #
 # 为什么不用 Homebrew：本机是 Intel + macOS 26，Homebrew 已把该配置列为
-# Tier 3、不再提供 bottle；且 /usr/local 权限异常。这里全部装进项目内的
-# prefix/，不碰系统目录。
+# Tier 3、不再提供 bottle；而且 Homebrew 的 dylib 是 444 只读、minos 跟着
+# bottle 的系统走，直接 cp 进 .app 会同时坏掉「清 quarantine」和「最低系统
+# 版本」两件事。这里全部装进项目内的 prefix/，不碰系统目录。
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -19,7 +22,11 @@ for pybin in "$HOME"/Library/Python/*/bin "$HOME"/.local/bin; do
     [ -d "$pybin" ] && PATH="$pybin:$PATH"
 done
 export PATH
-export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+# 只认 prefix 里的 .pc：Homebrew 的库（fribidi / harfbuzz / fontconfig /
+# freetype / jpeg / lcms2）一旦被 pkg-config 看到，就会被 libass / mpv
+# 自动链上，最后又变成「依赖从 Homebrew 捡」的老问题。
+export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
+export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
 
 # ---------------------------------------------------------- 最低系统版本
 # clang 不给 -mmacosx-version-min 时，链接器按 **SDK 版本**写 minos：在
@@ -48,6 +55,7 @@ need() {
 
 need meson
 need ninja
+need cmake
 need clang
 need make
 need git
@@ -65,9 +73,17 @@ ensure_tar() { # name tarball url
     rm -rf "$SRC/$name"
   fi
   mkdir -p "$SRC/.dl"
-  [ -f "$SRC/.dl/$tarball" ] || curl -sSL "$url" -o "$SRC/.dl/$tarball"
+  # -f：404 / 断流不能当成功。否则错误正文会被当成源码包缓存下来，之后
+  # 每次都被 `[ -f ]` 命中、跳过下载，改对了 URL 也永远重下不了。
+  if [ ! -f "$SRC/.dl/$tarball" ]; then
+    curl -fsSL "$url" -o "$SRC/.dl/$tarball" \
+      || { rm -f "$SRC/.dl/$tarball"; return 1; }
+  fi
   mkdir -p "$SRC/$name"
-  tar -xf "$SRC/.dl/$tarball" -C "$SRC/$name" --strip-components=1
+  if ! tar -xf "$SRC/.dl/$tarball" -C "$SRC/$name" --strip-components=1; then
+    rm -rf "$SRC/$name" "$SRC/.dl/$tarball"
+    return 1
+  fi
   printf '%s' "$tarball" >"$SRC/$name/.tarball"
 }
 
@@ -136,8 +152,212 @@ else
   meson install -C "$SRC/libplacebo/_build"
 fi
 
+# ------------------------------------- 字体 / 图像依赖（源码编、版本钉死）
+# libass 以前用 Homebrew 的 fribidi / harfbuzz / fontconfig / freetype，
+# mpv 用 Homebrew 的 jpeg / lcms2。Homebrew 的 bottle 有两个属性会原样
+# 带进发布包：
+#   - Cellar 里的 dylib 常是 444（只读），cp 进 .app 后用户清 quarantine
+#     的 `xattr -dr` 会报 Errno 13；
+#   - minos 跟着 bottle 编在哪个系统走（macos-26 上就是 26.0），和
+#     Info.plist 声明的 13.0 对不上，macOS 13–25 上直接加载失败。
+# 这里全部从源码编进 prefix/：版本写在下面，部署目标跟着
+# MACOSX_DEPLOYMENT_TARGET。gperf 是 fontconfig 生成 fcobjshash.h 用的，
+# macOS 自带 /usr/bin/gperf。
+LIBPNG_VER=1.6.51
+FREETYPE_VER=2.15.0
+FONTCONFIG_VER=2.17.1
+FRIBIDI_VER=1.0.18
+HARFBUZZ_VER=15.2.0
+LCMS2_VER=2.20
+# 上游 tag 是 `lcms2.20`，不是 `lcms2.2.20`（用版本号直接拼会 404）。
+LCMS2_TAG=lcms2.20
+JPEGTURBO_VER=3.2.1
+MEDIA_LIBS_FP="png=${LIBPNG_VER} freetype=${FREETYPE_VER} fontconfig=${FONTCONFIG_VER} fribidi=${FRIBIDI_VER} harfbuzz=${HARFBUZZ_VER} lcms2=${LCMS2_VER} jpeg-turbo=${JPEGTURBO_VER}"
+
+# 每个库编完写一个 stamp，版本一变就自动重编。
+dep_fresh() { [ "$(cat "$PREFIX/.dep-$1" 2>/dev/null)" = "$2" ]; }
+dep_stamp() { printf '%s' "$2" >"$PREFIX/.dep-$1"; }
+
+if dep_fresh libpng "$LIBPNG_VER"; then
+  step "libpng $LIBPNG_VER 已安装，跳过"
+else
+  step "libpng $LIBPNG_VER"
+  ensure_tar libpng "libpng-$LIBPNG_VER.tar.gz" \
+    "https://github.com/pnggroup/libpng/archive/refs/tags/v$LIBPNG_VER.tar.gz"
+  rm -rf "$SRC/libpng/_build"
+  cmake -S "$SRC/libpng" -B "$SRC/libpng/_build" \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
+    -DPNG_SHARED=ON -DPNG_STATIC=OFF -DPNG_FRAMEWORK=OFF -DPNG_TESTS=OFF -DPNG_TOOLS=OFF
+  cmake --build "$SRC/libpng/_build" --parallel "$JOBS"
+  cmake --install "$SRC/libpng/_build"
+  # libpng.pc 带 `Requires.private: zlib`。pkg-config 即使不是 --static 也会
+  # 解析它，而 macOS 没有 zlib.pc，freetype 就会判定 libpng 找不到，退回
+  # CMake 的 FindPNG，最后链上 /usr/local 里 Homebrew 的 libpng。共享库不
+  # 需要这个私有依赖，去掉即可（静态库我们本来就不装）。
+  # libpng.pc 可能是指向 libpng16.pc 的软链，sed -i 在软链上会失败。
+  for pc in libpng.pc libpng16.pc; do
+    f="$PREFIX/lib/pkgconfig/$pc"
+    [ -e "$f" ] && python3 - "$f" <<'PC'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]).resolve()
+lines = [l for l in p.read_text().splitlines()
+         if not l.startswith("Requires.private: zlib")]
+p.write_text("\n".join(lines) + "\n")
+PC
+  done
+  dep_stamp libpng "$LIBPNG_VER"
+fi
+
+if dep_fresh freetype "$FREETYPE_VER"; then
+  step "freetype $FREETYPE_VER 已安装，跳过"
+else
+  step "freetype $FREETYPE_VER"
+  ensure_tar freetype "freetype-$FREETYPE_VER.tar.gz" \
+    "https://github.com/freetype/freetype/archive/refs/tags/VER-${FREETYPE_VER//./-}.tar.gz"
+  rm -rf "$SRC/freetype/_build"
+  meson setup "$SRC/freetype/_build" "$SRC/freetype" \
+    --prefix="$PREFIX" \
+    --buildtype=release \
+    --default-library=shared \
+    -Dbrotli=disabled \
+    -Dbzip2=enabled \
+    -Dharfbuzz=disabled \
+    -Dpng=enabled \
+    -Dzlib=system \
+    -Dtests=disabled
+  meson compile -C "$SRC/freetype/_build"
+  meson install -C "$SRC/freetype/_build"
+  dep_stamp freetype "$FREETYPE_VER"
+fi
+
+if dep_fresh fontconfig "$FONTCONFIG_VER"; then
+  step "fontconfig $FONTCONFIG_VER 已安装，跳过"
+else
+  step "fontconfig $FONTCONFIG_VER"
+  ensure_tar fontconfig "fontconfig-$FONTCONFIG_VER.tar.gz" \
+    "https://github.com/fontconfig/fontconfig/archive/refs/tags/$FONTCONFIG_VER.tar.gz"
+  rm -rf "$SRC/fontconfig/_build"
+  meson setup "$SRC/fontconfig/_build" "$SRC/fontconfig" \
+    --prefix="$PREFIX" \
+    --buildtype=release \
+    --default-library=shared \
+    -Ddoc=disabled \
+    -Dnls=disabled \
+    -Dtests=disabled \
+    -Dtools=disabled \
+    -Dcache-build=disabled \
+    -Diconv=disabled \
+    -Dxml-backend=expat
+  meson compile -C "$SRC/fontconfig/_build"
+  meson install -C "$SRC/fontconfig/_build"
+  dep_stamp fontconfig "$FONTCONFIG_VER"
+fi
+
+if dep_fresh fribidi "$FRIBIDI_VER"; then
+  step "fribidi $FRIBIDI_VER 已安装，跳过"
+else
+  step "fribidi $FRIBIDI_VER"
+  ensure_tar fribidi "fribidi-$FRIBIDI_VER.tar.gz" \
+    "https://github.com/fribidi/fribidi/archive/refs/tags/v$FRIBIDI_VER.tar.gz"
+  rm -rf "$SRC/fribidi/_build"
+  meson setup "$SRC/fribidi/_build" "$SRC/fribidi" \
+    --prefix="$PREFIX" \
+    --buildtype=release \
+    --default-library=shared \
+    -Ddocs=false \
+    -Dbin=false \
+    -Dtests=false
+  meson compile -C "$SRC/fribidi/_build"
+  meson install -C "$SRC/fribidi/_build"
+  dep_stamp fribidi "$FRIBIDI_VER"
+fi
+
+if dep_fresh harfbuzz "$HARFBUZZ_VER"; then
+  step "harfbuzz $HARFBUZZ_VER 已安装，跳过"
+else
+  step "harfbuzz $HARFBUZZ_VER"
+  ensure_tar harfbuzz "harfbuzz-$HARFBUZZ_VER.tar.xz" \
+    "https://github.com/harfbuzz/harfbuzz/releases/download/$HARFBUZZ_VER/harfbuzz-$HARFBUZZ_VER.tar.xz"
+  rm -rf "$SRC/harfbuzz/_build"
+  # glib / graphite2 / icu / cairo 全关：libass 只用 harfbuzz 的 shaping，
+  # 开着会白带 libglib / libpcre2 / libintl / libgraphite2 四五个库。
+  meson setup "$SRC/harfbuzz/_build" "$SRC/harfbuzz" \
+    --prefix="$PREFIX" \
+    --buildtype=release \
+    --default-library=shared \
+    -Dglib=disabled \
+    -Dgobject=disabled \
+    -Dcairo=disabled \
+    -Dchafa=disabled \
+    -Dpng=disabled \
+    -Dzlib=disabled \
+    -Dicu=disabled \
+    -Dgraphite2=disabled \
+    -Dfreetype=enabled \
+    -Dfontations=disabled \
+    -Dcoretext=disabled \
+    -Dtests=disabled \
+    -Ddocs=disabled \
+    -Dutilities=disabled \
+    -Dintrospection=disabled \
+    -Draster=disabled \
+    -Dvector=disabled \
+    -Dgpu=disabled \
+    -Dsubset=disabled
+  meson compile -C "$SRC/harfbuzz/_build"
+  meson install -C "$SRC/harfbuzz/_build"
+  dep_stamp harfbuzz "$HARFBUZZ_VER"
+fi
+
+if dep_fresh lcms2 "$LCMS2_VER"; then
+  step "lcms2 $LCMS2_VER 已安装，跳过"
+else
+  step "lcms2 $LCMS2_VER"
+  ensure_tar lcms2 "lcms2-$LCMS2_VER.tar.gz" \
+    "https://github.com/mm2/Little-CMS/archive/refs/tags/$LCMS2_TAG.tar.gz"
+  rm -rf "$SRC/lcms2/_build"
+  cmake -S "$SRC/lcms2" -B "$SRC/lcms2/_build" \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
+    -DBUILD_SHARED_LIBS=ON \
+    -DLCMS2_BUILD_UTILS=OFF
+  cmake --build "$SRC/lcms2/_build" --parallel "$JOBS"
+  cmake --install "$SRC/lcms2/_build"
+  dep_stamp lcms2 "$LCMS2_VER"
+fi
+
+if dep_fresh libjpeg-turbo "$JPEGTURBO_VER"; then
+  step "libjpeg-turbo $JPEGTURBO_VER 已安装，跳过"
+else
+  step "libjpeg-turbo $JPEGTURBO_VER"
+  ensure_tar libjpeg-turbo "libjpeg-turbo-$JPEGTURBO_VER.tar.gz" \
+    "https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/$JPEGTURBO_VER.tar.gz"
+  rm -rf "$SRC/libjpeg-turbo/_build"
+  # WITH_JPEG8：soname 还是 libjpeg.8（和以前的包一致，mpv 只管链接）。
+  cmake -S "$SRC/libjpeg-turbo" -B "$SRC/libjpeg-turbo/_build" \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
+    -DENABLE_SHARED=ON \
+    -DENABLE_STATIC=OFF \
+    -DWITH_TURBOJPEG=OFF \
+    -DWITH_JPEG8=ON \
+    -DWITH_TOOLS=OFF
+  cmake --build "$SRC/libjpeg-turbo/_build" --parallel "$JOBS"
+  cmake --install "$SRC/libjpeg-turbo/_build"
+  dep_stamp libjpeg-turbo "$JPEGTURBO_VER"
+fi
+
+# libass / mpv 链的是上面这些库，版本一变就要重编。
+printf '%s' "$MEDIA_LIBS_FP" >"$PREFIX/.stamp-media"
+
 # ------------------------------------------------------------------ libass 0.17
-if [ -f "$PREFIX/lib/pkgconfig/libass.pc" ]; then
+if [ -f "$PREFIX/lib/pkgconfig/libass.pc" ] \
+  && [ "$(cat "$PREFIX/.stamp-media" 2>/dev/null)" = "$MEDIA_LIBS_FP" ] \
+  && [ "$(cat "$PREFIX/.stamp-libass" 2>/dev/null)" = "$MEDIA_LIBS_FP" ]; then
   step "libass 已安装，跳过"
 else
   step "libass 0.17.4"
@@ -147,8 +367,12 @@ else
   fi
   cd "$SRC/libass-0.17.4"
   ./configure --prefix="$PREFIX" --disable-static --disable-asm
+  # 必须 make clean：源码目录里可能还留着上次链接的 .libs/libass*.dylib，
+  # make 看时间戳会直接跳过重新链接，结果依赖还是旧的 Homebrew 路径。
+  make clean
   make -j"$JOBS"
   make install
+  printf '%s' "$MEDIA_LIBS_FP" >"$PREFIX/.stamp-libass"
 fi
 
 # --------------------------------------------------- libudfread / libbluray
@@ -203,7 +427,8 @@ MPV_STAMP="$PREFIX/lib/libmpv.2.dylib"
 # 和 `discnav` 都不存在，原盘只能直接播正片。
 if [ -f "$MPV_STAMP" ] \
   && [ "$(cat "$PREFIX/.mpv-commit" 2>/dev/null)" = "$MPV_COMMIT" ] \
-  && [ "$(cat "$PREFIX/.mpv-disc-menu" 2>/dev/null)" = "1" ]; then
+  && [ "$(cat "$PREFIX/.mpv-disc-menu" 2>/dev/null)" = "1" ] \
+  && [ "$(cat "$PREFIX/.stamp-mpv-media" 2>/dev/null)" = "$MEDIA_LIBS_FP" ]; then
   step "mpv 已安装（${MPV_COMMIT}），跳过"
 else
   step "mpv $MPV_COMMIT"
@@ -226,6 +451,8 @@ else
     --buildtype=release \
     -Dgpl=false \
     -Dlibmpv=true \
+    -Djpeg=enabled \
+    -Dlcms2=enabled \
     -Dlibarchive=disabled \
     -Dcaca=disabled \
     -Ddrm=disabled \
@@ -245,8 +472,13 @@ else
     -Drubberband=disabled
   meson compile -C "$SRC/mpv/_build"
   meson install -C "$SRC/mpv/_build"
+  # mpv 可执行文件补一条 prefix/lib 的 rpath：lcms2 / jpeg 的 install name 是
+  # @rpath，没有它就只能靠 DYLD_LIBRARY_PATH 跑；而 DYLD_LIBRARY_PATH 会把
+  # 自带的 libpng 塞进 ImageIO 的搜索路径，macOS 26 上解码图标直接崩。
+  install_name_tool -add_rpath "$PREFIX/lib" "$PREFIX/bin/mpv" 2>/dev/null || true
   echo "$MPV_COMMIT" > "$PREFIX/.mpv-commit"
   echo 1 > "$PREFIX/.mpv-disc-menu"
+  printf '%s' "$MEDIA_LIBS_FP" >"$PREFIX/.stamp-mpv-media"
 fi
 
 step "done"

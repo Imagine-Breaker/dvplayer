@@ -2,26 +2,21 @@ name: macOS
 
 # 显示名里带上架构和要附的 Release tag：手工补产物时靠它把 release_tag
 # 原样传下去（workflow_dispatch 的输入不出现在运行记录里）。
-run-name: macOS ${{ inputs.arch || 'both' }}${{ inputs.arch == 'arm64' && format('@{0}', inputs.arm_runner || 'macos-26') || '' }}${{ inputs.release_tag != '' && format(' release:{0}', inputs.release_tag) || '' }}
+run-name: macOS ${{ inputs.arch || 'both' }}${{ inputs.release_tag != '' && format(' release:{0}', inputs.release_tag) || '' }}
 
 # 在 GitHub 托管的 macOS runner 上编 dmg + zip，两种架构各一个 job：
-#   arm64（Apple Silicon）—— 跑 macos-26（arm64，也就是 macos-latest）
-#   x86_64（Intel）      —— 跑 macos-15-intel
+#   arm64（Apple Silicon）—— macos-15
+#   x86_64（Intel）      —— macos-15-intel
+#
+# 两种架构都固定跑 macOS 15（Sequoia）：
+#   - 依赖栈全部在 prefix/ 里从源码编（见 scripts/build-deps-macos.sh），
+#     版本和 MACOSX_DEPLOYMENT_TARGET 都钉死，打包不再碰 Homebrew；
+#   - 以前 arm64 跑 macos-26 是为了池子容量，但 macos-26 上的 Homebrew
+#     bottle 是 Tahoe 的（minos 26.0），会把「最低 macOS 26」偷偷带进包。
+#     现在依赖自己编，runner 统一回 macOS 15，两种架构的产物才一致。
 #
 # 为什么 arm64 要放 CI：开发机是 Intel，交叉编译能出 arm64 产物但**无法运行
 # 验证**。arm64 runner 是原生 Apple Silicon，能编也能跑冒烟测试。
-#
-# runner 标签的选择不是随便挑的，有明确的时间线（2026-11 查证）：
-#   - macos-14 已于 2026-11-02 从 GitHub Actions 退役，写它直接失败
-#   - macos-13 已于 2025-12-04 退役
-#   - Intel 只剩 macos-15-intel / macos-26-intel，且 macos-15-intel
-#     到 2027-08 结束，之后 Actions 不再提供 x86_64 macOS
-#   - arm64 的 macos-15 池子长期排不到：v0.1.4 发版时连续两次都在排队满
-#     15 分钟时被 GitHub 取消（2026-11-25，11:57 与 12:21 各一次，一步没跑），
-#     所以 arm64 改用 macos-26（= macos-latest，池子更大、退役更晚）。
-#     两者硬件一样（3 核 M1 / 7 GB），差别只在系统与 Xcode：15 是 SDK 15.x，
-#     26 是 SDK 26.x —— 所以下面必须钉死 MACOSX_DEPLOYMENT_TARGET，不然
-#     编译器会按 SDK 版本给依赖栈写上 minos 26.0，只能跑在 macOS 26 上。
 #
 # 源码就在这个仓库里。**不能**让 runner 去拉 Gitee：Gitee 官方有「海外用户
 # 如何访问」专页，说明海外访问需要特殊 DNS，runner 在海外，直连会随机失败。
@@ -50,14 +45,6 @@ on:
         description: '产物附到这个 tag 的 Release（手工补产物时用；留空则看 github.ref）'
         required: false
         default: ''
-      arm_runner:
-        description: 'arm64 跑哪个 runner（容量不足时可以两个都排）'
-        required: false
-        default: macos-26
-        type: choice
-        options:
-          - macos-26
-          - macos-15
   push:
     tags:
       - 'v*'
@@ -68,8 +55,9 @@ permissions:
 
 env:
   # 改了 mpv commit 或依赖版本时，把这个数字加一让缓存失效。
-  # v2：加了部署目标 13.0 —— v1 缓存里的 dylib 是 minos 15.0，必须重编。
-  DEPS_CACHE_KEY: v2
+  # v3：字体 / 图像依赖（libpng / freetype / fontconfig / fribidi / harfbuzz /
+  #     lcms2 / libjpeg-turbo）也改成源码编；v2 缓存里还是 Homebrew 的库。
+  DEPS_CACHE_KEY: v3
 
   # 产物最低支持 macOS 13（和 apps/macos/DvPlayer/Info.plist 的
   # LSMinimumSystemVersion、Package.swift 的 .macOS(.v13) 对齐）。
@@ -100,11 +88,9 @@ jobs:
           WANT='${{ inputs.arch }}'
           [[ -z "$WANT" ]] && WANT=both
 
-          # arm64 跑哪个镜像可以由输入指定：两个 arm64 池子（macos-26 / macos-15）
-          # 都可能一时没机器，多排一张票就是多一次抽签。
-          ARM_RUNNER='${{ inputs.arm_runner }}'
-          [[ -z "$ARM_RUNNER" ]] && ARM_RUNNER=macos-26
-          ARM="{\"arch\":\"arm64\",\"runner\":\"$ARM_RUNNER\"}"
+          # 两种架构都固定 macOS 15：依赖在 prefix 里从源码编，不依赖
+          # runner 的 Homebrew；arm64 池子排不到时再临时改这一行。
+          ARM='{"arch":"arm64","runner":"macos-15"}'
           INTEL='{"arch":"x86_64","runner":"macos-15-intel"}'
 
           case "$WANT" in
@@ -198,11 +184,12 @@ jobs:
       - name: 装构建工具
         run: |
           set -euo pipefail
-          # meson / ninja / nasm：编 ffmpeg、libplacebo、mpv 用
-          brew install meson ninja nasm pkg-config
-
-          # libass 的依赖（build-deps 脚本不编它们，从 Homebrew 拿）。
-          brew install fribidi harfbuzz fontconfig freetype jpeg
+          # meson / ninja / cmake / nasm：编 ffmpeg、libplacebo、mpv 以及
+          # 字体 / 图像依赖（libpng / freetype / fontconfig / fribidi /
+          # harfbuzz / lcms2 / libjpeg-turbo）用。
+          # 不再从 Homebrew 拿运行库：依赖全部由 build-deps-macos.sh 编进
+          # prefix，版本和部署目标都由脚本钉死。
+          brew install meson ninja cmake nasm pkg-config
 
           # Rust 工具链：编 core（共享媒体库）
           if ! command -v cargo >/dev/null 2>&1; then
@@ -225,11 +212,13 @@ jobs:
           path: prefix
           key: deps-${{ env.DEPS_CACHE_KEY }}-${{ runner.os }}-${{ matrix.arch }}
 
-      - name: 编依赖栈（ffmpeg / libplacebo / libass / mpv）
+      - name: 编依赖栈（ffmpeg / libplacebo / libass / mpv + 字体图像库）
         run: |
           set -euo pipefail
           # 缓存命中时脚本内部会各自跳过（按 prefix/lib/pkgconfig/*.pc 判断）。
           # 首次约 40-60 分钟。
+          # 除 ffmpeg / libplacebo / libass / mpv 外，还从源码编 libpng /
+          # freetype / fontconfig / fribidi / harfbuzz / lcms2 / libjpeg-turbo。
           if ! JOBS=$(sysctl -n hw.ncpu) ./scripts/build-deps-macos.sh 2>&1 | tee "$RUNNER_TEMP/deps.log"; then
             echo "::error::依赖栈编译失败"
             tail -80 "$RUNNER_TEMP/deps.log"
@@ -239,16 +228,16 @@ jobs:
       - name: 校验依赖栈的最低系统版本
         # 部署目标写错很隐蔽：包在编译机上能跑，发给 macOS 13/14 用户却
         # 起不来。这里直接读每个 dylib 的 LC_BUILD_VERSION → minos。
+        # 字体 / 图像依赖也一起查：以前它们来自 Homebrew，minos 跟着 runner
+        # 走（macos-26 上就是 26.0），是这套校验漏掉的那一半。
         run: |
           set -euo pipefail
           BAD=0
-          for f in prefix/lib/libavcodec*.dylib prefix/lib/libavformat*.dylib \
-                   prefix/lib/libmpv*.dylib prefix/lib/libplacebo*.dylib \
-                   prefix/lib/libass*.dylib; do
+          while IFS= read -r -d '' f; do
             minos=$(xcrun vtool -show-build "$f" | awk '/minos/{print $2; exit}')
             printf '%-40s minos %s\n' "$(basename "$f")" "${minos:-?}"
             if [[ "${minos:-}" != "$MACOSX_DEPLOYMENT_TARGET" ]]; then BAD=1; fi
-          done
+          done < <(find prefix/lib -maxdepth 1 -type f -name '*.dylib' -print0)
           if [[ "$BAD" -ne 0 ]]; then
             echo "::error::有 dylib 的 minos 不是 $MACOSX_DEPLOYMENT_TARGET"
             exit 1
@@ -324,7 +313,45 @@ jobs:
             fi
           done
 
+          # 声明 13.0 就必须没有 Mach-O 高于 13.0。注意两种 load command：
+          #   - 新式 LC_BUILD_VERSION       → vtool 打 `minos X`
+          #   - 旧式 LC_VERSION_MIN_MACOSX  → 只打 `version X`
+          # 只读 `minos` 会把旧式的当成「无版本」跳过。Rust 核心
+          # libdvplayer_media.dylib 正是旧式（version 10.12），它又是包里唯一
+          # 不由 build-deps-macos.sh 编的 Mach-O，恰好会漏掉这道安全网。
+          # 语义是「最低支持 13」，所以高于 13.0 才失败，10.12 合法。
+          min_os() {
+            xcrun vtool -show-build "$1" 2>/dev/null | awk '
+              /^[[:space:]]*minos / { print $2; exit }
+              /LC_VERSION_MIN_MACOSX/ { old=1; next }
+              old && /^[[:space:]]*version / { print $2; exit }
+            '
+          }
+          while IFS= read -r -d '' f; do
+            m=$(min_os "$f")
+            if [[ -z "$m" ]]; then
+              echo "::error file=$f::读不到最低系统版本"
+              BAD=1
+              continue
+            fi
+            if ! awk -v m="$m" -v t="$MACOSX_DEPLOYMENT_TARGET" \
+                 'BEGIN { exit !(m + 0 <= t + 0) }'; then
+              echo "::error file=$f::最低系统版本 $m（应不高于 $MACOSX_DEPLOYMENT_TARGET）"
+              BAD=1
+            fi
+          done < <(find "$APP" -type f \( -name '*.dylib' -o -perm -111 \) -print0)
+
           codesign --verify --deep --strict --verbose=2 "$APP"
+
+          # 包内只读文件会让用户清 quarantine 的 `xattr -dr` 报 Errno 13。
+          # 依赖栈现在自己编（755），这里兜底，防止以后又拷进只读文件。
+          if find "$APP" -type f ! -perm -u+w | grep -q .; then
+            echo "::error::包内有不可写文件，用户无法用 xattr 清 quarantine"
+            find "$APP" -type f ! -perm -u+w | head -20
+            hdiutil detach "$MP" -force || true
+            exit 1
+          fi
+
           hdiutil detach "$MP" -force || true
           exit $BAD
 

@@ -147,55 +147,28 @@ for lib in "$PREFIX_LIB"/*.dylib; do
     cp "$lib" "$FRAMEWORKS/"
 done
 
-# libass / libmpv 还依赖 Homebrew 的几个库（fribidi / harfbuzz / fontconfig /
-# freetype / jpeg）。它们在别人机器上不一定有，而且路径是本机的，一起拷进来。
+# 其余依赖都来自 prefix/lib——由 scripts/build-deps-macos.sh 从源码编出来、
+# 版本和部署目标都钉死：libass 的 fribidi / harfbuzz / fontconfig / freetype /
+# libpng，mpv 的 lcms2 / libjpeg-turbo。
 #
-# 路径不能写死 /usr/local：Intel Mac 的 Homebrew 在 /usr/local，
-# Apple Silicon 在 /opt/homebrew。用 brew --prefix 问出来，CI 上才编得过。
-BREW_PREFIX="${BREW_PREFIX:-$(brew --prefix 2>/dev/null || echo /usr/local)}"
-HOMEBREW_DEPS=(
-    "$BREW_PREFIX/opt/fribidi/lib/libfribidi.0.dylib"
-    "$BREW_PREFIX/opt/harfbuzz/lib/libharfbuzz.0.dylib"
-    "$BREW_PREFIX/opt/fontconfig/lib/libfontconfig.1.dylib"
-    "$BREW_PREFIX/opt/freetype/lib/libfreetype.6.dylib"
-)
-# jpeg：版本号会跟着 Homebrew 的 formula 变（Intel 上是 libjpeg.8/9，arm64
-# runner 上是另一版），写死具体版本号必然有一边落空，用 glob 取。
-for jp in "$BREW_PREFIX"/opt/jpeg/lib/libjpeg.*.dylib; do
-    [[ -f "$jp" ]] && HOMEBREW_DEPS+=("$jp")
-done
-# little-cms2：mpv 的 `lcms` 是 auto 检测，CI runner 预装了它，编出来的 libmpv
-# 就会链接 liblcms2（本机没装就不会）。不补进包里，发布包在用户机器上启动就
-# 报 `Library not loaded: @rpath/liblcms2.2.dylib`。ABI 版本号会变，用 glob 取。
-for lcms in "$BREW_PREFIX"/opt/little-cms2/lib/liblcms2.*.dylib; do
-    [[ -f "$lcms" ]] && HOMEBREW_DEPS+=("$lcms")
-done
-for dep in "${HOMEBREW_DEPS[@]}"; do
-    if [[ -f "$dep" ]]; then
-        cp "$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$dep")" \
-            "$FRAMEWORKS/"
-    else
-        echo "警告：缺少 ${dep}（libass / libmpv 的依赖，字幕或解码可能不可用）" >&2
-    fi
-done
-
-# 依赖是链式的：freetype → libpng、harfbuzz → graphite2 + glib、glib →
-# libintl + pcre2 … 硬编码清单永远追不上（先是漏了 lcms2，补上 lcms2 又发现
-# 漏了 png / graphite2 / glib）。这里循环扫描包里每个 dylib 的依赖，源文件
-# 存在就拷进来，直到没有新增。
+# 以前这些是从 Homebrew 的 opt/*/lib 直接 cp 的，两个问题会带进发布包：
+#   1) Cellar 里的 dylib 常是 444（只读），用户清 quarantine 的
+#      `xattr -dr` 会报 Errno 13；
+#   2) minos 跟着 Homebrew bottle 的系统走（macos-26 上是 26.0），和
+#      Info.plist 声明的 13.0 对不上。
+# 现在只认 prefix，缺了就直接失败，绝不回退到 Homebrew。
+#
+# 依赖是链式的（freetype → libpng，harfbuzz → freetype …）。这里循环扫描
+# 包里每个 dylib 的依赖，从 prefix/lib 补齐，直到没有新增。
 #
 # 两种依赖写法都要处理：
-#   1) 绝对路径（Homebrew 的库常见）—— 直接按路径拷；
-#   2) @rpath/xxx —— 先拿依赖方自己的 LC_RPATH 去找；找不到再在已知目录
-#      里兜底搜索。arm64 runner 上 libbrotlidec 就是这种：它自己被绝对路径
-#      拷进来，依赖的 libbrotlicommon 写成 @rpath，而 Apple Silicon 的
-#      Homebrew 库自己**不带** LC_RPATH（rpath 是消费方声明的），只看它
-#      自己的 rpath 会一无所获。漏掉的话发布包一启动就报
-#      Library not loaded: @rpath/libbrotlicommon.1.dylib。
+#   1) 绝对路径（prefix/lib/xxx）—— 直接按路径拷；
+#   2) @rpath/xxx —— 先拿依赖方自己的 LC_RPATH 去找；找不到再在 prefix 里
+#      按真实文件名兜底。
 find_lib() {
     local base="$1" stem dir hit
     stem="${base%.dylib}"
-    for dir in "$FRAMEWORKS" "$PREFIX_LIB" "$BREW_PREFIX/lib" "$BREW_PREFIX"/opt/*/lib; do
+    for dir in "$FRAMEWORKS" "$PREFIX_LIB"; do
         [[ -e "$dir/$base" ]] && { echo "$dir/$base"; return 0; }
         # 只有带完整版本号的文件、没有软链时也能命中。
         for hit in "$dir/$stem"*.dylib; do
@@ -205,6 +178,7 @@ find_lib() {
     return 1
 }
 
+missing_dep=0
 for round in 1 2 3 4 5 6; do
     added=0
     for file in "$FRAMEWORKS"/*.dylib; do
@@ -224,7 +198,8 @@ for round in 1 2 3 4 5 6; do
                     done <<< "$rp_list"
                     [[ -z "$found" ]] && found="$(find_lib "$base" || true)"
                     if [[ -z "$found" ]]; then
-                        echo "警告：找不到 @rpath 依赖 ${base}（$(basename "$file") 需要）" >&2
+                        echo "错误：找不到 @rpath 依赖 ${base}（$(basename "$file") 需要）" >&2
+                        missing_dep=1
                         continue
                     fi
                     real="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$found")"
@@ -236,24 +211,34 @@ for round in 1 2 3 4 5 6; do
                     fi
                     continue ;;
                 @loader_path/*|@executable_path/*|/usr/lib/*|/System/*) continue ;;
+                "$PREFIX_LIB"/*) ;;
+                *)
+                    echo "错误：$(basename "$file") 依赖 ${dep}" >&2
+                    echo "      不在 prefix/lib，先重跑 scripts/build-deps-macos.sh（不要用 Homebrew 的库）" >&2
+                    missing_dep=1
+                    continue ;;
             esac
             [[ -f "$dep" ]] || continue
             real="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$dep")"
             realbase="$(basename "$real")"
             if [[ ! -f "$FRAMEWORKS/$realbase" ]]; then
                 cp "$real" "$FRAMEWORKS/"
-                echo "  补齐依赖 $realbase"
+                echo "  补齐依赖 $realbase（prefix）"
                 added=1
             fi
         done < <(otool -L "$file" | tail -n +2 | awk '{print $1}')
     done
     [[ $added -eq 0 ]] && break
 done
+if [[ $missing_dep -ne 0 ]]; then
+    echo "打包中止：依赖栈不完整，见上面的错误。" >&2
+    exit 1
+fi
 
 # 依赖名 -> 包里的真实文件名（`libavcodec.63.dylib` -> `libavcodec.63.1.102.dylib`）。
 real_name() {
     local base="$1" dir
-    for dir in "$FRAMEWORKS" "$PREFIX_LIB" "$BREW_PREFIX"/opt/*/lib; do
+    for dir in "$FRAMEWORKS" "$PREFIX_LIB"; do
         if [[ -e "$dir/$base" ]]; then
             python3 -c 'import os,sys;print(os.path.basename(os.path.realpath(sys.argv[1])))' \
                 "$dir/$base"
@@ -274,7 +259,7 @@ for file in "$FRAMEWORKS"/*.dylib "$EXE"; do
         # 不归一化的话发布包自检会认为缺文件。
         install_name_tool -change "$dep" "@rpath/$(real_name "$(basename "$dep")")" "$file"
     done < <(otool -L "$file" | tail -n +2 | awk '{print $1}' \
-             | grep -E "^(@rpath/|$BREW_PREFIX/|$PREFIX_LIB/)" || true)
+             | grep -E "^(@rpath/|$PREFIX_LIB/)" || true)
 done
 
 # 发布包自检：改写后所有依赖都应该是 @rpath/xxx 或系统库，@rpath 的目标必须
@@ -306,6 +291,15 @@ if [[ $missing -ne 0 ]]; then
     echo "打包中止：发布包缺依赖，见上面的错误。" >&2
     exit 1
 fi
+
+# 权限归一：包内不能留只读文件。用户绕过 Gatekeeper 时要跑
+# `xattr -dr com.apple.quarantine`，而 macOS 修改扩展属性要求文件本身可写
+# ——只读的 dylib 会让整条命令报 `[Errno 13] Permission denied`，后面的
+# open 也就没执行。依赖栈现在都是自己编的（755），这里仍兜一道底：任何
+# 从外面拷进来的文件、或者 `-SkipBuild` 复用的旧 .app 都统一加写权限。
+# 签名只认文件内容，不认权限位；在签名前加，签名后不要再动。
+chmod -R u+rwX "$APP"
+find "$FRAMEWORKS" -type f -name '*.dylib' -exec chmod 755 {} +
 
 # 签名：必须自内向外——先 Frameworks 里的 dylib，再整个 .app。
 # 直接 `codesign "DV Player.app"` 会报 `code object is not signed at all`

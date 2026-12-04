@@ -68,6 +68,11 @@ fi
     || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $VERSION" \
         "$APP/Contents/Info.plist"
 
+# 权限归一（`-SkipBuild` 复用旧 .app 时也要兜一次）：只读的 Homebrew dylib
+# 会让用户清 quarantine 的 `xattr -dr` 报 Errno 13。必须放在签名前。
+chmod -R u+rwX "$APP"
+find "$APP/Contents/Frameworks" -type f -name '*.dylib' -exec chmod 755 {} +
+
 # —— 2. 签名 ——
 # 必须自内向外签：先 Frameworks 里的 dylib，再整个 .app。先签外层会让
 # 内层改动失效（`code object is not signed at all`）。
