@@ -407,13 +407,12 @@ private fun HorizontalDivider() {
 }
 
 /**
- * 媒体信息：居中的玻璃卡片。里面也有音轨 / 字幕可选，所以不是整页——整页会
- * 把画面全盖掉。雾比小面板厚一档：这里是大段文字，底下透出来的进度条 / 顶栏
- * 会和字打架。
+ * 媒体信息：横屏从右侧滑出的抽屉，竖屏是底部抽屉。
  *
- * 尺寸按「宽度优先」收：横屏给 520dp 宽（约 46% 屏宽）、最高 68% 屏高。之前
- * 给到 72% × 80%，横屏（1440×3216 时高度只有 ~430dp）几乎顶满一屏，用户嫌
- * 太大。内容超出就内部滚动，卡片本身不再继续长。
+ * 里面也有音轨 / 字幕可选，所以不是整页。横屏宽度按屏宽收（≤ 38%），高度吃满
+ * 可视区；内容超出就内部滚动，抽屉本身不铺满画面。
+ * 雾用 dense 一档：这里是大段文字，玻璃底下会透出画面。控制层（顶栏 / 进度条）
+ * 在抽屉打开时由 PlayerScreen 收起来，免得再叠一层重影。
  */
 @Composable
 fun PlayerInfoPanel(
@@ -422,189 +421,233 @@ fun PlayerInfoPanel(
     onPickAudio: (Int) -> Unit,
     onPickSubtitle: (Int) -> Unit,
     backdrop: Backdrop?,
-    /** 横屏沉浸时系统栏已经隐藏，不需要留状态栏高度。 */
-    statusBarInset: Boolean = true,
+    wide: Boolean = false,
 ) {
-    // 点卡片外的画面收起。
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val hostHeight = maxHeight
-            val infoMax = hostHeight * 0.62f
-            PlayerGlass(
-                backdrop = backdrop,
-                shape = RoundedCornerShape(18.dp),
-                dense = true,
-                modifier = Modifier
-                    // 宽度优先：手机上横屏只有 ~400dp 高，按比例收很容易顶满，
-                    // 卡着宽度收更稳。460dp 在平板上仍是一张正常大小的卡片。
-                    .widthIn(max = minOf(maxWidth * 0.50f, 460.dp))
-                    .heightIn(max = infoMax)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (statusBarInset) Modifier.dvSafeTopPadding() else Modifier)
-                            .height(40.dp)
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+    BoxWithConstraints {
+        val drawerWidth = if (wide) minOf(maxWidth * 0.38f, 400.dp) else maxWidth
+        val drawerMax = if (wide) maxHeight else maxHeight * 0.76f
+        PlayerGlass(
+            backdrop = backdrop,
+            shape = if (wide) {
+                RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
+            } else {
+                RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+            },
+            dense = true,
+            modifier = Modifier
+                .width(drawerWidth)
+                // 横屏贴满高度，像个从右侧拉出来的抽屉；竖屏是底部 sheet，按内容收。
+                .then(if (wide) Modifier.fillMaxHeight() else Modifier.heightIn(max = drawerMax))
+                // 抽屉本身是不透点击的：点它的空白处不能穿透到外面的关闭层。
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "媒体信息",
+                        color = text,
+                        fontSize = DvType.Body.fontSize,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "关闭",
+                        color = muted,
+                        fontSize = DvType.Caption.fontSize,
+                        modifier = Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismiss,
+                        ),
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = drawerMax - 46.dp - 12.dp)
+                        .verticalScroll(rememberScrollState())
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(horizontal = 18.dp),
+                ) {
+                    // 一眼能看到的三个关键值，省得在「视频」里逐行找。
+                    val summary = listOf(
+                        model.video.resolution,
+                        model.video.codec,
+                        model.video.colorRange,
+                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                    if (summary.isNotEmpty()) {
                         Text(
-                            text = "媒体信息",
-                            color = text,
-                            fontSize = DvType.Body.fontSize,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
+                            text = summary,
+                            color = subtle,
+                            fontSize = DvType.Caption.fontSize,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        IconAction(DvIcon.Close, 18, onDismiss, contentDescription = "关闭")
                     }
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = infoMax - 40.dp)
-                            .verticalScroll(rememberScrollState())
-                            .windowInsetsPadding(WindowInsets.navigationBars)
-                            .padding(horizontal = 16.dp),
-                    ) {
-                        Spacer(Modifier.height(2.dp))
-                        Section("视频") {
-                            KeyValue("编码", model.video.codec)
-                            KeyValue("分辨率", model.video.resolution)
-                            KeyValue("动态范围", model.video.colorRange)
-                            KeyValue("帧率", model.video.frameRate)
-                            KeyValue("码率", model.video.bitRate)
-                            KeyValue("位深", model.video.bitDepth)
-                            KeyValue("内核", model.video.engine)
-                        }
+                    InfoSection("视频") {
+                        InfoRow("编码", model.video.codec)
+                        InfoRow("分辨率", model.video.resolution)
+                        InfoRow("动态范围", model.video.colorRange)
+                        InfoRow("帧率", model.video.frameRate)
+                        InfoRow("码率", model.video.bitRate)
+                        InfoRow("位深", model.video.bitDepth)
+                        InfoRow("内核", model.video.engine)
+                    }
 
-                        Section("音轨") {
-                            if (model.audios.isEmpty()) {
-                                EmptyRow("源未提供音轨信息")
-                            } else {
-                                model.audios.forEachIndexed { index, track ->
-                                    PickRow(track, onClick = { onPickAudio(index) })
-                                }
+                    InfoSection("音轨") {
+                        if (model.audios.isEmpty()) {
+                            InfoEmpty("源未提供音轨信息")
+                        } else {
+                            model.audios.forEachIndexed { index, track ->
+                                PickRow(track, onClick = { onPickAudio(index) })
                             }
                         }
+                    }
 
-                        Section("字幕") {
+                    InfoSection("字幕") {
+                        if (model.subtitles.isEmpty()) {
+                            InfoEmpty("源未提供字幕")
+                        } else {
                             model.subtitles.forEachIndexed { index, track ->
                                 PickRow(track, onClick = { onPickSubtitle(index) })
                             }
                         }
-
-                        Section("源") {
-                            KeyValue("名称", "${model.source.name}（${model.source.kind}）")
-                            KeyValue("直连", if (model.source.direct) "是" else "否（走服务器转码）")
-                            KeyValue(
-                                "请求头",
-                                if (model.source.headers == 0) "无" else "${model.source.headers} 条",
-                            )
-                            model.source.resumeAtMs?.let { KeyValue("续播点", formatTime(it)) }
-                        }
-
-                        model.video.warning?.let { warning ->
-                            Text(
-                                text = warning,
-                                color = DvTheme.palette.accentInk,
-                                fontSize = DvType.Micro.fontSize,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp, bottom = 12.dp)
-                                    .background(DvTheme.palette.accent.copy(alpha = 0.10f), RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                            )
-                        }
-
-                        Spacer(Modifier.height(16.dp))
                     }
+
+                    InfoSection("源") {
+                        InfoRow("名称", "${model.source.name}（${model.source.kind}）")
+                        InfoRow("直连", if (model.source.direct) "是" else "否（走服务器转码）")
+                        InfoRow(
+                            "请求头",
+                            if (model.source.headers == 0) "无" else "${model.source.headers} 条",
+                        )
+                        model.source.resumeAtMs?.let { InfoRow("续播点", formatTime(it)) }
+                    }
+
+                    model.video.warning?.let { warning ->
+                        Text(
+                            text = warning,
+                            color = DvTheme.palette.accentInk,
+                            fontSize = DvType.Micro.fontSize,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                                .background(
+                                    DvTheme.palette.accent.copy(alpha = 0.10f),
+                                    RoundedCornerShape(8.dp),
+                                )
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
+
+                    Spacer(Modifier.height(16.dp))
                 }
             }
         }
     }
 }
 
+/** 分组：一行小标题 + 一条分隔线，比整块深色底更像系统信息页。 */
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-        Text(title, color = muted, fontSize = DvType.Micro.fontSize, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.height(6.dp))
-        Column(
+private fun InfoSection(
+    title: String,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    Spacer(Modifier.height(14.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = title,
+            color = muted,
+            fontSize = DvType.Micro.fontSize,
+            fontWeight = FontWeight.Medium,
+        )
+        Spacer(Modifier.width(10.dp))
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                // 玻璃上再压一层很淡的深色，把每组信息分出块面；不能再实心，
-                // 否则这层又把底下透出来的画面盖掉。
-                .background(Color(0x33141419), RoundedCornerShape(10.dp))
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-        ) {
-            content()
-        }
+                .weight(1f)
+                .height(1.dp)
+                .background(divider.copy(alpha = 0.55f)),
+        )
     }
+    Spacer(Modifier.height(4.dp))
+    Column(content = content)
 }
 
 @Composable
-private fun KeyValue(label: String, value: String) {
+private fun InfoRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Text(
             text = label,
             color = muted,
-            fontSize = DvType.Micro.fontSize,
-            modifier = Modifier.width(76.dp),
+            fontSize = DvType.Caption.fontSize,
+            modifier = Modifier.width(80.dp),
         )
         Text(
             text = value,
             color = text,
-            fontSize = DvType.Micro.fontSize,
-            fontFamily = FontFamily.Default,
+            fontSize = DvType.Caption.fontSize,
             modifier = Modifier.weight(1f),
         )
     }
 }
 
 @Composable
-private fun EmptyRow(text: String) {
+private fun InfoEmpty(text: String) {
     Text(
         text = text,
         color = muted,
-        fontSize = DvType.Micro.fontSize,
+        fontSize = DvType.Caption.fontSize,
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
     )
 }
 
 @Composable
 private fun PickRow(track: PlayerTrack, onClick: () -> Unit) {
+    val accent = DvTheme.palette.accent
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (track.selected) accent.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
             )
-            .padding(vertical = 5.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(track.title, color = text, fontSize = DvType.Caption.fontSize)
-            Text(track.detail, color = muted)
+            Text(
+                text = track.title,
+                color = if (track.selected) DvTheme.palette.accentInk else text,
+                fontSize = DvType.Caption.fontSize,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (track.detail.isNotBlank()) {
+                Text(
+                    text = track.detail,
+                    color = muted,
+                    fontSize = DvType.Micro.fontSize,
+                )
+            }
         }
         if (track.selected) {
-            DvIcon(DvIcon.Check, tint = DvTheme.palette.accentInk, sizeDp = 15)
+            DvIcon(DvIcon.Check, tint = DvTheme.palette.accentInk, sizeDp = 14)
         }
     }
 }
