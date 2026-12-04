@@ -446,6 +446,15 @@ public partial class MainWindow : FluentWindow
             RefreshSourceStatus();
         }
 
+        // --source <源 id>：把首页范围切到某个源（默认停在「全部源」/上次的源）。
+        // 回归「继续观看」要看某个源自己的记录时用得上。
+        if (ArgumentAfter("--source") is { Length: > 0 } shotSource &&
+            AppServices.Instance.Settings.Sources.Any(s => s.Id == shotSource))
+        {
+            OpenSource(shotSource);
+            await Task.Delay(1500);
+        }
+
         // --subtitle-test <itemId>：验证详情页/播放器共用的字幕自动选择结果。
         if (ArgumentAfter("--subtitle-test") is { Length: > 0 } subtitleItem &&
             AppServices.Instance.Core is { } subtitleCore)
@@ -1995,7 +2004,8 @@ public partial class MainWindow : FluentWindow
 
             for (var i = 0; i < seriesIds.Length; i++)
             {
-                ContentFrame.Navigate(new SeriesPage(seriesIds[i], season));
+                ContentFrame.Navigate(new SeriesPage(seriesIds[i], season,
+                    ArgumentAfter("--resume")));
                 await Task.Delay(seriesWait * 1000);
 
                 if (ContentFrame.Content is SeriesPage scrollShot &&
@@ -2086,6 +2096,29 @@ public partial class MainWindow : FluentWindow
                     await rangePage.ClickRangeForShotAsync(rangeFrom);
                     await Task.Delay(900);
                     UiCapture.Save(this, Path.Combine(dir, "series-range.png"));
+                }
+
+                // --episode S:EE：把选集行直接滚到某一集，核对跨季边界（S1 末集 → S2E01）。
+                if (ArgumentAfter("--episode") is { Length: > 0 } episodeArg &&
+                    ContentFrame.Content is SeriesPage episodePage)
+                {
+                    var pair = episodeArg.Split(':');
+                    if (pair.Length == 2 &&
+                        int.TryParse(pair[0], out var shotSeason) &&
+                        int.TryParse(pair[1], out var shotEpisode))
+                    {
+                        var found = false;
+                        for (var attempt = 0; attempt < 12 && !found; attempt++)
+                        {
+                            found = episodePage.JumpToEpisodeForShot(shotSeason, shotEpisode);
+                            if (!found)
+                            {
+                                await Task.Delay(1000);
+                            }
+                        }
+                        await Task.Delay(900);
+                        UiCapture.Save(this, Path.Combine(dir, "series-episode.png"));
+                    }
                 }
 
                 // --series-play [秒]：从详情页真的点一次「播放」，播几秒后关窗，
