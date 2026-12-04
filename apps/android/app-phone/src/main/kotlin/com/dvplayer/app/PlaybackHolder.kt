@@ -101,6 +101,10 @@ object PlaybackHolder {
         proxy: String = "",
         mediaInfo: com.dvplayer.core.MediaInfo? = null,
         allowSelfSigned: Boolean = true,
+        /** 弹幕匹配：剧名（电影用片名）。 */
+        danmakuTitle: String? = null,
+        /** 弹幕匹配：集号；null 表示电影。 */
+        danmakuEpisode: Int? = null,
     ): PlaybackSession {
         val appContext = context.applicationContext
         val proxyValue = proxy.trim()
@@ -135,6 +139,8 @@ object PlaybackHolder {
             bufferSizeMb = com.dvplayer.ui.phone.data.PlaybackPrefs(appContext).bufferSizeMb,
             serverInfo = mediaInfo,
             allowSelfSigned = allowSelfSigned,
+            danmakuTitle = danmakuTitle,
+            danmakuEpisode = danmakuEpisode,
         )
         session = created
         closed = false

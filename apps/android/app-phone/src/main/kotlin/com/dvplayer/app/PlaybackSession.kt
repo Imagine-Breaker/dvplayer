@@ -19,17 +19,25 @@ import com.dvplayer.player.mpv.MpvPlayer
 import com.dvplayer.ui.phone.data.PhoneRepoHolder
 import com.dvplayer.ui.phone.data.TrackLabels
 import com.dvplayer.ui.phone.data.TrackPrefs
+import com.dvplayer.ui.phone.danmaku.DanmakuAss
+import com.dvplayer.ui.phone.danmaku.DanmakuComment
+import com.dvplayer.ui.phone.danmaku.DanmakuPrefs
+import com.dvplayer.ui.phone.danmaku.DanmakuService
 import com.dvplayer.ui.phone.player.PlayerAspect
 import com.dvplayer.ui.phone.player.PlayerPlaybackState
 import com.dvplayer.ui.phone.player.PlayerTrack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * 播放页和内核之间的一层薄壳。
@@ -62,6 +70,10 @@ class PlaybackSession(
     private val serverInfo: com.dvplayer.core.MediaInfo? = null,
     /** 源配置里的「允许自签名证书」；false 时给 mpv 打开证书校验。 */
     private val allowSelfSigned: Boolean = true,
+    /** 弹幕匹配用的剧名（桌面端按「剧名 + 集号」查找）。null 表示不加载弹幕。 */
+    private val danmakuTitle: String? = null,
+    /** 当前集号；null 表示电影（按片名找剧场版）。 */
+    private val danmakuEpisode: Int? = null,
 ) : AutoCloseable {
 
     private companion object {
@@ -76,6 +88,35 @@ class PlaybackSession(
 
     /** 进度上报的后台 scope；[close] 时取消。 */
     private val reportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // —— 弹幕（弹弹play → ASS → mpv 次字幕）——
+
+    private val danmakuPrefs = DanmakuPrefs(appContext)
+
+    /** 弹幕开关；UI 收集它切换按钮显示。默认取本地设置。 */
+    private val _danmakuEnabled = MutableStateFlow(danmakuPrefs.enabled)
+    val danmakuEnabled: StateFlow<Boolean> = _danmakuEnabled
+
+    /** 弹幕显示区域（画面高度百分比 10–100）。 */
+    private val _danmakuArea = MutableStateFlow(danmakuPrefs.areaPercent)
+    val danmakuArea: StateFlow<Int> = _danmakuArea
+
+    /** 加载状态 / 失败原因（"弹幕 123" / "没匹配到这一集"）。 */
+    private val _danmakuStatus = MutableStateFlow<String?>(null)
+    val danmakuStatus: StateFlow<String?> = _danmakuStatus
+
+    /** 弹幕只在 mpv 内核可用（Media3 的次字幕 / ASS 定位支持不全）。 */
+    val danmakuSupported: Boolean get() = engineId == EngineId.MPV
+
+    private val danmakuScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var danmakuJob: Job? = null
+    /** 挂轨 / 清轨都在它下面做：生成号变了说明已换任务，旧任务不能再动 mpv。 */
+    private val danmakuMountLock = Any()
+    @Volatile private var danmakuGeneration = 0
+    @Volatile private var danmakuTrackId = 0
+    @Volatile private var danmakuPath: String? = null
+    @Volatile private var danmakuEpisodeId: Int? = null
+    @Volatile private var danmakuComments: List<DanmakuComment> = emptyList()
 
     /** 上次上报的时间和位置：暂停时位置不动，不重复上报同一个点。 */
     @Volatile private var lastReportAtMs = 0L
@@ -233,6 +274,8 @@ class PlaybackSession(
         engine.load(source.url)
         audioControl.start()
         engine.play()
+        // 上次开着弹幕就自动加载（仅 mpv 内核 + 有剧名时有意义）。
+        if (_danmakuEnabled.value && danmakuSupported) loadDanmaku()
     }
 
     fun attach(surface: Surface, width: Int, height: Int) {
@@ -303,11 +346,219 @@ class PlaybackSession(
         _state.value = _state.value.copy(paused = false, ended = false)
         engine.load(source.url)
         engine.play()
+        // 重开后内核的轨道被清空，弹幕要重挂（用内存里的弹幕，不重新联网）。
+        if (_danmakuEnabled.value && danmakuSupported) loadDanmaku()
     }
 
     fun setSpeed(speed: Float) = engine.setSpeed(speed)
 
     fun selectTrack(kind: TrackKind, id: String) = engine.selectTrack(kind, id)
+
+    // —— 弹幕 ——
+
+    /** 开 / 关弹幕。开启时按「剧名 + 集号」拉一次弹幕；关闭时把轨道删掉。 */
+    fun setDanmakuEnabled(enabled: Boolean) {
+        _danmakuEnabled.value = enabled
+        danmakuPrefs.enabled = enabled
+        if (!enabled) {
+            clearDanmaku()
+            _danmakuStatus.value = null
+            return
+        }
+        if (!danmakuSupported) {
+            _danmakuStatus.value = "当前内核不支持弹幕，请切到 mpv"
+            return
+        }
+        loadDanmaku()
+    }
+
+    /** 改显示区域：只重新生成 ASS 再挂上，不重新联网；有防抖。 */
+    fun setDanmakuArea(percent: Int) {
+        val area = DanmakuPrefs.clampArea(percent)
+        _danmakuArea.value = area
+        danmakuPrefs.areaPercent = area
+        if (!_danmakuEnabled.value || !danmakuSupported) return
+        if (danmakuComments.isNotEmpty() && danmakuEpisodeId != null) {
+            regenerateDanmaku()
+        }
+        // 首次拉取还在进行时只更新区域；结果落盘会用最新的 _danmakuArea，
+        // 不要为了改区域把网络请求取消重发。
+    }
+
+    /** 拉弹幕：已有内存里的弹幕（改区域 / 重挂）就直接重生成，不再联网。 */
+    private fun loadDanmaku() {
+        if (!_danmakuEnabled.value || !danmakuSupported) return
+        val title = danmakuTitle ?: return
+        if (!DanmakuCredential.isConfigured) {
+            _danmakuStatus.value = "此版本未内置弹幕凭据"
+            return
+        }
+        if (danmakuComments.isNotEmpty() && danmakuEpisodeId != null) {
+            regenerateDanmaku()
+            return
+        }
+        val generation = newDanmakuGeneration()
+        danmakuJob?.cancel()
+        _danmakuStatus.value = "加载弹幕…"
+        Log.i(TAG, "弹幕加载：$title 第 ${danmakuEpisode ?: "电影"} 集")
+        danmakuJob = danmakuScope.launch {
+            try {
+                val result = DanmakuService().fetch(
+                    title = title,
+                    episode = danmakuEpisode,
+                    appId = DanmakuCredential.appId,
+                    appSecret = DanmakuCredential.appSecret,
+                )
+                danmakuEpisodeId = result.episodeId
+                danmakuComments = result.comments
+                Log.i(TAG, "弹幕已获取 ${result.comments.size} 条 episodeId=${result.episodeId}")
+                val path = withContext(Dispatchers.IO) {
+                    writeDanmakuAss(result.comments, result.episodeId, _danmakuArea.value)
+                }
+                val mounted = applyDanmakuAss(path, generation)
+                if (generation == danmakuGeneration) {
+                    _danmakuStatus.value = if (mounted) {
+                        "弹幕 ${result.comments.size}"
+                    } else {
+                        "弹幕轨挂载失败"
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "弹幕失败：${e.message}")
+                _danmakuStatus.value = e.message ?: "弹幕加载失败"
+            }
+        }
+    }
+
+    /** 用内存里的弹幕按当前区域重生成 ASS；防抖 300ms，滑杆连续拖动只重挂一次。 */
+    private fun regenerateDanmaku() {
+        val episodeId = danmakuEpisodeId ?: return
+        val comments = danmakuComments
+        if (comments.isEmpty()) return
+        val generation = newDanmakuGeneration()
+        danmakuJob?.cancel()
+        danmakuJob = danmakuScope.launch {
+            try {
+                delay(300)
+                val path = withContext(Dispatchers.IO) {
+                    writeDanmakuAss(comments, episodeId, _danmakuArea.value)
+                }
+                val mounted = applyDanmakuAss(path, generation)
+                if (generation == danmakuGeneration) {
+                    _danmakuStatus.value = if (mounted) {
+                        "弹幕 ${comments.size}"
+                    } else {
+                        "弹幕轨挂载失败"
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _danmakuStatus.value = e.message ?: "弹幕加载失败"
+            }
+        }
+    }
+
+    private fun writeDanmakuAss(
+        comments: List<DanmakuComment>,
+        episodeId: Int,
+        area: Int,
+    ): String {
+        val dir = File(appContext.cacheDir, "danmaku").apply { mkdirs() }
+        val file = File(dir, "DVPlayer-danmaku-$episodeId-a$area.ass")
+        file.writeText(DanmakuAss.build(comments, area), Charsets.UTF_8)
+        return file.absolutePath
+    }
+
+    /** 换一个生成号：旧任务的延迟 / 轮询再醒过来时不能再碰 mpv。 */
+    private fun newDanmakuGeneration(): Int = synchronized(danmakuMountLock) {
+        danmakuGeneration += 1
+        danmakuGeneration
+    }
+
+    /**
+     * 调用方必须持有 [danmakuMountLock]。
+     *
+     * 有路径时以路径为准：mpv 换文件后轨道 id 会从头复用，旧的 id 可能已经
+     * 指向新文件的真字幕，不能拿它去 `sub-remove`。路径找不到就说明弹幕轨
+     * 已经不在了，直接清掉记下的 id，不要误删别的轨。
+     */
+    private fun removeMountedDanmakuLocked(mpv: MpvPlayer) {
+        val path = danmakuPath
+        val id = if (path != null) {
+            mpv.findSubtitleTrackId(path)
+        } else {
+            danmakuTrackId.takeIf { it > 0 } ?: 0
+        }
+        // 没有主字幕时 mpv 可能把新加的字幕选成主字幕，删轨前先退回。
+        if (id > 0 && mpv.currentSubtitleId() == id) mpv.clearPrimarySubtitle()
+        mpv.removeDanmakuTrack(id)
+        danmakuTrackId = 0
+        danmakuPath = null
+    }
+
+    /**
+     * 把 ASS 挂到 mpv 的 `secondary-sid` 槽。`sub-add` 不返回轨道 id，加完轮询
+     * `track-list` 找刚加的那条；等文件打开（有片长）再挂，避免被内核丢掉。
+     *
+     * [generation] 是本次挂轨的生成号：取消 / 换区域 / 关弹幕之后，旧任务
+     * 不能继续加轨，也不能把新任务刚加的轨清掉。
+     */
+    private suspend fun applyDanmakuAss(path: String, generation: Int): Boolean {
+        val mpv = engine as? MpvPlayer ?: return false
+        var waited = 0
+        while (mpv.state().durationMs <= 0 && waited < 5_000) {
+            delay(300)
+            waited += 300
+            if (generation != danmakuGeneration) return false
+        }
+        var primary = 0
+        synchronized(danmakuMountLock) {
+            if (generation != danmakuGeneration || !_danmakuEnabled.value) return false
+            removeMountedDanmakuLocked(mpv)
+            primary = mpv.currentSubtitleId()
+            danmakuPath = path
+            mpv.command("sub-add", path, "auto")
+        }
+        try {
+            repeat(15) {
+                delay(300)
+                if (generation != danmakuGeneration) return false
+                val id = mpv.findSubtitleTrackId(path)
+                if (id > 0) {
+                    synchronized(danmakuMountLock) {
+                        if (generation != danmakuGeneration) return false
+                        danmakuTrackId = id
+                        mpv.bindDanmakuTrack(id)
+                        // 加弹幕时如果没有主字幕，mpv 会把它选成主字幕，退回不选。
+                        if (primary <= 0 && mpv.currentSubtitleId() == id) {
+                            mpv.clearPrimarySubtitle()
+                        }
+                    }
+                    Log.i(TAG, "弹幕轨已挂载 id=$id primary=$primary area=${_danmakuArea.value}")
+                    return true
+                }
+            }
+            Log.w(TAG, "弹幕轨没找到：$path")
+            return false
+        } finally {
+            // 取消（关弹幕 / 换区域）或轮询超时：把已经 sub-add 但没绑上的轨清掉。
+            synchronized(danmakuMountLock) {
+                if (generation == danmakuGeneration && danmakuTrackId == 0) {
+                    removeMountedDanmakuLocked(mpv)
+                }
+            }
+        }
+    }
+
+    private fun clearDanmaku() {
+        newDanmakuGeneration()
+        danmakuJob?.cancel()
+        val mpv = engine as? MpvPlayer ?: return
+        synchronized(danmakuMountLock) { removeMountedDanmakuLocked(mpv) }
+    }
 
     /**
      * 退出 / 进后台时读一次位置和时长。
@@ -343,6 +594,7 @@ class PlaybackSession(
         if (duration > 0) memory.save(source.url, position, duration)
         reportStopped(position, duration)
         reportScope.cancel()
+        danmakuScope.cancel()
         audioControl.release()
         engine.close()
     }

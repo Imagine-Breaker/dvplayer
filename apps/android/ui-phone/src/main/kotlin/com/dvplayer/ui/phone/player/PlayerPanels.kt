@@ -26,6 +26,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -48,7 +51,7 @@ import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.design.dvSafeTopPadding
 import com.kyant.backdrop.Backdrop
 
-enum class PlayerPanel { None, Audio, Subtitle, Episodes, Ratio, Info, Markers }
+enum class PlayerPanel { None, Audio, Subtitle, Episodes, Ratio, Info, Markers, Danmaku }
 
 private val card = Color(0xFF1F1F27)
 private val divider = Color(0xFF3B3B49)
@@ -277,6 +280,111 @@ fun PlayerRatioMenu(
     }
 }
 
+/**
+ * 弹幕小面板：开关 + 显示区域（预设 + 自定义滑杆）。
+ *
+ * 显示区域是画面高度百分比（10–100，默认半屏），和桌面端同一个口径；
+ * 拖动滑杆只重生成 ASS，不重新联网。
+ */
+@Composable
+fun PlayerDanmakuMenu(
+    enabled: Boolean,
+    area: Int,
+    available: Boolean,
+    status: String?,
+    onToggle: (Boolean) -> Unit,
+    onPickArea: (Int) -> Unit,
+    backdrop: Backdrop?,
+    modifier: Modifier = Modifier,
+) {
+    PlayerGlass(
+        backdrop = backdrop,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.width(264.dp),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("弹幕", color = text, fontSize = DvType.Body.fontSize, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = if (!available) "仅 mpv 内核支持弹幕" else "弹弹play · 自定义显示区域",
+                        color = muted,
+                        fontSize = DvType.Micro.fontSize,
+                    )
+                }
+                Switch(
+                    checked = enabled && available,
+                    onCheckedChange = onToggle,
+                    enabled = available,
+                )
+            }
+            if (status != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = status,
+                    color = muted,
+                    fontSize = DvType.Micro.fontSize,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1FFFFFFF)))
+            Spacer(Modifier.height(10.dp))
+            Text("显示区域", color = text, fontSize = DvType.Caption.fontSize)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf(100 to "全屏", 75 to "3/4", 50 to "半屏", 25 to "1/4").forEach { (percent, label) ->
+                    val selected = area == percent
+                    Text(
+                        text = label,
+                        color = if (selected) DvTheme.palette.accentInk else subtle,
+                        fontSize = DvType.Micro.fontSize,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (selected) DvTheme.palette.accent.copy(alpha = 0.18f)
+                                else Color.White.copy(alpha = 0.06f),
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                enabled = available,
+                                onClick = { onPickArea(percent) },
+                            )
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Slider(
+                    value = area.toFloat(),
+                    onValueChange = { onPickArea(it.toInt()) },
+                    valueRange = 10f..100f,
+                    steps = 17,
+                    enabled = available,
+                    colors = SliderDefaults.colors(
+                        thumbColor = DvTheme.palette.accentInk,
+                        activeTrackColor = DvTheme.palette.accent,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "$area%",
+                    color = subtle,
+                    fontSize = DvType.Micro.fontSize,
+                    modifier = Modifier.width(40.dp),
+                )
+            }
+        }
+    }
+}
+
 /** 列表区：高度跟着条数走，超过 [maxHeight] 才在内部滚动。 */
 @Composable
 private fun TrackList(tracks: List<PlayerTrack>, onPick: (Int) -> Unit, maxHeight: Dp) {
@@ -323,6 +431,12 @@ fun PlayerSettingsMenu(
     onSleep: () -> Unit,
     backdrop: Backdrop?,
     modifier: Modifier = Modifier,
+    /** 弹幕入口；为 null 时不显示（演示 / 预览）。 */
+    onDanmaku: (() -> Unit)? = null,
+    /** 弹幕当前是否开着。 */
+    danmakuEnabled: Boolean = false,
+    /** 当前内核是否支持弹幕（只有 mpv）；不支持时显示「仅 mpv」。 */
+    danmakuAvailable: Boolean = true,
     /** 当前画面比例，显示在菜单里。 */
     ratioLabel: String = "适应",
     /** 定时关闭剩余秒数；0 表示关。 */
@@ -345,6 +459,17 @@ fun PlayerSettingsMenu(
             HorizontalDivider()
             MenuRow("媒体信息", null, onInfo)
             MenuRow("画面比例", ratioLabel, onRatio)
+            if (onDanmaku != null) {
+                MenuRow(
+                    "弹幕",
+                    when {
+                        !danmakuAvailable -> "仅 mpv"
+                        danmakuEnabled -> "开"
+                        else -> "关"
+                    },
+                    onDanmaku,
+                )
+            }
             // 电影没有分集，不摆这一项（和底部的选集按钮一致）。
             if (model.episodes.isNotEmpty()) {
                 MenuRow("选集", "${model.episodes.size} 集", onEpisodes)

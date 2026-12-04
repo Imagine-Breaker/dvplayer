@@ -157,7 +157,8 @@ class PlaybackActivity : ComponentActivity() {
             "audio" -> PlayerPanel.Audio
             "subtitle" -> PlayerPanel.Subtitle
             "episodes" -> PlayerPanel.Episodes
-            // 验收截图用：直接打开片头片尾面板。
+            // 验收截图用：直接打开弹幕 / 片头片尾面板。
+            "danmaku" -> PlayerPanel.Danmaku
             "markers" -> PlayerPanel.Markers
             else -> PlayerPanel.None
         }
@@ -361,6 +362,10 @@ class PlaybackActivity : ComponentActivity() {
             val info: MediaInfo?,
             /** 片头片尾标记的键：剧用剧名（同一部剧所有集通用），电影用它自己的条目 id。 */
             val markerKey: String,
+            /** 弹幕匹配的剧名（电影为片名）。 */
+            val danmakuTitle: String?,
+            /** 弹幕匹配的集号；null 表示电影。 */
+            val danmakuEpisode: Int?,
         ) : Load
 
         data class Failed(val message: String) : Load
@@ -393,6 +398,8 @@ class PlaybackActivity : ComponentActivity() {
                 allowSelfSigned = current.allowSelfSigned,
                 mediaInfo = current.info,
                 markerKey = current.markerKey,
+                danmakuTitle = current.danmakuTitle,
+                danmakuEpisode = current.danmakuEpisode,
                 panel = panel,
                 menuOpen = menuOpen,
                 autoHide = autoHide,
@@ -425,6 +432,8 @@ class PlaybackActivity : ComponentActivity() {
         allowSelfSigned: Boolean,
         mediaInfo: MediaInfo?,
         markerKey: String,
+        danmakuTitle: String?,
+        danmakuEpisode: Int?,
         panel: PlayerPanel,
         menuOpen: Boolean,
         autoHide: Boolean,
@@ -501,6 +510,8 @@ class PlaybackActivity : ComponentActivity() {
                 proxy = proxy,
                 mediaInfo = mediaInfo,
                 allowSelfSigned = allowSelfSigned,
+                danmakuTitle = danmakuTitle,
+                danmakuEpisode = danmakuEpisode,
             )
         }
 
@@ -529,6 +540,10 @@ class PlaybackActivity : ComponentActivity() {
         val reportedAspect by session.videoAspect.collectAsState()
         // 内核打不开这个片时给一层提示，别让画面停在黑屏。
         val playbackError by session.error.collectAsState()
+        // 弹幕：开关 / 显示区域 / 状态都由会话持有，UI 只读最新的并回调改它。
+        val danmakuEnabled by session.danmakuEnabled.collectAsState()
+        val danmakuArea by session.danmakuArea.collectAsState()
+        val danmakuStatus by session.danmakuStatus.collectAsState()
         // 播完自动下一集：设置里打开后，内核报结束后按选集顺序起下一集；
         // 最后一集 / 电影就停住（和之前一样停在最后一帧）。只读一次设置，
         // 播放中进不了设置页，不用热切换。
@@ -707,6 +722,12 @@ class PlaybackActivity : ComponentActivity() {
                 onSetSpeed = session::setSpeed,
                 onSelectAudio = { session.selectTrack(TrackKind.AUDIO, it) },
                 onSelectSubtitle = { session.selectTrack(TrackKind.SUB, it) },
+                danmakuEnabled = danmakuEnabled,
+                danmakuArea = danmakuArea,
+                danmakuAvailable = session.danmakuSupported,
+                danmakuStatus = danmakuStatus,
+                onSetDanmakuEnabled = { session.setDanmakuEnabled(it) },
+                onSetDanmakuArea = { session.setDanmakuArea(it) },
                 onSwitchEngine = { name ->
                     currentEngine = if (name.contains("Media3", ignoreCase = true)) {
                         EngineId.MEDIA3
@@ -891,6 +912,15 @@ class PlaybackActivity : ComponentActivity() {
                     info = info,
                     allowSelfSigned = config?.allowSelfSigned ?: true,
                     markerKey = markerKey,
+                    // 弹幕按「剧名 + 集号」匹配；多季时 seriesTitle 是季名，优先用整部剧名。
+                    // 电影没有集号，用片名找剧场版。
+                    danmakuTitle = (
+                        episodeList.rootSeriesTitle
+                            ?: episodeList.seriesTitle
+                            ?: detail?.title
+                            ?: play.title
+                        ).takeIf { it.isNotBlank() },
+                    danmakuEpisode = episodeList.currentEpisodeNumber,
                 )
             }
         } catch (err: Exception) {
@@ -904,6 +934,13 @@ class PlaybackActivity : ComponentActivity() {
         val seriesTitle: String?,
         /** `seriesTitle` 取自哪个容器：`series` 是剧名，`season` 是季名，空是未知。 */
         val containerKind: String? = null,
+        /** 当前这一集的集号（弹幕按「剧名 + 集号」匹配时用）。 */
+        val currentEpisodeNumber: Int? = null,
+        /**
+         * 整部剧的剧名。多季时 [seriesTitle] 是季名（「第 3 季」），弹幕要的是
+         * 剧名（「星球大战：幻境」）；这里从季再上溯一级拿父级标题。
+         */
+        val rootSeriesTitle: String? = null,
     )
 
     /**
@@ -931,25 +968,43 @@ class PlaybackActivity : ComponentActivity() {
         } else {
             kids
         }
-        val items = list
+        val playable = list
             .filter { it.kind == "episode" || it.isPlayable }
             .sortedBy { it.episodeNumber ?: Int.MAX_VALUE }
-            .mapIndexed { index, ep ->
-                PlayerEpisode(
-                    id = ep.id,
-                    title = "第 ${ep.episodeNumber ?: index + 1} 集",
-                    duration = runtimeLabel(ep.runtimeSeconds).orEmpty(),
-                    current = ep.id == itemId,
-                    stillPath = ep.backdropPath ?: ep.posterPath,
-                    // 去掉重复的剧名前缀；剩不下东西就不显示（卡片上退化成时长）。
-                    subtitle = ep.title.trim()
-                        .removePrefix(seriesTitle.orEmpty())
-                        .trim(' ', '-', '：', ':', '·')
-                        .takeIf { it.isNotBlank() },
-                )
+        val items = playable.mapIndexed { index, ep ->
+            PlayerEpisode(
+                id = ep.id,
+                title = "第 ${ep.episodeNumber ?: index + 1} 集",
+                duration = runtimeLabel(ep.runtimeSeconds).orEmpty(),
+                current = ep.id == itemId,
+                stillPath = ep.backdropPath ?: ep.posterPath,
+                // 去掉重复的剧名前缀；剩不下东西就不显示（卡片上退化成时长）。
+                subtitle = ep.title.trim()
+                    .removePrefix(seriesTitle.orEmpty())
+                    .trim(' ', '-', '：', ':', '·')
+                    .takeIf { it.isNotBlank() },
+            )
+        }
+        // 多季：seriesTitle 是季名，弹幕要的是整部剧的剧名，从季的 parentId 再上溯一级。
+        val rootSeriesTitle = if (containerKind == "season") {
+            firstDetail?.parentId?.let { parent ->
+                runCatching { media.detail(parent) }.getOrNull()?.title
             }
+        } else {
+            null
+        }
         // 有选集才算剧集；电影 / 单集视频即使详情有标题，也不该按标题共享标记。
-        return EpisodeList(items, seriesTitle?.takeIf { items.isNotEmpty() }, containerKind)
+        // 源没给 episodeNumber 时按选集顺序补一个，别把剧集误当电影去找剧场版。
+        val currentIndex = playable.indexOfFirst { it.id == itemId }
+        val currentEpisodeNumber = playable.getOrNull(currentIndex)?.episodeNumber
+            ?: (currentIndex + 1).takeIf { currentIndex >= 0 }
+        return EpisodeList(
+            items = items,
+            seriesTitle = seriesTitle?.takeIf { items.isNotEmpty() },
+            containerKind = containerKind,
+            currentEpisodeNumber = currentEpisodeNumber,
+            rootSeriesTitle = rootSeriesTitle,
+        )
     }
 
     /** `SourceStore` + 命令行临时源；同 id 时命令行优先。 */

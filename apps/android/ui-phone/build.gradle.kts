@@ -14,6 +14,8 @@ dependencies {
     implementation(project(":core"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.kotlinx.serialization.json)
+    // 弹幕（弹弹play）网络请求，与 core 的 VFS 共用 okhttp。
+    implementation(libs.okhttp)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
