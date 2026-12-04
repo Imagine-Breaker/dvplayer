@@ -958,14 +958,14 @@ struct PlayerView: View {
                 subtitleStyleSlider(
                     title: "主字幕字号",
                     value: Binding(get: { session.subtitleScale },
-                                   set: { session.setSubtitleScale($0) }),
+                                   set: { session.setSubtitleScale($0, persistOverride: true) }),
                     range: 0.6...1.6, step: 0.05,
                     valueText: "\(Int((session.subtitleScale * 100).rounded()))%")
 
                 subtitleStyleSlider(
                     title: "主字幕位置",
                     value: Binding(get: { session.subtitlePosition },
-                                   set: { session.setSubtitlePosition($0) }),
+                                   set: { session.setSubtitlePosition($0, persistOverride: true) }),
                     range: 0...100, step: 1,
                     valueText: "\(Int(session.subtitlePosition.rounded()))")
 
@@ -974,14 +974,14 @@ struct PlayerView: View {
                 subtitleStyleSlider(
                     title: "辅字幕字号",
                     value: Binding(get: { session.secondarySubtitleRatio },
-                                   set: { session.setSecondarySubtitleRatio($0) }),
+                                   set: { session.setSecondarySubtitleRatio($0, persistOverride: true) }),
                     range: 0.4...1.2, step: 0.05,
                     valueText: "\(Int((session.secondarySubtitleRatio * 100).rounded()))%")
 
                 subtitleStyleSlider(
                     title: "辅字幕位置",
                     value: Binding(get: { session.secondarySubtitlePosition },
-                                   set: { session.setSecondarySubtitlePosition($0) }),
+                                   set: { session.setSecondarySubtitlePosition($0, persistOverride: true) }),
                     range: 0...100, step: 1,
                     valueText: "\(Int(session.secondarySubtitlePosition.rounded()))")
 

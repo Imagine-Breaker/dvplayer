@@ -929,7 +929,7 @@ struct SettingsPage: View {
             get: { Self.clamp(state.settings.subtitleScale ?? 1, 0.6, 1.6) },
             set: { value in
                 state.settings.subtitleScale = value
-                PlayerLauncher.shared.current?.setSubtitleScale(value)
+                PlayerLauncher.shared.current?.applyPerItemSubtitleStyle()
             })
     }
 
@@ -938,7 +938,7 @@ struct SettingsPage: View {
             get: { Self.clamp(state.settings.subtitlePosition ?? 100, 0, 100) },
             set: { value in
                 state.settings.subtitlePosition = value
-                PlayerLauncher.shared.current?.setSubtitlePosition(value)
+                PlayerLauncher.shared.current?.applyPerItemSubtitleStyle()
             })
     }
 
@@ -947,7 +947,7 @@ struct SettingsPage: View {
             get: { Self.clamp(state.settings.secondarySubtitleRatio ?? 0.8, 0.4, 1.2) },
             set: { value in
                 state.settings.secondarySubtitleRatio = value
-                PlayerLauncher.shared.current?.setSecondarySubtitleRatio(value)
+                PlayerLauncher.shared.current?.applyPerItemSubtitleStyle()
             })
     }
 
@@ -956,7 +956,7 @@ struct SettingsPage: View {
             get: { Self.clamp(state.settings.secondarySubtitlePosition ?? 90, 0, 100) },
             set: { value in
                 state.settings.secondarySubtitlePosition = value
-                PlayerLauncher.shared.current?.setSecondarySubtitlePosition(value)
+                PlayerLauncher.shared.current?.applyPerItemSubtitleStyle()
             })
     }
 
@@ -967,7 +967,8 @@ struct SettingsPage: View {
         state.settings.secondarySubtitleRatio = 0.8
         state.settings.secondarySubtitlePosition = 90
         state.settings.save()
-        PlayerLauncher.shared.current?.resetSubtitleStyle()
+        // 设置页只改全局；当前影片若有按影片覆盖，继续以覆盖为准。
+        PlayerLauncher.shared.current?.applyPerItemSubtitleStyle()
     }
 
     private func subtitleSlider(title: String, value: Binding<Double>,

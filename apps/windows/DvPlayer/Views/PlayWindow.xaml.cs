@@ -118,6 +118,11 @@ public partial class PlayWindow : Window
     /// <summary>音轨 / 字幕各自套用一次。字幕轨常常比音轨晚到，不能合并成一个标志。</summary>
     private bool _audioPrefsApplied;
     private bool _subtitlePrefsApplied;
+    /// <summary>辅字幕在主字幕定下后恢复一次；轨道还没齐时可以等下一次 track-list。</summary>
+    private bool _secondaryPrefsApplied;
+    /// <summary>播放页改字幕样式：去抖后写「按影片覆盖」，同时记住属于哪一部。</summary>
+    private TrackPrefs.TrackSubtitleStyle? _pendingSubtitleStyle;
+    private string? _subtitleStyleItemId;
 
     /// <summary>当前文件同目录的外挂字幕；按路径给 mpv 轨道补语言 / 标题。</summary>
     private List<SidecarSubtitle> _sidecars = new();
@@ -353,6 +358,8 @@ public partial class PlayWindow : Window
         // 详情页要等播放窗口真的关掉再刷新（见 SeriesPage.RefreshAfterPlaybackAsync）。
         Closed += (_, _) =>
         {
+            // 关窗前把还没到落盘时刻的样式改动补上。
+            SaveSubtitleStyle();
             ThemeService.Changed -= OnThemeAccentChanged;
             NextEpisodePrefetch.Clear();
             _closedSignal.TrySetResult();
@@ -1985,6 +1992,7 @@ public partial class PlayWindow : Window
         {
             _audioPrefsApplied = false;
             _subtitlePrefsApplied = false;
+            _secondaryPrefsApplied = false;
             _openingPaused = PauseUntilFirstFrame;
             _mpv.Start(_hwnd, launch);
 
@@ -2049,6 +2057,10 @@ public partial class PlayWindow : Window
         }
 
         _ipc = ipc;
+
+        // 两个后端起播时都只带了全局样式；按影片覆盖通过同一条 IPC 再推一次。
+        ApplySubtitleStyleForItem();
+
         ipc.PropertyChanged += (name, value) =>
         {
             if (session == _session)
@@ -2746,23 +2758,153 @@ public partial class PlayWindow : Window
         if (!_audioPrefsApplied && _audioTracks.Count > 0)
         {
             _audioPrefsApplied = true;
-            if (TrackPrefs.Audio(_itemId) is { } audio && audio >= 0 && audio < _audioTracks.Count)
+            var audioPref = TrackPrefs.AudioPref(_itemId);
+            if (audioPref.Index >= 0 && MatchAudioTrack(audioPref) is { } audio)
             {
-                _ipc.Command("set_property", "aid", _audioTracks[audio].Id);
+                _ipc.Command("set_property", "aid", audio.Id);
             }
         }
 
-        if (_subtitlePrefsApplied)
+        if (!_subtitlePrefsApplied)
         {
-            return;
+            ApplyPrimaryTrackPrefs();
         }
 
+        // 主字幕定下来后再恢复辅字幕；用同一条让位 / 样式逻辑，别另写一套。
+        if (_subtitlePrefsApplied)
+        {
+            RestoreSecondarySubtitlePref();
+        }
+    }
+
+    /// <summary>音轨：下标还在就照下标，轨序变了用落盘的语言重新认。</summary>
+    private MpvTrack? MatchAudioTrack(TrackPrefs.TrackIdentity pref)
+    {
+        var indexed = pref.Index >= 0 && pref.Index < _audioTracks.Count
+            ? _audioTracks[pref.Index]
+            : null;
+        if (indexed is not null && SameLanguage(pref.Language, indexed.Language))
+        {
+            return indexed;
+        }
+
+        if (!string.IsNullOrWhiteSpace(pref.Language))
+        {
+            var byLanguage = _audioTracks.FirstOrDefault(track =>
+                SameLanguage(pref.Language, track.Language));
+            if (byLanguage is not null)
+            {
+                return byLanguage;
+            }
+        }
+
+        return indexed;
+    }
+
+    /// <summary>
+    /// 字幕轨的稳定身份：mpv 没给语言 / 标题时借服务端媒体信息补，
+    /// 和字幕菜单里显示的那套保持一致（原盘 remux 常常只有容器标题）。
+    /// </summary>
+    private (string? Language, string? Title) SubtitleIdentity(int index)
+    {
+        if (index < 0 || index >= _subtitleTracks.Count)
+        {
+            return (null, null);
+        }
+
+        var track = _subtitleTracks[index];
+        var language = track.Language;
+        var title = track.Title;
+        if (_mediaInfo?.Subtitles is { } server && index < server.Count)
+        {
+            if (TrackPrefs.LanguageName(language) is null)
+            {
+                language = server[index].Language;
+            }
+
+            if (TrackPrefs.IsCodecLabel(title))
+            {
+                title = server[index].Title;
+            }
+        }
+
+        return (language, title);
+    }
+
+    /// <summary>语言码 / 中文名都算同一条（chs / zh-CN / 中文 → 中文）。</summary>
+    private static bool SameLanguage(string? wanted, string? actual)
+    {
+        if (string.IsNullOrWhiteSpace(wanted) || string.IsNullOrWhiteSpace(actual))
+        {
+            return false;
+        }
+
+        if (string.Equals(wanted.Trim(), actual.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var wantedName = TrackPrefs.LanguageName(wanted);
+        return wantedName is not null &&
+               string.Equals(wantedName, TrackPrefs.LanguageName(actual),
+                   StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>按「语言 + 标题」找同一条轨；下标只在认不出来时兜底。</summary>
+    private MpvTrack? MatchSubtitleTrack(TrackPrefs.TrackIdentity pref, int fallbackIndex)
+    {
+        var wantedTitle = TrackPrefs.CleanTitle(pref.Title);
+        MpvTrack? best = null;
+        var bestScore = -1.0;
+
+        for (var i = 0; i < _subtitleTracks.Count; i++)
+        {
+            var (language, title) = SubtitleIdentity(i);
+            var score = 0.0;
+            if (!string.IsNullOrWhiteSpace(pref.Language) && SameLanguage(pref.Language, language))
+            {
+                score += 2;
+            }
+
+            if (wantedTitle is not null &&
+                string.Equals(TrackPrefs.CleanTitle(title), wantedTitle,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                score += 1;
+            }
+
+            // 同分时信落盘的下标；光有下标（没身份）不算匹配。
+            if (i == fallbackIndex)
+            {
+                score += 0.5;
+            }
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = _subtitleTracks[i];
+            }
+        }
+
+        if (bestScore >= 1)
+        {
+            return best;
+        }
+
+        return fallbackIndex >= 0 && fallbackIndex < _subtitleTracks.Count
+            ? _subtitleTracks[fallbackIndex]
+            : null;
+    }
+
+    /// <summary>主字幕：沿用原来的自动选择规则，只是手动那条改用稳定身份认轨。</summary>
+    private void ApplyPrimaryTrackPrefs()
+    {
         // 明确选了「关闭」：不依赖字幕轨，直接关。
         var saved = TrackPrefs.Subtitle(_itemId);
         if (saved == TrackPrefs.SubtitleOff)
         {
             _subtitlePrefsApplied = true;
-            _ipc.Command("set_property", "sid", "no");
+            _ipc!.Command("set_property", "sid", "no");
             return;
         }
 
@@ -2783,6 +2925,20 @@ public partial class PlayWindow : Window
                 !_subtitleTracks.Any(track =>
                     SidecarSubtitles.SamePath(sub.Path, track.ExternalFilename))))
         {
+            return;
+        }
+
+        // 用户手动选过的主字幕优先：下面「有语言就简体优先」是兜底，
+        // 不能反过来把按影片记住的那一集盖掉。
+        if (saved is { } manual)
+        {
+            _subtitlePrefsApplied = true;
+            var pref = TrackPrefs.PrimarySubtitlePref(_itemId);
+            var match = MatchSubtitleTrack(pref, manual);
+            var sid = match is not null ? match.Id : SubtitleSid(manual);
+            SetPrimarySubtitle(sid);
+            Trace.Write($"subtitle saved index={manual} sid={sid} " +
+                        $"lang={pref.Language ?? "-"} title={pref.Title ?? "-"}");
             return;
         }
 
@@ -2822,14 +2978,6 @@ public partial class PlayWindow : Window
 
         _subtitlePrefsApplied = true;
 
-        // 播放页里手动选过：按服务器字幕表的下标对到 mpv 轨。
-        if (saved is { } manual)
-        {
-            SetPrimarySubtitle(SubtitleSid(manual));
-            Trace.Write($"subtitle saved index={manual} sid={SubtitleSid(manual)}");
-            return;
-        }
-
         // 没手动选：和详情页同一套规则（简体优先 / 中文 / 默认）。
         // 原盘 remux 的 mpv 轨常常只报 `HDMV PGS_SUBTITLE`、语言为空，
         // 光按 mpv 的 lang 猜不到中文，得借服务器的字幕表（ffprobe 读到语言）。
@@ -2853,6 +3001,42 @@ public partial class PlayWindow : Window
             Trace.Write($"subtitle auto zh id={chinese.Id} lang={chinese.Language} " +
                         $"title={chinese.Title}");
         }
+    }
+
+    /// <summary>
+    /// 主字幕套完后恢复辅字幕：只恢复用户明确选过的（off / unset 都不动）；
+    /// 按语言 + 标题认轨，轨还没到就等下一次 track-list，同轨直接放弃。
+    /// </summary>
+    private void RestoreSecondarySubtitlePref()
+    {
+        if (_secondaryPrefsApplied || _ipc is null)
+        {
+            return;
+        }
+
+        var pref = TrackPrefs.SecondarySubtitlePref(_itemId);
+        if (!pref.IsOn)
+        {
+            _secondaryPrefsApplied = true;
+            return;
+        }
+
+        var match = MatchSubtitleTrack(pref, pref.Index);
+        if (match is null)
+        {
+            return;
+        }
+
+        _secondaryPrefsApplied = true;
+        if (match.Id == _primarySubtitleId)
+        {
+            // 主辅同轨是持久冲突（不只是轨道还没到），别每次 track-list 都重试。
+            return;
+        }
+
+        SelectSecondarySubtitle(match.Id, record: false, quiet: true);
+        Trace.Write($"secondary restored id={match.Id} lang={pref.Language ?? "-"} " +
+                    $"title={pref.Title ?? "-"}");
     }
 
     /// <summary>
@@ -3653,20 +3837,58 @@ public partial class PlayWindow : Window
 
     // —— 字幕样式（字号 / 位置）——
 
-    /// <summary>设置页改了字幕样式：正在播的这个窗口立刻跟着变。</summary>
+    /// <summary>设置页改了全局样式：正在播的这个窗口跟着变，但有按影片覆盖时仍以覆盖为准。</summary>
     public void ApplySubtitleStyleFromSettings()
     {
         SyncSubtitleStylePanel();
-        PushSubtitleStyle(SubtitleStyleSettings.From(AppServices.Instance.Settings));
+        PushSubtitleStyle(CurrentSubtitleStyle());
     }
 
     private void OnSubtitleStyleSaveTick(object? sender, EventArgs e) => SaveSubtitleStyle();
 
-    /// <summary>把面板当前值写回设置（拖滑块时先去抖，停手再写）。</summary>
+    /// <summary>把播放页改的四项写进「按影片覆盖」（拖滑块去抖，停手再写）。</summary>
     private void SaveSubtitleStyle()
     {
         _subtitleStyleSaveTimer.Stop();
-        AppServices.Instance.Settings.Save();
+        if (_pendingSubtitleStyle is { } style && _subtitleStyleItemId is { } itemId)
+        {
+            TrackPrefs.SetSubtitleStyle(itemId, style);
+            _pendingSubtitleStyle = null;
+            _subtitleStyleItemId = null;
+        }
+    }
+
+    /// <summary>全局设置 + 当前影片覆盖，四项合并后的最终样式。</summary>
+    private (double Scale, double Position, double Ratio, double SecondaryPosition)
+        CurrentStyleValues()
+    {
+        var settings = AppServices.Instance.Settings;
+        var globals = SubtitleStyleSettings.From(settings);
+        var pref = TrackPrefs.SubtitleStyle(_itemId);
+        return (
+            pref?.Scale ?? globals.Scale,
+            pref?.Position ?? globals.Position,
+            pref?.SecondaryRatio ?? Math.Clamp(settings.SecondarySubtitleRatio, 0.4, 1.2),
+            pref?.SecondaryPosition ?? globals.SecondaryPosition);
+    }
+
+    private SubtitleStyleSettings CurrentSubtitleStyle()
+    {
+        var (scale, position, ratio, secondaryPosition) = CurrentStyleValues();
+        return new SubtitleStyleSettings(scale, position,
+            Math.Clamp(scale * Math.Clamp(ratio, 0.4, 1.2), 0.15, 3), secondaryPosition);
+    }
+
+    /// <summary>两个后端起播时只有全局值，这里把按影片覆盖补上（都走同一条 IPC）。</summary>
+    private void ApplySubtitleStyleForItem()
+    {
+        if (TrackPrefs.SubtitleStyle(_itemId) is null)
+        {
+            return;
+        }
+
+        PushSubtitleStyle(CurrentSubtitleStyle());
+        Trace.Write($"subtitle style override applied item={Short(_itemId)}");
     }
 
     private void OnSubtitleStyleChanged(
@@ -3678,15 +3900,17 @@ public partial class PlayWindow : Window
             return;
         }
 
-        var settings = AppServices.Instance.Settings;
-        settings.SubtitleScale = Math.Clamp(MainSubtitleScaleSlider.Value, 0.6, 1.6);
-        settings.SubtitlePosition = Math.Clamp(MainSubtitlePositionSlider.Value, 0, 100);
-        settings.SecondarySubtitleRatio =
-            Math.Clamp(SecondarySubtitleRatioSlider.Value, 0.4, 1.2);
-        settings.SecondarySubtitlePosition =
-            Math.Clamp(SecondarySubtitlePositionSlider.Value, 0, 100);
+        // 播放页只改这部影片的覆盖，不再改全局设置（设置页才写全局）。
+        var scale = Math.Clamp(MainSubtitleScaleSlider.Value, 0.6, 1.6);
+        var position = Math.Clamp(MainSubtitlePositionSlider.Value, 0, 100);
+        var ratio = Math.Clamp(SecondarySubtitleRatioSlider.Value, 0.4, 1.2);
+        var secondaryPosition = Math.Clamp(SecondarySubtitlePositionSlider.Value, 0, 100);
+        _pendingSubtitleStyle = new TrackPrefs.TrackSubtitleStyle(
+            scale, position, ratio, secondaryPosition);
+        _subtitleStyleItemId = _itemId;
 
-        PushSubtitleStyle(SubtitleStyleSettings.From(settings));
+        PushSubtitleStyle(new SubtitleStyleSettings(scale, position,
+            Math.Clamp(scale * ratio, 0.15, 3), secondaryPosition));
         _subtitleStyleSaveTimer.Stop();
         _subtitleStyleSaveTimer.Start();
     }
@@ -3710,20 +3934,18 @@ public partial class PlayWindow : Window
             SubtitleStyleSettings.Format(style.SecondaryPosition));
     }
 
-    /// <summary>用设置里的值回填面板滑杆（不触发用户改动）。</summary>
+    /// <summary>用全局值 + 按影片覆盖回填面板滑杆（不触发用户改动）。</summary>
     private void SyncSubtitleStylePanel()
     {
-        var settings = AppServices.Instance.Settings;
-        var style = SubtitleStyleSettings.From(settings);
+        var (scale, position, ratio, secondaryPosition) = CurrentStyleValues();
 
         _subtitleStyleSyncing = true;
         try
         {
-            MainSubtitleScaleSlider.Value = style.Scale;
-            MainSubtitlePositionSlider.Value = style.Position;
-            SecondarySubtitleRatioSlider.Value =
-                Math.Clamp(settings.SecondarySubtitleRatio, 0.4, 1.2);
-            SecondarySubtitlePositionSlider.Value = style.SecondaryPosition;
+            MainSubtitleScaleSlider.Value = scale;
+            MainSubtitlePositionSlider.Value = position;
+            SecondarySubtitleRatioSlider.Value = ratio;
+            SecondarySubtitlePositionSlider.Value = secondaryPosition;
         }
         finally
         {
@@ -3772,15 +3994,14 @@ public partial class PlayWindow : Window
 
     private void OnResetSubtitleStyleClick(object sender, RoutedEventArgs e)
     {
-        var settings = AppServices.Instance.Settings;
-        settings.SubtitleScale = 1;
-        settings.SubtitlePosition = 100;
-        settings.SecondarySubtitleRatio = 0.8;
-        settings.SecondarySubtitlePosition = 90;
-        settings.Save();
+        // 清掉按影片覆盖，回到全局设置；全局值仍由设置页负责。
+        _pendingSubtitleStyle = null;
+        _subtitleStyleItemId = null;
+        _subtitleStyleSaveTimer.Stop();
+        TrackPrefs.ClearSubtitleStyle(_itemId);
 
         SyncSubtitleStylePanel();
-        PushSubtitleStyle(SubtitleStyleSettings.From(settings));
+        PushSubtitleStyle(CurrentSubtitleStyle());
         ShowToast("字幕样式已恢复默认");
     }
 
@@ -3827,7 +4048,14 @@ public partial class PlayWindow : Window
             var position = _audioTracks.FindIndex(t => t.Id == index);
             if (position >= 0)
             {
-                TrackPrefs.SetAudio(_itemId, position);
+                var language = _audioTracks[position].Language;
+                if (TrackPrefs.LanguageName(language) is null &&
+                    _mediaInfo?.Audios is { } audios && position < audios.Count)
+                {
+                    language = audios[position].Language;
+                }
+
+                TrackPrefs.SetAudio(_itemId, position, language);
             }
         }
     }
@@ -4002,8 +4230,10 @@ public partial class PlayWindow : Window
     /// 选辅字幕（双语）：<paramref name="id"/> &lt; 0 = 关闭。
     /// 弹幕和辅字幕共用 mpv 的 `secondary-sid` 槽，后开的赢——
     /// 开辅字幕会关掉弹幕，开弹幕会关掉辅字幕，都弹提示说明原因。
+    /// <paramref name="record"/> = false 用于主字幕让位 / 起播恢复：别把程序性动作记成用户关闭；
+    /// <paramref name="quiet"/> = true 用于起播恢复：别弹让位提示。
     /// </summary>
-    private void SelectSecondarySubtitle(int id)
+    private void SelectSecondarySubtitle(int id, bool record = true, bool quiet = false)
     {
         // 同一轨当辅字幕没意义（同一句话叠两层）。
         if (id >= 0 && id == _primarySubtitleId)
@@ -4013,6 +4243,11 @@ public partial class PlayWindow : Window
 
         if (id < 0)
         {
+            if (record)
+            {
+                TrackPrefs.SetSecondarySubtitle(_itemId, TrackPrefs.SubtitleOff, null, null);
+            }
+
             _secondarySubtitleId = -1;
             // 弹幕开着的话，关辅字幕不该顺手把弹幕也关掉——重新挂回弹幕轨。
             if (_danmakuEnabled && _danmakuBoundTrack > 0)
@@ -4028,19 +4263,34 @@ public partial class PlayWindow : Window
             return;
         }
 
+        if (record)
+        {
+            var index = _subtitleTracks.FindIndex(track => track.Id == id);
+            if (index >= 0)
+            {
+                var identity = SubtitleIdentity(index);
+                TrackPrefs.SetSecondarySubtitle(
+                    _itemId, index, identity.Language, identity.Title);
+            }
+        }
+
         // 后开的赢：辅字幕要占 `secondary-sid`，弹幕先让位。
         if (_danmakuEnabled)
         {
-            SetDanmaku(false);
-            ShowToast("弹幕已关闭：辅字幕要占用同一条字幕槽");
+            // 自动恢复不算用户关弹幕，别把全局弹幕开关顺手写掉。
+            SetDanmaku(false, persist: record);
+            if (!quiet)
+            {
+                ShowToast("弹幕已关闭：辅字幕要占用同一条字幕槽");
+            }
         }
 
         _secondarySubtitleId = id;
         // 内嵌 ASS / PGS 只在 override 不是 no 时才吃 scale / pos；
         // SRT 转出来的 ASS 本来就强制覆盖，改这个不影响。
         // 先摆好样式再挂轨，免得先按脚本原样闪一帧。
-        // 字号 / 位置读设置：默认主字幕 100% / 100、辅字幕 80% / 90。
-        var style = SubtitleStyleSettings.From(AppServices.Instance.Settings);
+        // 字号 / 位置读「全局 + 按影片覆盖」：默认主字幕 100% / 100、辅字幕 80% / 90。
+        var style = CurrentSubtitleStyle();
         _ipc?.Command("set_property", "secondary-sub-ass-override", "scale");
         _ipc?.Command("set_property", "secondary-sub-scale",
             SubtitleStyleSettings.Format(style.SecondaryScale));
@@ -4073,7 +4323,7 @@ public partial class PlayWindow : Window
         // 选中的轨再设成主字幕，命令会被静默拒绝。
         if (sid is int target && _secondarySubtitleId == target)
         {
-            SelectSecondarySubtitle(-1);
+            SelectSecondarySubtitle(-1, record: false);
         }
 
         _ipc?.Command("set_property", "sid", sid);
@@ -4090,10 +4340,10 @@ public partial class PlayWindow : Window
     {
         _ipc?.Command("set_property", "sid", "no");
         _primarySubtitleId = -1;
-        TrackPrefs.SetSubtitle(_itemId, TrackPrefs.SubtitleOff);
+        TrackPrefs.SetSubtitle(_itemId, TrackPrefs.SubtitleOff, null, null);
     }
 
-    private void SelectSubtitle(int index)
+    private void SelectSubtitle(int index, bool record = true)
     {
         if (index < 0 || index >= _subtitleTracks.Count)
         {
@@ -4107,12 +4357,16 @@ public partial class PlayWindow : Window
         // 结果就是主字幕没切过去、辅字幕还消失了。
         if (_secondarySubtitleId == id)
         {
-            SelectSecondarySubtitle(-1);
+            SelectSecondarySubtitle(-1, record: false);
         }
 
         _ipc?.Command("set_property", "sid", id);
         _primarySubtitleId = id;
-        TrackPrefs.SetSubtitle(_itemId, index);
+        if (record)
+        {
+            var identity = SubtitleIdentity(index);
+            TrackPrefs.SetSubtitle(_itemId, index, identity.Language, identity.Title);
+        }
     }
 
     private void OnSpeedClick(object sender, RoutedEventArgs e) => OpenSpeedMenu();
@@ -4915,13 +5169,16 @@ public partial class PlayWindow : Window
         filename is not null &&
         filename.Contains("DVPlayer-danmaku", StringComparison.OrdinalIgnoreCase);
 
-    private void SetDanmaku(bool enabled)
+    private void SetDanmaku(bool enabled, bool persist = true)
     {
         _danmakuEnabled = enabled;
 
-        var settings = AppServices.Instance.Settings;
-        settings.DanmakuEnabled = enabled;
-        settings.Save();
+        if (persist)
+        {
+            var settings = AppServices.Instance.Settings;
+            settings.DanmakuEnabled = enabled;
+            settings.Save();
+        }
 
         // 让位时弹的是「辅字幕已关闭…」，别再被常规提示盖掉。
         var yielded = false;
@@ -5618,6 +5875,8 @@ public partial class PlayWindow : Window
             return;
         }
 
+        // 去抖还没落盘的样式属于上一集，切集前先补写，别记到新 itemId 上。
+        SaveSubtitleStyle();
         _ipc = null;
         _current = source;
         _itemId = itemId;
@@ -5627,6 +5886,7 @@ public partial class PlayWindow : Window
         _eof = false;
         _audioPrefsApplied = false;
         _subtitlePrefsApplied = false;
+        _secondaryPrefsApplied = false;
         _loggedSubtitle = -1;
         _audioTracks.Clear();
         _subtitleTracks.Clear();
@@ -5638,6 +5898,9 @@ public partial class PlayWindow : Window
         _danmakuCount = 0;
         _danmakuBoundTrack = -1;
         _danmakuTrackId = -1;
+        // 上一集弹幕记下的主字幕 id 对新集无效；否则自动恢复辅字幕让弹幕让位时，
+        // SetDanmaku(false) 会把旧 id 写回 sid，顶掉刚按偏好恢复的主字幕。
+        _sidBeforeDanmaku = 0;
         _secondarySubtitleId = -1;
         _primarySubtitleId = -1;
         _danmakuCts?.Cancel();
@@ -7052,7 +7315,8 @@ public partial class PlayWindow : Window
             return null;
         }
 
-        SelectSecondarySubtitle(candidate.Id);
+        // 巡检只验界面与让位，不写进「按影片」偏好。
+        SelectSecondarySubtitle(candidate.Id, record: false, quiet: true);
         UpdateChips();
         return $"bilingual primary={_primarySubtitleId} secondary={_secondarySubtitleId} " +
                $"tracks={_subtitleTracks.Count}";
@@ -7091,7 +7355,8 @@ public partial class PlayWindow : Window
     /// <summary>自检用：关掉辅字幕，确认槽位释放。</summary>
     public string ClearSecondarySubtitleForShot()
     {
-        SelectSecondarySubtitle(-1);
+        // 巡检只验界面，不把「关闭辅字幕」记成用户偏好。
+        SelectSecondarySubtitle(-1, record: false);
         UpdateChips();
         return $"bilingual cleared primary={_primarySubtitleId} " +
                $"secondary={_secondarySubtitleId} danmaku={DanmakuActive}";
@@ -7123,7 +7388,8 @@ public partial class PlayWindow : Window
             return $"promote skipped secondary={secondary}";
         }
 
-        SelectSubtitle(index);
+        // 巡检只验让位逻辑，不写进「按影片」偏好。
+        SelectSubtitle(index, record: false);
         return $"promote secondary={secondary} primary={_primarySubtitleId} " +
                $"of {_subtitleTracks.Count}";
     }

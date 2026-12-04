@@ -360,6 +360,8 @@ final class PlayerSession: ObservableObject {
     /// 音轨 / 字幕各自套用一次：字幕轨常比音轨晚到，不能共用标记。
     private var audioPrefsApplied = false
     private var subtitlePrefsApplied = false
+    /// 辅字幕也只恢复一次：主字幕套完之后按语言 / 标题找，别被多次轨道回调反复覆盖。
+    private var secondaryPrefsApplied = false
     /// 同目录外挂字幕是否都进 `track-list` 了：没到齐先不套用字幕
     /// 偏好，否则会把「第 2 张外挂」套到内嵌轨上。
     private var sidecarSubsReady = true
@@ -445,6 +447,15 @@ final class PlayerSession: ObservableObject {
         self.subtitlePosition = Self.clamp(settings.subtitlePosition ?? 100, 0, 100)
         self.secondarySubtitleRatio = Self.clamp(settings.secondarySubtitleRatio ?? 0.8, 0.4, 1.2)
         self.secondarySubtitlePosition = Self.clamp(settings.secondarySubtitlePosition ?? 90, 0, 100)
+        // 播放页调过的四项盖在全局值上；设置页的全局值不动。
+        if let style = TrackPrefs.styleOverrides(effectiveId) {
+            if let value = style.scale { self.subtitleScale = Self.clamp(value, 0.6, 1.6) }
+            if let value = style.position { self.subtitlePosition = Self.clamp(value, 0, 100) }
+            if let value = style.ratio { self.secondarySubtitleRatio = Self.clamp(value, 0.4, 1.2) }
+            if let value = style.secondaryPosition {
+                self.secondarySubtitlePosition = Self.clamp(value, 0, 100)
+            }
+        }
         // 置顶状态跨会话保留：上次开着，下次开播放窗还是置顶。
         self.isAlwaysOnTop = settings.alwaysOnTop ?? false
         self.markers = SkipMarkerStore.marker(for: Self.cleanSeries(seriesTitle) ?? effectiveId)
@@ -456,6 +467,8 @@ final class PlayerSession: ObservableObject {
         engineFrame = frame
         mpv = engine
         wire(engine)
+        // MpvEngine 用全局值起播；这里把按影片覆盖补推过去（不写回全局）。
+        applySubtitleStyle()
     }
 
     /// 把回调和 mpv 实例接上。进程退出后重试会换一个新实例，所以单独拿出来。
@@ -634,8 +647,11 @@ final class PlayerSession: ObservableObject {
         eof = false
         position = 0
         seekPosition = 0
+        // 切集前把上一集挂起的按影片样式落盘（此时 itemId / 样式值还是旧的）。
+        flushSubtitleStyle()
         audioPrefsApplied = false
         subtitlePrefsApplied = false
+        secondaryPrefsApplied = false
         pendingServerSubtitles = 0
         mediaInfoLoaded = false
         audioTracks = []
@@ -668,6 +684,7 @@ final class PlayerSession: ObservableObject {
         source = nil
         localSource = local
         itemId = local.itemId
+        applyPerItemSubtitleStyle()
         title = local.title
         duration = local.duration
 
@@ -716,8 +733,11 @@ final class PlayerSession: ObservableObject {
         eof = false
         position = 0
         seekPosition = 0
+        // 切集前把上一集挂起的按影片样式落盘（此时 itemId / 样式值还是旧的）。
+        flushSubtitleStyle()
         audioPrefsApplied = false
         subtitlePrefsApplied = false
+        secondaryPrefsApplied = false
         pendingServerSubtitles = 0
         mediaInfoLoaded = false
         audioTracks = []
@@ -761,6 +781,7 @@ final class PlayerSession: ObservableObject {
             guard token == loadToken, !isStopped else { return }
 
             self.itemId = itemId
+            applyPerItemSubtitleStyle()
             self.source = source
             duration = Double(source.durationSeconds)
             title = displayTitle(source, itemId: itemId)
@@ -1118,6 +1139,8 @@ final class PlayerSession: ObservableObject {
         }
         updateSidecarReadiness(subtitles)
         applyTrackPrefsIfNeeded()
+        // 主字幕显式关闭时会先标记「已套用」；轨道晚到后仍要给辅字幕一次恢复机会。
+        applySecondaryTrackPrefIfNeeded()
     }
 
     // MARK: - 音轨 / 字幕
@@ -1275,8 +1298,11 @@ final class PlayerSession: ObservableObject {
     private func applyTrackPrefsIfNeeded() {
         if !audioPrefsApplied, !audioTracks.isEmpty {
             audioPrefsApplied = true
-            if let index = TrackPrefs.audio(itemId), audioTracks.indices.contains(index) {
-                selectAudio(audioTracks[index].id, remember: false)
+            if let identity = TrackPrefs.audioIdentity(itemId),
+               let track = matchedAudioTrack(index: identity.index,
+                                             language: identity.language,
+                                             title: identity.title) {
+                selectAudio(track.id, remember: false)
             }
         }
 
@@ -1289,6 +1315,7 @@ final class PlayerSession: ObservableObject {
         if saved == TrackPrefs.subtitleOff {
             subtitlePrefsApplied = true
             selectSubtitle(0, remember: false)
+            applySecondaryTrackPrefIfNeeded()
             return
         }
 
@@ -1308,9 +1335,13 @@ final class PlayerSession: ObservableObject {
         subtitlePrefsApplied = true
 
         if let pref = saved {
-            if subtitleTracks.indices.contains(pref) {
-                selectSubtitle(subtitleTracks[pref].id, remember: false)
+            let identity = TrackPrefs.subtitleIdentity(itemId)
+            if let track = matchedSubtitleTrack(index: pref,
+                                                language: identity?.language,
+                                                title: identity?.title) {
+                selectSubtitle(track.id, remember: false)
             }
+            applySecondaryTrackPrefIfNeeded()
             return
         }
 
@@ -1342,6 +1373,7 @@ final class PlayerSession: ObservableObject {
                       + "lang=\(chosen.language ?? "-") title=\(chosen.title ?? "-")")
                 selectSubtitle(chosen.id, remember: false)
             }
+            applySecondaryTrackPrefIfNeeded()
             return
         }
 
@@ -1356,6 +1388,7 @@ final class PlayerSession: ObservableObject {
             } else if subtitleTracks.indices.contains(index) {
                 selectSubtitle(subtitleTracks[index].id, remember: false)
             }
+            applySecondaryTrackPrefIfNeeded()
             return
         }
 
@@ -1365,6 +1398,90 @@ final class PlayerSession: ObservableObject {
             NSLog("[Play] subtitle auto zh id=\(chinese.id) lang=\(chinese.language ?? "-")")
             selectSubtitle(chinese.id, remember: false)
         }
+        applySecondaryTrackPrefIfNeeded()
+    }
+
+    // MARK: - 轨道身份 / 偏好恢复
+
+    /// 播放器给的轨名优先，缺的从服务器媒体信息补（详情页选过、播放器读不到名字时）。
+    private func audioIdentity(for index: Int?) -> (language: String?, title: String?) {
+        if let index, audioTracks.indices.contains(index) {
+            let track = audioTracks[index]
+            let language = (track.language ?? "").isEmpty ? nil : track.language
+            let title = (track.title ?? "").isEmpty ? nil : track.title
+            if language != nil || title != nil { return (language, title) }
+        }
+        if let index, let audios = mediaInfo?.audios, audios.indices.contains(index) {
+            let info = audios[index]
+            return ((info.language ?? "").isEmpty ? nil : info.language,
+                    (info.title ?? "").isEmpty ? nil : info.title)
+        }
+        return (nil, nil)
+    }
+
+    private func subtitleIdentity(for index: Int?, track: PlayerTrack?) -> (language: String?, title: String?) {
+        if let track {
+            let language = (track.language ?? "").isEmpty ? nil : track.language
+            let title = (track.title ?? "").isEmpty ? nil : track.title
+            if language != nil || title != nil { return (language, title) }
+        }
+        if let index, let subtitles = mediaInfo?.subtitles, subtitles.indices.contains(index) {
+            let info = subtitles[index]
+            return ((info.language ?? "").isEmpty ? nil : info.language,
+                    (info.title ?? "").isEmpty ? nil : info.title)
+        }
+        return (nil, nil)
+    }
+
+    /// 下标还在就用下标；轨序变了（外挂插入到前面）按语言 + 标题回退。
+    private func matchedAudioTrack(index: Int, language: String?, title: String?) -> PlayerTrack? {
+        if audioTracks.indices.contains(index) {
+            let byIndex = audioTracks[index]
+            if let language, !language.isEmpty {
+                return audioTracks.first {
+                    $0.language == language && ($0.title ?? "") == (title ?? "")
+                } ?? audioTracks.first { $0.language == language } ?? byIndex
+            }
+            return byIndex
+        }
+        guard let language, !language.isEmpty else { return nil }
+        return audioTracks.first { $0.language == language && ($0.title ?? "") == (title ?? "") }
+            ?? audioTracks.first { $0.language == language }
+    }
+
+    private func matchedSubtitleTrack(index: Int, language: String?, title: String?) -> PlayerTrack? {
+        if subtitleTracks.indices.contains(index) {
+            let byIndex = subtitleTracks[index]
+            if let language, !language.isEmpty {
+                return subtitleTracks.first {
+                    $0.language == language && ($0.title ?? "") == (title ?? "")
+                } ?? subtitleTracks.first { $0.language == language } ?? byIndex
+            }
+            return byIndex
+        }
+        guard let language, !language.isEmpty else { return nil }
+        return subtitleTracks.first { $0.language == language && ($0.title ?? "") == (title ?? "") }
+            ?? subtitleTracks.first { $0.language == language }
+    }
+
+    /// 主字幕套完之后恢复辅字幕。复用 `selectSecondarySubtitle` 的弹幕让位 /
+    /// mpv 下发逻辑，但不写回偏好（恢复不是用户手动选）。
+    private func applySecondaryTrackPrefIfNeeded() {
+        guard !secondaryPrefsApplied, !subtitleTracks.isEmpty, sidecarSubsReady else { return }
+        guard let identity = TrackPrefs.secondarySubtitleIdentity(itemId) else { return }
+
+        // 用户显式关过辅字幕：别自作主张恢复。
+        if identity.index == TrackPrefs.subtitleOff {
+            secondaryPrefsApplied = true
+            return
+        }
+        // 匹配不到就留着标记不动，下一次 track-list 再试；和 Windows 保持一致。
+        guard let track = matchedSubtitleTrack(index: identity.index,
+                                               language: identity.language,
+                                               title: identity.title) else { return }
+        secondaryPrefsApplied = true
+        guard track.id != selectedSubtitleId else { return }
+        selectSecondarySubtitle(track.id, remember: false)
     }
 
     /// 自检用：当前选的音轨 / 字幕（`subs` 是 mpv 轨的清单）。
@@ -1449,7 +1566,9 @@ final class PlayerSession: ObservableObject {
         mpv.selectAudio(trackId)
         if remember {
             let index = audioTracks.firstIndex { $0.id == trackId }
-            TrackPrefs.setAudio(itemId, index)
+            let identity = audioIdentity(for: index)
+            TrackPrefs.setAudio(itemId, index: index,
+                                language: identity.language, title: identity.title)
         }
         NSLog("[Play] select audio \(trackId) -> \(trackSummary)")
         showChrome()
@@ -1464,16 +1583,21 @@ final class PlayerSession: ObservableObject {
         // 再设成 `sid`（"Track N is already selected"），命令静默无效，
         // 结果就是主字幕没切过去、辅字幕还消失了。
         if trackId != 0 && trackId == selectedSecondarySubtitleId {
-            selectSecondarySubtitle(0)
+            // 让位是被动的，别把「用户显式关了辅字幕」写进偏好。
+            selectSecondarySubtitle(0, remember: false)
         }
 
         selectedSubtitleId = trackId
         mpv.selectSubtitle(trackId)
         if remember {
             if trackId == 0 {
-                TrackPrefs.setSubtitle(itemId, TrackPrefs.subtitleOff)
+                TrackPrefs.setSubtitle(itemId, index: TrackPrefs.subtitleOff,
+                                       language: nil, title: nil)
             } else {
-                TrackPrefs.setSubtitle(itemId, subtitleTracks.firstIndex { $0.id == trackId })
+                let index = subtitleTracks.firstIndex { $0.id == trackId }
+                let identity = subtitleIdentity(for: index, track: index.map { subtitleTracks[$0] })
+                TrackPrefs.setSubtitle(itemId, index: index,
+                                       language: identity.language, title: identity.title)
             }
         }
 
@@ -1484,66 +1608,112 @@ final class PlayerSession: ObservableObject {
     /// 选辅字幕（双语）：0 = 关闭。
     /// 弹幕和辅字幕共用 mpv 的 `secondary-sid` 槽，所以后开的赢——
     /// 开辅字幕会关掉弹幕，开弹幕会关掉辅字幕，都在各自入口里提示。
-    func selectSecondarySubtitle(_ trackId: Int64) {
+    func selectSecondarySubtitle(_ trackId: Int64, remember: Bool = true) {
         // 和主字幕同一条轨没意义，同一句话会叠两层。
         if trackId != 0 && trackId == selectedSubtitleId {
             return
         }
 
         // 后开的赢：辅字幕要占 `secondary-sid`，弹幕先让位。
+        // 自动恢复只是借用槽位，不算用户关弹幕，别改全局开关。
         if trackId != 0 && danmakuEnabled {
-            setDanmaku(enabled: false)
+            setDanmaku(enabled: false, persist: remember)
             toast("弹幕已关闭：辅字幕要占用同一条字幕槽")
         }
 
         selectedSecondarySubtitleId = trackId
         mpv.selectSecondarySubtitle(trackId)
+        if remember {
+            if trackId == 0 {
+                TrackPrefs.setSecondarySubtitle(itemId, index: TrackPrefs.subtitleOff,
+                                                language: nil, title: nil)
+            } else {
+                let index = subtitleTracks.firstIndex { $0.id == trackId }
+                let identity = subtitleIdentity(for: index, track: index.map { subtitleTracks[$0] })
+                TrackPrefs.setSecondarySubtitle(itemId, index: index,
+                                                language: identity.language, title: identity.title)
+            }
+        }
         NSLog("[Play] select secondary subtitle \(trackId)")
         showChrome()
     }
 
     // MARK: - 字幕外观
 
-    func setSubtitleScale(_ value: Double) {
+    /// `persistOverride` 只由播放页「字幕样式」传 true：写「按影片覆盖」。
+    /// 设置页改全局时也调这里推 mpv，但全局由设置页自己写，不产生覆盖。
+    func setSubtitleScale(_ value: Double, persistOverride: Bool = false) {
         subtitleScale = Self.clamp(value, 0.6, 1.6)
         applySubtitleStyle()
+        if persistOverride { persistSubtitleStyleOverride() }
     }
 
-    func setSubtitlePosition(_ value: Double) {
+    func setSubtitlePosition(_ value: Double, persistOverride: Bool = false) {
         subtitlePosition = Self.clamp(value, 0, 100)
         applySubtitleStyle()
+        if persistOverride { persistSubtitleStyleOverride() }
     }
 
-    func setSecondarySubtitleRatio(_ value: Double) {
+    func setSecondarySubtitleRatio(_ value: Double, persistOverride: Bool = false) {
         secondarySubtitleRatio = Self.clamp(value, 0.4, 1.2)
         applySubtitleStyle()
+        if persistOverride { persistSubtitleStyleOverride() }
     }
 
-    func setSecondarySubtitlePosition(_ value: Double) {
+    func setSecondarySubtitlePosition(_ value: Double, persistOverride: Bool = false) {
         secondarySubtitlePosition = Self.clamp(value, 0, 100)
         applySubtitleStyle()
+        if persistOverride { persistSubtitleStyleOverride() }
     }
 
-    /// 恢复默认：主字幕原样（100% / 100）、辅字幕 80% / 90。
+    /// 恢复默认：清掉按影片覆盖，回到全局样式。设置页「恢复默认」也走这里。
     func resetSubtitleStyle() {
-        subtitleScale = 1
-        subtitlePosition = 100
-        secondarySubtitleRatio = 0.8
-        secondarySubtitlePosition = 90
+        TrackPrefs.clearStyleOverrides(itemId)
+        let settings = AppState.shared.settings
+        subtitleScale = Self.clamp(settings.subtitleScale ?? 1, 0.6, 1.6)
+        subtitlePosition = Self.clamp(settings.subtitlePosition ?? 100, 0, 100)
+        secondarySubtitleRatio = Self.clamp(settings.secondarySubtitleRatio ?? 0.8, 0.4, 1.2)
+        secondarySubtitlePosition = Self.clamp(settings.secondarySubtitlePosition ?? 90, 0, 100)
+        subtitleStyleSaveTask?.cancel()
+        subtitleStyleSaveTask = nil
         applySubtitleStyle()
         toast("字幕样式已恢复默认")
     }
 
-    /// 把当前值推给 mpv，并把落盘去抖一下（拖滑块会连续触发）。
+    /// 只把当前值推给 mpv，不写盘：全局由设置页写，按影片覆盖由播放页显式提交。
     private func applySubtitleStyle() {
         mpv.setSubtitleStyle(scale: subtitleScale, position: subtitlePosition,
                              secondaryRatio: secondarySubtitleRatio,
                              secondaryPosition: secondarySubtitlePosition)
-        persistSubtitleStyle()
     }
 
-    private func persistSubtitleStyle() {
+    /// 设置页改了全局、或切集 / 换源后重读全局，再叠上这一集的按影片覆盖。
+    /// 有覆盖时本片保持覆盖值，设置页的全局改动不会盖掉它。
+    func applyPerItemSubtitleStyle() {
+        let settings = AppState.shared.settings
+        var scale = Self.clamp(settings.subtitleScale ?? 1, 0.6, 1.6)
+        var position = Self.clamp(settings.subtitlePosition ?? 100, 0, 100)
+        var ratio = Self.clamp(settings.secondarySubtitleRatio ?? 0.8, 0.4, 1.2)
+        var secondaryPosition = Self.clamp(settings.secondarySubtitlePosition ?? 90, 0, 100)
+        if let style = TrackPrefs.styleOverrides(itemId) {
+            if let value = style.scale { scale = Self.clamp(value, 0.6, 1.6) }
+            if let value = style.position { position = Self.clamp(value, 0, 100) }
+            if let value = style.ratio { ratio = Self.clamp(value, 0.4, 1.2) }
+            if let value = style.secondaryPosition {
+                secondaryPosition = Self.clamp(value, 0, 100)
+            }
+        }
+        subtitleScale = scale
+        subtitlePosition = position
+        secondarySubtitleRatio = ratio
+        secondarySubtitlePosition = secondaryPosition
+        applySubtitleStyle()
+    }
+
+    /// 播放页拖滑杆：400ms 去抖写「按影片覆盖」，不碰全局 AppSettings。
+    private func persistSubtitleStyleOverride() {
         subtitleStyleSaveTask?.cancel()
+        let item = itemId
         let scale = subtitleScale
         let position = subtitlePosition
         let ratio = secondarySubtitleRatio
@@ -1551,33 +1721,19 @@ final class PlayerSession: ObservableObject {
         subtitleStyleSaveTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled else { return }
-            Self.saveSubtitleStyle(scale: scale, position: position,
-                                   ratio: ratio, secondaryPosition: secondaryPosition)
+            TrackPrefs.setStyleOverride(item, scale: scale, position: position,
+                                        ratio: ratio, secondaryPosition: secondaryPosition)
         }
     }
 
-    /// 写回共享配置。和音量一样必须改 `AppState.shared.settings`：
-    /// 另 load 一份再整份 save 会把主界面内存里的设置覆盖回旧值。
-    private static func saveSubtitleStyle(scale: Double, position: Double,
-                                          ratio: Double, secondaryPosition: Double) {
-        let s = AppState.shared.settings
-        guard s.subtitleScale != scale || s.subtitlePosition != position
-                || s.secondarySubtitleRatio != ratio
-                || s.secondarySubtitlePosition != secondaryPosition else { return }
-        AppState.shared.settings.subtitleScale = scale
-        AppState.shared.settings.subtitlePosition = position
-        AppState.shared.settings.secondarySubtitleRatio = ratio
-        AppState.shared.settings.secondarySubtitlePosition = secondaryPosition
-        AppState.shared.settings.save()
-    }
-
-    /// 关窗 / 停止：挂起的去抖任务立刻落盘。
+    /// 关窗 / 停止：挂起的按影片覆盖立刻落盘。
     private func flushSubtitleStyle() {
-        subtitleStyleSaveTask?.cancel()
+        guard let task = subtitleStyleSaveTask else { return }
+        task.cancel()
         subtitleStyleSaveTask = nil
-        Self.saveSubtitleStyle(scale: subtitleScale, position: subtitlePosition,
-                               ratio: secondarySubtitleRatio,
-                               secondaryPosition: secondarySubtitlePosition)
+        TrackPrefs.setStyleOverride(itemId, scale: subtitleScale, position: subtitlePosition,
+                                    ratio: secondarySubtitleRatio,
+                                    secondaryPosition: secondarySubtitlePosition)
     }
 
     private static func clamp(_ value: Double, _ lower: Double, _ upper: Double) -> Double {
@@ -2050,11 +2206,13 @@ final class PlayerSession: ObservableObject {
         return Int(digits)
     }
 
-    func setDanmaku(enabled: Bool) {
+    func setDanmaku(enabled: Bool, persist: Bool = true) {
         danmakuEnabled = enabled
-        var settings = AppSettings.load()
-        settings.danmakuEnabled = enabled
-        settings.save()
+        if persist {
+            var settings = AppSettings.load()
+            settings.danmakuEnabled = enabled
+            settings.save()
+        }
 
         // 让位时弹的是「辅字幕已关闭…」，别再被常规开关提示盖掉。
         var yielded = false
