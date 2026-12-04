@@ -1,6 +1,10 @@
 package com.dvplayer.ui.phone.data.discover
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import com.dvplayer.ui.phone.data.DiscoverPrefs
+import com.dvplayer.ui.phone.data.imageCacheKey
+import com.dvplayer.ui.phone.data.imageSampleSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
@@ -27,9 +31,6 @@ object DiscoverApi {
     private const val DOUBAN = "https://movie.douban.com"
 
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
-    private val imageCache = object : android.util.LruCache<String, ByteArray>(6 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: ByteArray): Int = value.size
-    }
 
     /** 和桌面同一套归一化：去括号 / 季数 / 标点，再转小写。用来跨源去重、匹配媒体源。 */
     fun normalizeTitle(raw: String): String {
@@ -427,24 +428,66 @@ object DiscoverApi {
 
     // ------------------------------------------------------------ 图片
 
-    /** 图片也走这里的缓存：豆瓣要 Referer，TMDB 要走专用代理，RemoteImage 那套不够用。 */
-    suspend fun image(item: DiscoverItem, width: Int, prefs: DiscoverPrefs): android.graphics.Bitmap? =
+    /**
+     * 图片缓存直接存**解码后的位图**（按字节计 32 MB），尺寸和
+     * `PhoneRepository` 的图片缓存一致。
+     *
+     * 原来只存压缩字节且只有 6 MB：豆瓣 `l` 海报平均 400 KB 上下，一屏就很
+     * 容易挤掉，`LazyVerticalGrid` 把滚出屏幕的卡片释放、滚回来重新组合时
+     * 只能重新下载。现在按显示宽度解码并缩到目标宽度，一张卡约 1 MB，
+     * 32 MB 能盛下一整个栏目（30 条），上下滚动不再重新走网络。
+     */
+    private val imageCache = object : android.util.LruCache<String, Bitmap>(32 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+
+    private fun imageUrl(item: DiscoverItem, width: Int): String? =
+        item.backdrop.takeIf { width > 600 } ?: item.poster
+
+    /** 同步查缓存：滚回来的卡片可以先画出已有位图，不闪一帧占位。 */
+    fun cachedImage(item: DiscoverItem, width: Int): Bitmap? =
+        imageUrl(item, width)?.let { imageCache.get(imageCacheKey(it, width)) }
+
+    /** 图片也走这里的缓存：豆瓣要 Referer、TMDB 要走专用代理，RemoteImage 那套不够用。 */
+    suspend fun image(item: DiscoverItem, width: Int, prefs: DiscoverPrefs): Bitmap? =
         withContext(Dispatchers.IO) {
-            val url = item.backdrop.takeIf { width > 600 } ?: item.poster ?: return@withContext null
-            val key = "$url|$width"
-            val cached = synchronized(imageCache) { imageCache.get(key) }
-            val bytes = cached ?: requestBytes(
+            val url = imageUrl(item, width) ?: return@withContext null
+            val key = imageCacheKey(url, width)
+            imageCache.get(key)?.let { return@withContext it }
+            val bytes = requestBytes(
                 url,
                 browser = true,
                 referer = if (item.source == "豆瓣") "$DOUBAN/" else null,
                 proxy = if (item.source == "TMDB") parseProxy(prefs.tmdbProxy) else null,
                 timeoutMs = 25_000,
-            )?.also { fetched -> synchronized(imageCache) { imageCache.put(key, fetched) } }
-                ?: return@withContext null
-            runCatching {
-                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            }.getOrNull()
+            ) ?: return@withContext null
+            decodeScaled(bytes, width)?.also { imageCache.put(key, it) }
         }
+
+    /**
+     * 按 2 的幂采样解码，再缩到目标宽度：卡片只有 ~400 px 宽，没必要留着一张
+     * 1080×1600 的原图；缩过的位图更小，缓存能多放几张。
+     */
+    private fun decodeScaled(bytes: ByteArray, targetWidth: Int): Bitmap? {
+        if (targetWidth <= 0) {
+            return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = imageSampleSize(bounds.outWidth, targetWidth)
+        }
+        val sampled = runCatching {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        }.getOrNull() ?: return null
+        if (sampled.width <= targetWidth) return sampled
+        val height = (sampled.height.toLong() * targetWidth / sampled.width)
+            .toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(sampled, targetWidth, height, true)
+        if (scaled !== sampled) sampled.recycle()
+        return scaled
+    }
 }
 
 data class FeedResult(

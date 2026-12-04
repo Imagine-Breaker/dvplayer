@@ -39,14 +39,20 @@ fun DiscoverImage(
     val p = DvTheme.palette
     BoxWithConstraints(modifier = modifier) {
         val targetPx = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+        // 资料页的大图才要 backdrop；卡片一律用海报，目标宽度决定了解码尺寸。
+        val width = if (preferBackdrop && targetPx > 200) targetPx * 2 else targetPx
+        // 先同步查一次缓存：滚回来的卡片立刻画出已有位图，不闪一帧占位。
         var bitmap by remember(
-            item?.id, item?.poster, item?.backdrop, targetPx, preferBackdrop, prefs.tmdbProxy,
-        ) { mutableStateOf<android.graphics.Bitmap?>(null) }
+            item?.id, item?.poster, item?.backdrop, width, prefs.tmdbProxy,
+        ) { mutableStateOf(item?.let { DiscoverApi.cachedImage(it, width) }) }
         LaunchedEffect(
-            item?.id, item?.poster, item?.backdrop, targetPx, preferBackdrop, prefs.tmdbProxy,
+            item?.id, item?.poster, item?.backdrop, width, prefs.tmdbProxy,
         ) {
-            bitmap = if (item == null) null
-            else DiscoverApi.image(item, if (preferBackdrop && targetPx > 200) targetPx * 2 else targetPx, prefs)
+            if (item == null) {
+                bitmap = null
+                return@LaunchedEffect
+            }
+            if (bitmap == null) bitmap = DiscoverApi.image(item, width, prefs)
         }
         if (bitmap == null) {
             Box(
