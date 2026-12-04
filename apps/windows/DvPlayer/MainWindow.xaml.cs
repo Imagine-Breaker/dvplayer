@@ -43,6 +43,13 @@ public partial class MainWindow : FluentWindow
     private static bool SelfCheckRun =>
         Environment.GetCommandLineArgs().Skip(1).Any(arg => arg.StartsWith("--", StringComparison.Ordinal));
 
+    /// <summary>
+    /// 自检用：模拟「上次退出时是最大化」，在窗口显示前就把状态设成最大化。
+    /// 真实启动只有这一条路径能复现「按钮图标没同步」。
+    /// </summary>
+    private static bool StartMaximizedForTest =>
+        Environment.GetCommandLineArgs().Contains("--window-start-maximized");
+
     public MainWindow()
     {
         InitializeComponent();
@@ -176,12 +183,16 @@ public partial class MainWindow : FluentWindow
         // 先还原 Normal 尺寸 / 位置，再进入最大化：最大化状态下关闭时
         // RestoreBounds 取的是这里设好的 Normal 矩形，顺序反了就会把设计稿
         // 尺寸（1440×900）当成「还原尺寸」存下来。
-        if (settings.WindowMaximized)
+        if (settings.WindowMaximized || StartMaximizedForTest)
         {
             WindowState = WindowState.Maximized;
             // 窗口还没显示时 StateChanged 不一定发：显式记下，
             // 「最大化启动 → 最小化 → 关闭」才不会丢最大化偏好。
             _lastVisibleState = WindowState.Maximized;
+            // Show 之前设置最大化时，WPF 会把内部记录的上一状态一起改成
+            // Maximized，创建窗口时的 WM_SIZE 因此不再触发 StateChanged。
+            // 图标必须在这里主动同步，否则启动后按钮还画着「最大化」。
+            UpdateMaximizeVisual();
         }
     }
 
@@ -3760,7 +3771,8 @@ public partial class MainWindow : FluentWindow
         Show();
         if (WindowState == WindowState.Minimized)
         {
-            WindowState = WindowState.Normal;
+            // 回到最小化之前的状态：最大化窗口最小化后再唤回，不能掉成普通窗口。
+            WindowState = _lastVisibleState;
         }
 
         Activate();
@@ -3795,6 +3807,15 @@ public partial class MainWindow : FluentWindow
             _lastVisibleState = WindowState;
         }
 
+        UpdateMaximizeVisual();
+    }
+
+    /// <summary>
+    /// 按当前 WindowState 同步右上角按钮的图标和提示。
+    /// 启动时在 Show() 之前设置最大化不会触发 StateChanged，必须显式调用一次。
+    /// </summary>
+    private void UpdateMaximizeVisual()
+    {
         if (MaximizeGlyph is null)
         {
             return;
@@ -4023,7 +4044,10 @@ public partial class MainWindow : FluentWindow
 
         await Task.Delay(800);
         var chrome = WindowChrome.GetWindowChrome(this);
-        Log($"起始 state={WindowState} size={ActualWidth:0}x{ActualHeight:0} 工作区={SystemParameters.WorkArea}");
+        Log($"起始 state={WindowState} size={ActualWidth:0}x{ActualHeight:0} 工作区={SystemParameters.WorkArea} " +
+            $"图标={(MaximizeGlyph.Text == "\uE923" ? "还原" : "最大化")} 提示={MaximizeButton.ToolTip}");
+        // 启动时就是最大化的情况：先留一张图，确认右上角画的是「还原」。
+        UiCapture.Save(this, Path.Combine(Path.GetDirectoryName(path)!, "window-test-start.png"));
 
         // 125% / 150% 缩放的工作区本机不一定有，用几组常见值验算「夹进工作区」：
         // 顶边为负就是这次要修的「窗口顶部超出屏幕」。
@@ -4088,6 +4112,16 @@ public partial class MainWindow : FluentWindow
         MaximizeButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         await Task.Delay(700);
         Log($"再点一次 → state={WindowState} " +
+            $"图标={(MaximizeGlyph.Text == "\uE923" ? "还原" : "最大化")}");
+
+        // 最大化 → 最小化 → 从托盘唤回：应回到最大化，不能掉成普通窗口。
+        WindowState = WindowState.Maximized;
+        await Task.Delay(600);
+        MinimizeButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        await Task.Delay(600);
+        ShowFromTray();
+        await Task.Delay(800);
+        Log($"托盘唤回 → state={WindowState} " +
             $"图标={(MaximizeGlyph.Text == "\uE923" ? "还原" : "最大化")}");
 
         Log("点关闭 → 这行之后进程应该直接退出");
