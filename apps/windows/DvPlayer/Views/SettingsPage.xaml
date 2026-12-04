@@ -479,6 +479,87 @@
         <StackPanel x:Name="ExtrasPanel" Visibility="Collapsed">
           <Border Style="{StaticResource PanelCard}">
             <StackPanel>
+              <TextBlock Text="字幕样式" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="字号按原字幕缩放；位置 0 在最上、100 在底部（默认），主字幕默认 100，辅字幕默认 90（压在主字幕上方）。辅字幕字号是相对主字幕的比例，改主字号时辅字幕一起缩放。"
+                         FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
+                         TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="18" />
+
+              <Grid Margin="0,18,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="主字幕字号" FontSize="14"
+                           Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                <TextBlock x:Name="SubtitleScaleSettingText" Grid.Column="1" Width="46"
+                           FontSize="12.5" TextAlignment="Right" VerticalAlignment="Center"
+                           Foreground="{DynamicResource FaintBrush}" />
+              </Grid>
+              <Slider x:Name="SubtitleScaleSettingSlider" Margin="0,2,0,16"
+                      Minimum="0.6" Maximum="1.6" SmallChange="0.05" LargeChange="0.1"
+                      TickFrequency="0.05" IsSnapToTickEnabled="True"
+                      IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
+                      ValueChanged="OnSubtitleStyleSettingChanged" />
+
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="主字幕位置" FontSize="14"
+                           Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                <TextBlock x:Name="SubtitlePositionSettingText" Grid.Column="1" Width="46"
+                           FontSize="12.5" TextAlignment="Right" VerticalAlignment="Center"
+                           Foreground="{DynamicResource FaintBrush}" />
+              </Grid>
+              <Slider x:Name="SubtitlePositionSettingSlider" Margin="0,2,0,16"
+                      Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
+                      TickFrequency="1" IsSnapToTickEnabled="True"
+                      IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
+                      ValueChanged="OnSubtitleStyleSettingChanged" />
+
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="辅字幕字号" FontSize="14"
+                           Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                <TextBlock x:Name="SecondarySubtitleRatioSettingText" Grid.Column="1" Width="46"
+                           FontSize="12.5" TextAlignment="Right" VerticalAlignment="Center"
+                           Foreground="{DynamicResource FaintBrush}" />
+              </Grid>
+              <Slider x:Name="SecondarySubtitleRatioSettingSlider" Margin="0,2,0,16"
+                      Minimum="0.4" Maximum="1.2" SmallChange="0.05" LargeChange="0.1"
+                      TickFrequency="0.05" IsSnapToTickEnabled="True"
+                      IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
+                      ValueChanged="OnSubtitleStyleSettingChanged" />
+
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="辅字幕位置" FontSize="14"
+                           Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                <TextBlock x:Name="SecondarySubtitlePositionSettingText" Grid.Column="1" Width="46"
+                           FontSize="12.5" TextAlignment="Right" VerticalAlignment="Center"
+                           Foreground="{DynamicResource FaintBrush}" />
+              </Grid>
+              <Slider x:Name="SecondarySubtitlePositionSettingSlider" Margin="0,2,0,14"
+                      Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
+                      TickFrequency="1" IsSnapToTickEnabled="True"
+                      IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
+                      ValueChanged="OnSubtitleStyleSettingChanged" />
+
+              <Button Content="恢复默认" Click="OnResetSubtitleStyleSettingClick"
+                      HorizontalAlignment="Right" Style="{StaticResource GhostButton}"
+                      Padding="14,7" FontSize="12.5" />
+            </StackPanel>
+          </Border>
+
+          <Border Style="{StaticResource PanelCard}">
+            <StackPanel>
               <TextBlock Text="弹幕（弹弹play）" Style="{StaticResource SectionTitle}" FontSize="16" />
               <TextBlock Text="弹幕凭据已经内置在应用里，不用填任何东西；播放页「更多」里的弹幕开关打开后会按「剧名 + 集号」自动匹配。"
                          FontSize="12.5" Foreground="{DynamicResource FaintBrush}"

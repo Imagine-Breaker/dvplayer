@@ -80,6 +80,20 @@ public sealed class AppSettings
     /// <summary>画面比例：fit / fill / stretch / 16:9 / 4:3。</summary>
     public string? VideoAspect { get; set; }
 
+    /// <summary>
+    /// 字幕外观：设置页「字幕」或播放页「字幕样式」里调，跨文件保留。
+    /// 主字幕字号倍数（1 = 原字幕大小，0.6–1.6）；位置 0–100，0 = 最上，100 = 默认底部。
+    /// </summary>
+    public double SubtitleScale { get; set; } = 1;
+    public double SubtitlePosition { get; set; } = 100;
+
+    /// <summary>
+    /// 辅字幕（双语）字号相对主字幕的比例（0.8 = 主字幕的 80%，0.4–1.2）；
+    /// 位置 0–100，默认 90（压在主字幕上方一点）。
+    /// </summary>
+    public double SecondarySubtitleRatio { get; set; } = 0.8;
+    public double SecondarySubtitlePosition { get; set; } = 90;
+
     /// <summary>播放缓冲上限（MB）。默认 512，设置页可选 256 / 512 / 1024 / 2048 / 4096。</summary>
     public int BufferSizeMb { get; set; } = 512;
 

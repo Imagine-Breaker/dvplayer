@@ -212,6 +212,7 @@ final class PlayerSession: ObservableObject {
         case episodes
         case info
         case subtitles
+        case subtitleStyle
     }
 
     // —— mpv（子进程 + IPC，视频在 mpv 自己的窗口里） ——
@@ -269,6 +270,16 @@ final class PlayerSession: ObservableObject {
     @Published private(set) var selectedSubtitleId: Int64 = 0
     /// 辅字幕（双语）：0 = 关。mpv 的 `secondary-sid` 槽，字号比主字幕小。
     @Published private(set) var selectedSecondarySubtitleId: Int64 = 0
+
+    // —— 字幕外观（设置页 / 播放页「字幕样式」共用） ——
+    /// 主字幕字号倍数（1 = 原字幕大小）。
+    @Published private(set) var subtitleScale: Double = 1
+    /// 主字幕垂直位置（0–100，0 = 最上，100 = 默认底部）。
+    @Published private(set) var subtitlePosition: Double = 100
+    /// 辅字幕字号相对主字幕的比例（0.8 = 主字幕的 80%）。
+    @Published private(set) var secondarySubtitleRatio: Double = 0.8
+    /// 辅字幕垂直位置（默认 90，压在主字幕上方一点）。
+    @Published private(set) var secondarySubtitlePosition: Double = 90
 
     // —— 浮层 ——
     @Published var chromeVisible = true
@@ -382,6 +393,8 @@ final class PlayerSession: ObservableObject {
     private var loadTimeoutTask: Task<Void, Never>?
     /// 音量落盘去抖（见 persistVolume）。
     private var volumeSaveTask: Task<Void, Never>?
+    /// 字幕外观落盘去抖（见 persistSubtitleStyle）。
+    private var subtitleStyleSaveTask: Task<Void, Never>?
     /// 这次加载是不是被 30 秒超时判过：首帧晚到时要把那条错误收掉。
     private var loadTimedOut = false
 
@@ -427,6 +440,11 @@ final class PlayerSession: ObservableObject {
         self.hdrPassthrough = settings.hdrPassthrough ?? false
         self.hdrPeakNits = max(0, settings.hdrPeakNits ?? 0)
         self.audioDevice = settings.audioDevice ?? ""
+        // 字幕外观跨文件 / 跨会话保留；和 MpvEngine 读的是同一份配置。
+        self.subtitleScale = Self.clamp(settings.subtitleScale ?? 1, 0.6, 1.6)
+        self.subtitlePosition = Self.clamp(settings.subtitlePosition ?? 100, 0, 100)
+        self.secondarySubtitleRatio = Self.clamp(settings.secondarySubtitleRatio ?? 0.8, 0.4, 1.2)
+        self.secondarySubtitlePosition = Self.clamp(settings.secondarySubtitlePosition ?? 90, 0, 100)
         // 置顶状态跨会话保留：上次开着，下次开播放窗还是置顶。
         self.isAlwaysOnTop = settings.alwaysOnTop ?? false
         self.markers = SkipMarkerStore.marker(for: Self.cleanSeries(seriesTitle) ?? effectiveId)
@@ -1484,6 +1502,88 @@ final class PlayerSession: ObservableObject {
         showChrome()
     }
 
+    // MARK: - 字幕外观
+
+    func setSubtitleScale(_ value: Double) {
+        subtitleScale = Self.clamp(value, 0.6, 1.6)
+        applySubtitleStyle()
+    }
+
+    func setSubtitlePosition(_ value: Double) {
+        subtitlePosition = Self.clamp(value, 0, 100)
+        applySubtitleStyle()
+    }
+
+    func setSecondarySubtitleRatio(_ value: Double) {
+        secondarySubtitleRatio = Self.clamp(value, 0.4, 1.2)
+        applySubtitleStyle()
+    }
+
+    func setSecondarySubtitlePosition(_ value: Double) {
+        secondarySubtitlePosition = Self.clamp(value, 0, 100)
+        applySubtitleStyle()
+    }
+
+    /// 恢复默认：主字幕原样（100% / 100）、辅字幕 80% / 90。
+    func resetSubtitleStyle() {
+        subtitleScale = 1
+        subtitlePosition = 100
+        secondarySubtitleRatio = 0.8
+        secondarySubtitlePosition = 90
+        applySubtitleStyle()
+        toast("字幕样式已恢复默认")
+    }
+
+    /// 把当前值推给 mpv，并把落盘去抖一下（拖滑块会连续触发）。
+    private func applySubtitleStyle() {
+        mpv.setSubtitleStyle(scale: subtitleScale, position: subtitlePosition,
+                             secondaryRatio: secondarySubtitleRatio,
+                             secondaryPosition: secondarySubtitlePosition)
+        persistSubtitleStyle()
+    }
+
+    private func persistSubtitleStyle() {
+        subtitleStyleSaveTask?.cancel()
+        let scale = subtitleScale
+        let position = subtitlePosition
+        let ratio = secondarySubtitleRatio
+        let secondaryPosition = secondarySubtitlePosition
+        subtitleStyleSaveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            Self.saveSubtitleStyle(scale: scale, position: position,
+                                   ratio: ratio, secondaryPosition: secondaryPosition)
+        }
+    }
+
+    /// 写回共享配置。和音量一样必须改 `AppState.shared.settings`：
+    /// 另 load 一份再整份 save 会把主界面内存里的设置覆盖回旧值。
+    private static func saveSubtitleStyle(scale: Double, position: Double,
+                                          ratio: Double, secondaryPosition: Double) {
+        let s = AppState.shared.settings
+        guard s.subtitleScale != scale || s.subtitlePosition != position
+                || s.secondarySubtitleRatio != ratio
+                || s.secondarySubtitlePosition != secondaryPosition else { return }
+        AppState.shared.settings.subtitleScale = scale
+        AppState.shared.settings.subtitlePosition = position
+        AppState.shared.settings.secondarySubtitleRatio = ratio
+        AppState.shared.settings.secondarySubtitlePosition = secondaryPosition
+        AppState.shared.settings.save()
+    }
+
+    /// 关窗 / 停止：挂起的去抖任务立刻落盘。
+    private func flushSubtitleStyle() {
+        subtitleStyleSaveTask?.cancel()
+        subtitleStyleSaveTask = nil
+        Self.saveSubtitleStyle(scale: subtitleScale, position: subtitlePosition,
+                               ratio: secondarySubtitleRatio,
+                               secondaryPosition: secondarySubtitlePosition)
+    }
+
+    private static func clamp(_ value: Double, _ lower: Double, _ upper: Double) -> Double {
+        Swift.min(upper, Swift.max(lower, value))
+    }
+
     // MARK: - 控制
 
     func togglePause() {
@@ -2209,8 +2309,9 @@ final class PlayerSession: ObservableObject {
         guard !isStopped else { return nil }
         isStopped = true
 
-        // 音量去抖还没落盘的话，关窗这一刻补存（和 Windows 对齐）。
+        // 音量 / 字幕外观去抖还没落盘的话，关窗这一刻补存（和 Windows 对齐）。
         flushVolume()
+        flushSubtitleStyle()
 
         // 关窗就恢复系统熄屏 / 睡眠，别让断言跟着进程活到退出。
         sleepBlocker.stop()

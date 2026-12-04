@@ -108,6 +108,15 @@ final class MpvEngine {
     private var secondarySubtitlePath: String?
     /// 辅字幕占着 `secondary-sid` 时的轨道 id（0 = 没占）。
     private(set) var secondarySubtitleTrackId: Int64 = 0
+
+    /// 字幕外观（设置页 / 播放页可调，跨文件保留）：
+    /// 主字幕字号倍数、垂直位置（0–100，0 = 最上，100 = 默认底部），
+    /// 辅字幕相对主字幕的字号比例、垂直位置（0–100）。
+    /// 用 `sub-scale` 而不是 `sub-font-size`：前者对内嵌 ASS 也生效。
+    private(set) var subtitleScale: Double = 1
+    private(set) var subtitlePosition: Double = 100
+    private(set) var secondarySubtitleRatio: Double = 0.8
+    private(set) var secondarySubtitlePosition: Double = 90
     /// 每次 loadfile +1：切集时把上一集还没绑完的弹幕回调丢掉。
     private var loadGeneration = 0
     private var ready = false
@@ -161,6 +170,13 @@ final class MpvEngine {
         hdrPeakNits = max(0, settings.hdrPeakNits ?? 0)
         displayTarget = DisplayTarget.current(overrideNits: hdrPeakNits)
 
+        // 字幕外观：默认值保持老观感（主字幕原样、辅字幕 0.8 倍并抬到 90）。
+        // 夹取范围跟两端滑杆一致，手改配置的超范围值不会让起播值跟界面不一致。
+        subtitleScale = Self.clamp(settings.subtitleScale ?? 1, 0.6, 1.6)
+        subtitlePosition = Self.clamp(settings.subtitlePosition ?? 100, 0, 100)
+        secondarySubtitleRatio = Self.clamp(settings.secondarySubtitleRatio ?? 0.8, 0.4, 1.2)
+        secondarySubtitlePosition = Self.clamp(settings.secondarySubtitlePosition ?? 90, 0, 100)
+
         // 选项直接对应旧的命令行参数。和子进程时代相比去掉的：
         // `--input-ipc-server`（进程内了）、`--geometry` / `--screen` / `--ontop` /
         // `--no-border` / `--macos-app-activation-policy` / `--focus-on`
@@ -197,6 +213,12 @@ final class MpvEngine {
             // 弹幕 ASS 挂在第二字幕上：mpv 默认 strip 会把样式全剥掉
             // （`\move` / `\fs` / `\c` 全部失效），所有弹幕都堆在顶部正中。
             "secondary-sub-ass-override": "no",
+            // 字幕外观：字号用 `sub-scale`（ASS 也会跟着缩放），位置 100 = 默认。
+            // 辅字幕字号 = 主字幕字号 × 比例，改主字号时辅字幕跟着变。
+            "sub-scale": Self.fmt(subtitleScale),
+            "sub-pos": Self.fmt(subtitlePosition),
+            "secondary-sub-scale": Self.fmt(subtitleScale * secondarySubtitleRatio),
+            "secondary-sub-pos": Self.fmt(secondarySubtitlePosition),
         ]
 
         // 自检 / A/B 用：注入任意 vf（`scripts/fel-ab.sh` 用它关掉增强层做对照）。
@@ -614,10 +636,38 @@ final class MpvEngine {
         // SRT 转出来的 ASS 本来就强制覆盖，改这个不影响。
         // 先摆好样式再挂轨，免得先按脚本原样闪一帧。
         client.command(["set_property", "secondary-sub-ass-override", "scale"])
-        client.command(["set_property", "secondary-sub-scale", "0.8"])
-        client.command(["set_property", "secondary-sub-pos", "90"])
+        client.command(["set_property", "secondary-sub-scale",
+                        Self.fmt(subtitleScale * secondarySubtitleRatio)])
+        client.command(["set_property", "secondary-sub-pos", Self.fmt(secondarySubtitlePosition)])
         client.command(["set_property", "secondary-sub-visibility", "yes"])
         client.command(["set_property", "secondary-sid", String(trackId)])
+    }
+
+    /// 更新字幕外观（主字幕字号 / 位置、辅字幕相对字号 / 位置），立刻生效。
+    /// 只推属性、不挂轨：辅字幕没开时这些值等下次选轨再用；
+    /// 弹幕占着第二字幕槽时 override 是 `no`，不会被这里改坏。
+    func setSubtitleStyle(scale: Double, position: Double,
+                          secondaryRatio: Double, secondaryPosition: Double) {
+        // 夹取范围和两端滑杆一致：手改配置里的超范围值也按同一个范围生效，
+        // 不会出现 macOS 200%、Windows 160% 的差异。
+        subtitleScale = Self.clamp(scale, 0.6, 1.6)
+        subtitlePosition = Self.clamp(position, 0, 100)
+        secondarySubtitleRatio = Self.clamp(secondaryRatio, 0.4, 1.2)
+        secondarySubtitlePosition = Self.clamp(secondaryPosition, 0, 100)
+
+        client.command(["set_property", "sub-scale", Self.fmt(subtitleScale)])
+        client.command(["set_property", "sub-pos", Self.fmt(subtitlePosition)])
+        client.command(["set_property", "secondary-sub-scale",
+                        Self.fmt(subtitleScale * secondarySubtitleRatio)])
+        client.command(["set_property", "secondary-sub-pos", Self.fmt(secondarySubtitlePosition)])
+    }
+
+    private static func clamp(_ value: Double, _ lower: Double, _ upper: Double) -> Double {
+        Swift.min(upper, Swift.max(lower, value))
+    }
+
+    private static func fmt(_ value: Double) -> String {
+        String(format: "%.3f", value)
     }
 
     /// 把 `secondary-sid` 槽的字号 / 位置 / 样式覆盖还原成 mpv 默认。

@@ -48,6 +48,13 @@ public partial class PlayWindow : Window
     private readonly DispatcherTimer _volumeSaveTimer =
         new() { Interval = TimeSpan.FromMilliseconds(500) };
 
+    /// <summary>字幕字号 / 位置落盘去抖：拖滑块时不要每帧写配置。</summary>
+    private readonly DispatcherTimer _subtitleStyleSaveTimer =
+        new() { Interval = TimeSpan.FromMilliseconds(500) };
+
+    /// <summary>字幕样式面板的滑杆正在按设置回填：别把回填当成用户改动。</summary>
+    private bool _subtitleStyleSyncing = true;
+
     /// <summary>
     /// 拖窗口时别指望鼠标事件：窗口会跟着鼠标跑，跨窗口的移动/抬起容易丢。
     /// 改成每 15ms 直接读光标和左键状态，拖动和改大小都稳。
@@ -333,6 +340,7 @@ public partial class PlayWindow : Window
 
         ApplySourceToUi(source);
         SyncDanmakuButton();
+        SyncSubtitleStylePanel();
         DurationText.Text = Format(source.DurationSeconds);
 
         // 起播音量：默认 60%，用上次在播放窗 / 设置里调过的值。
@@ -366,6 +374,7 @@ public partial class PlayWindow : Window
         _ticker.Tick += OnTick;
         _hideTimer.Tick += OnHideTick;
         _volumeSaveTimer.Tick += OnVolumeSaveTick;
+        _subtitleStyleSaveTimer.Tick += OnSubtitleStyleSaveTick;
         _dragTimer.Tick += OnDragTick;
         _ticker.Start();
         ResetHideTimer();
@@ -1115,6 +1124,7 @@ public partial class PlayWindow : Window
             SyncSurface();
             UpdateChromeLayout();
             UpdateEpisodePanelSize();
+            UpdateSubtitleStylePanelSize();
             UpdateSeekBars();
         };
     }
@@ -1219,6 +1229,25 @@ public partial class PlayWindow : Window
                 row.SetThumb(thumb, thumbHeight);
             }
         }
+    }
+
+    /// <summary>
+    /// 字幕样式面板跟选集面板一样按窗口夹宽 / 限高：竖屏窗口只有 400 来像素宽，
+    /// 固定 380 + 右侧 74 的留白会把面板左边切掉；矮窗口里内容自己滚动。
+    /// </summary>
+    private void UpdateSubtitleStylePanelSize()
+    {
+        var width = ActualWidth > 0 ? ActualWidth : Width;
+        var height = ActualHeight > 0 ? ActualHeight : Height;
+
+        if (!double.IsFinite(width) || !double.IsFinite(height) || width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        SubtitleStylePanel.Width = Math.Clamp(width - 74 - 12, 280, 380);
+        var inset = height >= 640 ? 40 : 16;
+        SubtitleStylePanel.MaxHeight = Math.Clamp(height - inset * 2, 200, 580);
     }
 
     private void ApplyBounds(Rect bounds)
@@ -2677,7 +2706,7 @@ public partial class PlayWindow : Window
             else if (_danmakuEnabled && danmaku.Id != _danmakuBoundTrack)
             {
                 _danmakuBoundTrack = danmaku.Id;
-                // 换集后 mpv 的选项还留着上一集的辅字幕样式（0.8 / pos 90 /
+                // 换集后 mpv 的选项还留着上一集的辅字幕样式（字号 / 位置 /
                 // override=scale），挂弹幕前先还原，否则弹幕会跟着变小。
                 ResetSecondarySubtitleStyle();
                 _ipc?.Command("set_property", "secondary-sid", danmaku.Id);
@@ -3622,6 +3651,139 @@ public partial class PlayWindow : Window
         _ipc?.Command("set_property", "volume", value);
     }
 
+    // —— 字幕样式（字号 / 位置）——
+
+    /// <summary>设置页改了字幕样式：正在播的这个窗口立刻跟着变。</summary>
+    public void ApplySubtitleStyleFromSettings()
+    {
+        SyncSubtitleStylePanel();
+        PushSubtitleStyle(SubtitleStyleSettings.From(AppServices.Instance.Settings));
+    }
+
+    private void OnSubtitleStyleSaveTick(object? sender, EventArgs e) => SaveSubtitleStyle();
+
+    /// <summary>把面板当前值写回设置（拖滑块时先去抖，停手再写）。</summary>
+    private void SaveSubtitleStyle()
+    {
+        _subtitleStyleSaveTimer.Stop();
+        AppServices.Instance.Settings.Save();
+    }
+
+    private void OnSubtitleStyleChanged(
+        object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        UpdateSubtitleStyleLabels();
+        if (_subtitleStyleSyncing)
+        {
+            return;
+        }
+
+        var settings = AppServices.Instance.Settings;
+        settings.SubtitleScale = Math.Clamp(MainSubtitleScaleSlider.Value, 0.6, 1.6);
+        settings.SubtitlePosition = Math.Clamp(MainSubtitlePositionSlider.Value, 0, 100);
+        settings.SecondarySubtitleRatio =
+            Math.Clamp(SecondarySubtitleRatioSlider.Value, 0.4, 1.2);
+        settings.SecondarySubtitlePosition =
+            Math.Clamp(SecondarySubtitlePositionSlider.Value, 0, 100);
+
+        PushSubtitleStyle(SubtitleStyleSettings.From(settings));
+        _subtitleStyleSaveTimer.Stop();
+        _subtitleStyleSaveTimer.Start();
+    }
+
+    /// <summary>把当前样式推给 mpv，立刻生效。</summary>
+    private void PushSubtitleStyle(SubtitleStyleSettings style)
+    {
+        _ipc?.Command("set_property", "sub-scale", SubtitleStyleSettings.Format(style.Scale));
+        _ipc?.Command("set_property", "sub-pos", SubtitleStyleSettings.Format(style.Position));
+
+        // 弹幕占着第二字幕槽时不要推 secondary：它被 ResetSecondarySubtitleStyle
+        // 还原成 1 / 100 才不会被缩小，等辅字幕重新选上时再按设置摆好。
+        if (_danmakuEnabled && _danmakuBoundTrack > 0)
+        {
+            return;
+        }
+
+        _ipc?.Command("set_property", "secondary-sub-scale",
+            SubtitleStyleSettings.Format(style.SecondaryScale));
+        _ipc?.Command("set_property", "secondary-sub-pos",
+            SubtitleStyleSettings.Format(style.SecondaryPosition));
+    }
+
+    /// <summary>用设置里的值回填面板滑杆（不触发用户改动）。</summary>
+    private void SyncSubtitleStylePanel()
+    {
+        var settings = AppServices.Instance.Settings;
+        var style = SubtitleStyleSettings.From(settings);
+
+        _subtitleStyleSyncing = true;
+        try
+        {
+            MainSubtitleScaleSlider.Value = style.Scale;
+            MainSubtitlePositionSlider.Value = style.Position;
+            SecondarySubtitleRatioSlider.Value =
+                Math.Clamp(settings.SecondarySubtitleRatio, 0.4, 1.2);
+            SecondarySubtitlePositionSlider.Value = style.SecondaryPosition;
+        }
+        finally
+        {
+            _subtitleStyleSyncing = false;
+        }
+
+        UpdateSubtitleStyleLabels();
+    }
+
+    private void UpdateSubtitleStyleLabels()
+    {
+        if (MainSubtitleScaleText is null || MainSubtitlePositionText is null ||
+            SecondarySubtitleRatioText is null || SecondarySubtitlePositionText is null)
+        {
+            return;
+        }
+
+        MainSubtitleScaleText.Text =
+            $"{Math.Round(MainSubtitleScaleSlider.Value * 100)}%";
+        MainSubtitlePositionText.Text =
+            $"{Math.Round(MainSubtitlePositionSlider.Value)}";
+        SecondarySubtitleRatioText.Text =
+            $"{Math.Round(SecondarySubtitleRatioSlider.Value * 100)}%";
+        SecondarySubtitlePositionText.Text =
+            $"{Math.Round(SecondarySubtitlePositionSlider.Value)}";
+    }
+
+    private void ToggleSubtitleStyle()
+    {
+        EpisodePanel.Visibility = Visibility.Collapsed;
+        MediaInfoPanel.Visibility = Visibility.Collapsed;
+
+        var show = SubtitleStylePanel.Visibility != Visibility.Visible;
+        if (show)
+        {
+            UpdateSubtitleStylePanelSize();
+            SyncSubtitleStylePanel();
+        }
+
+        SubtitleStylePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ShowChrome();
+    }
+
+    private void OnCloseSubtitleStyleClick(object sender, RoutedEventArgs e) =>
+        SubtitleStylePanel.Visibility = Visibility.Collapsed;
+
+    private void OnResetSubtitleStyleClick(object sender, RoutedEventArgs e)
+    {
+        var settings = AppServices.Instance.Settings;
+        settings.SubtitleScale = 1;
+        settings.SubtitlePosition = 100;
+        settings.SecondarySubtitleRatio = 0.8;
+        settings.SecondarySubtitlePosition = 90;
+        settings.Save();
+
+        SyncSubtitleStylePanel();
+        PushSubtitleStyle(SubtitleStyleSettings.From(settings));
+        ShowToast("字幕样式已恢复默认");
+    }
+
     private void OnMuteClick(object sender, RoutedEventArgs e) => ToggleMute();
 
     private void ToggleMute() => _ipc?.Command("cycle", "mute");
@@ -3728,8 +3890,8 @@ public partial class PlayWindow : Window
 
     /// <summary>
     /// 字幕菜单：主字幕列表 + 「辅字幕」子菜单。
-    /// 辅字幕走 mpv 的 `secondary-sid`，和主字幕同时显示，字号小一档
-    /// （`secondary-sub-scale` 0.8）；同一轨不能选两次，列表里剔掉主字幕。
+    /// 辅字幕走 mpv 的 `secondary-sid`，和主字幕同时显示，字号 / 位置按设置里的
+    /// 字幕样式；同一轨不能选两次，列表里剔掉主字幕。
     /// </summary>
     private ContextMenu OpenSubtitleMenu(
         FrameworkElement anchor,
@@ -3792,6 +3954,13 @@ public partial class PlayWindow : Window
 
             menu.Items.Add(secondary);
         }
+
+        // 字号 / 位置：播放中随时调，改完立刻生效。
+        menu.Items.Add(new Separator
+        {
+            Style = (Style)FindResource("DarkMenuSeparator"),
+        });
+        menu.Items.Add(BuildMenuItem("字幕样式…", false, ToggleSubtitleStyle));
 
         _openMenu = menu;
         menu.Closed += (_, _) =>
@@ -3870,17 +4039,22 @@ public partial class PlayWindow : Window
         // 内嵌 ASS / PGS 只在 override 不是 no 时才吃 scale / pos；
         // SRT 转出来的 ASS 本来就强制覆盖，改这个不影响。
         // 先摆好样式再挂轨，免得先按脚本原样闪一帧。
+        // 字号 / 位置读设置：默认主字幕 100% / 100、辅字幕 80% / 90。
+        var style = SubtitleStyleSettings.From(AppServices.Instance.Settings);
         _ipc?.Command("set_property", "secondary-sub-ass-override", "scale");
-        _ipc?.Command("set_property", "secondary-sub-scale", "0.8");
-        _ipc?.Command("set_property", "secondary-sub-pos", "90");
+        _ipc?.Command("set_property", "secondary-sub-scale",
+            SubtitleStyleSettings.Format(style.SecondaryScale));
+        _ipc?.Command("set_property", "secondary-sub-pos",
+            SubtitleStyleSettings.Format(style.SecondaryPosition));
         _ipc?.Command("set_property", "secondary-sub-visibility", "yes");
         _ipc?.Command("set_property", "secondary-sid", id);
-        Trace.Write($"secondary subtitle id={id}");
+        Trace.Write($"secondary subtitle id={id} scale={style.SecondaryScale:0.###} " +
+                    $"pos={style.SecondaryPosition:0.###}");
     }
 
     /// <summary>
     /// 把 `secondary-sid` 槽的字号 / 位置 / 样式覆盖还原成 mpv 默认。
-    /// 弹幕 ASS 要占槽时用：辅字幕留下的 0.8 缩放和 scale 覆盖不能带过去。
+    /// 弹幕 ASS 要占槽时用：辅字幕留下的字号 / 位置和 scale 覆盖不能带过去。
     /// </summary>
     private void ResetSecondarySubtitleStyle()
     {
@@ -4184,6 +4358,7 @@ public partial class PlayWindow : Window
         }
 
         choices.Add(("搜索字幕…", false, () => _ = SearchSubtitlesAsync()));
+        choices.Add(("字幕样式…", false, ToggleSubtitleStyle));
         choices.Add(($"音频输出（{AudioOutputLabel()}）", false, () => OpenAudioOutputMenu()));
 
         // 窄窗口控制条只留传输 + 进度，这些工具都收到这里。
@@ -4260,6 +4435,7 @@ public partial class PlayWindow : Window
     private void ToggleMediaInfo()
     {
         EpisodePanel.Visibility = Visibility.Collapsed;
+        SubtitleStylePanel.Visibility = Visibility.Collapsed;
         MediaInfoPanel.Visibility = MediaInfoPanel.Visibility == Visibility.Visible
             ? Visibility.Collapsed
             : Visibility.Visible;
@@ -4762,7 +4938,7 @@ public partial class PlayWindow : Window
                 ShowToast("辅字幕已关闭：弹幕要占用同一条字幕槽");
                 yielded = true;
             }
-            // 弹幕 ASS 要占这个槽：辅字幕留下的 0.8 缩放 / scale 覆盖要还原，
+            // 弹幕 ASS 要占这个槽：辅字幕留下的字号 / 位置 / scale 覆盖要还原，
             // 否则弹幕会一起被缩小。
             ResetSecondarySubtitleStyle();
             if (_danmakuTrackId > 0)
@@ -5335,6 +5511,7 @@ public partial class PlayWindow : Window
     private void OnEpisodesClick(object sender, RoutedEventArgs e)
     {
         MediaInfoPanel.Visibility = Visibility.Collapsed;
+        SubtitleStylePanel.Visibility = Visibility.Collapsed;
         UpdateEpisodePanelSize();
         EpisodePanel.Visibility = EpisodePanel.Visibility == Visibility.Visible
             ? Visibility.Collapsed
@@ -5544,8 +5721,10 @@ public partial class PlayWindow : Window
         _hideTimer.Stop();
         _dragTimer.Stop();
         _volumeSaveTimer.Stop();
-        // 关窗时补存一次：500ms 去抖里的最后一次音量不能丢。
+        _subtitleStyleSaveTimer.Stop();
+        // 关窗时补存一次：500ms 去抖里的最后一次音量 / 字幕样式不能丢。
         SavePlaybackVolume();
+        SaveSubtitleStyle();
         _openingGate?.Stop();
 
         if (!_eof && _position > 0)
@@ -5630,10 +5809,12 @@ public partial class PlayWindow : Window
 
             case Key.Escape:
                 if (EpisodePanel.Visibility == Visibility.Visible ||
-                    MediaInfoPanel.Visibility == Visibility.Visible)
+                    MediaInfoPanel.Visibility == Visibility.Visible ||
+                    SubtitleStylePanel.Visibility == Visibility.Visible)
                 {
                     EpisodePanel.Visibility = Visibility.Collapsed;
                     MediaInfoPanel.Visibility = Visibility.Collapsed;
+                    SubtitleStylePanel.Visibility = Visibility.Collapsed;
                     break;
                 }
 
@@ -5727,9 +5908,10 @@ public partial class PlayWindow : Window
             SetChromeHitTest(false);
             // 已经弹出来的壳菜单（字幕 / 音轨）也收掉，菜单期间点不掉它。
             _openMenu?.IsOpen = false;
-            // 选集 / 媒体信息面板会浮在菜单上，而且已经点不到，一起收掉。
+            // 选集 / 媒体信息 / 字幕样式面板会浮在菜单上，而且已经点不到，一起收掉。
             EpisodePanel.Visibility = Visibility.Collapsed;
             MediaInfoPanel.Visibility = Visibility.Collapsed;
+            SubtitleStylePanel.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -6258,7 +6440,8 @@ public partial class PlayWindow : Window
             Chrome.IsMouseOver || TopBar.IsMouseOver || RightActions.IsMouseOver ||
             _seeking || _volumeDragging ||
             EpisodePanel.Visibility == Visibility.Visible ||
-            MediaInfoPanel.Visibility == Visibility.Visible)
+            MediaInfoPanel.Visibility == Visibility.Visible ||
+            SubtitleStylePanel.Visibility == Visibility.Visible)
         {
             ResetHideTimer();
             return;
@@ -7239,8 +7422,39 @@ public partial class PlayWindow : Window
     public void ShowMediaInfoForShot()
     {
         EpisodePanel.Visibility = Visibility.Collapsed;
+        SubtitleStylePanel.Visibility = Visibility.Collapsed;
         MediaInfoPanel.Visibility = Visibility.Visible;
         UpdateMediaInfoText();
+    }
+
+    /// <summary>截图巡检用：按给定值设字幕样式（scale / position / 辅字幕比例 / 辅字幕位置）。</summary>
+    public void SetSubtitleStyleForShot(
+        double scale, double position, double ratio, double secondaryPosition)
+    {
+        var settings = AppServices.Instance.Settings;
+        settings.SubtitleScale = Math.Clamp(scale, 0.6, 1.6);
+        settings.SubtitlePosition = Math.Clamp(position, 0, 100);
+        settings.SecondarySubtitleRatio = Math.Clamp(ratio, 0.4, 1.2);
+        settings.SecondarySubtitlePosition = Math.Clamp(secondaryPosition, 0, 100);
+        settings.Save();
+
+        SyncSubtitleStylePanel();
+        PushSubtitleStyle(SubtitleStyleSettings.From(settings));
+        Trace.Write($"subtitle style shot {settings.SubtitleScale:0.###}/" +
+                    $"{settings.SubtitlePosition:0.###}/" +
+                    $"{settings.SecondarySubtitleRatio:0.###}/" +
+                    $"{settings.SecondarySubtitlePosition:0.###}");
+    }
+
+    /// <summary>截图巡检用：直接打开字幕样式面板。</summary>
+    public void ShowSubtitleStyleForShot()
+    {
+        EpisodePanel.Visibility = Visibility.Collapsed;
+        MediaInfoPanel.Visibility = Visibility.Collapsed;
+        UpdateSubtitleStylePanelSize();
+        SyncSubtitleStylePanel();
+        SubtitleStylePanel.Visibility = Visibility.Visible;
+        ShowChrome();
     }
 
     [StructLayout(LayoutKind.Sequential)]

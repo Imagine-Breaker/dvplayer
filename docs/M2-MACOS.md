@@ -397,6 +397,11 @@ mpv 自己的日志**总是**写在 `NSTemporaryDirectory()/dvplayer-mpv.log`（
   浮层宽度 < 640 时底部只留传输 + 进度 + 「更多」（静音 / 音量 ±10 / 音轨 / 字幕 /
   倍速作为子菜单进「更多」），不做第二行；chips 横向可滚动。
 - **顶栏状态**：右上角显示倍速（非 1×）和静音图标，和 Windows 顶栏对齐。
+- **字幕样式**：设置 →「字幕」或播放页「字幕 → 字幕样式…」调主 / 辅字幕字号与
+  位置。`PlayerSession` 的四个 setter 推 `MpvEngine.setSubtitleStyle`，改完立刻
+  生效；400ms 去抖落 `AppSettings`，关窗补存。位置 0–100（0 最上、100 默认
+  底部），默认主字幕 100% / 100、辅字幕 80% / 90；辅字幕字号 = 主字号 × 比例。字号用 `sub-scale`，内嵌 ASS 也生效；
+  弹幕占 `secondary-sid` 时靠 `secondary-sub-ass-override=no` 保住弹幕样式。
 - **动态范围徽标**：`MpvEngine` 观察 `current-tracks/video` 的
   `dolby-vision-profile` 与 `video-params` 的 `transfer`，chips 显示
   `DV P5/P7/P8` / `HDR10` / `HLG` / `SDR`（实际输出，服务端值只做兜底）。

@@ -260,6 +260,108 @@
         </StackPanel>
       </Border>
 
+      <!-- 字幕样式（字幕菜单 / 更多里打开）：边看边调，改完立刻生效 -->
+      <Border x:Name="SubtitleStylePanel" HorizontalAlignment="Right" VerticalAlignment="Center"
+              Width="380" MaxHeight="580" Margin="0,0,74,0" Visibility="Collapsed"
+              Background="{DynamicResource OnImagePanelBrush}" BorderBrush="#26FFFFFF" BorderThickness="1"
+              CornerRadius="14" Padding="18,14">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+          </Grid.RowDefinitions>
+
+          <!-- 标题和关闭按钮固定在顶上，矮窗口滚动内容时不会跟着滚走。 -->
+          <Grid Margin="0,0,0,8">
+            <TextBlock Text="字幕样式" FontSize="14" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextBrush}" />
+            <Button Click="OnCloseSubtitleStyleClick" Style="{StaticResource PlayerButton}"
+                    Width="30" Height="30" HorizontalAlignment="Right" ToolTip="关闭">
+              <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="13"
+                         Foreground="#B3FFFFFF" />
+            </Button>
+          </Grid>
+
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+              <TextBlock Text="字号按原字幕缩放；位置 0 在最上、100 在底部（默认）。辅字幕字号是相对主字幕的比例。"
+                         FontSize="12" Foreground="{DynamicResource FaintBrush}"
+                         TextWrapping="Wrap" LineHeight="18" Margin="0,0,0,14" />
+
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="主字幕字号" FontSize="13"
+                           Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                <TextBlock x:Name="MainSubtitleScaleText" Grid.Column="1" FontSize="12"
+                           Foreground="{DynamicResource FaintBrush}" VerticalAlignment="Center" />
+              </Grid>
+              <Slider x:Name="MainSubtitleScaleSlider" Margin="0,2,0,12"
+                      Minimum="0.6" Maximum="1.6" SmallChange="0.05" LargeChange="0.1"
+                      TickFrequency="0.05" IsSnapToTickEnabled="True"
+                      IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
+                      ValueChanged="OnSubtitleStyleChanged" />
+
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="主字幕位置" FontSize="13"
+                           Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                <TextBlock x:Name="MainSubtitlePositionText" Grid.Column="1" FontSize="12"
+                           Foreground="{DynamicResource FaintBrush}" VerticalAlignment="Center" />
+              </Grid>
+              <Slider x:Name="MainSubtitlePositionSlider" Margin="0,2,0,12"
+                      Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
+                      TickFrequency="1" IsSnapToTickEnabled="True"
+                      IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
+                      ValueChanged="OnSubtitleStyleChanged" />
+
+              <Border Height="1" Background="#1FFFFFFF" Margin="0,0,0,12" />
+
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="辅字幕字号" FontSize="13"
+                           Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                <TextBlock x:Name="SecondarySubtitleRatioText" Grid.Column="1" FontSize="12"
+                           Foreground="{DynamicResource FaintBrush}" VerticalAlignment="Center" />
+              </Grid>
+              <Slider x:Name="SecondarySubtitleRatioSlider" Margin="0,2,0,12"
+                      Minimum="0.4" Maximum="1.2" SmallChange="0.05" LargeChange="0.1"
+                      TickFrequency="0.05" IsSnapToTickEnabled="True"
+                      IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
+                      ValueChanged="OnSubtitleStyleChanged" />
+
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="辅字幕位置" FontSize="13"
+                           Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                <TextBlock x:Name="SecondarySubtitlePositionText" Grid.Column="1" FontSize="12"
+                           Foreground="{DynamicResource FaintBrush}" VerticalAlignment="Center" />
+              </Grid>
+              <Slider x:Name="SecondarySubtitlePositionSlider" Margin="0,2,0,14"
+                      Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
+                      TickFrequency="1" IsSnapToTickEnabled="True"
+                      IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
+                      ValueChanged="OnSubtitleStyleChanged" />
+
+              <Button Content="恢复默认" Click="OnResetSubtitleStyleClick"
+                      HorizontalAlignment="Right" Style="{StaticResource GhostButton}"
+                      Padding="12,6" FontSize="12.5" />
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+
       <TextBlock x:Name="ToastText" HorizontalAlignment="Center" VerticalAlignment="Bottom"
                  Margin="0,0,0,132" FontSize="13.5" Foreground="#F2FFFFFF"
                  Background="#B3000000" Padding="14,7" Visibility="Collapsed" />

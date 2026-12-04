@@ -737,6 +737,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     NSLog("[PlayTest] subauto results=\(session.subtitleResults.count)")
                 }
+            case "substyle":
+                // substyle:scale:position:ratio:secondaryPosition
+                // 辅字幕字号是相对主字幕的比例；位置 100 = 默认。
+                let nums = (parts.count > 1 ? parts[1] : "")
+                    .split(separator: ":")
+                    .compactMap { Double($0) }
+                if nums.count >= 4 {
+                    session.setSubtitleScale(nums[0])
+                    session.setSubtitlePosition(nums[1])
+                    session.setSecondarySubtitleRatio(nums[2])
+                    session.setSecondarySubtitlePosition(nums[3])
+                }
+                NSLog("[PlayTest] substyle \(session.subtitleScale),\(session.subtitlePosition),"
+                      + "\(session.secondarySubtitleRatio),\(session.secondarySubtitlePosition)")
+            case "subpanel":
+                session.togglePanel(.subtitleStyle)
+                NSLog("[PlayTest] subpanel=\(session.panel)")
+            case "subfile":
+                // 自检：直接挂一份本地字幕（不联网），用来验证字号 / 位置。
+                let path = parts.count > 1 ? parts[1] : ""
+                session.mpv.addPrimarySubtitle(path)
+                NSLog("[PlayTest] subfile=\(path)")
             default:
                 // 以前这里是静默 break：写错的动作名（比如没实现的 wait）
                 // 会被当成执行成功，排查时白费时间。现在明确报出来。

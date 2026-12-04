@@ -49,6 +49,15 @@ public struct AppSettings: Codable, Sendable {
     /// 播放窗是否置顶（播放页的图钉按钮）。跨会话保留。
     public var alwaysOnTop: Bool?
 
+    /// 字幕外观：设置页 / 播放页「字幕样式」里调，跨文件保留。
+    /// 主字幕字号倍数（1 = 原字幕大小）；位置 0–100，0 = 最上，100 = 默认底部。
+    public var subtitleScale: Double?
+    public var subtitlePosition: Double?
+    /// 辅字幕（双语）字号相对主字幕的比例（0.8 = 主字幕的 80%）；
+    /// 位置同样 0–100，默认 90（压在主字幕上方一点）。
+    public var secondarySubtitleRatio: Double?
+    public var secondarySubtitlePosition: Double?
+
     /// 弹幕默认开关。凭据不在这里：打包时写进 Info.plist（见 DanmakuCredential）。
     public var danmakuEnabled: Bool?
 
@@ -114,6 +123,10 @@ public struct AppSettings: Codable, Sendable {
         hdrPeakNits = try c.decodeIfPresent(Int.self, forKey: .hdrPeakNits)
         playerVolume = try c.decodeIfPresent(Int.self, forKey: .playerVolume)
         alwaysOnTop = try c.decodeIfPresent(Bool.self, forKey: .alwaysOnTop)
+        subtitleScale = try c.decodeIfPresent(Double.self, forKey: .subtitleScale)
+        subtitlePosition = try c.decodeIfPresent(Double.self, forKey: .subtitlePosition)
+        secondarySubtitleRatio = try c.decodeIfPresent(Double.self, forKey: .secondarySubtitleRatio)
+        secondarySubtitlePosition = try c.decodeIfPresent(Double.self, forKey: .secondarySubtitlePosition)
         danmakuEnabled = try c.decodeIfPresent(Bool.self, forKey: .danmakuEnabled)
         traktEnabled = try c.decodeIfPresent(Bool.self, forKey: .traktEnabled)
         traktClientId = try c.decodeIfPresent(String.self, forKey: .traktClientId)

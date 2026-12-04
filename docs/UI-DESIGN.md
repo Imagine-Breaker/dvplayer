@@ -374,18 +374,24 @@ Android 手机端是同一套语义（存的值、派生规则都一样），实
   Windows 端没有独立的搜索面板，「搜索字幕…」在「更多」里就地弹出结果菜单，
   见 [M2-WINDOWS.md](M2-WINDOWS.md)；macOS 的浮层细节见 [M2-MACOS.md](M2-MACOS.md) §4.5–4.7。
 - **双字幕（辅字幕）**：字幕菜单里另开一个「辅字幕」二级菜单，选中后两条字幕
-  同时显示——第一选中（主字幕）在下方、字号正常，辅字幕在上方、字号压到 0.8
-  （mpv `secondary-sid` + `secondary-sub-scale` 0.8 + `secondary-sub-pos` 90）。
+  同时显示——第一选中（主字幕）在下方、字号正常，辅字幕在上方。
+  字号 / 位置可在设置页的字幕卡片（Windows 在「弹幕 / 字幕」分组）或播放页
+  「字幕 → 字幕样式…」里调：主字幕 `sub-scale` / `sub-pos`，辅字幕
+  `secondary-sub-scale` / `secondary-sub-pos`，位置滑杆 0–100（0 在最上、
+  100 默认在底部），默认主字幕 100% / 100、辅字幕 80% / 90，跨文件保留。字号用 `sub-scale` 而不是 `sub-font-size`，
+  内嵌 ASS 才会跟着缩放。
   辅字幕占槽时把 `secondary-sub-ass-override` 切成 `scale`：内嵌 ASS 只有在
   override 不是 `no` 时才吃字号和位置；弹幕占槽时再切回 `no`，保住弹幕自己的样式。
-  内嵌 ASS 的 0.8 是相对脚本自身字号，脚本字号特别大时不一定比主字幕小；
+  内嵌 ASS 的辅字幕比例是相对脚本自身字号，脚本字号特别大时不一定比主字幕小；
   位图字幕（PGS）能跟着移动，缩放取决于 mpv 的实现。SRT 转出来的 ASS 本来就被
   强制覆盖，不受影响。
   同一轨不能既当主字幕又当辅字幕，两端的候选列表都剔掉主字幕那条；把主字幕
   切成辅字幕那条时，辅字幕自动让位。**弹幕和辅字幕共用 mpv 的 `secondary-sid`
   槽，规则是「后开的赢」**：开辅字幕自动关弹幕、开弹幕自动关辅字幕，都弹提示
-  说明原因（不静默失效）；弹幕占槽时要把 `secondary-sub-scale` / `secondary-sub-pos`
-  还原成 1 / 100，否则 0.8 的缩放会把弹幕一起缩小。底部 chips 在弹幕开着时显示
+  说明原因（不静默失效）；挂弹幕前要把 `secondary-sub-scale` / `secondary-sub-pos`
+  还原成 1 / 100，否则辅字幕的缩放会把弹幕一起缩小。播放中再改字幕样式时，
+  Windows 直接跳过 secondary 的推送，macOS 推了也会被 `secondary-sub-ass-override=no`
+  挡掉。底部 chips 在弹幕开着时显示
   `弹幕 N`，否则辅字幕开着时显示 `双语`。主字幕的勾选以 mpv 的 `sid` 为准，
   不能用 `track-list` 的 `selected`——双字幕时主、辅两条都会是 selected。
 - **打开播放器要立刻有反应**：点卡片先把播放窗显示出来（`正在打开…` + 片名），

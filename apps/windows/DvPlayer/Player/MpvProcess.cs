@@ -25,6 +25,33 @@ public sealed record MpvLaunch(
     string? Proxy = null);
 
 /// <summary>
+/// 字幕外观的取值与格式化：设置页、播放页、两个后端共用同一套夹取范围，
+/// 避免各写一份、边界值对不上。<see cref="SecondaryScale"/> 已经是
+/// 「主字幕字号 × 辅字幕比例」，直接喂给 mpv 的 `secondary-sub-scale`。
+/// </summary>
+internal readonly record struct SubtitleStyleSettings(
+    double Scale,
+    double Position,
+    double SecondaryScale,
+    double SecondaryPosition)
+{
+    public static SubtitleStyleSettings From(DvPlayer.Services.AppSettings settings)
+    {
+        // 夹取范围跟设置页 / 播放页的滑杆一致：配置里从别处来的超范围值
+        // 也按这里算，界面标签和真正推给 mpv 的值不会对不上。
+        var scale = Math.Clamp(settings.SubtitleScale, 0.6, 1.6);
+        var position = Math.Clamp(settings.SubtitlePosition, 0, 100);
+        var ratio = Math.Clamp(settings.SecondarySubtitleRatio, 0.4, 1.2);
+        var secondaryPosition = Math.Clamp(settings.SecondarySubtitlePosition, 0, 100);
+        return new SubtitleStyleSettings(
+            scale, position, Math.Clamp(scale * ratio, 0.15, 3), secondaryPosition);
+    }
+
+    public static string Format(double value) =>
+        value.ToString("0.###", CultureInfo.InvariantCulture);
+}
+
+/// <summary>
 /// 启动官方 Windows mpv（shinchiro 构建，带 FEL 合成），用 <c>--wid</c> 挂到
 /// <see cref="MpvHost"/> 的窗口里。
 ///
@@ -338,6 +365,14 @@ public sealed class MpvProcess : IMpvEngine
         // 弹幕 ASS 走第二字幕：默认 strip 会剥掉样式（滚动 / 颜色 / 字号），
         // 弹幕会全挤在顶部中间。
         yield return "--secondary-sub-ass-override=no";
+
+        // 字幕外观：字号用 `sub-scale`（内嵌 ASS 也会跟着缩放），
+        // 辅字幕字号 = 主字幕字号 × 用户设的比例。
+        var subtitleStyle = SubtitleStyleSettings.From(settings);
+        yield return "--sub-scale=" + SubtitleStyleSettings.Format(subtitleStyle.Scale);
+        yield return "--sub-pos=" + SubtitleStyleSettings.Format(subtitleStyle.Position);
+        yield return "--secondary-sub-scale=" + SubtitleStyleSettings.Format(subtitleStyle.SecondaryScale);
+        yield return "--secondary-sub-pos=" + SubtitleStyleSettings.Format(subtitleStyle.SecondaryPosition);
         // 自检：libbluray 的调试位只在 mpv 的 trace 级别才全开，查盘内菜单
         // 的鼠标命中 / 页面切换时用它。
         yield return LibMpvProcess.TraceLibbluray

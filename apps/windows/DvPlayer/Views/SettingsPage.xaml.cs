@@ -16,6 +16,9 @@ namespace DvPlayer.Views;
 public partial class SettingsPage : Page
 {
     private bool _ready;
+
+    /// <summary>字幕样式滑杆正在按设置回填：别把回填当成用户改动。</summary>
+    private bool _syncingSubtitleStyle;
     private bool _updateAutoChecked;
     private bool _checkingUpdate;
     private bool _installingUpdate;
@@ -62,6 +65,14 @@ public partial class SettingsPage : Page
         AppServices.Instance.ConnectionChanged -= OnConnectionChanged;
         AppServices.Instance.ConnectionChanged += OnConnectionChanged;
 
+        // 播放窗是独立窗口：用户可能先在这页停着，再去播放窗改字幕样式。
+        // 回到主窗口时重读一次，避免设置页还显示旧值。
+        if (Window.GetWindow(this) is { } window)
+        {
+            window.Activated -= OnWindowActivated;
+            window.Activated += OnWindowActivated;
+        }
+
         LoadValues();
         RefreshSourceSummary();
         RefreshTraktState();
@@ -81,6 +92,11 @@ public partial class SettingsPage : Page
     {
         AppServices.Instance.ConnectionChanged -= OnConnectionChanged;
 
+        if (Window.GetWindow(this) is { } window)
+        {
+            window.Activated -= OnWindowActivated;
+        }
+
         // 还有没来得及写盘的输入：离开页面前补一次。
         if (_saveTimer.IsEnabled)
         {
@@ -91,6 +107,9 @@ public partial class SettingsPage : Page
 
     private void OnConnectionChanged(object? sender, EventArgs e) =>
         Dispatcher.BeginInvoke(RefreshSourceSummary);
+
+    private void OnWindowActivated(object? sender, EventArgs e) =>
+        RefreshSubtitleStyleFromSettings();
 
     private void LoadValues()
     {
@@ -123,6 +142,7 @@ public partial class SettingsPage : Page
         SelectTag(HdrPeakBox, settings.HdrPeakNits.ToString());
         PlaybackVolumeSlider.Value = Math.Clamp(settings.PlaybackVolume, 0, 100);
         PlaybackVolumeText.Text = $"{(int)Math.Round(PlaybackVolumeSlider.Value)}%";
+        RefreshSubtitleStyleFromSettings();
         LoadVideoAdapters();
 
         DanmakuSwitch.IsChecked = settings.DanmakuEnabled ?? false;
@@ -732,6 +752,112 @@ public partial class SettingsPage : Page
         {
             window.ApplyVolumeFromSettings();
         }
+    }
+
+    /// <summary>
+    /// 字幕字号 / 位置：拖滑块时立刻同步给正在播的窗口，停手再写盘。
+    /// 一次只写触发事件的那个字段——设置页不会监听播放窗的改动，
+    /// 把四个滑杆一起写回会拿旧值覆盖播放窗刚改好的另外三个。
+    /// </summary>
+    private void OnSubtitleStyleSettingChanged(
+        object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        UpdateSubtitleStyleSettingLabels();
+        if (!_ready || _syncingSubtitleStyle)
+        {
+            return;
+        }
+
+        var settings = AppServices.Instance.Settings;
+        if (ReferenceEquals(sender, SubtitleScaleSettingSlider))
+        {
+            settings.SubtitleScale = Math.Clamp(SubtitleScaleSettingSlider.Value, 0.6, 1.6);
+        }
+        else if (ReferenceEquals(sender, SubtitlePositionSettingSlider))
+        {
+            settings.SubtitlePosition = Math.Clamp(SubtitlePositionSettingSlider.Value, 0, 100);
+        }
+        else if (ReferenceEquals(sender, SecondarySubtitleRatioSettingSlider))
+        {
+            settings.SecondarySubtitleRatio =
+                Math.Clamp(SecondarySubtitleRatioSettingSlider.Value, 0.4, 1.2);
+        }
+        else if (ReferenceEquals(sender, SecondarySubtitlePositionSettingSlider))
+        {
+            settings.SecondarySubtitlePosition =
+                Math.Clamp(SecondarySubtitlePositionSettingSlider.Value, 0, 100);
+        }
+        else
+        {
+            return;
+        }
+
+        ScheduleExtraSave();
+        foreach (var window in Application.Current.Windows.OfType<PlayWindow>())
+        {
+            window.ApplySubtitleStyleFromSettings();
+        }
+    }
+
+    /// <summary>用共享设置回填字幕样式滑杆（窗口重新激活时也走这里）。</summary>
+    private void RefreshSubtitleStyleFromSettings()
+    {
+        var settings = AppServices.Instance.Settings;
+
+        _syncingSubtitleStyle = true;
+        try
+        {
+            SubtitleScaleSettingSlider.Value = Math.Clamp(settings.SubtitleScale, 0.6, 1.6);
+            SubtitlePositionSettingSlider.Value = Math.Clamp(settings.SubtitlePosition, 0, 100);
+            SecondarySubtitleRatioSettingSlider.Value =
+                Math.Clamp(settings.SecondarySubtitleRatio, 0.4, 1.2);
+            SecondarySubtitlePositionSettingSlider.Value =
+                Math.Clamp(settings.SecondarySubtitlePosition, 0, 100);
+        }
+        finally
+        {
+            _syncingSubtitleStyle = false;
+        }
+
+        UpdateSubtitleStyleSettingLabels();
+    }
+
+    private void UpdateSubtitleStyleSettingLabels()
+    {
+        if (SubtitleScaleSettingText is null || SubtitlePositionSettingText is null ||
+            SecondarySubtitleRatioSettingText is null ||
+            SecondarySubtitlePositionSettingText is null)
+        {
+            return;
+        }
+
+        SubtitleScaleSettingText.Text =
+            $"{Math.Round(SubtitleScaleSettingSlider.Value * 100)}%";
+        SubtitlePositionSettingText.Text =
+            $"{Math.Round(SubtitlePositionSettingSlider.Value)}";
+        SecondarySubtitleRatioSettingText.Text =
+            $"{Math.Round(SecondarySubtitleRatioSettingSlider.Value * 100)}%";
+        SecondarySubtitlePositionSettingText.Text =
+            $"{Math.Round(SecondarySubtitlePositionSettingSlider.Value)}";
+    }
+
+    /// <summary>恢复默认：主字幕 100% / 100，辅字幕 80% / 90。</summary>
+    private void OnResetSubtitleStyleSettingClick(object sender, RoutedEventArgs e)
+    {
+        var settings = AppServices.Instance.Settings;
+        settings.SubtitleScale = 1;
+        settings.SubtitlePosition = 100;
+        settings.SecondarySubtitleRatio = 0.8;
+        settings.SecondarySubtitlePosition = 90;
+        settings.Save();
+
+        RefreshSubtitleStyleFromSettings();
+        foreach (var window in Application.Current.Windows.OfType<PlayWindow>())
+        {
+            window.ApplySubtitleStyleFromSettings();
+        }
+
+        StatusText.Text = "已保存";
     }
 
     /// <summary>弹幕 / 字幕的文本框：边输入边写回 settings.json，不依赖配色或分段切换。</summary>

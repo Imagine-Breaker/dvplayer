@@ -1650,6 +1650,45 @@ public partial class MainWindow : FluentWindow
                     }
                     break;
 
+                case "substyle" when parts.Length > 1:
+                    // substyle:scale:position:ratio:secondaryPosition
+                    var styleNums = parts[1].Split(':');
+                    if (styleNums.Length >= 4 &&
+                        double.TryParse(styleNums[0], out var subScale) &&
+                        double.TryParse(styleNums[1], out var subPos) &&
+                        double.TryParse(styleNums[2], out var subRatio) &&
+                        double.TryParse(styleNums[3], out var secondaryPos))
+                    {
+                        player.SetSubtitleStyleForShot(subScale, subPos, subRatio, secondaryPos);
+                    }
+                    break;
+
+                case "substylepanel":
+                    player.ShowChromeForShot();
+                    player.ShowSubtitleStyleForShot();
+                    await Task.Delay(900);
+                    UiCapture.Save(player, Path.Combine(dir, "play-substyle.png"));
+                    Trace.Write("substyle panel " + player.DescribeFeatureState());
+                    break;
+
+                case "framesubs":
+                    // 样式改完再截一帧（带字幕渲染），验证字号 / 位置真的跟着变。
+                    player.SaveVideoFrameWithSubsForShot(
+                        Path.Combine(dir, "play-framesubs.png"));
+                    await Task.Delay(1500);
+                    break;
+
+                case "narrowstyle":
+                    // 竖屏 / 窄窗口：字幕样式面板要按窗口夹宽，矮窗口里自己滚动。
+                    player.ResizeForShot(430, 760);
+                    await Task.Delay(700);
+                    player.ShowChromeForShot();
+                    player.ShowSubtitleStyleForShot();
+                    await Task.Delay(900);
+                    UiCapture.Save(player, Path.Combine(dir, "play-substyle-narrow.png"));
+                    Trace.Write("narrow style " + player.DescribeFeatureState());
+                    break;
+
                 case "bilingual-off":
                     Trace.Write(player.ClearSecondarySubtitleForShot());
                     await Task.Delay(800);

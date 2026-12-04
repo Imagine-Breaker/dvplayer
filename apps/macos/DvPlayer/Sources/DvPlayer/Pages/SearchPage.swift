@@ -275,6 +275,10 @@ struct SettingsPage: View {
     /// 主题色改动后 +1，强制色块行重建（选中态靠打勾，不绑 @AppStorage）。
     @State private var accentRevision = 0
 
+    /// 字幕样式落盘防抖：拖动 / 方向键改值只改内存，停手 400ms 再写。
+    @State private var subtitleSaveTask: Task<Void, Never>?
+    @State private var subtitleStyleDirty = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageTitle(text: "设置")
@@ -493,6 +497,51 @@ struct SettingsPage: View {
 
                     SurfaceCard(padding: 18) {
                         VStack(alignment: .leading, spacing: 14) {
+                            SectionTitle(text: "字幕")
+                            Text("字号按原字幕缩放；位置 0 在最上、100 在底部（默认），主字幕默认 100，"
+                                 + "辅字幕默认 90（压在主字幕上方）。辅字幕字号是相对主字幕的比例。")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Theme.faint)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            subtitleSlider(
+                                title: "主字幕字号",
+                                value: subtitleScaleBinding,
+                                range: 0.6...1.6, step: 0.05,
+                                valueText: "\(Int((subtitleScaleBinding.wrappedValue * 100).rounded()))%")
+
+                            subtitleSlider(
+                                title: "主字幕位置",
+                                value: subtitlePositionBinding,
+                                range: 0...100, step: 1,
+                                valueText: "\(Int(subtitlePositionBinding.wrappedValue.rounded()))")
+
+                            Divider().overlay(Theme.line)
+
+                            subtitleSlider(
+                                title: "辅字幕字号",
+                                value: secondarySubtitleRatioBinding,
+                                range: 0.4...1.2, step: 0.05,
+                                valueText: "\(Int((secondarySubtitleRatioBinding.wrappedValue * 100).rounded()))%")
+
+                            subtitleSlider(
+                                title: "辅字幕位置",
+                                value: secondarySubtitlePositionBinding,
+                                range: 0...100, step: 1,
+                                valueText: "\(Int(secondarySubtitlePositionBinding.wrappedValue.rounded()))")
+
+                            HStack {
+                                Spacer()
+                                Button("恢复默认") { resetSubtitleStyle() }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Theme.accentInk)
+                            }
+                        }
+                    }
+
+                    SurfaceCard(padding: 18) {
+                        VStack(alignment: .leading, spacing: 14) {
                             SectionTitle(text: "弹幕（弹弹play）")
                             Text("弹幕凭据已经内置在应用里，不用填任何东西；打开播放页「更多」里的"
                                  + "弹幕开关，会按「剧名 + 集号」自动匹配。")
@@ -656,12 +705,18 @@ struct SettingsPage: View {
         .onChange(of: state.settings.bufferSizeMb) { _ in state.settings.save() }
         .onChange(of: state.settings.hdrPeakNits) { _ in state.settings.save() }
         .onChange(of: state.settings.playerVolume) { _ in state.settings.save() }
+        .onChange(of: state.settings.subtitleScale) { _ in scheduleSubtitleStyleSave() }
+        .onChange(of: state.settings.subtitlePosition) { _ in scheduleSubtitleStyleSave() }
+        .onChange(of: state.settings.secondarySubtitleRatio) { _ in scheduleSubtitleStyleSave() }
+        .onChange(of: state.settings.secondarySubtitlePosition) { _ in scheduleSubtitleStyleSave() }
         // 进设置页自动查一次（有 10 分钟缓存，切页面不会反复打接口）。
         .task {
             if updateState == nil {
                 await checkUpdates(force: false)
             }
         }
+        // 离开设置页：还没等到防抖的样式改动立刻写掉。
+        .onDisappear { flushSubtitleStyleSave() }
     }
 
     // MARK: - 主题色
@@ -859,6 +914,102 @@ struct SettingsPage: View {
         guard let session = PlayerLauncher.shared.current else { return }
         session.setVolume(Double(state.settings.playerVolume ?? 60),
                           revealChrome: false, unmute: false)
+    }
+
+    // MARK: - 字幕样式
+
+    /// 和滑杆 / 播放窗一致的范围：手改配置里的超范围值按这里夹回来，
+    /// 标签显示的就是真正生效的值。
+    private static func clamp(_ value: Double, _ lower: Double, _ upper: Double) -> Double {
+        Swift.min(upper, Swift.max(lower, value))
+    }
+
+    private var subtitleScaleBinding: Binding<Double> {
+        Binding(
+            get: { Self.clamp(state.settings.subtitleScale ?? 1, 0.6, 1.6) },
+            set: { value in
+                state.settings.subtitleScale = value
+                PlayerLauncher.shared.current?.setSubtitleScale(value)
+            })
+    }
+
+    private var subtitlePositionBinding: Binding<Double> {
+        Binding(
+            get: { Self.clamp(state.settings.subtitlePosition ?? 100, 0, 100) },
+            set: { value in
+                state.settings.subtitlePosition = value
+                PlayerLauncher.shared.current?.setSubtitlePosition(value)
+            })
+    }
+
+    private var secondarySubtitleRatioBinding: Binding<Double> {
+        Binding(
+            get: { Self.clamp(state.settings.secondarySubtitleRatio ?? 0.8, 0.4, 1.2) },
+            set: { value in
+                state.settings.secondarySubtitleRatio = value
+                PlayerLauncher.shared.current?.setSecondarySubtitleRatio(value)
+            })
+    }
+
+    private var secondarySubtitlePositionBinding: Binding<Double> {
+        Binding(
+            get: { Self.clamp(state.settings.secondarySubtitlePosition ?? 90, 0, 100) },
+            set: { value in
+                state.settings.secondarySubtitlePosition = value
+                PlayerLauncher.shared.current?.setSecondarySubtitlePosition(value)
+            })
+    }
+
+    /// 恢复默认：和播放页「字幕样式 → 恢复默认」一致。
+    private func resetSubtitleStyle() {
+        state.settings.subtitleScale = 1
+        state.settings.subtitlePosition = 100
+        state.settings.secondarySubtitleRatio = 0.8
+        state.settings.secondarySubtitlePosition = 90
+        state.settings.save()
+        PlayerLauncher.shared.current?.resetSubtitleStyle()
+    }
+
+    private func subtitleSlider(title: String, value: Binding<Double>,
+                                range: ClosedRange<Double>, step: Double,
+                                valueText: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                Text(valueText)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .foregroundStyle(Theme.faint)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(width: 54, alignment: .trailing)
+            }
+            Slider(value: value, in: range, step: step)
+                .tint(Theme.accent)
+        }
+    }
+
+    /// 改字幕样式后 400ms 落盘：拖动时的连续刻度合并成一次写，
+    /// 也覆盖方向键这类不经过 `onEditingChanged` 的输入。
+    private func scheduleSubtitleStyleSave() {
+        subtitleStyleDirty = true
+        subtitleSaveTask?.cancel()
+        subtitleSaveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            subtitleStyleDirty = false
+            state.settings.save()
+        }
+    }
+
+    /// 离开设置页：还没等到防抖的改动立刻写掉。
+    private func flushSubtitleStyleSave() {
+        subtitleSaveTask?.cancel()
+        subtitleSaveTask = nil
+        guard subtitleStyleDirty else { return }
+        subtitleStyleDirty = false
+        state.settings.save()
     }
 
     // MARK: - HDR 亮度参考
