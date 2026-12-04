@@ -5,25 +5,31 @@ using System.Linq;
 namespace DvPlayer.Views;
 
 /// <summary>
-/// 快捷选集区间计算。按季分别分段，每段 <see cref="DefaultSize"/> 集；
-/// 绝不把多季的集数合在一起算，也不给不足一段的季显示区间。
+/// 快捷选集区间计算。按季分别分段，每段大约 <see cref="PreferredSize"/> 集；
+/// 绝不把多季的集数合在一起算。不足 <see cref="MinEpisodesToSplit"/> 集的季不分段；
+/// 够长时每季至少切 <see cref="MinSegments"/> 段、最多 <see cref="MaxSegments"/> 段，
+/// 长季不会铺满一屏。
 ///
 /// 纯函数，方便脱离界面构造用例验证。
 /// </summary>
 internal static class EpisodeRanges
 {
-    public const int DefaultSize = 100;
+    /// <summary>少于这么多集的季不铺区间，直接看整行更省事。</summary>
+    public const int MinEpisodesToSplit = 20;
+
+    /// <summary>每段大约多少集：一段差不多一屏，超过就多切一段。</summary>
+    public const int PreferredSize = 100;
+
+    /// <summary>够长（≥ <see cref="MinEpisodesToSplit"/> 集）的季至少切几段。</summary>
+    public const int MinSegments = 3;
+
+    /// <summary>每季最多切几段（再长的季也不铺满整屏）。</summary>
+    public const int MaxSegments = 10;
 
     /// <param name="episodes">(季号, 本季集号) 序列，可乱序、可重复。</param>
-    /// <param name="size">每段几集。</param>
     public static IReadOnlyList<EpisodeRange> Build(
-        IEnumerable<(int Season, int Episode)> episodes, int size = DefaultSize)
+        IEnumerable<(int Season, int Episode)> episodes)
     {
-        if (size <= 0)
-        {
-            return Array.Empty<EpisodeRange>();
-        }
-
         var ranges = new List<EpisodeRange>();
 
         foreach (var group in episodes
@@ -42,16 +48,29 @@ internal static class EpisodeRanges
                 continue;
             }
 
-            // 整季装得下一段就没有跳转价值（正好 100 集也不显示）。
+            // 段数按去重后的实际集数算，不足 20 集不分段。
             var max = numbers[^1];
-            if (max <= size)
+            var count = numbers.Count;
+            if (count < MinEpisodesToSplit)
             {
                 continue;
             }
 
-            for (var from = 1; from <= max; from += size)
+            // 集号一般从 1 起；遇到绝对编号（101–120 这种）就从第一个集号开始切，
+            // 标签才不会写成一段根本不存在的号。
+            var first = numbers[0];
+            var last = max;
+            var segments = SegmentCount(count);
+            for (var i = 0; i < segments; i++)
             {
-                var to = Math.Min(from + size - 1, max);
+                // 用比例切边界，除不尽时把零头摊到各段，段数不会少。
+                var from = (int)((long)first + (long)(last - first + 1) * i / segments);
+                var to = (int)((long)first + (long)(last - first + 1) * (i + 1) / segments) - 1;
+                if (from > to)
+                {
+                    continue;
+                }
+
                 if (numbers.Any(n => n >= from && n <= to))
                 {
                     ranges.Add(new EpisodeRange(group.Key, from, to));
@@ -60,6 +79,21 @@ internal static class EpisodeRanges
         }
 
         return ranges;
+    }
+
+    /// <summary>
+    /// 按本季集数决定切几段：约每 <see cref="PreferredSize"/> 集一段，
+    /// 再夹到 <see cref="MinSegments"/>–<see cref="MaxSegments"/> 之间。
+    /// </summary>
+    public static int SegmentCount(int episodeCount)
+    {
+        if (episodeCount <= 0)
+        {
+            return 0;
+        }
+
+        var segments = (int)Math.Ceiling(episodeCount / (double)PreferredSize);
+        return Math.Clamp(segments, MinSegments, MaxSegments);
     }
 }
 

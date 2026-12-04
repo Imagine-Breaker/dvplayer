@@ -28,8 +28,12 @@ public partial class SeriesPage : Page
     /// <summary>集列表一页取多少集。飞牛 `/item/list` 基本随 page_size 线性变慢。</summary>
     private const int EpisodePageSize = 80;
 
-    private readonly string _itemId;
+    /// <summary>详情对应的条目 id；从「继续观看」进来时可能是季，加载前会上溯成整部剧。</summary>
+    private string _itemId;
     private readonly int _initialSeason;
+    /// <summary>上溯前的季 id：切到整部剧后用它选中用户正在看的那一季。</summary>
+    private string? _parentSeasonId;
+    private bool _parentResolved;
     /// <summary>首页 / 观看记录带来的那一集，进来优先选中它；匹配到后清空。</summary>
     private string? _resumeItemId;
     /// <summary>整部剧跨季连续列表；Emby 递归一次取全，其它源退回一季一页。</summary>
@@ -184,6 +188,20 @@ public partial class SeriesPage : Page
             ? JumpToRangeAsync(chip)
             : Task.CompletedTask;
 
+    /// <summary>截图巡检用：把选集行滚到某一季某一集（跨季边界核对用）。</summary>
+    public bool JumpToEpisodeForShot(int season, int episode)
+    {
+        var tile = _episodeTiles.FirstOrDefault(t =>
+            t.SeasonNumber == season && t.EpisodeNumber == episode);
+        if (tile is null)
+        {
+            return false;
+        }
+
+        ScrollEpisodeRowTo(tile.Number);
+        return true;
+    }
+
     /// <summary>截图巡检用：取第 N 个有 id 的演职人员（默认第一个）。</summary>
     public (string Id, string Name)? FirstPersonForShot(int index = 0)
     {
@@ -272,21 +290,42 @@ public partial class SeriesPage : Page
         var core = AppServices.Instance.Core;
         if (core is null)
         {
+            LoadingText.Visibility = Visibility.Collapsed;
             StatusText.Text = "未连接媒体源。";
             return;
         }
 
+        LoadingText.Visibility = Visibility.Visible;
+
         // 两分钟内回到同一部片：上次的结果直接用，不再等 /item/list。
         if (DetailCache.Get(_itemId) is { } cached)
         {
-            Trace.Write($"detail cache hit id={_itemId}");
-            await ApplySnapshotAsync(cached).ConfigureAwait(true);
-            _ = LoadSourcesAsync();
-            _ = LoadTraktProgressAsync();
-            return;
+            // 缓存里可能是「季」（以前从记录点进来存下的）：同样要上溯。
+            if (await TryResolveSeriesAsync(core, cached.Detail).ConfigureAwait(true))
+            {
+                await LoadDetailPageAsync(_parentSeasonId).ConfigureAwait(true);
+                return;
+            }
+
+            // 入口要的是另一季，缓存里却是这一季的集：不能拿来铺，重新拉。
+            if (!cached.CrossSeason &&
+                preferredSeasonId is { Length: > 0 } wanted &&
+                cached.SeasonId != wanted)
+            {
+                Trace.Write($"detail cache season mismatch id={_itemId} " +
+                            $"want={wanted} have={cached.SeasonId}");
+            }
+            else
+            {
+                Trace.Write($"detail cache hit id={_itemId}");
+                await ApplySnapshotAsync(cached, preferredSeasonId).ConfigureAwait(true);
+                _ = LoadSourcesAsync();
+                _ = LoadTraktProgressAsync();
+                return;
+            }
         }
 
-        StatusText.Text = "正在读取…";
+        StatusText.Text = string.Empty;
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var detail = await Task.Run(() => core.ItemDetail(_itemId)).ConfigureAwait(true);
@@ -294,6 +333,15 @@ public partial class SeriesPage : Page
         if (detail.Ok)
         {
             _detail = detail.Data;
+        }
+
+        // 「继续观看」的记录只有季 id（飞牛只给 parent_guid），进到的是季详情：
+        // 和搜索进剧集详情对不上（没有季切换条、不跨季合并）。上溯到整部剧，
+        // 并把这一季作为默认选中项，行为就和从搜索点进来一致了。
+        if (detail.Ok && await TryResolveSeriesAsync(core, detail.Data).ConfigureAwait(true))
+        {
+            await LoadDetailPageAsync(_parentSeasonId).ConfigureAwait(true);
+            return;
         }
 
         // 详情一到就先铺头部：背景图、标题、按钮不用等下面那两次 /item/list。
@@ -408,8 +456,64 @@ public partial class SeriesPage : Page
         }
     }
 
+    /// <summary>
+    /// 「继续观看」的记录只有季 id（飞牛只给 parent_guid），进到的是季详情；
+    /// 搜索进来的是剧集详情，两者本该一致。这里把季上溯成整部剧，并把这一季
+    /// 记下来当作默认选中项。只在第一次进来时做，避免来回重入。
+    /// </summary>
+    private async Task<bool> TryResolveSeriesAsync(MediaCore core, MediaDetailDto? detail)
+    {
+        if (_parentResolved)
+        {
+            return false;
+        }
+
+        var kind = detail?.Kind?.ToLowerInvariant();
+        if (kind is not ("season" or "episode"))
+        {
+            // 本来就是剧 / 电影 / 目录：不用再试。
+            _parentResolved = true;
+            return false;
+        }
+
+        var parent = detail?.ParentId;
+        if (string.IsNullOrWhiteSpace(parent) || parent == _itemId)
+        {
+            return false;
+        }
+
+        // 只有父级真的是剧集才切：单集的父级是季，再上溯一层才到剧。
+        var parentDetail = await Task.Run(() => core.ItemDetail(parent!)).ConfigureAwait(true);
+        if (!parentDetail.Ok || parentDetail.Data is not { } resolved)
+        {
+            // 父级临时查不到：先不置位，下次刷新还能再试。
+            return false;
+        }
+
+        var parentKind = resolved.Kind?.ToLowerInvariant();
+        if (parentKind is "season" && resolved.ParentId is { Length: > 0 } seriesId)
+        {
+            _parentResolved = true;
+            _parentSeasonId = parent;
+            _itemId = seriesId;
+            Trace.Write($"detail up {kind} {parent} -> series {seriesId}");
+            return true;
+        }
+        if (parentKind is "series" or "tv" or "folder")
+        {
+            // 季详情：上溯后选中原来那一季；单集直接挂剧时没有季。
+            _parentResolved = true;
+            _parentSeasonId = kind == "season" ? _itemId : null;
+            _itemId = parent!;
+            Trace.Write($"detail up {kind} -> {parentKind} {parent}");
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>缓存命中：把上次的详情、演职、季、集直接铺回去。</summary>
-    private async Task ApplySnapshotAsync(DetailSnapshot snapshot)
+    private async Task ApplySnapshotAsync(DetailSnapshot snapshot, string? preferredSeasonId = null)
     {
         _episodesError = null;
         _detail = snapshot.Detail;
@@ -417,12 +521,21 @@ public partial class SeriesPage : Page
         _localEpisodeCount = snapshot.LocalEpisodeCount;
         _crossSeason = snapshot.CrossSeason;
         _episodesAreFlat = snapshot.Seasons.Count == 0;
-        _episodesParentId = snapshot.CrossSeason ? _itemId : snapshot.SeasonId ?? _itemId;
 
+        var seasonId = snapshot.SeasonId;
         if (snapshot.Seasons.Count > 0)
         {
-            var start = Math.Max(0, snapshot.Seasons.FindIndex(s => s.Id == snapshot.SeasonId));
-            _currentSeasonId = snapshot.SeasonId ?? snapshot.Seasons[start].Id;
+            // 入口带来的季优先；没有就用缓存里上次停的那一季。
+            var start = preferredSeasonId is { Length: > 0 } wanted
+                ? snapshot.Seasons.FindIndex(s => s.Id == wanted)
+                : -1;
+            if (start < 0)
+            {
+                start = Math.Max(0, snapshot.Seasons.FindIndex(s => s.Id == snapshot.SeasonId));
+            }
+
+            seasonId = snapshot.Seasons[start].Id;
+            _currentSeasonId = seasonId;
             _seasonItems = snapshot.Seasons;
             _seasons = snapshot.Seasons
                 .Select((s, i) => new SeasonChip(
@@ -433,6 +546,8 @@ public partial class SeriesPage : Page
                 .ToList();
             UpdateSeasonPicker();
         }
+
+        _episodesParentId = snapshot.CrossSeason ? _itemId : seasonId ?? _itemId;
 
         RenderHeader();
         ApplyPeople(snapshot.People);
@@ -456,7 +571,7 @@ public partial class SeriesPage : Page
 
         _currentSeasonId = seasonId;
         _crossSeason = false;
-        StatusText.Text = "正在读取…";
+        LoadingText.Visibility = Visibility.Visible;
         await LoadEpisodesAsync(seasonId).ConfigureAwait(true);
     }
 
@@ -588,12 +703,15 @@ public partial class SeriesPage : Page
         catch (Exception ex)
         {
             Trace.Write($"render episodes err {ex}");
+            LoadingText.Visibility = Visibility.Collapsed;
             StatusText.Text = "读取剧集失败：" + ex.Message;
         }
     }
 
     private async Task RenderEpisodesCoreAsync(List<MediaItemDto> items, int total)
     {
+        // 集列表一到，剧集区的「正在读取…」就该让位给内容。
+        LoadingText.Visibility = Visibility.Collapsed;
         _episodeItems = items.ToList();
         _episodeTotal = Math.Max(total, _episodeItems.Count);
         _episodeTiles.Clear();
@@ -704,7 +822,13 @@ public partial class SeriesPage : Page
         }
     }
 
-    /// <summary>按集号插到正确位置；服务器漏集号时用没被占用的最小号码补。</summary>
+    /// <summary>
+    /// 按「季 → 集号」排到正确位置；服务器漏集号时用没被占用的最小号码补。
+    ///
+    /// 不能只比集号：没刮出「季」这一层时（Emby 里 Series 直接挂 804 个 Episode），
+    /// 每季的第 1 集集号都是 1，只按集号排就会变成 S1E01、S2E01、S3E01…
+    /// 所以顺序键是（季号, 集号）两段，行内序号 Number 最后统一重排。
+    /// </summary>
     private List<EpisodeTile> AddEpisodeTiles(List<MediaItemDto> items)
     {
         var fresh = new List<EpisodeTile>();
@@ -718,7 +842,6 @@ public partial class SeriesPage : Page
 
             var season = item.SeasonNumber ?? CurrentSeasonNumber();
             var episode = EpisodeNumberOf(item);
-            int number;
             string badge;
 
             if (_crossSeason)
@@ -732,7 +855,6 @@ public partial class SeriesPage : Page
                         .Max() + 1;
                 }
 
-                number = _episodeTiles.Count + 1;
                 badge = season > 0 ? $"S{season}E{episode:00}" : $"E{episode:00}";
             }
             else
@@ -747,15 +869,13 @@ public partial class SeriesPage : Page
                     episode = candidate;
                 }
 
-                number = episode.Value;
-                _episodeNumbers.Add(number);
-                badge = season > 0 ? $"S{season}E{number:00}" : $"E{number:00}";
+                _episodeNumbers.Add(episode.Value);
+                badge = season > 0 ? $"S{season}E{episode:00}" : $"E{episode:00}";
             }
 
             var localEpisode = episode.Value;
             var tile = new EpisodeTile
             {
-                Number = number,
                 SeasonNumber = season,
                 EpisodeNumber = localEpisode,
                 Id = item.Id,
@@ -776,24 +896,31 @@ public partial class SeriesPage : Page
             };
             tile.UseGradient(tile.Id + tile.Title);
 
-            if (_crossSeason)
+            // 插到（季, 集）该在的位置。补页时新集可能落在任何一段，
+            // 只追加会把 S2 的集排到 S1 后面去。
+            var index = _episodeTiles.Count;
+            while (index > 0 && CompareEpisodes(_episodeTiles[index - 1], tile) > 0)
             {
-                // 服务器已按季 → 集号排好，直接追加，全剧序号自然递增。
-                _episodeTiles.Add(tile);
+                index--;
             }
-            else
-            {
-                var index = _episodeTiles.Count;
-                while (index > 0 && _episodeTiles[index - 1].Number > number)
-                {
-                    index--;
-                }
-                _episodeTiles.Insert(index, tile);
-            }
+            _episodeTiles.Insert(index, tile);
             fresh.Add(tile);
         }
 
+        // 序号按插入后的真实顺序重排：跨季时它就是全剧序号。
+        for (var i = 0; i < _episodeTiles.Count; i++)
+        {
+            _episodeTiles[i].Number = i + 1;
+        }
+
         return fresh;
+    }
+
+    /// <summary>选集行排序键：季号在前、集号在后；没季号的目录按 0 处理。</summary>
+    private static int CompareEpisodes(EpisodeTile left, EpisodeTile right)
+    {
+        var bySeason = left.SeasonNumber.CompareTo(right.SeasonNumber);
+        return bySeason != 0 ? bySeason : left.EpisodeNumber.CompareTo(right.EpisodeNumber);
     }
 
     /// <summary>后台补的一页：只加新卡片，不整表重建。</summary>
@@ -803,18 +930,22 @@ public partial class SeriesPage : Page
         _episodeTotal = Math.Max(_episodeTotal, _episodeItems.Count);
 
         var fresh = AddEpisodeTiles(items);
-        EpisodeCountText.Text = $"{_episodeTotal} 集";
+        EpisodeCountText.Text = _crossSeason
+            ? $"共 {_episodeTotal} 集"
+            : $"{_episodeTotal} 集";
         BuildRangeChips();
         Trace.Write($"episodes append n={fresh.Count} rows={_episodeTiles.Count}/{_episodeTotal}");
 
         // 首页 / 记录带来的那一集可能正好落在后面这页里，找到就优先。
         EpisodeTile? resume = null;
+        var foundRequested = false;
         if (_resumeItemId is { Length: > 0 } wanted)
         {
             resume = _episodeTiles.FirstOrDefault(t => t.Id == wanted);
             if (resume is not null)
             {
                 _resumeItemId = null;
+                foundRequested = true;
             }
         }
 
@@ -839,17 +970,22 @@ public partial class SeriesPage : Page
             }
             BuildRangeChips();
             UpdatePlayButton();
+            // 入口点名的那一集晚到：即使首屏已经按别的续播点滚过一次，也要滚到它。
+            if (foundRequested)
+            {
+                _didAutoScrollResume = false;
+            }
             AutoScrollToResume();
         }
 
         await Task.WhenAll(fresh.Select(t => t.ApplyPosterAsync(t.PosterPath)));
     }
 
-    // —— 快捷选集：每季单独按 100 集一段，不跨季累加 ——
+    // —— 快捷选集：不足 20 集不分段；够长时每季按集数动态切 3–10 段，不跨季累加 ——
 
     /// <summary>
-    /// 只有某一季超过 100 集才铺区间；每个区间都用本季集号，
-    /// 不把上一季的集数加进来。49 集这种两季都不足 100 的剧直接隐藏。
+    /// 本季不足 20 集不铺区间；够长时按集数决定段数：约 100 集一段，
+    /// 最少 3 段、最多 10 段。每个区间都用本季集号，不把上一季的集数加进来。
     /// </summary>
     private void BuildRangeChips()
     {
@@ -909,6 +1045,7 @@ public partial class SeriesPage : Page
         while (target is null && _episodesParentId == parentId &&
                _episodeTiles.Count < _episodeTotal)
         {
+            var before = _episodeTiles.Count;
             StatusText.Text = $"正在加载 {chip.Title}…";
             var need = Math.Min(_episodeTotal, _episodeTiles.Count + EpisodePageSize);
             await EnsureEpisodesAsync(parentId, need).ConfigureAwait(true);
@@ -919,6 +1056,12 @@ public partial class SeriesPage : Page
 
             target = _episodeTiles.FirstOrDefault(t =>
                 t.SeasonNumber == chip.SeasonNumber && t.EpisodeNumber >= chip.From);
+
+            // 服务器 total 偏大 / 返回重复页时 tiles 不再增长，别原地空转。
+            if (target is null && _episodeTiles.Count == before)
+            {
+                break;
+            }
         }
 
         StatusText.Text = string.Empty;
@@ -1215,9 +1358,12 @@ public partial class SeriesPage : Page
         var isSeries = kind is "series" or "tv" or "season" or "folder";
 
         // 飞牛的播放源不给片长（duration=0）：电影退到详情，剧集退到当前集。
+        // 按季号 + 集号认集：Number 是全剧行号，和 _resumeEpisode 不是一个东西。
         if (duration <= 0 && isSeries && _resumeEpisode > 0)
         {
-            duration = _episodeTiles.FirstOrDefault(t => t.Number == _resumeEpisode)
+            duration = _episodeTiles.FirstOrDefault(t =>
+                    t.EpisodeNumber == _resumeEpisode &&
+                    (_resumeSeason <= 0 || t.SeasonNumber == _resumeSeason))
                 ?.RuntimeSeconds ?? 0;
         }
         if (duration <= 0)
@@ -1935,12 +2081,19 @@ public partial class SeriesPage : Page
             StatusText.Text = $"正在加载{chip.Title}…";
             while (ordinal <= 0 && _episodeTiles.Count < _episodeTotal)
             {
+                var before = _episodeTiles.Count;
                 var need = Math.Min(_episodeTotal, _episodeTiles.Count + EpisodePageSize);
                 await EnsureEpisodesAsync(_itemId, need).ConfigureAwait(true);
                 ordinal = FirstOrdinalOfSeason(chip.SeasonNumber);
                 if (_episodesParentId != _itemId)
                 {
                     return;
+                }
+
+                // 服务器 total 偏大 / 返回重复页时 tiles 不再增长，别原地空转。
+                if (ordinal <= 0 && _episodeTiles.Count == before)
+                {
+                    break;
                 }
             }
 
@@ -2985,7 +3138,8 @@ public partial class SeriesPage : Page
             }
         }
 
-        public int Number { get; init; }
+        /// <summary>在整行里的序号（1 起）：滚动、跳段都按它定位。</summary>
+        public int Number { get; set; }
         /// <summary>这一集自己的季号（0 表示未分季目录）。</summary>
         public int SeasonNumber { get; init; }
         /// <summary>这一集在本季里的集号；标题和续播显示用。</summary>

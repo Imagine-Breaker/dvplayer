@@ -767,7 +767,9 @@ public sealed record MediaDetailDto(
     bool? IsWatched,
     /// <summary>外部库 id（Emby / Jellyfin 的 ProviderIds）：Trakt 精确匹配、详情页链接用。</summary>
     string? TmdbId,
-    string? ImdbId);
+    string? ImdbId,
+    /// <summary>上一级条目 id：季 → 剧集。播放记录只带季 id 时靠它上溯整部剧。</summary>
+    string? ParentId);
 
 public sealed record PersonDto(
     string Id,
