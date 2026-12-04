@@ -300,6 +300,8 @@ data class MediaDetail(
     /** 「继续观看」该播哪个条目（剧集里是某一集）。 */
     val playItemId: String? = null,
     val singleChildId: String? = null,
+    /** 上一级条目：季 → 整部剧，单集 → 季。详情页靠它上溯到多季。 */
+    val parentId: String? = null,
     val isFavorite: Boolean? = null,
     val isWatched: Boolean? = null,
     val tmdbId: String? = null,

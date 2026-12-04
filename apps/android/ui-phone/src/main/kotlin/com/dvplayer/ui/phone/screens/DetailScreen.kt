@@ -81,6 +81,7 @@ import com.dvplayer.ui.phone.data.PhoneRepository
 import com.dvplayer.ui.phone.data.PlaybackEvents
 import com.dvplayer.ui.phone.data.TrackLabels
 import com.dvplayer.ui.phone.data.TrackPrefs
+import com.dvplayer.ui.phone.ui.DvPill
 import com.dvplayer.ui.phone.ui.HeroBackdrop
 import com.dvplayer.ui.phone.ui.runtimeLabel
 import com.dvplayer.ui.phone.ui.cleanTitle
@@ -126,6 +127,14 @@ private fun DetailBody(
     var watched by remember(itemId) { mutableStateOf(false) }
     var error by remember(itemId) { mutableStateOf<String?>(null) }
     var episodes by remember(itemId) { mutableStateOf<List<MediaItem>>(emptyList()) }
+    // 季 / 多季：继续观看只带季 id，详情页上溯到整部剧后显示季切换条。
+    var seasons by remember(itemId) { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var selectedSeasonId by remember(itemId) { mutableStateOf<String?>(null) }
+    // 上溯时记下入口那一季，整部剧加载出来后默认选中它。
+    var pendingSeasonId by remember(itemId) { mutableStateOf<String?>(null) }
+    var resolvedId by remember(itemId) { mutableStateOf<String?>(null) }
+    // 用户点季切换时 +1：effect 重跑，详情 / 演职员 / 媒体信息都按当前季重取。
+    var seasonTick by remember { mutableIntStateOf(0) }
     var people by remember(itemId) { mutableStateOf<List<Person>>(emptyList()) }
     var mediaInfo by remember(itemId) { mutableStateOf<MediaInfo?>(null) }
     // 详情页选的音轨 / 字幕：存进 TrackPrefs，播放页起播时自动应用。
@@ -146,59 +155,86 @@ private fun DetailBody(
     // 快照。每 +1 就重取一次，让「播放 第 22 集 01:30」跟上真实进度
     // （对齐桌面版的 dvPlayerPlaybackClosed → DetailCache.drop + load()）。
     val playbackRevision by PlaybackEvents.revision.collectAsState()
+    // 上溯后的 id：从季 / 单集进来时收藏、播放、资源都按整部剧走。
+    val effectiveId = resolvedId ?: itemId
 
-    LaunchedEffect(itemId, playbackRevision) {
-        runCatching { repo.detail(itemId) }
-            .onSuccess { d ->
-                detail = d
-                favorite = d.isFavorite == true
-                watched = d.isWatched == true
-
-                // 选集：剧集先拿季，再拿这一季的集；单季（singleChildId）少走一步。
-                // 每次都重取：播放结束后集的 progress 变了，续播集要跟着换。
-                runCatching {
-                    val first = d.singleChildId ?: d.id
-                    val kids = repo.children(first, pageSize = 200).items
-                    if (kids.any { it.kind == "season" }) {
-                        val season = kids.first()
-                        repo.children(season.id, pageSize = 500).items
-                    } else {
-                        kids
-                    }
-                }.onSuccess {
-                    // 按集号升序：接口多半按「最近添加」倒序给，直接摆出来是 E13、E12…
-                    episodes = it
-                        .filter { ep -> ep.kind == "episode" || ep.isPlayable }
-                        .sortedBy { ep -> ep.episodeNumber ?: Int.MAX_VALUE }
+    LaunchedEffect(itemId, playbackRevision, seasonTick) {
+        runCatching {
+            // 要按上溯后的剧 id 重取：换季时不能退回入口那一季的单季详情。
+            var d = repo.detail(effectiveId)
+            // 季 / 单集上溯到整部剧：继续观看的记录只带季 id，不上溯就只有一季，
+            // 没有季切换条（桌面端优化前也是这样）。
+            if (resolvedId == null) {
+                resolveSeries(repo, d, itemId)?.let { (seriesId, seasonId) ->
+                    resolvedId = seriesId
+                    if (pendingSeasonId == null) pendingSeasonId = seasonId
+                    d = repo.detail(seriesId)
                 }
-
-                // 演职人员：源不支持时返回空表，不弹错。
-                people = repo.people(d.id)
-
-                // 媒体信息走源的真实轨道接口（视频/音频/字幕），不再用详情里那几个摘要字段拼。
-                val info = repo.mediaInfo(d.playItemId ?: d.id)
-                mediaInfo = info
-                // 有字幕就默认选中文：没手动选过时按「简体 → 繁体 → 任意中文 →
-                // 服务器默认」挑一条（和桌面版 TrackPrefs.resolveSubtitle 一致）。
-                // 只改界面上的选中态，不写回 TrackPrefs——用户没表态，换一部片
-                // 还要按同一规则重新挑，不能把这部片的下标粘到下一部片上。
-                if (info != null) {
-                    subtitleChoice = TrackLabels.resolveSubtitle(
-                        saved = TrackPrefs.subtitleIndex(context),
-                        subtitles = info.subtitles,
-                    )
-                }
-
-                // 续播点：剧集看有进度的那一集，电影看自己的播放记录。
-                val records = runCatching { repo.records() }.getOrDefault(emptyList())
-                val resumeEp = episodes.firstOrNull { it.progress > 0.01 && it.progress < 0.995 }
-                val record = resumeEp?.let { ep -> records.firstOrNull { it.itemId == ep.id } }
-                    ?: records.firstOrNull { it.itemId == itemId }
-                    ?: records.firstOrNull { it.itemId == d.playItemId }
-                resumeSeconds = record?.positionSeconds?.toInt() ?: 0
-                resumeEpisode = resumeEp?.episodeNumber
-                resumeEpisodeId = resumeEp?.id
             }
+            d
+        }.onSuccess { d ->
+            error = null
+            detail = d
+            favorite = d.isFavorite == true
+            watched = d.isWatched == true
+
+            // 选集：先列季，再拿选中那一季的集；单季（singleChildId）少走一步。
+            // 每次都重取：播放结束后集的 progress 变了，续播集要跟着换。
+            val kids = runCatching {
+                repo.children(d.singleChildId ?: d.id, pageSize = 200).items
+            }.getOrDefault(emptyList())
+            if (kids.any { it.kind == "season" }) {
+                // 多季：按季号排，默认停在入口那一季（从继续观看进来时是 S02）。
+                val sorted = kids.sortedBy { it.seasonNumber ?: 0 }
+                seasons = sorted
+                val chosen = selectedSeasonId?.takeIf { id -> sorted.any { it.id == id } }
+                    ?: pendingSeasonId?.takeIf { id -> sorted.any { it.id == id } }
+                    ?: sorted.firstOrNull()?.id
+                selectedSeasonId = chosen
+                pendingSeasonId = null
+                didAutoJumpEpisode = false
+                episodes = chosen?.let { id ->
+                    runCatching { repo.children(id, pageSize = 500) }.getOrNull()?.items.orEmpty()
+                } ?: emptyList()
+            } else {
+                seasons = emptyList()
+                selectedSeasonId = null
+                pendingSeasonId = null
+                episodes = kids
+            }
+            // 按集号升序：接口多半按「最近添加」倒序给，直接摆出来是 E13、E12…
+            episodes = episodes
+                .filter { ep -> ep.kind == "episode" || ep.isPlayable }
+                .sortedBy { ep -> ep.episodeNumber ?: Int.MAX_VALUE }
+
+            // 续播点：剧集看有进度的那一集，电影看自己的播放记录。
+            // 放在媒体信息之前，这样音轨 / 字幕也按当前季的播放目标取。
+            val records = runCatching { repo.records() }.getOrDefault(emptyList())
+            val resumeEp = episodes.firstOrNull { it.progress > 0.01 && it.progress < 0.995 }
+            val record = resumeEp?.let { ep -> records.firstOrNull { it.itemId == ep.id } }
+                ?: records.firstOrNull { it.itemId == effectiveId }
+                ?: records.firstOrNull { it.itemId == d.playItemId }
+            resumeSeconds = record?.positionSeconds?.toInt() ?: 0
+            resumeEpisode = resumeEp?.episodeNumber
+            resumeEpisodeId = resumeEp?.id
+
+            // 演职人员：源不支持时返回空表，不弹错。
+            people = repo.people(d.id)
+
+            // 媒体信息按当前季的播放目标取：切季后音轨 / 字幕要跟着当前季。
+            val info = repo.mediaInfo(resumeEpisodeId ?: episodes.firstOrNull()?.id ?: d.playItemId ?: d.id)
+            mediaInfo = info
+            // 有字幕就默认选中文：没手动选过时按「简体 → 繁体 → 任意中文 →
+            // 服务器默认」挑一条（和桌面版 TrackPrefs.resolveSubtitle 一致）。
+            // 只改界面上的选中态，不写回 TrackPrefs——用户没表态，换一部片
+            // 还要按同一规则重新挑，不能把这部片的下标粘到下一部片上。
+            if (info != null) {
+                subtitleChoice = TrackLabels.resolveSubtitle(
+                    saved = TrackPrefs.subtitleIndex(context),
+                    subtitles = info.subtitles,
+                )
+            }
+        }
             .onFailure { error = it.message }
     }
 
@@ -241,7 +277,12 @@ private fun DetailBody(
     val sheetTop = if (twoColumn) 0.dp else (textTopPadding - 8.dp - sheetOverlap).coerceAtLeast(0.dp)
 
     val d = detail
-    val playTarget = d?.playItemId ?: d?.singleChildId ?: itemId
+    // 播放按钮要指当前季：切到 S02 后不能还去播入口记录那一集（d.playItemId）。
+    val playTarget = resumeEpisodeId
+        ?: episodes.firstOrNull()?.id
+        ?: d?.playItemId
+        ?: d?.singleChildId
+        ?: effectiveId
 
     Box(modifier = Modifier.fillMaxSize().background(p.background)) {
         Column(
@@ -404,7 +445,9 @@ private fun DetailBody(
                                     }
                                     PlayPill(
                                         text = playLabel,
-                                        onClick = { onPlay(playTarget, itemId) },
+                                        // 播放器第二个参数用来列同一季的选集：传当前季 id，
+                                        // 传整部剧 id 会让它永远取第一季（下一集 / 高亮都会坏）。
+                                        onClick = { onPlay(playTarget, selectedSeasonId ?: effectiveId) },
                                         modifier = Modifier
                                             .align(Alignment.CenterHorizontally)
                                             .padding(top = 16.dp),
@@ -432,7 +475,7 @@ private fun DetailBody(
                                                 val next = !favorite
                                                 favorite = next
                                                 scope.launch {
-                                                    runCatching { repo.setFavorite(itemId, next) }.onFailure { err ->
+                                                    runCatching { repo.setFavorite(effectiveId, next) }.onFailure { err ->
                                                         favorite = !next
                                                         Toast.makeText(context, err.message ?: "收藏失败", Toast.LENGTH_SHORT).show()
                                                     }
@@ -448,7 +491,7 @@ private fun DetailBody(
                                                 val next = !watched
                                                 watched = next
                                                 scope.launch {
-                                                    runCatching { repo.setWatched(itemId, next) }.onFailure { err ->
+                                                    runCatching { repo.setWatched(effectiveId, next) }.onFailure { err ->
                                                         watched = !next
                                                         Toast.makeText(context, err.message ?: "操作失败", Toast.LENGTH_SHORT).show()
                                                     }
@@ -493,8 +536,42 @@ private fun DetailBody(
                             .padding(horizontal = if (window.medium) 32.dp else 20.dp),
                     ) {
                         if (d != null) {
+                            // 多季：整部剧的季切换条（继续观看进来默认停在记录那一季）。
+                            if (seasons.size > 1) {
+                                SectionTitle("季", trailing = "${seasons.size} 季")
+                                LazyRow(
+                                    modifier = Modifier.padding(top = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    items(seasons, key = { it.id }) { season ->
+                                        DvPill(
+                                            text = seasonLabel(season, seasons.indexOf(season)),
+                                            selected = season.id == selectedSeasonId,
+                                            onClick = {
+                                                if (season.id != selectedSeasonId) {
+                                                    selectedSeasonId = season.id
+                                                    selectedRangeStart = 0
+                                                    didAutoJumpEpisode = false
+                                                    // 新季没有续播集时不要停在旧季的横向偏移上。
+                                                    scope.launch { episodeListState.scrollToItem(0) }
+                                                    seasonTick++
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
                             if (episodes.isNotEmpty()) {
-                                SectionTitle("选集", trailing = "${episodes.size} 集")
+                                SectionTitle(
+                                    "选集",
+                                    trailing = if (selectedSeasonId != null) {
+                                        "${seasons.size} 季 · ${episodes.size} 集"
+                                    } else {
+                                        "${episodes.size} 集"
+                                    },
+                                    modifier = Modifier.padding(top = 18.dp),
+                                )
 
                                 // 集数多时给一排「1-30 / 31-60 …」：点一下滚到那一段
                                 // （照 macOS 的 episodeRangeChips）。段大小 30。
@@ -541,7 +618,7 @@ private fun DetailBody(
                                         EpisodeCard(
                                             ep = ep,
                                             active = ep.id == resumeEpisodeId,
-                                            onClick = { onPlay(ep.id, itemId) },
+                                            onClick = { onPlay(ep.id, selectedSeasonId ?: effectiveId) },
                                         )
                                     }
                                 }
@@ -1410,6 +1487,52 @@ private fun linkButtons(d: MediaDetail): List<Pair<String, String>> {
         links += "IMDb" to "https://www.imdb.com/title/$it/"
     }
     return links
+}
+
+/**
+ * 季 / 单集详情上溯到整部剧，返回 (剧 id, 要选中的季 id)。
+ *
+ * 继续观看的记录只带季 id，直接进详情就只有一季；桌面端为此在核心里补了
+ * `parentId`（季 → 剧、单集 → 季），这里照它的 `resolveSeries` 走一遍：
+ * 电影 / 剧集本身返回 null，不用上溯。
+ */
+private suspend fun resolveSeries(
+    repo: PhoneRepository,
+    detail: MediaDetail?,
+    requestedId: String,
+): Pair<String, String?>? {
+    val d = detail ?: return null
+    val kind = d.kind.lowercase()
+    if (kind != "season" && kind != "episode") return null
+    val parent = d.parentId?.takeIf { it.isNotBlank() && it != requestedId } ?: return null
+    val parentDetail = runCatching { repo.detail(parent) }.getOrNull() ?: return null
+    return seriesTarget(d, parentDetail, requestedId)
+}
+
+/** 纯逻辑：给定季 / 单集详情和它父级的详情，算出剧 id 与要选中的季。 */
+internal fun seriesTarget(
+    detail: MediaDetail,
+    parent: MediaDetail,
+    requestedId: String,
+): Pair<String, String?>? {
+    val kind = detail.kind.lowercase()
+    if (kind != "season" && kind != "episode") return null
+    val parentId = detail.parentId?.takeIf { it.isNotBlank() && it != requestedId } ?: return null
+    return when (parent.kind.lowercase()) {
+        "season" -> {
+            // 单集的父级是季，再上一层才是剧。
+            val seriesId = parent.parentId?.takeIf { it.isNotBlank() } ?: return null
+            seriesId to if (kind == "episode") parentId else null
+        }
+        "series", "tv", "folder" -> parentId to if (kind == "season") detail.id else null
+        else -> null
+    }
+}
+
+/** 季切换条的标签：有季号就按两位补零显示，没有就用标题 / 序号。 */
+private fun seasonLabel(season: MediaItem, index: Int): String {
+    val n = season.seasonNumber ?: return season.title.ifBlank { "第 ${index + 1} 季" }
+    return "S${n.toString().padStart(2, '0')}"
 }
 
 /** 快捷选集一段多少集（和 macOS 的 `episodeRangeSize` 一致）。 */
