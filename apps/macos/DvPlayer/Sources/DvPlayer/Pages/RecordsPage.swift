@@ -177,9 +177,11 @@ struct RecordsPage: View {
                             ContinueCard(record: record,
                                          onPlay: { PlayerLauncher.shared.play(record: record) },
                                          onOpenDetail: {
-                                             // 详情页要条目 id；单集记录跳它所属的剧
-                                             // （和 Windows 的 SeriesPage 一样）。
-                                             state.openDetail(record.parentId ?? record.itemId)
+                                             // 详情页要条目 id；单集记录优先跳它所在的季，
+                                             // 由详情页上溯整部剧并选中这一季。
+                                             state.openDetail(record.parentId
+                                                              ?? record.seriesId
+                                                              ?? record.itemId)
                                          })
                         }
                     }

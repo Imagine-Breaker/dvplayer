@@ -138,6 +138,8 @@ struct LibrariesPage: View {
                     self.detailId = nil
                     self.browseRefresh &+= 1
                 })
+                // 换片时重建：否则会沿用上一部上溯后的 resolvedId。
+                .id(detailId)
                 .transition(.opacity)
                 .zIndex(1)
             }
@@ -833,10 +835,10 @@ struct LibrariesPage: View {
         detailId = id ?? item.id
     }
 
-    /// 「继续观看」卡片点画面进详情：单集记录跳它所属的剧，
-    /// 没有父级（电影 / 单文件）就跳自己。
+    /// 「继续观看」卡片点画面进详情：单集记录优先跳它所在的季，
+    /// 详情页再上溯到整部剧并选中这一季；没有季 id 才退回剧 id。
     private func openDetail(_ record: PlayRecord) {
-        detailId = record.parentId ?? record.itemId
+        detailId = record.parentId ?? record.seriesId ?? record.itemId
     }
 
     private func clearRecord(_ record: PlayRecord) {

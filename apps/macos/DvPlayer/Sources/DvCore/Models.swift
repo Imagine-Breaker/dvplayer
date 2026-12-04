@@ -197,6 +197,8 @@ public struct PlayRecord: Codable, Identifiable, Hashable, Sendable {
     public let sourceId: String
     public let seriesTitle: String?
     public let parentId: String?
+    /// 单集所属剧集的 id：详情页和播放列表按整部剧跨季连续排列。
+    public let seriesId: String?
     public let seasonNumber: Int?
     public let episodeNumber: Int?
     public let posterPath: String?
@@ -239,6 +241,8 @@ public struct MediaDetail: Codable, Identifiable, Sendable {
     public let colorRange: String?
     public let playItemId: String?
     public let singleChildId: String?
+    /// 上一级条目 id：季 → 剧集。播放记录只带季 id 时靠它上溯整部剧。
+    public let parentId: String?
     public let isFavorite: Bool?
     public let isWatched: Bool?
     /// 外部库 id（Emby / Jellyfin 的 ProviderIds）：Trakt 精确匹配、详情页链接用。

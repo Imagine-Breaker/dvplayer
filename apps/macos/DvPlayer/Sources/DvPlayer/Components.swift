@@ -265,6 +265,7 @@ struct ContinueCard: View {
 
     /// 标题规则和 Windows 的 `MediaText.RecordTitle` 一致：
     /// 「剧名 · 第 N 集」/ 文件名拆出来的一集 / 干脆就是片名。
+    /// 季集号由下面的 `recordSub`（`S05E01 · 还剩 24:15`）负责显示，标题不重复写。
     private var recordTitle: String {
         let series = record.seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let episode = record.episodeNumber.flatMap { $0 > 0 ? $0 : nil }
@@ -284,23 +285,26 @@ struct ContinueCard: View {
         return MediaText.clean(record.title)
     }
 
-    /// 副标题和 Windows 的 `EpisodeLabel` 一致：S01 · E02，或剩余时间 / 已看完。
+    /// 副标题和 Windows 的 `MediaText.RecordSub` 一致：
+    /// 「S05E01 · 还剩 24:15」，没有季集号就只写「还剩 24:15」/「已看完」。
+    ///
+    /// 剩余时间永远显示：只给百分比看不出是哪一集，也判断不出还要看多久。
     private var recordSub: String {
         var parts: [String] = []
-        if let season = record.seasonNumber, season > 0 {
-            parts.append(String(format: "S%02d", season))
-        }
         if let episode = record.episodeNumber, episode > 0 {
-            parts.append("E\(episode)")
-        }
-        if !parts.isEmpty {
-            return parts.joined(separator: " · ")
+            if let season = record.seasonNumber, season > 0 {
+                parts.append(String(format: "S%02dE%02d", season, episode))
+            } else {
+                parts.append(String(format: "E%02d", episode))
+            }
         }
 
         let left = record.durationSeconds - record.positionSeconds
-        return record.progress >= 0.98 || record.durationSeconds <= 0
+        parts.append(record.progress >= 0.98 || record.durationSeconds <= 0
             ? "已看完"
-            : "还剩 \(MediaText.duration(Double(max(0, left))))"
+            : "还剩 \(MediaText.duration(Double(max(0, left))))")
+
+        return parts.joined(separator: " · ")
     }
 }
 
