@@ -924,8 +924,9 @@ impl MediaHub {
             |entry| entry.source.records(),
             |entry, mut record| {
                 record.item_id = qualify(&entry.id, &record.item_id);
-                // 续播要拿 parent_id 去列选集：不加前缀核心不认，壳侧还得自己补。
+                // 续播要拿 parent_id / series_id 去列选集：不加前缀核心不认。
                 record.parent_id = qualify_opt(&entry.id, record.parent_id);
+                record.series_id = qualify_opt(&entry.id, record.series_id);
                 record.poster_path = qualify_opt(&entry.id, record.poster_path);
                 record
             },
@@ -1557,6 +1558,7 @@ mod tests {
                 source_id: self.tag.to_string(),
                 series_title: None,
                 parent_id: None,
+                series_id: Some("9".into()),
                 season_number: None,
                 episode_number: None,
                 poster_path: Some("/p.webp".into()),
@@ -2106,6 +2108,8 @@ mod tests {
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].item_id, "b:9");
         assert_eq!(records[1].item_id, "a:9");
+        assert_eq!(records[0].series_id.as_deref(), Some("b:9"));
+        assert_eq!(records[1].series_id.as_deref(), Some("a:9"));
     }
 
     #[test]

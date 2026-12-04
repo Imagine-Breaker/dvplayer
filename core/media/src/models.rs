@@ -157,6 +157,9 @@ pub struct PlayRecord {
     /// 单集所属那一季的 id：续播时拿它一次请求就能拼出选集列表。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    /// 单集所属剧集的 id：详情页和播放列表要按整部剧跨季连续排列。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub season_number: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -371,18 +374,21 @@ impl<T> Paged<T> {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ListQuery {
-    /// 只要这些类型：`tv` / `movie` / `folder`。空表示不按类型过滤。
+    /// 只要这些类型：`tv` / `movie` / `folder` / `episode`。空表示不按类型过滤。
     pub kinds: Vec<String>,
     /// 风格 / 类型标签，取值来自 [`Genre::id`]。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub genre: Option<String>,
-    /// 排序字段：`name` / `added` / `release` / `rating`。
+    /// 排序字段：`name` / `added` / `release` / `rating` / `episode`。
     /// 空表示用服务器默认顺序。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<String>,
     /// 是否降序。
     #[serde(default)]
     pub descending: bool,
+    /// 是否穿过中间层级递归取子项。整部剧一次列出所有集时用。
+    #[serde(default)]
+    pub recursive: bool,
 }
 
 /// 一个可筛选的风格。飞牛是 TMDB genre（id 是数字），Emby 直接用名字。

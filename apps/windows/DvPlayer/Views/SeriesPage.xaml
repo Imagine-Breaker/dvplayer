@@ -213,8 +213,8 @@
                      Margin="14,3,0,0" VerticalAlignment="Center" />
         </StackPanel>
 
-        <!-- 集数多时按 30 集一段铺快捷入口：1-30 / 31-60 …，放不下就换行。
-             做成换行而不是横向滚动：这行没有箭头，横向滚不到后面就点不回前面那几段。 -->
+        <!-- 某一季集数多时按 100 集一段铺快捷入口：S2 1-100 / S2 101-200 …，
+             按季各算各的，不跨季累加；放不下就换行。 -->
         <ItemsControl x:Name="RangeRow" Margin="0,12,0,0" Visibility="Collapsed">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>

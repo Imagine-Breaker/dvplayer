@@ -2163,11 +2163,25 @@ public partial class LibrariesPage : Page
             return;
         }
 
-        // 单集记录跳它所属的剧；电影 / 单文件就是它自己。
-        var target = _continueRecords.TryGetValue(id, out var record) && record.ParentId is { Length: > 0 }
-            ? record.ParentId
-            : id;
-        NavigationService?.Navigate(new SeriesPage(target));
+        // 单集记录优先跳它所属的整部剧（跨季连续列表），并把这一集带过去；
+        // 拿不到剧集 id 时退回季 id；电影 / 单文件就是它自己。
+        var target = id;
+        string? resume = null;
+        if (_continueRecords.TryGetValue(id, out var record))
+        {
+            if (record.SeriesId is { Length: > 0 } seriesId)
+            {
+                target = seriesId;
+                resume = id;
+            }
+            else if (record.ParentId is { Length: > 0 } parent)
+            {
+                target = parent;
+                resume = id;
+            }
+        }
+
+        NavigationService?.Navigate(new SeriesPage(target, 0, resume));
     }
 
     /// <summary>「继续观看」卡片点底部进度条 / 时间那一条 → 续播。</summary>
