@@ -81,6 +81,9 @@ public static class MediaText
     /// <summary>
     /// 播放记录卡片的标题。单集自己的标题常常是空的（飞牛只给剧名），
     /// 这时用「剧名 · 第 N 集」，比一张没有名字的卡片有用。
+    ///
+    /// 季集号不写进标题：副标题（<see cref="RecordSub"/>）里用 `S05E01`
+    /// 写得更清楚，标题只报集数。
     /// </summary>
     public static string RecordTitle(PlayRecordDto record)
     {
@@ -104,6 +107,45 @@ public static class MediaText
         }
 
         return Clean(record.Title);
+    }
+
+    /// <summary>
+    /// 时间码：`1:02:03` / `02:03`。播放页进度和「还剩」都用这个。
+    /// </summary>
+    public static string Duration(long seconds)
+    {
+        var t = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return t.TotalHours >= 1
+            ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}"
+            : $"{t.Minutes:00}:{t.Seconds:00}";
+    }
+
+    /// <summary>
+    /// 播放记录卡片的副标题：「S05E01 · 还剩 24:15」。
+    ///
+    /// 剩余时间 / 「已看完」永远显示，季集号有就加在前面——和 mac 的
+    /// `ContinueCard.recordSub` 保持一致。只给百分比的话，跨季剧根本看不出
+    /// 是哪一集，而且「还剩多久」比「59%」更好判断要不要接着看。
+    /// </summary>
+    public static string RecordSub(PlayRecordDto record)
+    {
+        var parts = new List<string>();
+
+        if (record.EpisodeNumber is > 0)
+        {
+            parts.Add(record.SeasonNumber is > 0
+                ? $"S{record.SeasonNumber:00}E{record.EpisodeNumber:00}"
+                : $"E{record.EpisodeNumber:00}");
+        }
+
+        var progress = record.DurationSeconds <= 0
+            ? 0
+            : Math.Clamp((double)record.PositionSeconds / record.DurationSeconds, 0, 1);
+        parts.Add(progress >= 0.98 || record.DurationSeconds <= 0
+            ? "已看完"
+            : $"还剩 {Duration(record.DurationSeconds - record.PositionSeconds)}");
+
+        return string.Join(" · ", parts);
     }
 
     /// <summary>「剧名 - S01E106.mp4」→（「剧名」, 106）；拆不出返回 (null, null)。</summary>

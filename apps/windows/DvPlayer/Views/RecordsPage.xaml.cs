@@ -501,39 +501,14 @@ public partial class RecordsPage : Page
         {
             ItemId = record.ItemId,
             Title = title,
-            Sub = EpisodeLabel(record, progress),
-            Time = Format(record.DurationSeconds),
+            Sub = MediaText.RecordSub(record),
+            Time = MediaText.Duration(record.DurationSeconds),
             BarWidth = Math.Max(0, BarMax * progress),
             PosterPath = record.PosterPath,
             Initial = Palette.InitialOf(title),
         };
         card.UseGradient(record.ItemId + title);
         return card;
-    }
-
-    /// <summary>「S01 · E74」；没有季集号时退回剩余时间。</summary>
-    private static string EpisodeLabel(PlayRecordDto record, double progress)
-    {
-        var parts = new List<string>();
-        if (record.SeasonNumber is > 0)
-        {
-            parts.Add($"S{record.SeasonNumber:00}");
-        }
-
-        if (record.EpisodeNumber is > 0)
-        {
-            parts.Add($"E{record.EpisodeNumber}");
-        }
-
-        if (parts.Count > 0)
-        {
-            return string.Join(" · ", parts);
-        }
-
-        var remaining = Math.Max(0, record.DurationSeconds - record.PositionSeconds);
-        return progress >= 0.98 || record.DurationSeconds <= 0
-            ? "已看完"
-            : $"还剩 {Format(remaining)}";
     }
 
     private void OnTabChanged(object sender, RoutedEventArgs e)
@@ -589,21 +564,21 @@ public partial class RecordsPage : Page
             return;
         }
 
-        // 单集记录优先跳它所属的整部剧（跨季连续列表），并把这一集带过去；
-        // 拿不到剧集 id 时退回季 id；电影 / 单文件就是它自己。
+        // 单集记录优先跳它所在的季（详情页再上溯整部剧并选中这一季），
+        // 没有季 id 才退回剧集 id；电影 / 单文件就是它自己。
         var target = id;
         string? resume = null;
         if (_records.FirstOrDefault(r => r.ItemId == id) is { } record)
         {
-            if (record.SeriesId is { Length: > 0 } seriesId)
-            {
-                target = seriesId;
-                resume = id;
-            }
-            else if (record.ParentId is { Length: > 0 } parent)
+            if (record.ParentId is { Length: > 0 } parent)
             {
                 target = parent;
-                resume = id;
+                resume = record.EpisodeNumber is > 0 ? id : null;
+            }
+            else if (record.SeriesId is { Length: > 0 } seriesId)
+            {
+                target = seriesId;
+                resume = record.EpisodeNumber is > 0 ? id : null;
             }
         }
 
@@ -636,14 +611,6 @@ public partial class RecordsPage : Page
         }
 
         NavigationService?.Navigate(new SeriesPage(id));
-    }
-
-    private static string Format(long seconds)
-    {
-        var t = TimeSpan.FromSeconds(Math.Max(0, seconds));
-        return t.TotalHours >= 1
-            ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}"
-            : $"{t.Minutes:00}:{t.Seconds:00}";
     }
 
     private sealed class FavoriteCard : CardVisual

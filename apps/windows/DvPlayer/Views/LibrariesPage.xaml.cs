@@ -952,7 +952,7 @@ public partial class LibrariesPage : Page
                     h.Id, h.Title, h.Kind, h.OriginalTitle, h.Overview,
                     h.PosterPath, h.BackdropPath,
                     null, null, null, null, null, null, null, null, null, null, null, null,
-                    null, null, null, null, null, null))
+                    null, null, null, null, null, null, null))
                 .ToList();
 
             var file = SnapshotPath(sourceId);
@@ -2163,21 +2163,21 @@ public partial class LibrariesPage : Page
             return;
         }
 
-        // 单集记录优先跳它所属的整部剧（跨季连续列表），并把这一集带过去；
-        // 拿不到剧集 id 时退回季 id；电影 / 单文件就是它自己。
+        // 单集记录优先跳它所在的季（详情页再上溯整部剧并选中这一季），
+        // 没有季 id 才退回剧集 id；电影 / 单文件就是它自己。
         var target = id;
         string? resume = null;
         if (_continueRecords.TryGetValue(id, out var record))
         {
-            if (record.SeriesId is { Length: > 0 } seriesId)
-            {
-                target = seriesId;
-                resume = id;
-            }
-            else if (record.ParentId is { Length: > 0 } parent)
+            if (record.ParentId is { Length: > 0 } parent)
             {
                 target = parent;
-                resume = id;
+                resume = record.EpisodeNumber is > 0 ? id : null;
+            }
+            else if (record.SeriesId is { Length: > 0 } seriesId)
+            {
+                target = seriesId;
+                resume = record.EpisodeNumber is > 0 ? id : null;
             }
         }
 
@@ -3005,22 +3005,16 @@ public partial class LibrariesPage : Page
         {
             ItemId = record.ItemId,
             Title = title,
-            Sub = $"{(int)(progress * 100)}%",
-            Time = Format(record.DurationSeconds),
+            // 副标题和 mac 的 `ContinueCard.recordSub` 一致：季集号 + 剩余时间，
+            // 只给百分比看不出是哪一集，也判断不出还要看多久。
+            Sub = MediaText.RecordSub(record),
+            Time = MediaText.Duration(record.DurationSeconds),
             BarWidth = Math.Max(0, 248 * progress),
             PosterPath = record.PosterPath,
             Initial = Palette.InitialOf(title),
         };
         card.UseGradient(record.ItemId + title);
         return card;
-    }
-
-    private static string Format(long seconds)
-    {
-        var t = TimeSpan.FromSeconds(Math.Max(0, seconds));
-        return t.TotalHours >= 1
-            ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}"
-            : $"{t.Minutes:00}:{t.Seconds:00}";
     }
 
     private sealed class GenreChip
