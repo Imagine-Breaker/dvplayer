@@ -1265,6 +1265,7 @@ impl MediaSource for LocalSource {
                 color_range: None,
                 play_item_id: Some(item_id.to_string()),
                 single_child_id: None,
+                parent_id: None,
                 is_favorite: None,
                 is_watched: self.is_finished(&film.rel).then_some(true),
                 tmdb_id: film.meta.tmdb_id.clone(),
@@ -1322,6 +1323,7 @@ impl MediaSource for LocalSource {
                 color_range: None,
                 play_item_id: Some(item_id.to_string()),
                 single_child_id: None,
+                parent_id: Some(format!("d/{}@{}", encode_id(&show.rel), season.number)),
                 is_favorite: None,
                 is_watched: self.is_finished(&episode.rel).then_some(true),
                 tmdb_id: episode.meta.tmdb_id.clone().or_else(|| show.meta.tmdb_id.clone()),
@@ -1361,6 +1363,7 @@ impl MediaSource for LocalSource {
                 color_range: None,
                 play_item_id: play,
                 single_child_id: None,
+                parent_id: Some(format!("d/{}", encode_id(&show.rel))),
                 is_favorite: None,
                 is_watched: None,
                 tmdb_id: show.meta.tmdb_id.clone(),
@@ -1396,6 +1399,7 @@ impl MediaSource for LocalSource {
                 play_item_id: play,
                 single_child_id: (show.seasons.len() == 1)
                     .then(|| format!("d/{}@{}", encode_id(&show.rel), show.seasons[0].number)),
+                parent_id: None,
                 is_favorite: None,
                 is_watched: None,
                 tmdb_id: show.meta.tmdb_id.clone(),
@@ -1420,7 +1424,12 @@ impl MediaSource for LocalSource {
                 source_id: self.id.clone(),
                 series_title: entry.series.clone(),
                 parent_id: entry.parent.clone(),
-                series_id: None,
+                // 本地源的 parent 是季 id `d/<剧>@<季号>`：截掉 `@` 后半段就是整部剧。
+                series_id: entry
+                    .parent
+                    .as_deref()
+                    .and_then(|p| p.split_once('@'))
+                    .map(|(show, _)| show.to_string()),
                 season_number: entry.season,
                 episode_number: entry.episode,
                 poster_path: entry.poster.clone(),

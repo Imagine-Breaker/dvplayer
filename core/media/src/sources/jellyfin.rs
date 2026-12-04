@@ -439,6 +439,7 @@ impl JellyfinSource {
             color_range: None,
             play_item_id: playable.then(|| item.id.clone()),
             single_child_id: item.single_child_id,
+            parent_id: item.parent_id.clone(),
             is_favorite: d.user_data.as_ref().map(|u| u.is_favorite),
             is_watched: d.user_data.as_ref().map(|u| u.played),
             tmdb_id: d
@@ -496,7 +497,7 @@ impl JellyfinSource {
                     source_id: self.id.clone(),
                     series_title: d.series_name.clone().filter(|s| !s.is_empty()),
                     parent_id: d.parent_id.clone().filter(|s| !s.is_empty()),
-                    series_id: None,
+                    series_id: d.series_id.clone().filter(|s| !s.is_empty()),
                     season_number: d.parent_index_number.filter(|v| *v > 0),
                     episode_number: d.index_number.filter(|v| *v > 0),
                     poster_path: item.poster_path,
@@ -1421,6 +1422,9 @@ struct ItemDto {
     parent_id: Option<String>,
     #[serde(default)]
     series_name: Option<String>,
+    /// 单集所属剧集的 id（`Fields=SeriesId`）。续播 / 详情页按整部剧排列要用。
+    #[serde(default)]
+    series_id: Option<String>,
     #[serde(default)]
     season_name: Option<String>,
     #[serde(default)]

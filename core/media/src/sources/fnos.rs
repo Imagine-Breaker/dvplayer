@@ -406,10 +406,43 @@ impl FnOsSource {
             self.send(Method::GET, "/play/list", &BTreeMap::new(), None)?;
 
         let list = env.data.flatten().unwrap_or_default();
+
+        // 飞牛的播放记录只有 `parent_guid`（季 id），没有剧集 id。续播和详情页
+        // 都要按整部剧跨季排列，所以按季去重查一次 `/item/<季>` 拿它的
+        // `parent_guid`（= 剧集 id）。查询失败就留空，两端还有上溯兜底。
+        let mut season_to_series: HashMap<String, String> = HashMap::new();
+        let seasons: Vec<String> = list
+            .iter()
+            .filter_map(|d| d.parent_guid.clone().filter(|s| !s.is_empty()))
+            .collect();
+        for season in seasons {
+            if season_to_series.contains_key(&season) {
+                continue;
+            }
+            let path = format!("/item/{season}");
+            if let Ok(env) = self.send::<serde_json::Value>(
+                Method::GET,
+                &path,
+                &BTreeMap::new(),
+                None,
+            ) {
+                if let Some(series) = env
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.get("parent_guid"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty() && *s != season)
+                {
+                    season_to_series.insert(season.clone(), series.to_string());
+                }
+            }
+        }
+
         Ok(list
             .into_iter()
             .map(|d| {
                 let duration = d.duration.unwrap_or(0).max(0) as u64;
+                let parent_id = d.parent_guid.filter(|s| !s.is_empty());
                 PlayRecord {
                     item_id: d.guid,
                     title: d.title.clone(),
@@ -421,8 +454,10 @@ impl FnOsSource {
                             None
                         }
                     }),
-                    parent_id: d.parent_guid.filter(|s| !s.is_empty()),
-                    series_id: None,
+                    series_id: parent_id
+                        .as_ref()
+                        .and_then(|p| season_to_series.get(p).cloned()),
+                    parent_id,
                     season_number: d.season_number.filter(|v| *v > 0),
                     episode_number: d
                         .episode_number
@@ -709,6 +744,9 @@ impl FnOsSource {
             play_item_guid: Option<String>,
             #[serde(default)]
             single_child_guid: Option<String>,
+            /// 上一级 guid：季 → 剧集，单集 → 季。详情页靠它上溯整部剧。
+            #[serde(default)]
+            parent_guid: Option<String>,
             #[serde(default)]
             media_stream: Option<MediaStreamDto>,
             // 飞牛这三个也可能直接给 null：用 i32 会让整条详情解析失败，
@@ -781,6 +819,7 @@ impl FnOsSource {
             ),
             play_item_id: empty_to_none(d.play_item_guid.unwrap_or_default()),
             single_child_id: empty_to_none(d.single_child_guid.unwrap_or_default()),
+            parent_id: empty_to_none(d.parent_guid.unwrap_or_default()),
             is_favorite: d.is_favorite.map(|v| v > 0),
             is_watched: d.is_watched.map(|v| v > 0),
             tmdb_id: d.trim_id.as_deref().and_then(tmdb_from_trim),

@@ -643,6 +643,8 @@ impl MediaHub {
         detail.backdrop_path = qualify_opt(&entry.id, detail.backdrop_path);
         detail.logo_path = qualify_opt(&entry.id, detail.logo_path);
         detail.play_item_id = qualify_opt(&entry.id, detail.play_item_id);
+        detail.parent_id = qualify_opt(&entry.id, detail.parent_id);
+        detail.single_child_id = qualify_opt(&entry.id, detail.single_child_id);
 
         self.store_detail(item_id, &detail);
         Ok(detail)
@@ -1536,6 +1538,7 @@ mod tests {
                 color_range: None,
                 play_item_id: Some("3".into()),
                 single_child_id: None,
+                parent_id: None,
                 is_favorite: None,
                 is_watched: None,
                 tmdb_id: None,

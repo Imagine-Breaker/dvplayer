@@ -426,6 +426,7 @@ impl EmbySource {
             color_range: None,
             play_item_id: playable.then(|| item.id.clone()),
             single_child_id: item.single_child_id,
+            parent_id: item.parent_id.clone(),
             is_favorite: d.user_data.as_ref().map(|u| u.is_favorite),
             is_watched: d.user_data.as_ref().map(|u| u.played),
             tmdb_id: d

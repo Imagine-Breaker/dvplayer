@@ -337,6 +337,12 @@ pub struct MediaDetail {
     /// 只有一季时，直接给出季 id，少一次请求。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub single_child_id: Option<String>,
+    /// 上一级条目 id：季 → 剧集，单集 → 季。
+    ///
+    /// 播放记录只带得了 `parent_id`（飞牛给的是季 id），详情页靠它上溯到
+    /// 整部剧，才能把多季的集合并显示；否则从「继续观看」进来只有一季。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     /// 详情页按钮的初始状态：是否已收藏 / 已看完。源不支持时是 None。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_favorite: Option<bool>,
