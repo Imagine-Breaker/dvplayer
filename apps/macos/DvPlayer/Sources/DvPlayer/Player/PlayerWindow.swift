@@ -224,6 +224,13 @@ final class PlayerLauncher {
             if existing.session.itemId == itemId, existing.session.error == nil {
                 existing.showWindow(nil)
                 existing.window?.makeKeyAndOrderFront(nil)
+                // 点「播放」就是接着播：同一个会话暂停时只置前，画面会停在
+                // 最后一帧、控制条又已自动隐藏，看起来像卡死。
+                if existing.session.paused {
+                    existing.session.togglePause()
+                } else {
+                    existing.session.showChrome()
+                }
                 return
             }
             // 换一部片：关掉旧的（会回写进度），再开新的。
