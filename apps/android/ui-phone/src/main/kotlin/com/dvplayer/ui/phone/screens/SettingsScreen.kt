@@ -59,6 +59,7 @@ import com.dvplayer.core.SourceConfig
 import com.dvplayer.ui.phone.data.ApkUpdater
 import com.dvplayer.ui.phone.data.AppearanceMode
 import com.dvplayer.ui.phone.data.AppearancePrefs
+import com.dvplayer.ui.phone.data.DiscoverPrefs
 import com.dvplayer.ui.phone.data.PhoneRepository
 import com.dvplayer.ui.phone.data.PlaybackPrefs
 import com.dvplayer.ui.phone.data.UpdateChecker
@@ -76,6 +77,7 @@ fun SettingsScreen(
     repo: PhoneRepository,
     appearance: AppearancePrefs,
     playback: PlaybackPrefs,
+    discover: DiscoverPrefs,
     onAddSource: () -> Unit,
     onReconnect: (String) -> Unit,
     onRemoveSource: (SourceConfig) -> Unit,
@@ -254,6 +256,16 @@ fun SettingsScreen(
                         Spacer(Modifier.height(11.dp))
                         CustomAccentEditor(appearance)
                     }
+                }
+            }
+        }
+
+        // 发现
+        item { GroupLabel("发现") }
+        item {
+            CardBox {
+                Column(Modifier.padding(horizontal = 10.dp, vertical = 11.dp)) {
+                    DiscoverSettingsCard(discover)
                 }
             }
         }

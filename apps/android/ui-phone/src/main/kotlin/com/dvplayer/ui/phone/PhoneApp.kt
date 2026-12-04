@@ -36,14 +36,17 @@ import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.ui.phone.data.AppearanceMode
 import com.dvplayer.ui.phone.data.AppearancePrefs
+import com.dvplayer.ui.phone.data.DiscoverPrefs
 import com.dvplayer.ui.phone.data.LibraryPrefs
 import com.dvplayer.ui.phone.data.PlaybackPrefs
 import com.dvplayer.ui.phone.data.PhoneRepoHolder
 import com.dvplayer.ui.phone.data.PhoneRepository
+import com.dvplayer.ui.phone.data.discover.DiscoverStore
 import com.dvplayer.ui.phone.screens.AddSourceSheet
 import com.dvplayer.ui.phone.screens.SourceSwitchSheet
 import com.dvplayer.ui.phone.screens.busyOf
 import com.dvplayer.ui.phone.screens.CategoryScreen
+import com.dvplayer.ui.phone.screens.DiscoverScreen
 import com.dvplayer.ui.phone.screens.DetailScreen
 import com.dvplayer.ui.phone.screens.SearchScreen
 import com.dvplayer.ui.phone.screens.SettingsScreen
@@ -65,6 +68,7 @@ sealed interface PhoneRoute {
 private val PhoneTabs = listOf(
     DvTab("媒体", DvGlyph.Media),
     DvTab("观看", DvGlyph.Watch),
+    DvTab("发现", DvGlyph.Star),
     DvTab("搜索", DvGlyph.Search),
     DvTab("设置", DvGlyph.Settings),
 )
@@ -89,6 +93,8 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
     // 媒体库页面的版式 / 排序 / 最近打开，和源配置分开存。
     val libraryPrefs = remember { LibraryPrefs(context) }
     val playbackPrefs = remember { PlaybackPrefs(context) }
+    val discoverPrefs = remember { DiscoverPrefs(context) }
+    val discoverStore = remember { DiscoverStore(context, repo) }
     val darkTheme = when (appearance.mode) {
         AppearanceMode.System -> isSystemInDarkTheme()
         AppearanceMode.Dark -> true
@@ -111,6 +117,8 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
     // 观看 tab 每次切进来都重新拉：收藏 / 播放进度是别的页面改的，
     // 停留在 tab 里的状态会过期。
     var watchRevision by remember { mutableIntStateOf(0) }
+    // 发现页盖着外部资料页时，顶部 inset 要让位，行为对齐媒体库详情页。
+    var discoverDetailOpen by remember { mutableStateOf(false) }
 
     // 键盘弹起时收起浮空 tab：它要么挡住键盘，要么浮在键盘上沿，两种都不好看。
     // 用 isImeVisible 而不是量 ime 高度——API 28 上 ime inset 拿不到高度。
@@ -147,9 +155,9 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
                     },
                     showTab = !keyboardOpen,
                     backdropKey = tab to stack.lastOrNull(),
-                    topInset = !heroPage,
+                    topInset = !heroPage && !discoverDetailOpen,
                     // 搜索照参考图单独做成右侧的圆形按钮，胶囊里只留三个页签。
-                    detachedTab = 2,
+                    detachedTab = 3,
                 ) {
                     when (tab) {
                         0 -> MediaHost(
@@ -168,7 +176,13 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
                             onPlay = onPlay,
                             onOpenDetail = { stack.add(PhoneRoute.Detail(it)); tab = 0 },
                         )
-                        2 -> SearchScreen(
+                        2 -> DiscoverScreen(
+                            prefs = discoverPrefs,
+                            store = discoverStore,
+                            onOpenDetail = { stack.add(PhoneRoute.Detail(it)); tab = 0 },
+                            onDetailOpenChange = { discoverDetailOpen = it },
+                        )
+                        3 -> SearchScreen(
                             repo = repo,
                             onOpenDetail = { stack.add(PhoneRoute.Detail(it)); tab = 0 },
                         )
@@ -176,6 +190,7 @@ fun PhoneApp(onPlay: (String, String?) -> Unit = { _, _ -> }) {
                             repo = repo,
                             appearance = appearance,
                             playback = playbackPrefs,
+                            discover = discoverPrefs,
                             onAddSource = { addingSource = true },
                             onReconnect = { scope.launch { repo.reconnect(it) } },
                             // 设置页里那个旧列表的删除也走同一套二次确认。
