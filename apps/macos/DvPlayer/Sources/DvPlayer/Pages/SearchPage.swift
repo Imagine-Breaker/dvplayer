@@ -453,8 +453,7 @@ struct SettingsPage: View {
                                         .frame(width: 54, alignment: .trailing)
                                 }
 
-                                Slider(value: playerVolumeBinding, in: 0...100, step: 1)
-                                    .tint(Theme.accent)
+                                ThemedSlider(value: playerVolumeBinding, in: 0...100, step: 1)
                             }
 
                             VStack(alignment: .leading, spacing: 8) {
@@ -480,14 +479,11 @@ struct SettingsPage: View {
                                 }
 
                                 HStack(spacing: 10) {
-                                    Slider(value: hdrPeakSlider, in: 60...200, step: 5,
-                                           onEditingChanged: { editing in
-                                               if !editing { applyHdrPeakToPlayer() }
-                                           })
-                                        // 默认的滑块在浅色下是整条灰，看不出「可调」；
-                                        // 用强调色填充，和 Windows 的 Slider 一致。
-                                        .tint(Theme.accent)
-                                        .disabled(hdrPeakAuto.wrappedValue)
+                                    ThemedSlider(value: hdrPeakSlider, in: 60...200, step: 5,
+                                                 onEditingChanged: { editing in
+                                                     if !editing { applyHdrPeakToPlayer() }
+                                                 },
+                                                 isEnabled: !hdrPeakAuto.wrappedValue)
                                     Text(hdrPeakText)
                                         .font(.system(size: 12.5, design: .monospaced))
                                         .foregroundStyle(Theme.faint)
@@ -690,7 +686,13 @@ struct SettingsPage: View {
                                     .frame(width: 72, alignment: .leading)
 
                                 HStack(spacing: 7) {
-                                    if checkingUpdate || installerBusy {
+                                    if installer.phase == .downloading, let fraction = installer.fraction {
+                                        // 下载阶段有真实进度：显示确定进度条。
+                                        ProgressView(value: fraction)
+                                            .frame(width: 72)
+                                            .tint(Theme.accent)
+                                    } else if checkingUpdate || installerBusy {
+                                        // 检查 / 安装阶段没有可换算的进度，保持不定量。
                                         ProgressView()
                                             .controlSize(.small)
                                             .tint(Theme.accentInk)
@@ -815,7 +817,7 @@ struct SettingsPage: View {
         case .idle:
             return nil
         case .downloading:
-            return "正在下载 v\(version)…"
+            return "正在下载 v\(version) · \(installer.downloadDetail)"
         case .installing:
             return "正在安装，完成后会自动重启…"
         case .done:
@@ -1019,8 +1021,7 @@ struct SettingsPage: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .frame(width: 54, alignment: .trailing)
             }
-            Slider(value: value, in: range, step: step)
-                .tint(Theme.accent)
+            ThemedSlider(value: value, in: range, step: step)
         }
     }
 

@@ -1023,9 +1023,7 @@ struct PlayerView: View {
                     .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(Theme.faint)
             }
-            Slider(value: value, in: range, step: step)
-                .tint(Theme.accent)
-                .controlSize(.small)
+            ThemedSlider(value: value, in: range, step: step, controlSize: .small)
         }
     }
 

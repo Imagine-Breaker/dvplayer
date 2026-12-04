@@ -23,6 +23,8 @@ public partial class SettingsPage : Page
     private bool _updateAutoChecked;
     private bool _checkingUpdate;
     private bool _installingUpdate;
+    /// <summary>这次更新下载拿得到总字节数吗？拿不到就别画死的 0% 进度条。</summary>
+    private bool _updateTotalKnown;
     private UpdateCheckResult? _updateResult;
     private CancellationTokenSource? _traktLogin;
 
@@ -442,14 +444,40 @@ public partial class SettingsPage : Page
         }
 
         _installingUpdate = true;
+        _updateTotalKnown = false;
         RenderUpdateState();
+        UpdateStatusText.Text = $"正在下载 v{version}…";
+
+        // UI 线程创建 Progress<T>，回调也在 UI 线程，直接更新关于区。
+        var progress = new Progress<UpdateDownloadProgress>(p =>
+        {
+            UpdateStatusText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            if (p.Verifying)
+            {
+                UpdateStatusText.Text = "正在校验安装包…";
+                return;
+            }
+            UpdateStatusText.Text = UpdateInstaller.FormatProgressText(version, p);
+            if (p.TotalBytes <= 0)
+            {
+                // 没有总量：只保留文字（已下载 + 速度），不显示卡在 0% 的进度条。
+                _updateTotalKnown = false;
+                UpdateProgress.Value = 0;
+                UpdateProgress.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            _updateTotalKnown = true;
+            UpdateProgress.Value = UpdateInstaller.ProgressPercent(p);
+            UpdateProgress.Visibility = Visibility.Visible;
+        });
 
         string setup;
         try
         {
             var proxy = AppServices.Instance.Settings.GithubProxy;
             setup = await UpdateInstaller.DownloadAsync(
-                assetUrl, proxy, version, sha256, size, CancellationToken.None);
+                assetUrl, proxy, version, sha256, size, CancellationToken.None, progress);
         }
         catch (Exception ex)
         {
@@ -509,6 +537,15 @@ public partial class SettingsPage : Page
     private void RenderUpdateState()
     {
         UpdateButton.IsEnabled = !_checkingUpdate && !_installingUpdate;
+
+        // 只有真正下载且拿得到总字节数时才显示确定进度条；否则归零隐藏（转圈由文字区域承担）。
+        UpdateProgress.Visibility = (_installingUpdate && _updateTotalKnown)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        if (!_installingUpdate)
+        {
+            UpdateProgress.Value = 0;
+        }
 
         if (_installingUpdate)
         {
