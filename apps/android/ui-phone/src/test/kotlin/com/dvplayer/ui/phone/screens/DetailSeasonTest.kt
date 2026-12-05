@@ -1,6 +1,8 @@
 package com.dvplayer.ui.phone.screens
 
 import com.dvplayer.core.MediaDetail
+import com.dvplayer.core.MediaItem
+import com.dvplayer.core.PlayRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -53,5 +55,53 @@ class DetailSeasonTest {
     fun `父级指向自己时不算上溯`() {
         val season = detail("s1", "season", parentId = "s1")
         assertNull(seriesTarget(season, detail("s1", "season"), "s1"))
+    }
+
+    // —— 续播集：详情页要和继续观看卡显示同一集 ——
+
+    private fun episode(id: String, number: Int, progress: Double = 0.0) = MediaItem(
+        id = id,
+        title = "第 $number 集",
+        kind = "episode",
+        sourceId = "s1",
+        progress = progress,
+        episodeNumber = number,
+    )
+
+    private fun record(id: String, progress: Double) = PlayRecord(
+        itemId = id,
+        title = id,
+        sourceId = "s1",
+        positionSeconds = (progress * 1000).toLong(),
+        durationSeconds = 1000,
+    )
+
+    @Test
+    fun `入口那一集优先，哪怕进度是 0`() {
+        val episodes = listOf(episode("e1", 1, 0.3), episode("e2", 2))
+        val records = listOf(record("e1", 0.3))
+        assertEquals("e2", pickResumeEpisode(episodes, records, "e2")?.id)
+    }
+
+    @Test
+    fun `没有入口时认最近播放的一集，而不是第一条看到一半的`() {
+        val episodes = listOf(episode("e1", 1, 0.2), episode("e2", 2, 0.5))
+        // records 已按 lastPlayed 倒序：e2 比 e1 新。
+        val records = listOf(record("e2", 0.5), record("e1", 0.2))
+        assertEquals("e2", pickResumeEpisode(episodes, records, "series")?.id)
+    }
+
+    @Test
+    fun `看完的记录不续播，退回看到一半的那一集`() {
+        val episodes = listOf(episode("e1", 1, 0.2), episode("e2", 2, 1.0))
+        val records = listOf(record("e2", 1.0), record("e1", 0.2))
+        assertEquals("e1", pickResumeEpisode(episodes, records, "series")?.id)
+    }
+
+    @Test
+    fun `记录对不上这一季时退回进度扫描`() {
+        val episodes = listOf(episode("e1", 1), episode("e2", 2, 0.4))
+        val records = listOf(record("other-season", 0.6))
+        assertEquals("e2", pickResumeEpisode(episodes, records, "series")?.id)
     }
 }

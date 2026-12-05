@@ -358,6 +358,10 @@ jobs:
           MODULE: ${{ steps.target.outputs.module }}
           VERSION: ${{ steps.version.outputs.version }}
           CODE: ${{ steps.version.outputs.code }}
+          # 弹幕（弹弹play）凭据：和桌面端共用同一批 Secrets，打包时写进
+          # BuildConfig。没配就是空值，发版包会显示「未内置弹幕凭据」。
+          DVPLAYER_DANMAKU_APP_ID: ${{ secrets.DVPLAYER_DANMAKU_APP_ID }}
+          DVPLAYER_DANMAKU_APP_SECRET: ${{ secrets.DVPLAYER_DANMAKU_APP_SECRET }}
         run: |
           ./gradlew ":$MODULE:assembleRelease" \
             "-Pdvplayer.$APP.versionName=$VERSION" \

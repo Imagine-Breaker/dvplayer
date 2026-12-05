@@ -521,9 +521,10 @@ fun SourceHomeScreen(
                                 WideCard(
                                     record = record,
                                     modifier = Modifier.appearStagger(index, maxIndex = 4),
-                                    // 和桌面一致：点卡进详情（剧集用 parentId 回到整部剧），
-                                    // 想看就点详情里的播放。
-                                    onClick = { onOpenDetail(record.parentId ?: record.itemId) },
+                                    // 和桌面一致：点卡进详情，并把记录里的当前集带过去
+                                    // （详情自己上溯到整部剧）。只带 parentId（季）会丢掉
+                                    // 具体是哪一集，详情只能按「第一条看到一半的集」猜。
+                                    onClick = { onOpenDetail(record.itemId) },
                                 )
                             }
                         }

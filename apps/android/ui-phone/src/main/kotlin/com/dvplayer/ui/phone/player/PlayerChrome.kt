@@ -123,13 +123,14 @@ fun PlayerScrim(top: Boolean, modifier: Modifier = Modifier) {
     )
 }
 
-/** 顶栏：关闭 / 片名 / PiP / 全屏 / 设置。 */
+/** 顶栏：关闭 / 片名 / PiP / 弹幕 / 设置。 */
 @Composable
 fun PlayerTopBar(
     title: String,
     onBack: () -> Unit,
     onPip: () -> Unit,
-    onFullscreen: () -> Unit,
+    /** 弹幕入口；为 null 时不显示（预览 / 不支持弹幕）。 */
+    onDanmaku: (() -> Unit)? = null,
     onSettings: () -> Unit,
     /** 投屏入口；为 null 时不显示（演示 / 预览）。 */
     onCast: (() -> Unit)? = null,
@@ -174,9 +175,35 @@ fun PlayerTopBar(
         }
         IconAction(DvIcon.Pip, 22, onPip, contentDescription = "画中画")
         Spacer(Modifier.width(2.dp))
-        IconAction(DvIcon.Fullscreen, 20, onFullscreen, contentDescription = "全屏")
-        Spacer(Modifier.width(2.dp))
+        onDanmaku?.let { danmaku ->
+            DanmakuAction(danmaku)
+            Spacer(Modifier.width(2.dp))
+        }
         IconAction(DvIcon.Gear, 22, onSettings, contentDescription = "设置")
+    }
+}
+
+/** 顶栏的弹幕入口：一个「弹」字，点开弹幕面板。 */
+@Composable
+private fun DanmakuAction(onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClickLabel = "弹幕",
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "弹",
+            color = Color.White,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 

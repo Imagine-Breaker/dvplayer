@@ -317,7 +317,8 @@ class PlaybackActivity : ComponentActivity() {
             if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             } else {
-                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                // SENSOR_LANDSCAPE：横屏后手机翻 180° 画面跟着转，和桌面端一致。
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             }
     }
 
@@ -608,8 +609,9 @@ class PlaybackActivity : ComponentActivity() {
                 requestedOrientation = if (aspect < 0.95f) {
                     ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 } else {
-                    // 用固定 LANDSCAPE：SENSOR_LANDSCAPE 在机器平放 / 方向锁定时不会转。
-                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    // SENSOR_LANDSCAPE：横屏后手机翻 180° 画面跟着转。
+                    // 以前用固定 LANDSCAPE，翻转后画面一直停在一个方向。
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 }
             }
         }

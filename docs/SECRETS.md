@@ -108,3 +108,7 @@ Android 的 APK 用一套固定密钥签名，存在仓库 Secrets 里（不注�
 
 为什么不用 debug 密钥：debug keystore 每台机器 / 每次 CI 都是新生成的，签名不同，
 装上去会提示「应用未安装」或需要先卸载。手机端和 TV 端共用这一套密钥。
+
+发版 APK 还会注入弹幕（弹弹play）凭据：workflow 读仓库 Secrets 里的
+`DVPLAYER_DANMAKU_APP_ID` / `DVPLAYER_DANMAKU_APP_SECRET`（和桌面端同一批），
+打包时写进 `BuildConfig`。没配就是空值，安装后播放页会显示「未内置弹幕凭据」。
