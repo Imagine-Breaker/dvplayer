@@ -910,6 +910,15 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
+        // --play-surface-keys：视频窗在前台时按键是否转发到浮层快捷键。
+        if (Environment.GetCommandLineArgs().Contains("--play-surface-keys"))
+        {
+            await Task.Delay(9000);
+            await player.RunSurfaceKeyTestAsync();
+            player.Close();
+            return;
+        }
+
         // --play-pin：真实鼠标点图钉，验证置顶落在两层窗口上、状态写进设置。
         if (Environment.GetCommandLineArgs().Contains("--play-pin"))
         {

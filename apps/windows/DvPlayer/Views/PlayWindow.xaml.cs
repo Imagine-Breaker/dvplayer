@@ -379,6 +379,8 @@ public partial class PlayWindow : Window
 
         _surface = new PlayerSurfaceWindow();
         _surface.Host.HostReady += OnHostReady;
+        // 视频窗在前台时按键发给它，转发到浮层按同一套快捷键处理。
+        _surface.KeyEvent += (_, e) => OnKeyDown(this, e);
         Loaded += OnLoaded;
         Closing += OnClosing;
         // 详情页要等播放窗口真的关掉再刷新（见 SeriesPage.RefreshAfterPlaybackAsync）。
@@ -7214,13 +7216,16 @@ public partial class PlayWindow : Window
     /// <summary>巡检用：等首帧出来（出画前最大化只铺满工作区，不算全屏）。</summary>
     public bool ReadyForShot => _ready;
 
+    /// <summary>巡检用：把浮层抢到前台。</summary>
+    public void BringToFrontForShot() =>
+        ForceForegroundForShot(new WindowInteropHelper(this).Handle);
+
     /// <summary>
-    /// 巡检用：把窗口抢到前台。计划任务起的进程没有输入，SetForegroundWindow
+    /// 把指定窗口抢到前台。计划任务起的进程没有输入，SetForegroundWindow
     /// 会被前台锁挡住，只能临时挂到当前前台线程上。
     /// </summary>
-    public void BringToFrontForShot()
+    private static void ForceForegroundForShot(IntPtr hwnd)
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
         var foreground = GetForegroundWindow();
         var from = GetWindowThreadProcessId(foreground, IntPtr.Zero);
         var mine = GetWindowThreadProcessId(hwnd, IntPtr.Zero);
@@ -7391,6 +7396,54 @@ public partial class PlayWindow : Window
         await SendKeyTestAsync(VK_RIGHT, "shift-right");
         await Task.Delay(150);
         keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    }
+
+    /// <summary>
+    /// 巡检用：真实键盘事件验证左右键快进。分别把浮层、视频层抢到前台再发键：
+    /// 前者是正常路径，后者是任务栏激活视频层时的转发兜底。日志里的 fg
+    /// 能看出按键最终落在哪层（OnSurfaceActivated 可能把浮层拉回前台）。
+    /// </summary>
+    public async Task RunSurfaceKeyTestAsync()
+    {
+        if (_surface is null)
+        {
+            return;
+        }
+
+        await Task.Delay(300);
+        var overlay = new WindowInteropHelper(this).Handle;
+        var surface = new WindowInteropHelper(_surface).Handle;
+
+        // 浮层在前台：正常按键路径。
+        ForceForegroundForShot(overlay);
+        await Task.Delay(400);
+        var before = _position;
+        keybd_event(VK_RIGHT, 0, 0, UIntPtr.Zero);
+        keybd_event(VK_RIGHT, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        await Task.Delay(700);
+        Trace.Write($"surface key test overlay fg={GetForegroundWindow()} " +
+                    $"overlay={overlay} surface={surface} {before:0.0} -> {_position:0.0} " +
+                    $"delta={_position - before:0.0}");
+
+        // 视频层在前台：任务栏激活那层。先摘掉 OnSurfaceActivated，否则它会
+        // 立刻把浮层拉回前台，测不到「视频层收键 → 转发」这条兜底。
+        _surface.Activated -= OnSurfaceActivated;
+        try
+        {
+            ForceForegroundForShot(surface);
+            await Task.Delay(400);
+            before = _position;
+            keybd_event(VK_RIGHT, 0, 0, UIntPtr.Zero);
+            keybd_event(VK_RIGHT, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            await Task.Delay(700);
+            Trace.Write($"surface key test surface fg={GetForegroundWindow()} " +
+                        $"overlay={overlay} surface={surface} {before:0.0} -> {_position:0.0} " +
+                        $"delta={_position - before:0.0}");
+        }
+        finally
+        {
+            _surface.Activated += OnSurfaceActivated;
+        }
     }
 
     private async Task SendKeyTestAsync(byte key, string label)
