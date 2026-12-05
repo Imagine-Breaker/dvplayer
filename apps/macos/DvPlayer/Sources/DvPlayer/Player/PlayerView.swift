@@ -183,6 +183,13 @@ struct PlayerView: View {
                     .padding(.vertical, panelInsetV)
             }
 
+            if session.panel == .danmakuArea && !session.discMenuActive {
+                danmakuAreaPanel
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    .padding(.trailing, 74)
+                    .padding(.vertical, panelInsetV)
+            }
+
             // 片尾区间到了浮出来，不自动跳，给用户自己决定。
             if session.showSkipOutro {
                 skipOutroButton
@@ -656,12 +663,24 @@ struct PlayerView: View {
     /// 用文字「弹」而不是气泡图标：图标和字幕的 `captions.bubble` 太像。
     private var danmakuButton: some View {
         Button {
-            session.setDanmaku(enabled: !session.danmakuEnabled)
+            toggleDanmakuFromControls()
         } label: {
             PlayerMenuIcon(text: "弹", active: session.danmakuEnabled)
         }
         .buttonStyle(.plain)
         .help(session.danmakuEnabled ? "弹幕：开" : "弹幕：关")
+    }
+
+    /// 关→开顺手弹出区域面板让用户边看边调；开→关只关弹幕。
+    /// 在按钮闭包里现读状态，别在视图构造时把 `danmakuEnabled` 捕获成旧值。
+    private func toggleDanmakuFromControls() {
+        let enabling = !session.danmakuEnabled
+        session.setDanmaku(enabled: enabling)
+        guard enabling else { return }
+        // 面板已经是弹幕设置时保持打开，别被 togglePanel 反手关掉。
+        if session.panel != .danmakuArea {
+            session.togglePanel(.danmakuArea)
+        }
     }
 
     @ViewBuilder
@@ -796,6 +815,7 @@ struct PlayerView: View {
             Divider()
             Button("搜索字幕…") { session.openSubtitleSearch() }
             Button("字幕样式…") { session.togglePanel(.subtitleStyle) }
+            Button("弹幕设置（\(areaLabel)）…") { session.togglePanel(.danmakuArea) }
 
             if isCompact {
                 // 窄窗口控制条上放不下的工具，收到这里。
@@ -806,8 +826,9 @@ struct PlayerView: View {
                 Menu("音轨") { audioMenuItems }
                 Menu("字幕") { subtitleMenuItems }
                 Button(session.danmakuEnabled ? "弹幕：开" : "弹幕：关") {
-                    session.setDanmaku(enabled: !session.danmakuEnabled)
+                    toggleDanmakuFromControls()
                 }
+                Button("弹幕设置（\(areaLabel)）…") { session.togglePanel(.danmakuArea) }
                 Menu("倍速") { speedMenuItems }
             }
 
@@ -1025,6 +1046,96 @@ struct PlayerView: View {
             }
             ThemedSlider(value: value, in: range, step: step, controlSize: .small)
         }
+    }
+
+    /// 弹幕设置：控制条「弹」关→开时自动弹出，也可从「更多」进入。
+    /// 改值只走 `session.setDanmakuArea`：写全局设置 + 防抖重挂 ASS，不重新联网。
+    private var danmakuAreaPanel: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("弹幕设置")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                Button {
+                    session.panel = .none
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.faint)
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 8)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+
+            VStack(alignment: .leading, spacing: 16) {
+                Text("从画面顶部往下，播放中改立即生效")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.faint)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 6) {
+                    ForEach([100, 75, 50, 25], id: \.self) { value in
+                        Button {
+                            session.setDanmakuArea(value)
+                        } label: {
+                            Group {
+                                if area == value {
+                                    Label(areaPresetLabel(value), systemImage: "checkmark")
+                                } else {
+                                    Text(areaPresetLabel(value))
+                                }
+                            }
+                            .font(.system(size: 11.5))
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(area == value ? Theme.accentInk : Theme.text)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(Color.white.opacity(area == value ? 0.16 : 0.06))
+                        )
+                    }
+                }
+
+                subtitleStyleSlider(
+                    title: "自定义区域",
+                    value: Binding(get: { Double(area) },
+                                   set: { session.setDanmakuArea(Int($0.rounded())) }),
+                    range: 10...100, step: 5,
+                    valueText: "\(area)%")
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 14)
+        }
+        .frame(width: panelWidth)
+        .background(Theme.onImagePanelBg,
+                    in: RoundedRectangle(cornerRadius: Theme.radiusCard))
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.radiusCard)
+                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+        }
+    }
+
+    private var area: Int { session.danmakuArea }
+
+    private func areaPresetLabel(_ value: Int) -> String {
+        switch value {
+        case 100: return "全屏"
+        case 75: return "3/4 屏"
+        case 50: return "半屏"
+        case 25: return "1/4 屏"
+        default: return "自定义 \(value)%"
+        }
+    }
+
+    /// 「更多」菜单里显示当前档：命中预设显示档名，否则显示自定义百分比。
+    private var areaLabel: String {
+        [100, 75, 50, 25].contains(area) ? areaPresetLabel(area) : "自定义 \(area)%"
     }
 
     private var episodesPanel: some View {

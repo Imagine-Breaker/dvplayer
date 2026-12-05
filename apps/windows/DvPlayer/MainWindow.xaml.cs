@@ -1691,6 +1691,29 @@ public partial class MainWindow : FluentWindow
                     Trace.Write("substyle panel " + player.DescribeFeatureState());
                     break;
 
+                case "danmakupanel":
+                    if (parts.Length > 1 && int.TryParse(parts[1], out var danmakuArea))
+                    {
+                        player.SetDanmakuAreaForShot(danmakuArea);
+                    }
+                    player.ShowChromeForShot();
+                    player.OpenDanmakuPanelForShot();
+                    await Task.Delay(900);
+                    UiCapture.Save(player, Path.Combine(dir, "play-danmaku-panel.png"));
+                    Trace.Write("danmaku panel " + player.DescribeFeatureState());
+                    break;
+
+                case "narrowdanmaku":
+                    // 窄窗口：弹幕面板要和字幕样式面板一样按窗口夹宽。
+                    player.ResizeForShot(430, 760);
+                    await Task.Delay(700);
+                    player.ShowChromeForShot();
+                    player.OpenDanmakuPanelForShot();
+                    await Task.Delay(900);
+                    UiCapture.Save(player, Path.Combine(dir, "play-danmaku-narrow.png"));
+                    Trace.Write("narrow danmaku " + player.DescribeFeatureState());
+                    break;
+
                 case "framesubs":
                     // 样式改完再截一帧（带字幕渲染），验证字号 / 位置真的跟着变。
                     player.SaveVideoFrameWithSubsForShot(

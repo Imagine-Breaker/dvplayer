@@ -55,6 +55,13 @@ public partial class PlayWindow : Window
     /// <summary>字幕样式面板的滑杆正在按设置回填：别把回填当成用户改动。</summary>
     private bool _subtitleStyleSyncing = true;
 
+    /// <summary>弹幕区域滑杆正在按设置回填：别把回填当成用户改动。</summary>
+    private bool _danmakuAreaSyncing;
+
+    /// <summary>弹幕区域落盘去抖：拖滑块时不要每帧写配置。</summary>
+    private readonly DispatcherTimer _danmakuAreaSaveTimer =
+        new() { Interval = TimeSpan.FromMilliseconds(300) };
+
     /// <summary>
     /// 拖窗口时别指望鼠标事件：窗口会跟着鼠标跑，跨窗口的移动/抬起容易丢。
     /// 改成每 15ms 直接读光标和左键状态，拖动和改大小都稳。
@@ -371,8 +378,13 @@ public partial class PlayWindow : Window
         // 详情页要等播放窗口真的关掉再刷新（见 SeriesPage.RefreshAfterPlaybackAsync）。
         Closed += (_, _) =>
         {
-            // 关窗前把还没到落盘时刻的样式改动补上。
+            // 关窗前把还没到落盘时刻的样式 / 弹幕区域改动补上。
             SaveSubtitleStyle();
+            if (_danmakuAreaSaveTimer.IsEnabled)
+            {
+                _danmakuAreaSaveTimer.Stop();
+                AppServices.Instance.Settings.Save();
+            }
             ThemeService.Changed -= OnThemeAccentChanged;
             NextEpisodePrefetch.Clear();
             _closedSignal.TrySetResult();
@@ -395,6 +407,7 @@ public partial class PlayWindow : Window
         _hideTimer.Tick += OnHideTick;
         _volumeSaveTimer.Tick += OnVolumeSaveTick;
         _subtitleStyleSaveTimer.Tick += OnSubtitleStyleSaveTick;
+        _danmakuAreaSaveTimer.Tick += OnDanmakuAreaSaveTick;
         _danmakuReloadTimer.Tick += OnDanmakuReloadTick;
         _dragTimer.Tick += OnDragTick;
         _ticker.Start();
@@ -1146,6 +1159,7 @@ public partial class PlayWindow : Window
             UpdateChromeLayout();
             UpdateEpisodePanelSize();
             UpdateSubtitleStylePanelSize();
+            UpdateDanmakuPanelSize();
             UpdateSeekBars();
         };
     }
@@ -4007,6 +4021,7 @@ public partial class PlayWindow : Window
     {
         EpisodePanel.Visibility = Visibility.Collapsed;
         MediaInfoPanel.Visibility = Visibility.Collapsed;
+        DanmakuPanel.Visibility = Visibility.Collapsed;
 
         var show = SubtitleStylePanel.Visibility != Visibility.Visible;
         if (show)
@@ -4579,7 +4594,18 @@ public partial class PlayWindow : Window
 
     private void OnMoreClick(object sender, RoutedEventArgs e) => OpenMoreMenu();
 
-    private void OnDanmakuClick(object sender, RoutedEventArgs e) => SetDanmaku(!_danmakuEnabled);
+    private void OnDanmakuClick(object sender, RoutedEventArgs e) => ToggleDanmakuFromControl();
+
+    /// <summary>控制条 / 窄窗更多菜单里的弹幕开关：关→开才弹设置面板，边看边调。</summary>
+    private void ToggleDanmakuFromControl()
+    {
+        var turningOn = !_danmakuEnabled;
+        SetDanmaku(turningOn);
+        if (turningOn)
+        {
+            ShowDanmakuPanel();
+        }
+    }
 
     /// <summary>弹幕按钮跟着开关走：开着用强调色，提示也换个说法。</summary>
     private void SyncDanmakuButton()
@@ -4613,7 +4639,7 @@ public partial class PlayWindow : Window
         if (_compactChrome)
         {
             choices.Add((_danmakuEnabled ? "弹幕：开" : "弹幕：关", _danmakuEnabled,
-                () => SetDanmaku(!_danmakuEnabled)));
+                ToggleDanmakuFromControl));
         }
 
         choices.Add(("-", false, NoOp));
@@ -4643,6 +4669,7 @@ public partial class PlayWindow : Window
 
         choices.Add(("搜索字幕…", false, () => _ = SearchSubtitlesAsync()));
         choices.Add(("字幕样式…", false, ToggleSubtitleStyle));
+        choices.Add(("弹幕设置…", false, ToggleDanmakuPanel));
         choices.Add(($"音频输出（{AudioOutputLabel()}）", false, () => OpenAudioOutputMenu()));
 
         // 窄窗口控制条只留传输 + 进度，这些工具都收到这里。
@@ -4720,6 +4747,7 @@ public partial class PlayWindow : Window
     {
         EpisodePanel.Visibility = Visibility.Collapsed;
         SubtitleStylePanel.Visibility = Visibility.Collapsed;
+        DanmakuPanel.Visibility = Visibility.Collapsed;
         MediaInfoPanel.Visibility = MediaInfoPanel.Visibility == Visibility.Visible
             ? Visibility.Collapsed
             : Visibility.Visible;
@@ -5664,6 +5692,144 @@ public partial class PlayWindow : Window
         }
     }
 
+    /// <summary>弹幕面板跟字幕样式面板一样按窗口夹宽 / 限高，窄窗和矮窗口都不被切掉。</summary>
+    private void UpdateDanmakuPanelSize()
+    {
+        var width = ActualWidth > 0 ? ActualWidth : Width;
+        var height = ActualHeight > 0 ? ActualHeight : Height;
+
+        if (!double.IsFinite(width) || !double.IsFinite(height) || width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        DanmakuPanel.Width = Math.Clamp(width - 74 - 12, 280, 380);
+        var inset = height >= 640 ? 40 : 16;
+        DanmakuPanel.MaxHeight = Math.Clamp(height - inset * 2, 200, 580);
+    }
+
+    /// <summary>关→开弹幕时自动弹出；同时只留一个右侧面板。</summary>
+    private void ShowDanmakuPanel()
+    {
+        EpisodePanel.Visibility = Visibility.Collapsed;
+        MediaInfoPanel.Visibility = Visibility.Collapsed;
+        SubtitleStylePanel.Visibility = Visibility.Collapsed;
+
+        UpdateDanmakuPanelSize();
+        SyncDanmakuPanel();
+        DanmakuPanel.Visibility = Visibility.Visible;
+        ShowChrome();
+    }
+
+    /// <summary>「更多」菜单里的弹幕设置入口：再点一次收起。</summary>
+    private void ToggleDanmakuPanel()
+    {
+        if (DanmakuPanel.Visibility == Visibility.Visible)
+        {
+            DanmakuPanel.Visibility = Visibility.Collapsed;
+            ShowChrome();
+            return;
+        }
+
+        ShowDanmakuPanel();
+    }
+
+    private void OnCloseDanmakuPanelClick(object sender, RoutedEventArgs e) =>
+        DanmakuPanel.Visibility = Visibility.Collapsed;
+
+    /// <summary>用全局设置回填四档选中态 / 滑杆 / 百分比（不触发用户改动）。</summary>
+    private void SyncDanmakuPanel()
+    {
+        var percent = Math.Clamp(AppServices.Instance.Settings.DanmakuAreaPercent, 10, 100);
+
+        _danmakuAreaSyncing = true;
+        try
+        {
+            DanmakuAreaSlider.Value = percent;
+        }
+        finally
+        {
+            _danmakuAreaSyncing = false;
+        }
+
+        DanmakuAreaText.Text = percent is 100 or 75 or 50 or 25
+            ? $"{percent}%"
+            : $"自定义 {percent}%";
+
+        var accent = (Brush)FindResource("AccentBrush");
+        var normal = (Brush)FindResource("TextBrush");
+        foreach (var (value, buttonName, checkName) in new[]
+                 {
+                     (100, "DanmakuArea100Button", "DanmakuArea100Check"),
+                     (75, "DanmakuArea75Button", "DanmakuArea75Check"),
+                     (50, "DanmakuArea50Button", "DanmakuArea50Check"),
+                     (25, "DanmakuArea25Button", "DanmakuArea25Check"),
+                 })
+        {
+            if (FindName(buttonName) is not Button button ||
+                FindName(checkName) is not TextBlock check)
+            {
+                continue;
+            }
+
+            var selected = value == percent;
+            check.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+            button.Foreground = selected ? accent : normal;
+            button.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+    }
+
+    /// <summary>四档共用：Tag 里带上百分比。</summary>
+    private void OnDanmakuAreaPresetClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string tag } && int.TryParse(tag, out var percent))
+        {
+            SetDanmakuArea(percent);
+        }
+    }
+
+    private void OnDanmakuAreaSliderChanged(
+        object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        // XAML 初始化时首次赋值就会触发 ValueChanged，那时字段还没接上。
+        if (_danmakuAreaSyncing || DanmakuAreaSlider is null)
+        {
+            return;
+        }
+
+        SetDanmakuArea((int)Math.Round(DanmakuAreaSlider.Value / 5) * 5, debounceSave: true);
+    }
+
+    /// <summary>播放中改弹幕区域：写全局设置并让当前弹幕按新区域立即重载。</summary>
+    private void SetDanmakuArea(int percent, bool debounceSave = false)
+    {
+        percent = Math.Clamp(percent, 10, 100);
+        var settings = AppServices.Instance.Settings;
+        if (settings.DanmakuAreaPercent != percent)
+        {
+            settings.DanmakuAreaPercent = percent;
+            if (debounceSave)
+            {
+                _danmakuAreaSaveTimer.Stop();
+                _danmakuAreaSaveTimer.Start();
+            }
+            else
+            {
+                _danmakuAreaSaveTimer.Stop();
+                settings.Save();
+            }
+        }
+
+        SyncDanmakuPanel();
+        ApplyDanmakuAreaFromSettings();
+    }
+
+    private void OnDanmakuAreaSaveTick(object? sender, EventArgs e)
+    {
+        _danmakuAreaSaveTimer.Stop();
+        AppServices.Instance.Settings.Save();
+    }
+
     /// <summary>
     /// 设置页改了弹幕区域：复用音量 / 字幕那套同步机制，但这里做 350ms 去抖，
     /// 拖滑杆不会每帧都重新生成 ASS。区域变化只用缓存的原弹幕，不会重新联网。
@@ -5929,6 +6095,7 @@ public partial class PlayWindow : Window
     {
         MediaInfoPanel.Visibility = Visibility.Collapsed;
         SubtitleStylePanel.Visibility = Visibility.Collapsed;
+        DanmakuPanel.Visibility = Visibility.Collapsed;
         UpdateEpisodePanelSize();
         EpisodePanel.Visibility = EpisodePanel.Visibility == Visibility.Visible
             ? Visibility.Collapsed
@@ -6238,11 +6405,13 @@ public partial class PlayWindow : Window
             case Key.Escape:
                 if (EpisodePanel.Visibility == Visibility.Visible ||
                     MediaInfoPanel.Visibility == Visibility.Visible ||
-                    SubtitleStylePanel.Visibility == Visibility.Visible)
+                    SubtitleStylePanel.Visibility == Visibility.Visible ||
+                    DanmakuPanel.Visibility == Visibility.Visible)
                 {
                     EpisodePanel.Visibility = Visibility.Collapsed;
                     MediaInfoPanel.Visibility = Visibility.Collapsed;
                     SubtitleStylePanel.Visibility = Visibility.Collapsed;
+                    DanmakuPanel.Visibility = Visibility.Collapsed;
                     break;
                 }
 
@@ -6336,10 +6505,11 @@ public partial class PlayWindow : Window
             SetChromeHitTest(false);
             // 已经弹出来的壳菜单（字幕 / 音轨）也收掉，菜单期间点不掉它。
             _openMenu?.IsOpen = false;
-            // 选集 / 媒体信息 / 字幕样式面板会浮在菜单上，而且已经点不到，一起收掉。
+            // 选集 / 媒体信息 / 字幕样式 / 弹幕面板会浮在菜单上，而且已经点不到，一起收掉。
             EpisodePanel.Visibility = Visibility.Collapsed;
             MediaInfoPanel.Visibility = Visibility.Collapsed;
             SubtitleStylePanel.Visibility = Visibility.Collapsed;
+            DanmakuPanel.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -6877,7 +7047,8 @@ public partial class PlayWindow : Window
             _seeking || _volumeDragging ||
             EpisodePanel.Visibility == Visibility.Visible ||
             MediaInfoPanel.Visibility == Visibility.Visible ||
-            SubtitleStylePanel.Visibility == Visibility.Visible)
+            SubtitleStylePanel.Visibility == Visibility.Visible ||
+            DanmakuPanel.Visibility == Visibility.Visible)
         {
             ResetHideTimer();
             return;
@@ -7862,6 +8033,7 @@ public partial class PlayWindow : Window
     {
         EpisodePanel.Visibility = Visibility.Collapsed;
         SubtitleStylePanel.Visibility = Visibility.Collapsed;
+        DanmakuPanel.Visibility = Visibility.Collapsed;
         MediaInfoPanel.Visibility = Visibility.Visible;
         UpdateMediaInfoText();
     }
@@ -7890,11 +8062,18 @@ public partial class PlayWindow : Window
     {
         EpisodePanel.Visibility = Visibility.Collapsed;
         MediaInfoPanel.Visibility = Visibility.Collapsed;
+        DanmakuPanel.Visibility = Visibility.Collapsed;
         UpdateSubtitleStylePanelSize();
         SyncSubtitleStylePanel();
         SubtitleStylePanel.Visibility = Visibility.Visible;
         ShowChrome();
     }
+
+    /// <summary>截图巡检用：直接打开弹幕设置面板。</summary>
+    public void OpenDanmakuPanelForShot() => ShowDanmakuPanel();
+
+    /// <summary>截图巡检用：只改区域，不动面板。</summary>
+    public void SetDanmakuAreaForShot(int percent) => SetDanmakuArea(percent);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT

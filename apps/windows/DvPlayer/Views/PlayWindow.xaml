@@ -362,6 +362,107 @@
         </Grid>
       </Border>
 
+      <!-- 弹幕设置：点控制条「弹」从关到开时自动弹出，边看边调，改完立刻生效 -->
+      <Border x:Name="DanmakuPanel" HorizontalAlignment="Right" VerticalAlignment="Center"
+              Width="380" MaxHeight="580" Margin="0,0,74,0" Visibility="Collapsed"
+              Background="{DynamicResource OnImagePanelBrush}" BorderBrush="#26FFFFFF" BorderThickness="1"
+              CornerRadius="14" Padding="18,14">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+          </Grid.RowDefinitions>
+
+          <!-- 标题和关闭按钮固定在顶上，矮窗口滚动内容时不会跟着滚走。 -->
+          <Grid Margin="0,0,0,8">
+            <TextBlock Text="弹幕设置" FontSize="14" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextBrush}" />
+            <Button Click="OnCloseDanmakuPanelClick" Style="{StaticResource PlayerButton}"
+                    Width="30" Height="30" HorizontalAlignment="Right" ToolTip="关闭">
+              <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="13"
+                         Foreground="#B3FFFFFF" />
+            </Button>
+          </Grid>
+
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+              <TextBlock Text="弹幕占用的画面高度；边看边调，立即生效。四档之外的百分比算自定义。"
+                         FontSize="12" Foreground="{DynamicResource FaintBrush}"
+                         TextWrapping="Wrap" LineHeight="18" Margin="0,0,0,14" />
+
+              <Grid Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="DanmakuArea100Button" Grid.Column="0" Tag="100"
+                        Click="OnDanmakuAreaPresetClick" Style="{StaticResource GhostButton}"
+                        Padding="4,8" Margin="0,0,4,0">
+                  <StackPanel>
+                    <TextBlock x:Name="DanmakuArea100Check" Text="&#xE73E;"
+                               FontFamily="{StaticResource IconFont}" FontSize="12" Height="14"
+                               Foreground="{DynamicResource AccentBrush}"
+                               HorizontalAlignment="Center" Visibility="Collapsed" />
+                    <TextBlock Text="全屏" FontSize="12" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+                <Button x:Name="DanmakuArea75Button" Grid.Column="1" Tag="75"
+                        Click="OnDanmakuAreaPresetClick" Style="{StaticResource GhostButton}"
+                        Padding="4,8" Margin="0,0,4,0">
+                  <StackPanel>
+                    <TextBlock x:Name="DanmakuArea75Check" Text="&#xE73E;"
+                               FontFamily="{StaticResource IconFont}" FontSize="12" Height="14"
+                               Foreground="{DynamicResource AccentBrush}"
+                               HorizontalAlignment="Center" Visibility="Collapsed" />
+                    <TextBlock Text="3/4 屏" FontSize="12" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+                <Button x:Name="DanmakuArea50Button" Grid.Column="2" Tag="50"
+                        Click="OnDanmakuAreaPresetClick" Style="{StaticResource GhostButton}"
+                        Padding="4,8" Margin="0,0,4,0">
+                  <StackPanel>
+                    <TextBlock x:Name="DanmakuArea50Check" Text="&#xE73E;"
+                               FontFamily="{StaticResource IconFont}" FontSize="12" Height="14"
+                               Foreground="{DynamicResource AccentBrush}"
+                               HorizontalAlignment="Center" Visibility="Collapsed" />
+                    <TextBlock Text="半屏" FontSize="12" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+                <Button x:Name="DanmakuArea25Button" Grid.Column="3" Tag="25"
+                        Click="OnDanmakuAreaPresetClick" Style="{StaticResource GhostButton}"
+                        Padding="4,8">
+                  <StackPanel>
+                    <TextBlock x:Name="DanmakuArea25Check" Text="&#xE73E;"
+                               FontFamily="{StaticResource IconFont}" FontSize="12" Height="14"
+                               Foreground="{DynamicResource AccentBrush}"
+                               HorizontalAlignment="Center" Visibility="Collapsed" />
+                    <TextBlock Text="1/4 屏" FontSize="12" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+              </Grid>
+
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="显示区域" FontSize="13"
+                           Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                <TextBlock x:Name="DanmakuAreaText" Grid.Column="1" FontSize="12"
+                           Foreground="{DynamicResource FaintBrush}" VerticalAlignment="Center" />
+              </Grid>
+              <Slider x:Name="DanmakuAreaSlider" Margin="0,2,0,12"
+                      Minimum="10" Maximum="100" SmallChange="5" LargeChange="10"
+                      TickFrequency="5" IsSnapToTickEnabled="True"
+                      IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
+                      ValueChanged="OnDanmakuAreaSliderChanged" />
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+
       <TextBlock x:Name="ToastText" HorizontalAlignment="Center" VerticalAlignment="Bottom"
                  Margin="0,0,0,132" FontSize="13.5" Foreground="#F2FFFFFF"
                  Background="#B3000000" Padding="14,7" Visibility="Collapsed" />

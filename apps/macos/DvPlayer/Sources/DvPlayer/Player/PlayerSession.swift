@@ -213,6 +213,7 @@ final class PlayerSession: ObservableObject {
         case info
         case subtitles
         case subtitleStyle
+        case danmakuArea
     }
 
     // —— mpv（子进程 + IPC，视频在 mpv 自己的窗口里） ——
@@ -328,6 +329,8 @@ final class PlayerSession: ObservableObject {
 
     // —— 弹幕 ——
     @Published private(set) var danmakuEnabled: Bool
+    /// 当前弹幕区域（百分比）：面板绑它，避免 UI 直接读全局设置造成漂移。
+    @Published private(set) var danmakuArea: Int
     @Published private(set) var danmakuStatus: String?
     private var danmakuTask: Task<Void, Never>?
     private var danmakuNoticeShown = false
@@ -445,6 +448,7 @@ final class PlayerSession: ObservableObject {
         self.volume = Double(min(100, max(0, settings.playerVolume ?? 60)))
         self.aspect = PlayerAspect(rawValue: settings.videoAspect ?? "") ?? .fit
         self.danmakuEnabled = settings.danmakuEnabled ?? false
+        self.danmakuArea = Self.clampArea(settings.danmakuAreaPercent)
         self.traktEnabled = settings.traktEnabled ?? true
         self.audioPassthrough = settings.audioPassthrough ?? false
         self.hdrPassthrough = settings.hdrPassthrough ?? false
@@ -687,6 +691,7 @@ final class PlayerSession: ObservableObject {
         bufferedPosition = 0
         markers = SkipMarkerStore.marker(for: markerKey)
         danmakuTask?.cancel()
+        danmakuAreaTask?.cancel()
         danmakuEpisodeId = nil
         danmakuStatus = nil
 
@@ -774,6 +779,7 @@ final class PlayerSession: ObservableObject {
         bufferedPosition = 0
         markers = SkipMarkerStore.marker(for: markerKey)
         danmakuTask?.cancel()
+        danmakuAreaTask?.cancel()
         danmakuEpisodeId = nil
         danmakuStatus = nil
 
@@ -2343,6 +2349,7 @@ final class PlayerSession: ObservableObject {
         // 改共享设置实例再落盘：另 load 一份整份写回会覆盖主界面未落盘的字段。
         AppState.shared.settings.danmakuAreaPercent = area
         AppState.shared.settings.save()
+        danmakuArea = area
         guard danmakuEnabled else { return }
         danmakuAreaTask?.cancel()
         danmakuAreaTask = Task { [weak self] in
@@ -2548,6 +2555,8 @@ final class PlayerSession: ObservableObject {
         NextEpisodePrefetch.shared.clear()
         danmakuTask?.cancel()
         danmakuTask = nil
+        danmakuAreaTask?.cancel()
+        danmakuAreaTask = nil
         hideTask?.cancel()
         toastTask?.cancel()
 

@@ -111,8 +111,11 @@ public partial class SettingsPage : Page
     private void OnConnectionChanged(object? sender, EventArgs e) =>
         Dispatcher.BeginInvoke(RefreshSourceSummary);
 
-    private void OnWindowActivated(object? sender, EventArgs e) =>
+    private void OnWindowActivated(object? sender, EventArgs e)
+    {
         RefreshSubtitleStyleFromSettings();
+        LoadDanmakuArea(AppServices.Instance.Settings.DanmakuAreaPercent);
+    }
 
     private void LoadValues()
     {
