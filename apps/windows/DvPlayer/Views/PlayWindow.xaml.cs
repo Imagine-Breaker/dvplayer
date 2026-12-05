@@ -201,6 +201,12 @@ public partial class PlayWindow : Window
     private DispatcherTimer? _openingGate;
 
     /// <summary>
+    /// IPC 还没连上时就请求过放开起播暂停（命令发不出去）。连上后只在这种
+    /// 情况下补发；正常起播仍等 vo-configured / 首帧，别让声音抢在画面前面。
+    /// </summary>
+    private bool _openingReleasePending;
+
+    /// <summary>
     /// 巡检用：假装首帧一直没来（`DVPLAYER_OPENING_HOLD=1`）。
     /// 慢网络挡不了，靠这个验证遮罩会一直不透明。
     /// </summary>
@@ -2025,6 +2031,7 @@ public partial class PlayWindow : Window
             _subtitlePrefsApplied = false;
             _secondaryPrefsApplied = false;
             _openingPaused = PauseUntilFirstFrame;
+            _openingReleasePending = false;
             _mpv.Start(_hwnd, launch);
 
             // mpv 的子窗口是异步建出来的：先试一次，再补一次。
@@ -2089,6 +2096,14 @@ public partial class PlayWindow : Window
 
         _ipc = ipc;
 
+        // 超时兜底可能在 IPC 连上前就请求放开（那时命令发不出去），只在这种
+        // 确实请求过的情况下补发。正常起播仍要等 vo-configured / 首帧——
+        // 这里无条件 unpause 会让声音抢在画面前面（--pause=yes 就是为了防这个）。
+        if (_openingReleasePending)
+        {
+            ReleaseOpeningPause("ipc-ready");
+        }
+
         // 两个后端起播时都只带了全局样式；按影片覆盖通过同一条 IPC 再推一次。
         ApplySubtitleStyleForItem();
 
@@ -2096,7 +2111,7 @@ public partial class PlayWindow : Window
         {
             if (session == _session)
             {
-                OnMpvProperty(name, value);
+                OnMpvProperty(session, name, value);
             }
         };
 
@@ -2140,10 +2155,18 @@ public partial class PlayWindow : Window
         _ = LoadDanmakuAsync();
     }
 
-    private void OnMpvProperty(string name, JsonElement value)
+    private void OnMpvProperty(int session, string name, JsonElement value)
     {
         Dispatcher.BeginInvoke(() =>
         {
+            // 上一集排队的回调可能在新一集 Launch 之后才跑到：预取命中时切集
+            // 是同步完成的，旧集的 time-pos / video-frame-info 会把新集的
+            // _ready 提前置 true、并以 _ipc is null 请求放开暂停。按会话丢弃。
+            if (session != _session)
+            {
+                return;
+            }
+
             switch (name)
             {
                 case "time-pos" when value.ValueKind == JsonValueKind.Number:
@@ -3533,6 +3556,7 @@ public partial class PlayWindow : Window
 
         // 起播阶段用户自己按了暂停键：别让首帧回调再改一次状态。
         _openingPaused = false;
+        _openingReleasePending = false;
         _openingGate?.Stop();
 
         _paused = !_paused;
@@ -6898,9 +6922,18 @@ public partial class PlayWindow : Window
             return;
         }
 
+        // IPC 还没连上：命令发不出去，先记下来，等 AttachIpcAsync 连上后补发。
+        // 只记 pending、不消费 _openingPaused，正常起播才不会被提前放开。
+        if (_ipc is null)
+        {
+            _openingReleasePending = true;
+            return;
+        }
+
         _openingPaused = false;
+        _openingReleasePending = false;
         _openingGate?.Stop();
-        _ipc?.Command("set_property", "pause", false);
+        _ipc.Command("set_property", "pause", false);
         Trace.Write($"opening unpause reason={reason} " +
                     $"after={(DateTime.UtcNow - _launchAt).TotalSeconds:0.00}s");
     }
