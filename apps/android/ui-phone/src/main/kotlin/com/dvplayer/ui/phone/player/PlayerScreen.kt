@@ -71,7 +71,6 @@ fun PlayerScreen(
     onPip: () -> Unit = {},
     /** 投屏入口；为 null 时不显示（演示 / 预览）。 */
     onCast: (() -> Unit)? = null,
-    onToggleFullscreen: () -> Unit = {},
     /** 底栏右下角的横竖屏切换。 */
     onRotate: () -> Unit = {},
     initialPanel: PlayerPanel = PlayerPanel.None,
@@ -601,7 +600,12 @@ fun PlayerScreen(
                 onBack = onBack,
                 onPip = onPip,
                 onCast = onCast,
-                onFullscreen = onToggleFullscreen,
+                onDanmaku = onSetDanmakuEnabled?.let {
+                    {
+                        menuOpen = false
+                        panel = PlayerPanel.Danmaku
+                    }
+                },
                 onSettings = {
                     panel = PlayerPanel.None
                     menuOpen = true

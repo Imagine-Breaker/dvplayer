@@ -61,6 +61,7 @@ import com.dvplayer.ui.phone.ui.RemoteImage
 import com.dvplayer.ui.phone.ui.IconAction
 import com.dvplayer.core.Person
 import com.dvplayer.core.MediaItem
+import com.dvplayer.core.PlayRecord
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -210,8 +211,9 @@ private fun DetailBody(
 
             // 续播点：剧集看有进度的那一集，电影看自己的播放记录。
             // 放在媒体信息之前，这样音轨 / 字幕也按当前季的播放目标取。
+            // 选哪一集的顺序见 [pickResumeEpisode]（和桌面端一致）。
             val records = runCatching { repo.records() }.getOrDefault(emptyList())
-            val resumeEp = episodes.firstOrNull { it.progress > 0.01 && it.progress < 0.995 }
+            val resumeEp = pickResumeEpisode(episodes, records, itemId)
             val record = resumeEp?.let { ep -> records.firstOrNull { it.itemId == ep.id } }
                 ?: records.firstOrNull { it.itemId == effectiveId }
                 ?: records.firstOrNull { it.itemId == d.playItemId }
@@ -1525,6 +1527,25 @@ internal fun seriesTarget(
         "series", "tv", "folder" -> parentId to if (kind == "season") detail.id else null
         else -> null
     }
+}
+
+/**
+ * 详情页的续播集，顺序照桌面端（c76ad08）：
+ * 1. 入口就是某一集（继续观看卡带来的当前集）→ 先认它，0% 也认；
+ * 2. 否则认这一季里最近播放的一集（`records` 已按 lastPlayed 倒序）；
+ * 3. 最后才退回「第一条看到一半的集」——服务器上残留的旧进度会让详情页
+ *    和继续观看卡显示不同的集。
+ */
+internal fun pickResumeEpisode(
+    episodes: List<MediaItem>,
+    records: List<PlayRecord>,
+    entryId: String,
+): MediaItem? {
+    val byId = episodes.associateBy { it.id }
+    byId[entryId]?.let { return it }
+    val recent = records.firstOrNull { it.itemId in byId && it.progress < 0.995 }
+    if (recent != null) byId[recent.itemId]?.let { return it }
+    return episodes.firstOrNull { it.progress > 0.01 && it.progress < 0.995 }
 }
 
 /** 季切换条的标签：有季号就按两位补零显示，没有就用标题 / 序号。 */
