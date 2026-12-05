@@ -919,6 +919,15 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
+        // --play-key-hide：控制条自动隐藏（焦点被清）后按键是否还生效。
+        if (Environment.GetCommandLineArgs().Contains("--play-key-hide"))
+        {
+            await Task.Delay(3000);
+            await player.RunKeyHideTestAsync();
+            player.Close();
+            return;
+        }
+
         // --play-pin：真实鼠标点图钉，验证置顶落在两层窗口上、状态写进设置。
         if (Environment.GetCommandLineArgs().Contains("--play-pin"))
         {

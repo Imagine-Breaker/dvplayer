@@ -7017,7 +7017,11 @@ public partial class PlayWindow : Window
         // 隐藏时清掉焦点即可，不必全局关掉 FocusRing（Tab 导航还要用）。
         if (target <= 0)
         {
+            // 清掉按钮上的焦点环，但把键盘焦点交回窗口本身：直接 ClearFocus 会让
+            // FocusedElement 变成 null，之后 WPF 不再触发 PreviewKeyDown，左右键 /
+            // 空格等快捷键全部失灵（窗口在前台也没反应）。
             Keyboard.ClearFocus();
+            Focus();
         }
 
         // 淡出后控件看不见，但 WPF 里 Opacity=0 照样接鼠标：不收命中测试
@@ -7444,6 +7448,25 @@ public partial class PlayWindow : Window
         {
             _surface.Activated += OnSurfaceActivated;
         }
+    }
+
+    /// <summary>
+    /// 巡检用：等控制条自动隐藏后再按右键，验证「窗口在前台但控制条已隐藏」时
+    /// 快捷键是否还生效（AnimateChrome 隐藏时会 Keyboard.ClearFocus）。
+    /// </summary>
+    public async Task RunKeyHideTestAsync()
+    {
+        BringToFrontForShot();
+        await Task.Delay(200);
+        await Task.Delay(4500); // 控制条 3 秒后自动隐藏
+        Trace.Write($"key-hide before focus={Keyboard.FocusedElement?.GetType().Name ?? "null"} " +
+                    $"active={IsActive} chrome={_chromeVisible}");
+        var before = _position;
+        keybd_event(VK_RIGHT, 0, 0, UIntPtr.Zero);
+        keybd_event(VK_RIGHT, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        await Task.Delay(700);
+        Trace.Write($"key-hide after {before:0.0} -> {_position:0.0} delta={_position - before:0.0} " +
+                    $"focus={Keyboard.FocusedElement?.GetType().Name ?? "null"}");
     }
 
     private async Task SendKeyTestAsync(byte key, string label)
