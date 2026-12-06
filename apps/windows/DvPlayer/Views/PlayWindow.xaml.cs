@@ -8216,9 +8216,35 @@ public partial class PlayWindow : Window
         // 区域只管可用高度：25% 区域下字号仍是基准 50，不再被缩成 24。
         var area25 = DanmakuAss.Build(comments, 25, 100, 100);
         var bigger = DanmakuAss.Build(comments, 25, 150, 100);
-        // 速度：100% = 9 秒，50% = 18 秒，200% = 4.5 秒。
-        var slow = DanmakuAss.Build(comments, 100, 100, 50);
-        var fast = DanmakuAss.Build(comments, 100, 100, 200);
+
+        // 速度改成恒定像素速度：100% 平均约 9 秒一屏，50% 更慢，200% 更快。
+        var slow = DanmakuAss.BuildDetailed(comments, 100, 100, 50);
+        var fast = DanmakuAss.BuildDetailed(comments, 100, 100, 200);
+        var slowScroll = slow.Stats.Events.First(item => !item.Fixed);
+        var fastScroll = fast.Stats.Events.First(item => !item.Fixed);
+        var slowDuration = slowScroll.End - slowScroll.Start;
+        var fastDuration = fastScroll.End - fastScroll.Start;
+
+        // 压力样例：同一秒滚动 + 顶部 + 底部混在一起，长短句都有。
+        var stress = new List<DanmakuComment>();
+        for (var i = 0; i < 30; i++)
+        {
+            var text = i % 4 == 0
+                ? $"长一点的滚动弹幕第{i}条，用来验证同轨不会追尾"
+                : $"短弹幕{i}";
+            stress.Add(new DanmakuComment(10 + i * 0.05, 1, 25, 16777215, text));
+        }
+
+        for (var i = 0; i < 6; i++)
+        {
+            stress.Add(new DanmakuComment(10 + i * 0.1, 5, 25, 255, $"顶部{i}"));
+            stress.Add(new DanmakuComment(10 + i * 0.1, 4, 25, 255, $"底部{i}"));
+        }
+
+        var stress25 = DanmakuAss.BuildDetailed(stress, 25, 100, 100);
+        var stressFull = DanmakuAss.BuildDetailed(stress, 100, 100, 100);
+        var overlap25 = CountDanmakuLaneOverlaps(stress25.Stats);
+        var overlapFull = CountDanmakuLaneOverlaps(stressFull.Stats);
 
         var valid = fromXml.Count == 3 &&
                     fromJson.Count == 3 &&
@@ -8228,12 +8254,57 @@ public partial class PlayWindow : Window
                     ass.Contains("\\an2", StringComparison.Ordinal) &&
                     area25.Contains("\\fs50", StringComparison.Ordinal) &&
                     bigger.Contains("\\fs75", StringComparison.Ordinal) &&
-                    slow.Contains("0:00:19.50", StringComparison.Ordinal) &&
-                    fast.Contains("0:00:06.00", StringComparison.Ordinal) &&
+                    slowDuration > fastDuration * 3.5 &&
+                    stress25.Stats.Dropped > 0 &&
+                    overlap25 == 0 &&
+                    overlapFull == 0 &&
                     File.Exists(path);
 
         Trace.Write($"danmaku self-test xml={fromXml.Count} json={fromJson.Count} " +
-                    $"valid={valid} file={path}");
+                    $"valid={valid} slow={slowDuration:0.0}s fast={fastDuration:0.0}s " +
+                    $"stress25={stress25.Stats.Shown}/{stress25.Stats.Dropped} " +
+                    $"overlap={overlap25}/{overlapFull} file={path}");
+    }
+
+    /// <summary>
+    /// 自检：同一条轨道上不能有两条弹幕同时占着。
+    /// 固定弹幕之间、固定与滚动之间时间不能重叠；滚动弹幕按恒定速度，
+    /// 后一条进场时前一条的尾巴必须已经进屏，全程不会追尾。
+    /// </summary>
+    private static int CountDanmakuLaneOverlaps(DanmakuLayoutStats stats)
+    {
+        var overlaps = 0;
+        foreach (var lane in stats.Events.GroupBy(item => item.Lane))
+        {
+            var events = lane.OrderBy(item => item.Start).ToList();
+            for (var i = 0; i < events.Count; i++)
+            {
+                for (var j = i + 1; j < events.Count; j++)
+                {
+                    var first = events[i];
+                    var second = events[j];
+                    if (second.Start >= first.End)
+                    {
+                        continue;
+                    }
+
+                    if (first.Fixed || second.Fixed)
+                    {
+                        overlaps++;
+                        continue;
+                    }
+
+                    // 恒定速度下两条之间的距离不变：后一条进场时
+                    // 前一条的尾巴已经进屏，就不再会重叠。
+                    if (first.TextWidth > first.Velocity * (second.Start - first.Start))
+                    {
+                        overlaps++;
+                    }
+                }
+            }
+        }
+
+        return overlaps;
     }
 
     /// <summary>截图巡检用：直接打开媒体信息面板。</summary>
