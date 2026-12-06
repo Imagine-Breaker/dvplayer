@@ -425,44 +425,6 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
         }
     }
 
-    // —— 弹幕：把生成的 ASS 挂到 secondary-sid 槽，与用户字幕并存 ——
-
-    /** 当前主字幕轨 id；0 表示没选。 */
-    fun currentSubtitleId(): Int = getProperty("sid")?.trim()?.toIntOrNull() ?: 0
-
-    /**
-     * `sub-add` 不返回轨道 id，加完再查一次 `track-list`，按 `external-filename`
-     * 找到刚加的那条（和桌面端同一套做法）。
-     */
-    fun findSubtitleTrackId(path: String): Int {
-        val count = getProperty("track-list/count")?.trim()?.toIntOrNull() ?: return 0
-        for (i in 0 until count) {
-            if (getProperty("track-list/$i/type")?.trim() != "sub") continue
-            if (getProperty("track-list/$i/external-filename")?.trim() == path) {
-                return getProperty("track-list/$i/id")?.trim()?.toIntOrNull() ?: 0
-            }
-        }
-        return 0
-    }
-
-    /** 弹幕是 ASS，用 mpv 默认的字号 / 位置，不带辅字幕的缩放覆盖。 */
-    fun bindDanmakuTrack(trackId: Int) {
-        setProperty("secondary-sub-ass-override", "no")
-        setProperty("secondary-sub-scale", "1")
-        setProperty("secondary-sub-pos", "100")
-        setProperty("secondary-sub-visibility", "yes")
-        setProperty("secondary-sid", trackId.toString())
-    }
-
-    /** 让出 secondary-sid 并把弹幕轨从 mpv 删掉，避免轨道累积、命中旧轨。 */
-    fun removeDanmakuTrack(trackId: Int) {
-        setProperty("secondary-sid", "no")
-        if (trackId > 0) command("sub-remove", trackId.toString())
-    }
-
-    /** 加弹幕时如果没有主字幕，mpv 会把它选成主字幕，退回不选。 */
-    fun clearPrimarySubtitle() = setProperty("sid", "no")
-
     override fun videoSize(): Pair<Int, Int>? {
         // 解码帧尺寸，播放页拿它决定横竖屏。注意它不是画面内容的显示比例：
         // 3840×2160 的容器里可能是 2.39:1 的宽银幕内容，上下带着片源黑边。
@@ -534,14 +496,6 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
                 "audio" -> TrackKind.AUDIO
                 "sub" -> TrackKind.SUB
                 else -> return@mapNotNull null
-            }
-            // 弹幕 ASS 只走 secondary-sid，不进字幕菜单；它被 secondary-sid 选中时
-            // `track-list/N/selected` 也会是 yes，混进列表会多一条勾选的字幕。
-            if (kind == TrackKind.SUB) {
-                val externalFilename = getProperty("track-list/$i/external-filename")
-                if (externalFilename?.contains("DVPlayer-danmaku", ignoreCase = true) == true) {
-                    return@mapNotNull null
-                }
             }
             val trackId = getProperty("track-list/$i/id") ?: return@mapNotNull null
             TrackInfo(

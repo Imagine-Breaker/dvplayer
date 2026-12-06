@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dvplayer.design.dvSafeTopPadding
+import com.dvplayer.ui.phone.danmaku.DanmakuAss
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.delay
@@ -97,7 +98,11 @@ fun PlayerScreen(
     danmakuEnabled: Boolean = false,
     /** 弹幕显示区域（画面高度百分比 10–100）。 */
     danmakuArea: Int = 50,
-    /** 当前内核是否支持弹幕（只有 mpv）。 */
+    /** 弹幕 ASS 脚本字号（18–54，默认 24 = 面板 16px）；面板显示 12–36px。 */
+    danmakuFontSize: Int = DanmakuAss.DEFAULT_FONT_SIZE,
+    /** 弹幕排版，由 App 按播放时间画，两个内核共用。 */
+    danmakuPlan: DanmakuAss.Plan? = null,
+    /** 当前是否可用（预览可关）。 */
     danmakuAvailable: Boolean = true,
     /** 弹幕加载状态 / 失败原因。 */
     danmakuStatus: String? = null,
@@ -105,6 +110,8 @@ fun PlayerScreen(
     onSetDanmakuEnabled: ((Boolean) -> Unit)? = null,
     /** 改弹幕显示区域。 */
     onSetDanmakuArea: ((Int) -> Unit)? = null,
+    /** 改弹幕字号。 */
+    onSetDanmakuFontSize: ((Int) -> Unit)? = null,
     /** 选集面板里点了某一集：带上这一集的条目 id 去换片。 */
     onPlayEpisode: ((String) -> Unit)? = null,
     /** 换内核（重建 session）。为 null 表示只改本地状态（Demo）。 */
@@ -576,6 +583,19 @@ fun PlayerScreen(
             PlayerAspect.Stretch -> Modifier.fillMaxSize()
             else -> Modifier.fillMaxSize()
         }
+        // 内核在整屏 Surface 里按内容比例居中，黑边不属于画面；弹幕只画在内容矩形里。
+        val contentAspect = targetAspect.takeIf { it > 0.1f } ?: (16f / 9f)
+        val rect = danmakuContentRect(
+            boxWidth = videoWidth.value,
+            boxHeight = videoHeight.value,
+            aspect = contentAspect,
+            fill = aspectMode == PlayerAspect.Fill,
+            stretch = aspectMode == PlayerAspect.Stretch,
+        )
+        val contentWidth = rect.width.dp
+        val contentHeight = rect.height.dp
+        val danmakuOffsetX = rect.offsetX.dp
+        val danmakuOffsetY = rect.offsetY.dp
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -585,6 +605,16 @@ fun PlayerScreen(
                 .layerBackdrop(panelBackdrop),
         ) {
             video()
+            // 弹幕画在视频上、控制层下；两个内核都用这一份排版。
+            DanmakuOverlay(
+                plan = danmakuPlan,
+                positionMs = shownPosition,
+                paused = paused,
+                contentWidth = contentWidth,
+                contentHeight = contentHeight,
+                offsetX = danmakuOffsetX,
+                offsetY = danmakuOffsetY,
+            )
         }
         // 手势盖满整屏：画面外的黑边也能点出控制层、滑动调亮度音量。
         Box(modifier = Modifier.fillMaxSize().then(gestures))
@@ -824,6 +854,10 @@ fun PlayerScreen(
                 status = danmakuStatus,
                 onToggle = { onSetDanmakuEnabled?.invoke(it) },
                 onPickArea = { onSetDanmakuArea?.invoke(it) },
+                fontPx = DanmakuAss.fontPx(danmakuFontSize),
+                onPickFontPx = { px ->
+                    onSetDanmakuFontSize?.invoke(DanmakuAss.fontScript(px))
+                },
                 backdrop = panelBackdrop,
                 // 面板本身吃掉空白处的点击，否则会穿透到后面的全屏收起层。
                 modifier = Modifier.clickable(

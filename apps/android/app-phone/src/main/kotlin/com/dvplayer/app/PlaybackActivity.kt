@@ -544,6 +544,8 @@ class PlaybackActivity : ComponentActivity() {
         // 弹幕：开关 / 显示区域 / 状态都由会话持有，UI 只读最新的并回调改它。
         val danmakuEnabled by session.danmakuEnabled.collectAsState()
         val danmakuArea by session.danmakuArea.collectAsState()
+        val danmakuFontSize by session.danmakuFontSize.collectAsState()
+        val danmakuPlan by session.danmakuPlan.collectAsState()
         val danmakuStatus by session.danmakuStatus.collectAsState()
         // 播完自动下一集：设置里打开后，内核报结束后按选集顺序起下一集；
         // 最后一集 / 电影就停住（和之前一样停在最后一帧）。只读一次设置，
@@ -726,10 +728,13 @@ class PlaybackActivity : ComponentActivity() {
                 onSelectSubtitle = { session.selectTrack(TrackKind.SUB, it) },
                 danmakuEnabled = danmakuEnabled,
                 danmakuArea = danmakuArea,
+                danmakuFontSize = danmakuFontSize,
+                danmakuPlan = danmakuPlan,
                 danmakuAvailable = session.danmakuSupported,
                 danmakuStatus = danmakuStatus,
                 onSetDanmakuEnabled = { session.setDanmakuEnabled(it) },
                 onSetDanmakuArea = { session.setDanmakuArea(it) },
+                onSetDanmakuFontSize = { session.setDanmakuFontSize(it) },
                 onSwitchEngine = { name ->
                     currentEngine = if (name.contains("Media3", ignoreCase = true)) {
                         EngineId.MEDIA3

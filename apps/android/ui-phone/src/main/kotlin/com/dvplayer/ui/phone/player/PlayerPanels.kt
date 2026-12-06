@@ -49,6 +49,7 @@ import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.design.dvSafeTopPadding
+import com.dvplayer.ui.phone.danmaku.DanmakuAss
 import com.kyant.backdrop.Backdrop
 
 enum class PlayerPanel { None, Audio, Subtitle, Episodes, Ratio, Info, Markers, Danmaku }
@@ -294,6 +295,9 @@ fun PlayerDanmakuMenu(
     status: String?,
     onToggle: (Boolean) -> Unit,
     onPickArea: (Int) -> Unit,
+    /** 面板显示的物理像素字号（按 720p 基准，12–36）。 */
+    fontPx: Int = DanmakuAss.fontPx(DanmakuAss.DEFAULT_FONT_SIZE),
+    onPickFontPx: (Int) -> Unit = {},
     backdrop: Backdrop?,
     modifier: Modifier = Modifier,
 ) {
@@ -307,7 +311,7 @@ fun PlayerDanmakuMenu(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("弹幕", color = text, fontSize = DvType.Body.fontSize, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = if (!available) "仅 mpv 内核支持弹幕" else "弹弹play · 自定义显示区域",
+                        text = if (!available) "当前模式不支持弹幕" else "弹弹play · 自定义显示区域",
                         color = muted,
                         fontSize = DvType.Micro.fontSize,
                     )
@@ -381,6 +385,35 @@ fun PlayerDanmakuMenu(
                     modifier = Modifier.width(40.dp),
                 )
             }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "字号",
+                    color = subtle,
+                    fontSize = DvType.Micro.fontSize,
+                    modifier = Modifier.width(34.dp),
+                )
+                Slider(
+                    value = fontPx.toFloat(),
+                    onValueChange = { onPickFontPx(it.toInt()) },
+                    valueRange = DanmakuAss.MIN_FONT_PX.toFloat()..DanmakuAss.MAX_FONT_PX.toFloat(),
+                    // 每 2px 一档。
+                    steps = 11,
+                    enabled = available,
+                    colors = SliderDefaults.colors(
+                        thumbColor = DvTheme.palette.accentInk,
+                        activeTrackColor = DvTheme.palette.accent,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "$fontPx px",
+                    color = subtle,
+                    fontSize = DvType.Micro.fontSize,
+                    modifier = Modifier.width(48.dp),
+                )
+            }
         }
     }
 }
@@ -435,7 +468,7 @@ fun PlayerSettingsMenu(
     onDanmaku: (() -> Unit)? = null,
     /** 弹幕当前是否开着。 */
     danmakuEnabled: Boolean = false,
-    /** 当前内核是否支持弹幕（只有 mpv）；不支持时显示「仅 mpv」。 */
+    /** 当前是否可用（预览可关）。 */
     danmakuAvailable: Boolean = true,
     /** 当前画面比例，显示在菜单里。 */
     ratioLabel: String = "适应",
@@ -463,7 +496,7 @@ fun PlayerSettingsMenu(
                 MenuRow(
                     "弹幕",
                     when {
-                        !danmakuAvailable -> "仅 mpv"
+                        !danmakuAvailable -> "不可用"
                         danmakuEnabled -> "开"
                         else -> "关"
                     },
