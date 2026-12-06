@@ -458,6 +458,38 @@
                       TickFrequency="5" IsSnapToTickEnabled="True"
                       IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
                       ValueChanged="OnDanmakuAreaSliderChanged" />
+
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="字号" FontSize="13"
+                           Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                <TextBlock x:Name="DanmakuFontText" Grid.Column="1" FontSize="12"
+                           Foreground="{DynamicResource FaintBrush}" VerticalAlignment="Center" />
+              </Grid>
+              <Slider x:Name="DanmakuFontSlider" Margin="0,2,0,12"
+                      Minimum="70" Maximum="150" SmallChange="5" LargeChange="10"
+                      TickFrequency="5" IsSnapToTickEnabled="True"
+                      IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
+                      ValueChanged="OnDanmakuFontSliderChanged" />
+
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="速度" FontSize="13"
+                           Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
+                <TextBlock x:Name="DanmakuSpeedText" Grid.Column="1" FontSize="12"
+                           Foreground="{DynamicResource FaintBrush}" VerticalAlignment="Center" />
+              </Grid>
+              <Slider x:Name="DanmakuSpeedSlider" Margin="0,2,0,12"
+                      Minimum="50" Maximum="200" SmallChange="10" LargeChange="20"
+                      TickFrequency="10" IsSnapToTickEnabled="True"
+                      IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
+                      ValueChanged="OnDanmakuSpeedSliderChanged" />
             </StackPanel>
           </ScrollViewer>
         </Grid>

@@ -56,7 +56,7 @@ public partial class PlayWindow : Window
     private bool _subtitleStyleSyncing = true;
 
     /// <summary>弹幕区域滑杆正在按设置回填：别把回填当成用户改动。</summary>
-    private bool _danmakuAreaSyncing;
+    private bool _danmakuPanelSyncing;
 
     /// <summary>弹幕区域落盘去抖：拖滑块时不要每帧写配置。</summary>
     private readonly DispatcherTimer _danmakuAreaSaveTimer =
@@ -5607,8 +5607,12 @@ public partial class PlayWindow : Window
             }
 
             // ASS 生成 + 写盘丢到线程池：上千条排序 / 分道 / 格式化不该卡 UI。
-            var area = AppServices.Instance.Settings.DanmakuAreaPercent;
-            var path = await Task.Run(() => DanmakuAss.Write(comments, episodeId, area))
+            var settings = AppServices.Instance.Settings;
+            var area = Math.Clamp(settings.DanmakuAreaPercent, 10, 100);
+            var font = Math.Clamp(settings.DanmakuFontScalePercent, 70, 150);
+            var speed = Math.Clamp(settings.DanmakuSpeedPercent, 50, 200);
+            var path = await Task.Run(
+                    () => DanmakuAss.Write(comments, episodeId, area, font, speed))
                 .ConfigureAwait(true);
             if (cts.IsCancellationRequested || _closed || _itemId != item)
             {
@@ -5618,7 +5622,7 @@ public partial class PlayWindow : Window
             AttachDanmaku(path, comments.Count);
 
             Trace.Write($"danmaku loaded {comments.Count} item={item} " +
-                        $"episodeId={episodeId} area={area}");
+                        $"episodeId={episodeId} area={area} font={font} speed={speed}");
             UpdateChips();
         }
         catch (OperationCanceledException)
@@ -5680,7 +5684,9 @@ public partial class PlayWindow : Window
         UpdateChips();
     }
 
-    /// <summary>用内存里的原弹幕按当前区域重生成 ASS（不联网），写完回 UI 线程换轨。</summary>
+    /// <summary>
+    /// 用内存里的原弹幕按当前区域 / 字号 / 速度重生成 ASS（不联网），写完回 UI 线程换轨。
+    /// </summary>
     private async Task ReloadDanmakuAsync(List<DanmakuComment> comments)
     {
         if (!_danmakuEnabled || _ipc is null)
@@ -5694,11 +5700,15 @@ public partial class PlayWindow : Window
 
         var item = _itemId;
         var episodeId = _danmakuEpisodeId;
-        var area = AppServices.Instance.Settings.DanmakuAreaPercent;
+        var settings = AppServices.Instance.Settings;
+        var area = Math.Clamp(settings.DanmakuAreaPercent, 10, 100);
+        var font = Math.Clamp(settings.DanmakuFontScalePercent, 70, 150);
+        var speed = Math.Clamp(settings.DanmakuSpeedPercent, 50, 200);
         try
         {
             var path = await Task.Run(
-                () => DanmakuAss.Write(comments, episodeId, area), cts.Token).ConfigureAwait(true);
+                () => DanmakuAss.Write(comments, episodeId, area, font, speed), cts.Token)
+                .ConfigureAwait(true);
             if (cts.IsCancellationRequested || _closed || _itemId != item || !_danmakuEnabled)
             {
                 return;
@@ -5763,24 +5773,31 @@ public partial class PlayWindow : Window
     private void OnCloseDanmakuPanelClick(object sender, RoutedEventArgs e) =>
         DanmakuPanel.Visibility = Visibility.Collapsed;
 
-    /// <summary>用全局设置回填四档选中态 / 滑杆 / 百分比（不触发用户改动）。</summary>
+    /// <summary>用全局设置回填四档选中态 / 三条滑杆 / 百分比（不触发用户改动）。</summary>
     private void SyncDanmakuPanel()
     {
-        var percent = Math.Clamp(AppServices.Instance.Settings.DanmakuAreaPercent, 10, 100);
+        var settings = AppServices.Instance.Settings;
+        var percent = Math.Clamp(settings.DanmakuAreaPercent, 10, 100);
+        var font = Math.Clamp(settings.DanmakuFontScalePercent, 70, 150);
+        var speed = Math.Clamp(settings.DanmakuSpeedPercent, 50, 200);
 
-        _danmakuAreaSyncing = true;
+        _danmakuPanelSyncing = true;
         try
         {
             DanmakuAreaSlider.Value = percent;
+            DanmakuFontSlider.Value = font;
+            DanmakuSpeedSlider.Value = speed;
         }
         finally
         {
-            _danmakuAreaSyncing = false;
+            _danmakuPanelSyncing = false;
         }
 
         DanmakuAreaText.Text = percent is 100 or 75 or 50 or 25
             ? $"{percent}%"
             : $"自定义 {percent}%";
+        DanmakuFontText.Text = $"{font}%";
+        DanmakuSpeedText.Text = $"{speed}%";
 
         var accent = (Brush)FindResource("AccentBrush");
         var normal = (Brush)FindResource("TextBrush");
@@ -5818,7 +5835,7 @@ public partial class PlayWindow : Window
         object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         // XAML 初始化时首次赋值就会触发 ValueChanged，那时字段还没接上。
-        if (_danmakuAreaSyncing || DanmakuAreaSlider is null)
+        if (_danmakuPanelSyncing || DanmakuAreaSlider is null)
         {
             return;
         }
@@ -5826,7 +5843,29 @@ public partial class PlayWindow : Window
         SetDanmakuArea((int)Math.Round(DanmakuAreaSlider.Value / 5) * 5, debounceSave: true);
     }
 
-    /// <summary>播放中改弹幕区域：写全局设置并让当前弹幕按新区域立即重载。</summary>
+    private void OnDanmakuFontSliderChanged(
+        object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_danmakuPanelSyncing || DanmakuFontSlider is null)
+        {
+            return;
+        }
+
+        SetDanmakuFont((int)Math.Round(DanmakuFontSlider.Value / 5) * 5, debounceSave: true);
+    }
+
+    private void OnDanmakuSpeedSliderChanged(
+        object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_danmakuPanelSyncing || DanmakuSpeedSlider is null)
+        {
+            return;
+        }
+
+        SetDanmakuSpeed((int)Math.Round(DanmakuSpeedSlider.Value / 10) * 10, debounceSave: true);
+    }
+
+    /// <summary>播放中改弹幕设置：写全局设置并让当前弹幕按新参数立即重载。</summary>
     private void SetDanmakuArea(int percent, bool debounceSave = false)
     {
         percent = Math.Clamp(percent, 10, 100);
@@ -5834,20 +5873,53 @@ public partial class PlayWindow : Window
         if (settings.DanmakuAreaPercent != percent)
         {
             settings.DanmakuAreaPercent = percent;
-            if (debounceSave)
-            {
-                _danmakuAreaSaveTimer.Stop();
-                _danmakuAreaSaveTimer.Start();
-            }
-            else
-            {
-                _danmakuAreaSaveTimer.Stop();
-                settings.Save();
-            }
+            SaveDanmakuSettings(debounceSave);
         }
 
         SyncDanmakuPanel();
-        ApplyDanmakuAreaFromSettings();
+        ApplyDanmakuSettings();
+    }
+
+    private void SetDanmakuFont(int percent, bool debounceSave = false)
+    {
+        percent = Math.Clamp(percent, 70, 150);
+        var settings = AppServices.Instance.Settings;
+        if (settings.DanmakuFontScalePercent != percent)
+        {
+            settings.DanmakuFontScalePercent = percent;
+            SaveDanmakuSettings(debounceSave);
+        }
+
+        SyncDanmakuPanel();
+        ApplyDanmakuSettings();
+    }
+
+    private void SetDanmakuSpeed(int percent, bool debounceSave = false)
+    {
+        percent = Math.Clamp(percent, 50, 200);
+        var settings = AppServices.Instance.Settings;
+        if (settings.DanmakuSpeedPercent != percent)
+        {
+            settings.DanmakuSpeedPercent = percent;
+            SaveDanmakuSettings(debounceSave);
+        }
+
+        SyncDanmakuPanel();
+        ApplyDanmakuSettings();
+    }
+
+    private void SaveDanmakuSettings(bool debounceSave)
+    {
+        if (debounceSave)
+        {
+            _danmakuAreaSaveTimer.Stop();
+            _danmakuAreaSaveTimer.Start();
+        }
+        else
+        {
+            _danmakuAreaSaveTimer.Stop();
+            AppServices.Instance.Settings.Save();
+        }
     }
 
     private void OnDanmakuAreaSaveTick(object? sender, EventArgs e)
@@ -5857,10 +5929,10 @@ public partial class PlayWindow : Window
     }
 
     /// <summary>
-    /// 设置页改了弹幕区域：复用音量 / 字幕那套同步机制，但这里做 350ms 去抖，
-    /// 拖滑杆不会每帧都重新生成 ASS。区域变化只用缓存的原弹幕，不会重新联网。
+    /// 设置页改了弹幕区域 / 字号 / 速度：复用音量 / 字幕那套同步机制，但这里做 350ms 去抖，
+    /// 拖滑杆不会每帧都重新生成 ASS。只改外观，用缓存的原弹幕重新生成，不会重新联网。
     /// </summary>
-    public void ApplyDanmakuAreaFromSettings()
+    public void ApplyDanmakuSettings()
     {
         if (!_danmakuEnabled || _danmakuEpisodeId <= 0)
         {
@@ -8125,12 +8197,23 @@ public partial class PlayWindow : Window
         var ass = DanmakuAss.Build(comments, 100);
         var path = DanmakuAss.Write(comments, 999999, 100);
 
+        // 区域只管可用高度：25% 区域下字号仍是基准 50，不再被缩成 24。
+        var area25 = DanmakuAss.Build(comments, 25, 100, 100);
+        var bigger = DanmakuAss.Build(comments, 25, 150, 100);
+        // 速度：100% = 9 秒，50% = 18 秒，200% = 4.5 秒。
+        var slow = DanmakuAss.Build(comments, 100, 100, 50);
+        var fast = DanmakuAss.Build(comments, 100, 100, 200);
+
         var valid = fromXml.Count == 3 &&
                     fromJson.Count == 3 &&
                     ass.Contains("Dialogue:", StringComparison.Ordinal) &&
                     ass.Contains("\\move(", StringComparison.Ordinal) &&
                     ass.Contains("\\an8", StringComparison.Ordinal) &&
                     ass.Contains("\\an2", StringComparison.Ordinal) &&
+                    area25.Contains("\\fs50", StringComparison.Ordinal) &&
+                    bigger.Contains("\\fs75", StringComparison.Ordinal) &&
+                    slow.Contains("0:00:19.50", StringComparison.Ordinal) &&
+                    fast.Contains("0:00:06.00", StringComparison.Ordinal) &&
                     File.Exists(path);
 
         Trace.Write($"danmaku self-test xml={fromXml.Count} json={fromJson.Count} " +
@@ -8183,6 +8266,12 @@ public partial class PlayWindow : Window
 
     /// <summary>截图巡检用：只改区域，不动面板。</summary>
     public void SetDanmakuAreaForShot(int percent) => SetDanmakuArea(percent);
+
+    /// <summary>截图巡检用：只改字号，不动面板。</summary>
+    public void SetDanmakuFontForShot(int percent) => SetDanmakuFont(percent);
+
+    /// <summary>截图巡检用：只改速度，不动面板。</summary>
+    public void SetDanmakuSpeedForShot(int percent) => SetDanmakuSpeed(percent);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT

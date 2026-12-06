@@ -385,24 +385,61 @@ public static class DanmakuAss
         }
     }
 
-    /// <summary>写进缓存目录，返回文件路径。缓存名带区域：区域变了就是另一份 ASS。</summary>
+    /// <summary>
+    /// 写进缓存目录，返回文件路径。缓存名带区域 / 字号 / 速度：
+    /// 任意一项变了就是另一份 ASS，不会读到旧设置的文件。
+    /// </summary>
     public static string Write(IReadOnlyList<DanmakuComment> comments, int episodeId,
-        int areaPercent = 50)
+        int areaPercent = 50, int fontPercent = 100, int speedPercent = 100)
     {
         var area = Math.Clamp(areaPercent, 10, 100);
-        var path = Path.Combine(CacheFolder, $"DVPlayer-danmaku-{episodeId}-a{area}.ass");
-        File.WriteAllText(path, Build(comments, area), new UTF8Encoding(false));
+        var font = Math.Clamp(fontPercent, 70, 150);
+        var speed = Math.Clamp(speedPercent, 50, 200);
+        var path = Path.Combine(CacheFolder,
+            $"DVPlayer-danmaku-{episodeId}-a{area}-f{font}-s{speed}.ass");
+        File.WriteAllText(path, Build(comments, area, font, speed), new UTF8Encoding(false));
+        CleanupOlderCaches(episodeId, path);
         return path;
     }
 
-    public static string Build(IReadOnlyList<DanmakuComment> comments, int areaPercent = 50)
+    /// <summary>同一集的旧参数文件删掉，别让缓存目录随调设置越积越多。</summary>
+    private static void CleanupOlderCaches(int episodeId, string current)
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(
+                         CacheFolder, $"DVPlayer-danmaku-{episodeId}-*.ass"))
+            {
+                if (!string.Equals(file, current, StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Delete(file);
+                }
+            }
+
+            // 0.1.15 之前的名字，没有参数后缀。
+            var legacy = Path.Combine(CacheFolder, $"DVPlayer-danmaku-{episodeId}.ass");
+            if (File.Exists(legacy))
+            {
+                File.Delete(legacy);
+            }
+        }
+        catch (Exception)
+        {
+            // 旧文件被占用 / 没权限不影响本次播放。
+        }
+    }
+
+    public static string Build(IReadOnlyList<DanmakuComment> comments, int areaPercent = 50,
+        int fontPercent = 100, int speedPercent = 100)
     {
         var area = Math.Clamp(areaPercent, 10, 100);
         var scale = area / 100.0;
         // 只用画面上方这一条带：B 站的 1/4 / 半屏 / 3/4 / 全屏就是按高度收缩。
+        // 区域只收缩可用高度，不再连带缩小字号——字号由单独设置控制，
+        // 否则 1/4 屏会把弹幕缩成一半大（用户看到的「过小」就是这个原因）。
         var usableHeight = Height * scale;
-        // 小区域把字号 / 行高按比例收敛；全屏（100）保持原有 48/62 和坐标起点。
-        var lineHeight = (int)Math.Clamp(Math.Round(62 * scale), 28, 62);
+        var fontScale = Math.Clamp(fontPercent, 70, 150) / 100.0;
+        var lineHeight = (int)Math.Clamp(Math.Round(62 * fontScale), 40, 108);
         var edgeInset = (int)Math.Clamp(Math.Round(40 * scale), 8, 40);
         var scrollInset = (int)Math.Clamp(Math.Round(30 * scale), 6, 30);
 
@@ -421,7 +458,8 @@ public static class DanmakuAss
         sb.AppendLine("[Events]");
         sb.AppendLine("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text");
 
-        var lanes = Math.Max(1, (int)((usableHeight - 120 * scale) / lineHeight));
+        var lanes = Math.Max(1,
+            (int)((usableHeight - scrollInset - lineHeight * 0.5) / lineHeight));
         var scrollFree = new double[lanes];
         var topFree = new double[Math.Max(1, lanes / 2)];
         var bottomFree = new double[Math.Max(1, lanes / 2)];
@@ -437,11 +475,10 @@ public static class DanmakuAss
                 continue;
             }
 
-            // 全屏档不缩字号；只有区域受限时才收敛到 24–48。
+            // 基准字号来自弹幕本身（XML 的 25 → 50）；区域不再参与缩放，
+            // 只按用户的字号设置放大 / 缩小。
             var nominal = comment.Size > 0 ? Math.Clamp(comment.Size * 2, 28, 64) : 48;
-            var size = scale >= 1
-                ? (int)nominal
-                : (int)Math.Clamp(Math.Round(nominal * scale), 24, 48);
+            var size = (int)Math.Clamp(Math.Round(nominal * fontScale), 20, 100);
             var styleKey = (size, comment.Color);
             if (!styleCache.TryGetValue(styleKey, out var style))
             {
@@ -473,7 +510,9 @@ public static class DanmakuAss
             }
 
             var textWidth = text.Length * size * 0.95;
-            const double duration = 9;
+            // 100% = 原来的 9 秒划过一屏；50% 更慢（18 秒），200% 更快（4.5 秒）。
+            var speed = Math.Clamp(speedPercent, 50, 200);
+            var duration = Math.Clamp(900.0 / speed, 3, 24);
             var scrollLane = Array.FindIndex(scrollFree, value => value <= start);
             if (scrollLane < 0)
             {
