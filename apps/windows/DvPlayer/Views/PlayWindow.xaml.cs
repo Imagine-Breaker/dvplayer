@@ -17,12 +17,25 @@ using DvPlayer.Services;
 namespace DvPlayer.Views;
 
 /// <summary>播放页右侧「选集」里的一集。由详情页拼好传进来，播放器不查库。</summary>
+/// <param name="Season">季号；弹幕按季匹配用。</param>
+/// <param name="Number">季内集号。</param>
+/// <param name="Absolute">整部剧里的第几集（连续编号的作品用；不知道就是 null）。</param>
 public sealed record PlayEpisode(
     string Id,
     string Badge,
     string Meta,
     string? PosterPath,
-    string? Title = null);
+    string? Title = null,
+    int? Season = null,
+    int? Number = null,
+    int? Absolute = null);
+
+/// <summary>弹幕匹配要的「剧名 + 季 + 集」：选集里没有时从媒体库补出来。</summary>
+public sealed record DanmakuTarget(
+    string? Series,
+    int? Season,
+    int? Episode,
+    int? Absolute);
 
 /// <summary>
 /// 播放窗口：逐像素透明的浮层控制条，视频在下层的
@@ -280,6 +293,8 @@ public partial class PlayWindow : Window
     private const int DanmakuCacheLimit = 8;
     private readonly Dictionary<int, List<DanmakuComment>> _danmakuCommentsCache = new();
     private int _danmakuEpisodeId;
+    /// <summary>这一次是按「剧名 + 季 + 集」匹配的（而不是按剧场版）：选集晚到时据此重试一次。</summary>
+    private bool _danmakuByEpisode;
     /// <summary>区域重载：ASS 生成 / 写盘在线程池，写完回 UI 线程换轨。</summary>
     private CancellationTokenSource? _danmakuReloadCts;
     /// <summary>拖区域滑杆时去抖：停手约 350ms 才重建一次 ASS。</summary>
@@ -993,6 +1008,13 @@ public partial class PlayWindow : Window
         if (partial)
         {
             ShowToast("选集没取全：服务器只返回了一部分");
+        }
+
+        // 续播入口的选集是晚到的：开窗时只有剧名没有集号，弹幕走的是「剧场版」
+        // 那条路（或者直接放弃）。现在知道是哪一集了，重来一次。
+        if (_danmakuEnabled && !_danmakuByEpisode && EpisodeNumber() is not null)
+        {
+            _ = LoadDanmakuAsync();
         }
     }
 
@@ -5235,6 +5257,12 @@ public partial class PlayWindow : Window
             return null;
         }
 
+        // 详情页拼选集时已经算好了，直接用；没有才从角标里取。
+        if (episode.Number is > 0)
+        {
+            return episode.Number;
+        }
+
         var digits = new string(episode.Badge.Reverse().TakeWhile(char.IsDigit).Reverse().ToArray());
         return int.TryParse(digits, out var number) ? number : null;
     }
@@ -5242,7 +5270,13 @@ public partial class PlayWindow : Window
     /// <summary>季号从选集角标（`S01E02`）里取；电影没有季。</summary>
     private int? SeasonNumber()
     {
-        var badge = _playlist.FirstOrDefault(e => e.Id == _itemId)?.Badge;
+        var episode = _playlist.FirstOrDefault(e => e.Id == _itemId);
+        if (episode?.Season is > 0)
+        {
+            return episode.Season;
+        }
+
+        var badge = episode?.Badge;
         if (badge is null || !badge.StartsWith('S'))
         {
             return null;
@@ -5255,6 +5289,13 @@ public partial class PlayWindow : Window
         }
 
         return int.TryParse(badge[1..e], out var number) ? number : null;
+    }
+
+    /// <summary>整部剧里的第几集（详情页按各季集数算好传进来；不知道就是 null）。</summary>
+    private int? AbsoluteEpisodeNumber()
+    {
+        var episode = _playlist.FirstOrDefault(e => e.Id == _itemId);
+        return episode?.Absolute is > 0 ? episode.Absolute : null;
     }
 
     private static bool IsDanmakuFile(string? filename) =>
@@ -5556,20 +5597,6 @@ public partial class PlayWindow : Window
             return;
         }
 
-        var series = _seriesTitle;
-        if (string.IsNullOrWhiteSpace(series))
-        {
-            Trace.Write("danmaku skipped: 没有剧名");
-            return;
-        }
-
-        var episode = EpisodeNumber();
-        if (episode is null)
-        {
-            // 电影 / 没有 SxxExx 的条目：按片名去库里找剧场版。
-            Trace.Write($"danmaku 没有集号，按剧场版查找 series={series}");
-        }
-
         var appId = DanmakuCredential.AppId;
         var secret = DanmakuCredential.AppSecret;
         if (string.IsNullOrWhiteSpace(appId) || string.IsNullOrWhiteSpace(secret))
@@ -5588,15 +5615,72 @@ public partial class PlayWindow : Window
         var cts = new CancellationTokenSource();
         _danmakuCts = cts;
 
+        var series = _seriesTitle;
+        var season = SeasonNumber();
+        var episode = EpisodeNumber();
+        var absolute = AbsoluteEpisodeNumber();
+
+        // 库页直接起播没有选集，续播的选集又晚到：从库里补出剧名和季集号。
+        if (string.IsNullOrWhiteSpace(series) || episode is null)
+        {
+            if (await ResolveDanmakuTargetAsync(item, series).ConfigureAwait(true) is { } target)
+            {
+                if (cts.IsCancellationRequested || _closed || _itemId != item)
+                {
+                    return;
+                }
+
+                Trace.Write($"danmaku target from library series={target.Series} " +
+                            $"S={target.Season?.ToString() ?? "-"} " +
+                            $"E={target.Episode?.ToString() ?? "-"} " +
+                            $"abs={target.Absolute?.ToString() ?? "-"} item={item}");
+                series ??= target.Series;
+                season ??= target.Season;
+                episode ??= target.Episode;
+                absolute ??= target.Absolute;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(series))
+        {
+            Trace.Write("danmaku skipped: 没有剧名");
+            return;
+        }
+
+        // 记下这一次是不是按季集匹配：选集晚到时 SetPlaylist 靠它决定要不要重来一次。
+        _danmakuByEpisode = episode is not null;
+        if (episode is null)
+        {
+            // 电影 / 没有 SxxExx 的条目：按片名去库里找剧场版。
+            Trace.Write($"danmaku 没有集号，按剧场版查找 series={series}");
+        }
+
         try
         {
-            var episodeId = episode is { } number
-                ? await DanmakuService.Shared
-                    .EpisodeIdAsync(series!, number, appId!, secret!, cts.Token)
-                    .ConfigureAwait(true)
-                : await DanmakuService.Shared
+            DanmakuMatch? match = null;
+            int episodeId;
+            if (episode is { } number)
+            {
+                match = await DanmakuService.Shared
+                    .MatchEpisodeAsync(series!, season, number, absolute, appId!, secret!,
+                        cts.Token)
+                    .ConfigureAwait(true);
+                episodeId = match.EpisodeId;
+            }
+            else
+            {
+                episodeId = await DanmakuService.Shared
                     .MovieEpisodeIdAsync(series!, appId!, secret!, cts.Token)
                     .ConfigureAwait(true);
+            }
+
+            // 只在日志里记「用了什么名字、落到哪一集」：之前挂了整季都看不出来。
+            Trace.Write($"danmaku match series={series} S={season?.ToString() ?? "-"} " +
+                        $"E={episode?.ToString() ?? "-"} abs={absolute?.ToString() ?? "-"} => " +
+                        (match is null
+                            ? $"movie episodeId={episodeId}"
+                            : $"anime={match.AnimeTitle} ep={match.EpisodeTitle} episodeId={episodeId}"));
+
             var comments = await DanmakuService.Shared
                 .CommentsAsync(episodeId, appId!, secret!, cts.Token)
                 .ConfigureAwait(true);
@@ -5646,6 +5730,106 @@ public partial class PlayWindow : Window
             Trace.Write($"danmaku failed: {ex.Message} item={item}");
             ShowToast(ex.Message);
         }
+    }
+
+    /// <summary>
+    /// 弹幕匹配要的「剧名 + 季 + 集」。选集里没有（库页直接起播）或者选集还没到
+    /// （续播）时，从条目详情和父级补一次；取不到就返回 null，照老路按剧场版找。
+    /// </summary>
+    private async Task<DanmakuTarget?> ResolveDanmakuTargetAsync(string itemId, string? series)
+    {
+        if (AppServices.Instance.Core is not { } core ||
+            itemId.StartsWith("file:", StringComparison.Ordinal) ||
+            itemId.StartsWith("iso:", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        try
+        {
+            var detail = await Task.Run(() => core.ItemDetail(itemId)).ConfigureAwait(true);
+            if (!detail.Ok || detail.Data is not { } data)
+            {
+                return null;
+            }
+
+            var title = MediaText.Clean(data.Title);
+            if (!string.Equals(data.Kind, "episode", StringComparison.OrdinalIgnoreCase))
+            {
+                // 电影 / 单个视频：详情里的标题就是片名。
+                // 剧 / 季本身不能播，别拿它的名字去搜。
+                if (string.Equals(data.Kind, "series", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(data.Kind, "season", StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+
+                return string.IsNullOrWhiteSpace(series) && !string.IsNullOrWhiteSpace(title)
+                    ? new DanmakuTarget(title, null, null, null)
+                    : null;
+            }
+
+            var seasonId = PrefixedId(itemId, data.ParentId);
+            if (seasonId is null)
+            {
+                return null;
+            }
+
+            // 上一级是季：再上一级是剧集。从剧集这一层列集，能顺带拿到剧名和
+            // 这一季前面各季的集数（绝对集号只在剧集这一层算得出来）。
+            var seasonDetail = await Task.Run(() => core.ItemDetail(seasonId)).ConfigureAwait(true);
+            var seriesId = seasonDetail.Ok
+                ? PrefixedId(seasonId, seasonDetail.Data?.ParentId)
+                : null;
+
+            var (items, name, _) = seriesId is not null
+                ? await Playlists.LoadAsync(core, seriesId, null, null, seasonId)
+                    .ConfigureAwait(true)
+                : await Playlists.LoadAsync(core, seasonId).ConfigureAwait(true);
+            if (seriesId is null)
+            {
+                // 只有季这一层时拿到的是季名（「Season 2」），不能当剧名去搜。
+                name = series;
+            }
+
+            var target = items.FirstOrDefault(episode => episode.Id == itemId)
+                         ?? items.FirstOrDefault(episode => IdTail(episode.Id) == IdTail(itemId));
+            if (target is null)
+            {
+                return null;
+            }
+
+            return new DanmakuTarget(name ?? series, target.Season, target.Number, target.Absolute);
+        }
+        catch (Exception ex)
+        {
+            Trace.Write($"danmaku target failed: {ex.Message} item={itemId}");
+            return null;
+        }
+    }
+
+    /// <summary>父级 id 有时是裸 guid：补上当前条目 id 里的「源:」前缀。</summary>
+    private static string? PrefixedId(string itemId, string? parentId)
+    {
+        if (string.IsNullOrWhiteSpace(parentId))
+        {
+            return null;
+        }
+
+        if (parentId.Contains(':'))
+        {
+            return parentId;
+        }
+
+        var colon = itemId.IndexOf(':');
+        return colon > 0 ? itemId[..(colon + 1)] + parentId : parentId;
+    }
+
+    /// <summary>id 冒号后面的部分：库里给的 id 和选集里的 id 前缀写法有时不一致。</summary>
+    private static string IdTail(string id)
+    {
+        var colon = id.IndexOf(':');
+        return colon >= 0 ? id[(colon + 1)..] : id;
     }
 
     /// <summary>首次挂弹幕：记下主字幕槽位，再让 track-list 回调去绑定 secondary-sid。</summary>
@@ -8246,6 +8430,40 @@ public partial class PlayWindow : Window
         var overlap25 = CountDanmakuLaneOverlaps(stress25.Stats);
         var overlapFull = CountDanmakuLaneOverlaps(stressFull.Stats);
 
+        // 按季匹配：搜「神墓」会拿到三个作品，S02E04 不能被第一季抢走。
+        // 遮天这种单作品连续编号、库里按季拆的，要按整部剧的绝对集号。
+        static string Work(string title, int firstId, int count) =>
+            "{\"animeTitle\":\"" + title + "\",\"episodes\":[" +
+            string.Join(",", Enumerable.Range(1, count).Select(n =>
+                $"{{\"episodeId\":{firstId + n},\"episodeTitle\":\"第{n}话\"}}")) +
+            "]}";
+
+        var search = "{\"animes\":[" + string.Join(",", new[]
+        {
+            Work("神墓", 175220000, 16),
+            Work("神墓 第二季", 188470000, 27),
+            Work("神墓 第三季", 195230000, 52),
+        }) + "]}";
+        var s1 = DanmakuMatcher.Select(search, "神墓", 1, 4, null);
+        var s2 = DanmakuMatcher.Select(search, "神墓", 2, 4, 83);
+        var s3 = DanmakuMatcher.Select(search, "神墓", 3, 5, null);
+
+        // 只有别的季的作品时不能硬取：第三季的 E05 会变成第二季的 E05。
+        var s3WrongSeason = DanmakuMatcher.Select(
+            "{\"animes\":[" + Work("神墓 第二季", 188470000, 27) + "]}", "神墓", 3, 5, null);
+
+        // 搜「神墓 第三季」只回来了第一季：没季号也没绝对集号，不能当第三季用。
+        var seasonNameOnly = DanmakuMatcher.Select(
+            "{\"animes\":[" + Work("神墓", 175220000, 16) + "]}", "神墓 第三季", 3, 5, null);
+
+        // 结果里混进别的作品时，只认和剧名对得上的那一个。
+        var mixed = "{\"animes\":[" + Work("神墓 第二季", 188470000, 27) + "," +
+                    Work("遮天", 180050000, 196) + "]}";
+        var mixedPool = DanmakuMatcher.Select(mixed, "遮天", 2, 5, 57);
+
+        var zhe = "{\"animes\":[" + Work("遮天", 180050000, 196) + "]}";
+        var zheS2 = DanmakuMatcher.Select(zhe, "遮天", 2, 5, 57);
+
         var valid = fromXml.Count == 3 &&
                     fromJson.Count == 3 &&
                     ass.Contains("Dialogue:", StringComparison.Ordinal) &&
@@ -8258,12 +8476,25 @@ public partial class PlayWindow : Window
                     stress25.Stats.Dropped > 0 &&
                     overlap25 == 0 &&
                     overlapFull == 0 &&
+                    DanmakuMatcher.SeasonOf("神墓 第二季") == 2 &&
+                    s1?.EpisodeId == 175220004 &&
+                    s2?.EpisodeId == 188470004 &&
+                    s3?.EpisodeId == 195230005 &&
+                    s3WrongSeason is null &&
+                    seasonNameOnly is null &&
+                    mixedPool?.EpisodeId == 180050057 &&
+                    zheS2?.EpisodeId == 180050057 &&
                     File.Exists(path);
 
         Trace.Write($"danmaku self-test xml={fromXml.Count} json={fromJson.Count} " +
                     $"valid={valid} slow={slowDuration:0.0}s fast={fastDuration:0.0}s " +
                     $"stress25={stress25.Stats.Shown}/{stress25.Stats.Dropped} " +
-                    $"overlap={overlap25}/{overlapFull} file={path}");
+                    $"overlap={overlap25}/{overlapFull} " +
+                    $"match=S1:{s1?.EpisodeId}/S2:{s2?.EpisodeId}/S3:{s3?.EpisodeId}" +
+                    $"/abs:{zheS2?.EpisodeId}/mixed:{mixedPool?.EpisodeId}" +
+                    $"/wrongSeason:{(s3WrongSeason is null ? "null" : s3WrongSeason.EpisodeId.ToString())}" +
+                    $"/seasonOnly:{(seasonNameOnly is null ? "null" : seasonNameOnly.EpisodeId.ToString())}" +
+                    $" file={path}");
     }
 
     /// <summary>

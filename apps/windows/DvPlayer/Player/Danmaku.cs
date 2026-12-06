@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using DvPlayer.Services;
 
@@ -11,6 +12,9 @@ namespace DvPlayer.Player;
 
 /// <summary>一条弹幕（弹弹play 的 &lt;d p="…"&gt;）。</summary>
 public sealed record DanmakuComment(double Time, int Mode, int Size, int Color, string Text);
+
+/// <summary>匹配到的一集：episodeId，以及命中的作品 / 集标题（日志和自检用）。</summary>
+public sealed record DanmakuMatch(int EpisodeId, string AnimeTitle, string EpisodeTitle);
 
 /// <summary>已排进 ASS 的一条弹幕，自检用它验证同一条轨道上没有重叠。</summary>
 public sealed record DanmakuLayoutEvent(
@@ -84,56 +88,73 @@ public sealed class DanmakuService
         return await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
     }
 
-    /// <summary>找这一集的 episodeId（先按集号匹配标题，再按顺序兜底）。</summary>
-    public async Task<int> EpisodeIdAsync(string anime, int episode, string appId, string appSecret,
-        CancellationToken token)
+    /// <summary>
+    /// 找这一集的 episodeId。季号参与匹配：弹弹play 里每一季是独立作品
+    /// （「神墓」/「神墓 第二季」/「神墓 第三季」），只按剧名搜会永远落在第一季。
+    /// </summary>
+    /// <param name="season">季号；未分季的目录为空。</param>
+    /// <param name="absoluteEpisode">整部剧里的第几集：单作品连续编号的剧（遮天 196 话）靠它对齐。</param>
+    public async Task<DanmakuMatch> MatchEpisodeAsync(string anime, int? season, int episode,
+        int? absoluteEpisode, string appId, string appSecret, CancellationToken token)
     {
-        using var doc = await SearchAsync(anime, episode, appId, appSecret, token).ConfigureAwait(false);
-        if (!doc.RootElement.TryGetProperty("animes", out var animes) ||
-            animes.ValueKind != JsonValueKind.Array)
+        // 作品名本身带季，先用「剧名 + 第N季」精确搜一次：命中就不用在结果里猜。
+        // 季号照旧传下去：引擎可能只把「神墓」还回来，那不能当第二季用。
+        foreach (var name in SeasonNames(anime, season))
         {
-            throw new DanmakuException("弹弹play 没匹配到这一集");
-        }
-
-        foreach (var animeItem in animes.EnumerateArray())
-        {
-            if (!animeItem.TryGetProperty("episodes", out var episodes) ||
-                episodes.ValueKind != JsonValueKind.Array)
+            var seasonBody = await SearchAsync(name, null, appId, appSecret, token)
+                .ConfigureAwait(false);
+            var hit = DanmakuMatcher.Select(seasonBody, name, season, episode, absoluteEpisode);
+            if (hit is not null)
             {
-                continue;
-            }
-
-            var list = episodes.EnumerateArray().ToList();
-            if (list.Count == 0)
-            {
-                continue;
-            }
-
-            // 优先标题里带「第 N 话 / 集」的。
-            foreach (var item in list)
-            {
-                var title = item.TryGetProperty("episodeTitle", out var t) ? t.GetString() : null;
-                if (title is not null &&
-                    MatchesEpisode(title, episode) &&
-                    item.TryGetProperty("episodeId", out var id))
-                {
-                    return id.GetInt32();
-                }
-            }
-
-            if (episode - 1 >= 0 && episode - 1 < list.Count &&
-                list[episode - 1].TryGetProperty("episodeId", out var byIndex))
-            {
-                return byIndex.GetInt32();
-            }
-
-            if (list[0].TryGetProperty("episodeId", out var first))
-            {
-                return first.GetInt32();
+                return hit;
             }
         }
 
-        throw new DanmakuException("弹弹play 没匹配到这一集");
+        var body = await SearchAsync(anime, null, appId, appSecret, token).ConfigureAwait(false);
+        return DanmakuMatcher.Select(body, anime, season, episode, absoluteEpisode)
+               ?? throw new DanmakuException("弹弹play 没匹配到这一集");
+    }
+
+    /// <summary>
+    /// 带季的搜索名字。弹弹play 的作品名就是「神墓 第二季」，直接搜比在结果里挑更准。
+    /// 剧名里已经写了季（用户看的是「神墓 第二季」这个条目）就不再追加。
+    /// </summary>
+    private static IEnumerable<string> SeasonNames(string anime, int? season)
+    {
+        if (season is not > 0 || DanmakuMatcher.SeasonOf(anime) is not null)
+        {
+            yield break;
+        }
+
+        var chinese = ChineseNumber(season.Value);
+        if (chinese is not null)
+        {
+            yield return $"{anime} 第{chinese}季";
+        }
+
+        yield return $"{anime} 第{season}季";
+        yield return $"{anime} Season {season}";
+    }
+
+    /// <summary>1–20 → 一 / 十二 / 二十；超出范围返回 null（只试阿拉伯数字写法）。</summary>
+    private static string? ChineseNumber(int number)
+    {
+        if (number is < 1 or > 20)
+        {
+            return null;
+        }
+
+        const string digits = "一二三四五六七八九";
+        if (number < 10)
+        {
+            return digits[number - 1].ToString();
+        }
+
+        return number == 10
+            ? "十"
+            : number < 20
+                ? "十" + digits[number - 11]
+                : "二十";
     }
 
     /// <summary>
@@ -145,14 +166,15 @@ public sealed class DanmakuService
     public async Task<int> MovieEpisodeIdAsync(string title, string appId, string appSecret,
         CancellationToken token)
     {
-        using var doc = await SearchAsync(title, 1, appId, appSecret, token).ConfigureAwait(false);
+        using var doc = ParseSearch(
+            await SearchAsync(title, 1, appId, appSecret, token).ConfigureAwait(false));
         if (!doc.RootElement.TryGetProperty("animes", out var animes) ||
             animes.ValueKind != JsonValueKind.Array)
         {
             throw new DanmakuException("弹弹play 库里没有这部片");
         }
 
-        var wanted = Normalize(title);
+        var wanted = DanmakuMatcher.Normalize(title);
         foreach (var animeItem in animes.EnumerateArray())
         {
             if (!animeItem.TryGetProperty("type", out var type) || type.GetString() != "movie")
@@ -163,7 +185,7 @@ public sealed class DanmakuService
             var name = animeItem.TryGetProperty("animeTitle", out var titleElement)
                 ? titleElement.GetString()
                 : null;
-            if (name is null || Normalize(name) != wanted)
+            if (name is null || DanmakuMatcher.Normalize(name) != wanted)
             {
                 continue;
             }
@@ -180,19 +202,271 @@ public sealed class DanmakuService
         throw new DanmakuException("弹弹play 库里没有这部片");
     }
 
-    /// <summary>片名比对：去掉空白和标点再比，全半角 / 空格差异不影响。</summary>
-    private static string Normalize(string title) =>
-        new(title.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
-
-    private async Task<JsonDocument> SearchAsync(string anime, int episode, string appId,
+    /// <summary>搜索接口的原始响应；<paramref name="episode"/> 为空时不带集号（要拿整部作品的集列表）。</summary>
+    private async Task<string> SearchAsync(string anime, int? episode, string appId,
         string appSecret, CancellationToken token)
     {
         var path = "/api/v2/search/episodes";
-        var url = BaseUrl + path
-                  + "?anime=" + Uri.EscapeDataString(anime)
-                  + "&episode=" + episode.ToString(CultureInfo.InvariantCulture);
+        var url = BaseUrl + path + "?anime=" + Uri.EscapeDataString(anime);
+        if (episode is { } number)
+        {
+            url += "&episode=" + number.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return await GetAsync(url, path, appId, appSecret, token).ConfigureAwait(false);
+    }
+
+    /// <summary>搜索结果不是 JSON 时当成「没匹配到」，别把解析异常抛给用户。</summary>
+    private static JsonDocument ParseSearch(string body)
+    {
+        try
+        {
+            return JsonDocument.Parse(body);
+        }
+        catch (JsonException)
+        {
+            throw new DanmakuException("弹弹play 返回的不是 JSON");
+        }
+    }
+
+    /// <summary>取一集的弹幕并解析。</summary>
+    public async Task<List<DanmakuComment>> CommentsAsync(int episodeId, string appId,
+        string appSecret, CancellationToken token)
+    {
+        var path = $"/api/v2/comment/{episodeId}";
+        var url = BaseUrl + path + "?withRelated=true&chConvert=1";
         var body = await GetAsync(url, path, appId, appSecret, token).ConfigureAwait(false);
-        return JsonDocument.Parse(body);
+
+        var comments = DanmakuParser.Parse(body);
+        if (comments.Count == 0)
+        {
+            throw new DanmakuException("这一集没有弹幕");
+        }
+
+        return comments;
+    }
+}
+
+/// <summary>
+/// 从 `/api/v2/search/episodes` 的结果里挑出这一集。
+///
+/// 弹弹play 把每一季当成独立作品：搜「神墓」会依次拿到 神墓 / 神墓 第二季 /
+/// 神墓 第三季。以前直接取第一个作品，S02E04 就拿到第一季第 4 话，整季错位。
+/// 这里先按季给作品打分，再看作品内部怎么数集：
+/// - 带季的作品（神墓 第二季）用季内集号；
+/// - 不带季的作品（遮天 196 话连续编号）用整部剧的绝对集号。
+/// </summary>
+public static class DanmakuMatcher
+{
+    /// <summary>「第4季」「第十二季」「第 2 部」。</summary>
+    private static readonly Regex SeasonMarker = new(
+        @"第\s*([0-9]{1,2}|[一二三四五六七八九十]{1,3})\s*[季部]",
+        RegexOptions.Compiled);
+
+    /// <summary>「Season 2」「season2」。</summary>
+    private static readonly Regex EnglishSeason = new(
+        @"\b(?:season|series)\s*([0-9]{1,2})\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>在搜索结果里挑出这一集；挑不到返回 null（调用方决定报错还是换名字再搜）。</summary>
+    public static DanmakuMatch? Select(string body, string anime, int? season, int episode,
+        int? absoluteEpisode)
+    {
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(body);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        using (doc)
+        {
+            if (!doc.RootElement.TryGetProperty("animes", out var animes) ||
+                animes.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            var works = new List<(string Title, List<JsonElement> Episodes, int Score)>();
+            foreach (var work in animes.EnumerateArray())
+            {
+                if (!work.TryGetProperty("episodes", out var episodes) ||
+                    episodes.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                var list = episodes.EnumerateArray().ToList();
+                if (list.Count == 0)
+                {
+                    continue;
+                }
+
+                var title = work.TryGetProperty("animeTitle", out var titleElement)
+                    ? titleElement.GetString() ?? ""
+                    : "";
+                works.Add((title, list, Score(title, anime, season)));
+            }
+
+            foreach (var (title, episodes, _) in PickPool(works, anime)
+                         .OrderByDescending(item => item.Score))
+            {
+                var workSeason = SeasonOf(title);
+
+                if (season is > 0)
+                {
+                    // 作品名字里写了季：必须和这一集同季，否则整季错位。
+                    if (workSeason is { } marked && marked != season)
+                    {
+                        continue;
+                    }
+
+                    // 名字里没写季 = 整部剧连续编号：只有第一季能直接对号，
+                    // 后面的季必须靠绝对集号，算不出来就别猜。
+                    if (workSeason is null && season is > 1 && absoluteEpisode is not > 0)
+                    {
+                        continue;
+                    }
+                }
+
+                // 作品名里没有季号 = 整部剧连续编号的作品，用绝对集号。
+                var number = workSeason is null && absoluteEpisode is > 0
+                    ? absoluteEpisode.Value
+                    : episode;
+                var picked = PickEpisode(episodes, number);
+                if (picked is null)
+                {
+                    continue;
+                }
+
+                var id = picked.Value.TryGetProperty("episodeId", out var idElement)
+                    ? idElement.GetInt32()
+                    : 0;
+                if (id <= 0)
+                {
+                    continue;
+                }
+
+                var episodeTitle = picked.Value.TryGetProperty("episodeTitle", out var episodeElement)
+                    ? episodeElement.GetString() ?? ""
+                    : "";
+                return new DanmakuMatch(id, title, episodeTitle);
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 挑候选作品：结果里有和剧名对得上的，就只在这些作品里挑。
+    /// 引擎偶尔会把别的作品排在前面（同名 / 同拼音），季号一对上就会整季抢走。
+    /// 一个都对不上时（用英文译名搜中文作品）只能信引擎的顺序。
+    /// </summary>
+    private static List<(string Title, List<JsonElement> Episodes, int Score)> PickPool(
+        List<(string Title, List<JsonElement> Episodes, int Score)> works, string anime)
+    {
+        var related = works.Where(item => IsRelated(item.Title, anime)).ToList();
+        return related.Count > 0 ? related : works;
+    }
+
+    /// <summary>作品名和搜的剧名是不是同一部（忽略季号、标点、全半角）。</summary>
+    private static bool IsRelated(string title, string anime)
+    {
+        var work = Normalize(TitleBase(title));
+        var wanted = Normalize(TitleBase(anime));
+        if (work.Length == 0 || wanted.Length == 0)
+        {
+            return false;
+        }
+
+        return work == wanted ||
+               work.Contains(wanted, StringComparison.Ordinal) ||
+               wanted.Contains(work, StringComparison.Ordinal);
+    }
+
+    /// <summary>作品名里的季号；没有季号（整部连续编号 / 剧场版）返回 null。</summary>
+    public static int? SeasonOf(string title)
+    {
+        var match = SeasonMarker.Match(title);
+        if (match.Success)
+        {
+            return ParseSeasonNumber(match.Groups[1].Value);
+        }
+
+        match = EnglishSeason.Match(title);
+        return match.Success && int.TryParse(match.Groups[1].Value, out var number) && number > 0
+            ? number
+            : null;
+    }
+
+    /// <summary>片名比对：去掉空白和标点再比，全半角 / 空格差异不影响。</summary>
+    public static string Normalize(string title) =>
+        new(title.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+
+    /// <summary>作品和「剧名 + 季」的贴合程度：季对上最重要，其次剧名对得上。</summary>
+    private static int Score(string title, string anime, int? season)
+    {
+        var workSeason = SeasonOf(title);
+        var baseMatches = Normalize(TitleBase(title)) == Normalize(TitleBase(anime));
+        var contained = Normalize(anime).Length > 0 &&
+                        Normalize(title).Contains(Normalize(anime), StringComparison.Ordinal);
+
+        var score = 0;
+        if (season is > 0 && workSeason == season)
+        {
+            score += 100;
+        }
+
+        if (baseMatches)
+        {
+            score += 30;
+        }
+        else if (contained)
+        {
+            score += 10;
+        }
+
+        if (workSeason is null)
+        {
+            score += 5;
+        }
+
+        if (season is > 0 && workSeason is > 0 && workSeason != season)
+        {
+            score -= 40;
+        }
+
+        return score;
+    }
+
+    /// <summary>去掉季号后的片名：「神墓 第二季」→「神墓」。</summary>
+    private static string TitleBase(string title) =>
+        SeasonMarker.Replace(EnglishSeason.Replace(title, ""), "").Trim();
+
+    /// <summary>作品内部的第 number 集：优先标题里带「第 N 话 / 集」的，再按下标。</summary>
+    private static JsonElement? PickEpisode(List<JsonElement> episodes, int number)
+    {
+        if (number <= 0)
+        {
+            return null;
+        }
+
+        foreach (var item in episodes)
+        {
+            var title = item.TryGetProperty("episodeTitle", out var titleElement)
+                ? titleElement.GetString()
+                : null;
+            if (title is not null && MatchesEpisode(title, number))
+            {
+                return item;
+            }
+        }
+
+        // 标题对不上就按下标；越界说明这个作品不是要找的那一部，换下一个。
+        return number <= episodes.Count ? episodes[number - 1] : null;
     }
 
     /// <summary>
@@ -222,21 +496,31 @@ public sealed class DanmakuService
         return false;
     }
 
-    /// <summary>取一集的弹幕并解析。</summary>
-    public async Task<List<DanmakuComment>> CommentsAsync(int episodeId, string appId,
-        string appSecret, CancellationToken token)
+    /// <summary>阿拉伯数字或中文数字（一 … 二十）。</summary>
+    private static int? ParseSeasonNumber(string raw)
     {
-        var path = $"/api/v2/comment/{episodeId}";
-        var url = BaseUrl + path + "?withRelated=true&chConvert=1";
-        var body = await GetAsync(url, path, appId, appSecret, token).ConfigureAwait(false);
-
-        var comments = DanmakuParser.Parse(body);
-        if (comments.Count == 0)
+        if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
         {
-            throw new DanmakuException("这一集没有弹幕");
+            return number > 0 ? number : null;
         }
 
-        return comments;
+        const string digits = "一二三四五六七八九";
+        var ten = raw.IndexOf('十');
+        if (ten < 0)
+        {
+            if (raw.Length != 1)
+            {
+                return null;
+            }
+
+            var single = digits.IndexOf(raw[0]);
+            return single >= 0 ? single + 1 : null;
+        }
+
+        var tens = ten == 0 ? 1 : digits.IndexOf(raw[0]) + 1;
+        var ones = ten == raw.Length - 1 ? 0 : digits.IndexOf(raw[ten + 1]) + 1;
+        var value = tens * 10 + ones;
+        return value > 0 ? value : null;
     }
 }
 
