@@ -18,7 +18,7 @@ import java.util.Base64
  * 一条弹幕（弹弹play v2 的 `{"p":"时间,模式,颜色,用户","m":"文本"}`）。
  * 字段含义与桌面端 `DanmakuComment` 一致：
  * - [mode]：1–3 滚动，4 底部，5 顶部。
- * - [size]：字号（v2 JSON 没有，只有老 XML 才有；0 表示按默认 48）。
+ * - [size]：字号（v2 JSON 没有，只有老 XML 才有；0 表示按基准 48 处理）。
  * - [color]：0xRRGGBB。
  */
 data class DanmakuComment(
