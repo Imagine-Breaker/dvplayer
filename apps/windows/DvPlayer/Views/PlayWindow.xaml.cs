@@ -58,6 +58,13 @@ public partial class PlayWindow : Window
     /// <summary>弹幕区域滑杆正在按设置回填：别把回填当成用户改动。</summary>
     private bool _danmakuPanelSyncing;
 
+    /// <summary>
+    /// 弹幕面板的 XAML 已加载完。加载期间给 Slider 设 Minimum 会把 Value
+    /// 从 0 夹到 Minimum 并触发 ValueChanged，那时后面的控件字段还是 null，
+    /// 处理函数必须直接返回，否则播放窗构造阶段就空引用。
+    /// </summary>
+    private bool _danmakuPanelReady;
+
     /// <summary>弹幕区域落盘去抖：拖滑块时不要每帧写配置。</summary>
     private readonly DispatcherTimer _danmakuAreaSaveTimer =
         new() { Interval = TimeSpan.FromMilliseconds(300) };
@@ -364,6 +371,7 @@ public partial class PlayWindow : Window
         ResetMarkerKey();
 
         InitializeComponent();
+        _danmakuPanelReady = true;
 
         // 播放窗固定深色，但强调色跟设置走：按深色那套把当前主题色派生到本地资源。
         ThemeService.ApplyAccentTo(Resources);
@@ -5776,6 +5784,14 @@ public partial class PlayWindow : Window
     /// <summary>用全局设置回填四档选中态 / 三条滑杆 / 百分比（不触发用户改动）。</summary>
     private void SyncDanmakuPanel()
     {
+        // XAML 加载阶段的 ValueChanged 可能比控件字段先到；控件没齐就别碰。
+        if (!_danmakuPanelReady ||
+            DanmakuAreaSlider is null || DanmakuFontSlider is null || DanmakuSpeedSlider is null ||
+            DanmakuAreaText is null || DanmakuFontText is null || DanmakuSpeedText is null)
+        {
+            return;
+        }
+
         var settings = AppServices.Instance.Settings;
         var percent = Math.Clamp(settings.DanmakuAreaPercent, 10, 100);
         var font = Math.Clamp(settings.DanmakuFontScalePercent, 70, 150);
@@ -5835,7 +5851,7 @@ public partial class PlayWindow : Window
         object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         // XAML 初始化时首次赋值就会触发 ValueChanged，那时字段还没接上。
-        if (_danmakuPanelSyncing || DanmakuAreaSlider is null)
+        if (!_danmakuPanelReady || _danmakuPanelSyncing || DanmakuAreaSlider is null)
         {
             return;
         }
@@ -5846,7 +5862,7 @@ public partial class PlayWindow : Window
     private void OnDanmakuFontSliderChanged(
         object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_danmakuPanelSyncing || DanmakuFontSlider is null)
+        if (!_danmakuPanelReady || _danmakuPanelSyncing || DanmakuFontSlider is null)
         {
             return;
         }
@@ -5857,7 +5873,7 @@ public partial class PlayWindow : Window
     private void OnDanmakuSpeedSliderChanged(
         object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_danmakuPanelSyncing || DanmakuSpeedSlider is null)
+        if (!_danmakuPanelReady || _danmakuPanelSyncing || DanmakuSpeedSlider is null)
         {
             return;
         }
