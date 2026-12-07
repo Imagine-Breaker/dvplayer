@@ -58,6 +58,9 @@ char *dv_hub_image_source(const DVHub handle, const char *path);
 char *dv_hub_image_source_w(const DVHub handle, const char *path, int32_t width);
 char *dv_version(void);
 
+/// 注入客户端标识（设备名 / 应用版本），各端启动时调一次；空串用编译期兜底。
+void dv_set_client_info(const char *device, const char *version);
+
 void dv_string_free(char *text);
 
 #endif

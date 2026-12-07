@@ -22,6 +22,11 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // Emby / Jellyfin 认证头要带设备名和应用版本：建源之前注入。
+        Services.MediaCore.SetClientInfo(
+            "Windows",
+            System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "");
+
         // 单实例：双击第二次时把已经在跑的那个叫出来（可能在托盘里），
         // 不要多开一个主窗口和托盘图标。带 -- 的自检不参与——远程回归
         // 会连续跑，不能被上一个实例挡掉。

@@ -5,7 +5,8 @@
 //! （<https://api.jellyfin.org/openapi/jellyfin-openapi-stable.json>）。
 //!
 //! - 认证只走 `Authorization: MediaBrowser Token="…", Client="DVPlayer",
-//!   Device="Windows", DeviceId="…", Version="…"`。Jellyfin 12 起
+//!   Device="…", DeviceId="…", Version="…"`（设备和版本见 `client_device` /
+//!   `client_version`）。Jellyfin 12 起
 //!   `X-Emby-Token` / `X-Emby-Authorization` 已移除（升级时强制关闭），
 //!   `Authorization` + `MediaBrowser` 这一套 10.x 和 12.x 都支持。
 //! - 登录：`POST /Users/AuthenticateByName` → `AccessToken`。登录请求的
@@ -37,12 +38,11 @@ use crate::models::{
     MediaLibrary, Paged, PlayRecord, PlaySource, SubtitleTrack,
 };
 use crate::sources::{
-    iso8601_to_unix, job_label, language_label, login_error_context, redirect_note,
-    subtitle_extension, MediaSource,
+    client_device, client_version, iso8601_to_unix, job_label, language_label,
+    login_error_context, redirect_note, subtitle_extension, MediaSource,
 };
 
 const TICKS_PER_SECOND: i64 = 10_000_000;
-const CLIENT_VERSION: &str = "0.1.0";
 
 /// 列表接口要的字段：不带 MediaStreams（单集几十条，翻页会很重）。
 const LIST_FIELDS: &str = "Overview,ProductionYear,RunTimeTicks,UserData,ImageTags,\
@@ -1073,8 +1073,10 @@ impl JellyfinSource {
     /// 登录请求还没有 token，只有客户端信息。
     fn client_header(&self) -> String {
         let mut header = format!(
-            "MediaBrowser Client=\"DVPlayer\", Device=\"Windows\", DeviceId=\"{}\", Version=\"{}\"",
-            self.id, CLIENT_VERSION
+            "MediaBrowser Client=\"DVPlayer\", Device=\"{}\", DeviceId=\"{}\", Version=\"{}\"",
+            client_device(),
+            self.id,
+            client_version()
         );
 
         if let Some(token) = &self.token {

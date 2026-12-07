@@ -30,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Emby / Jellyfin 认证头要带设备名和应用版本：建源之前注入。
+        Core.setClientInfo()
         // 外观：设置里的三选一；截图自检时 DVPLAYER_APPEARANCE 覆盖这一次运行。
         (Appearance.fromEnvironment ?? .current).apply()
         Appearance.scheduleSwitchFromEnvironment()
