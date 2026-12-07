@@ -269,6 +269,64 @@ pub fn create(config: &SourceConfig) -> Option<Box<dyn MediaSource>> {
     }
 }
 
+/// 运行时注入的客户端标识（设备名 / 应用版本），见 [set_client_info]。
+///
+/// 各端共用同一份核心库（Android 手机 / TV 尤其如此），编译期分不出「是哪个 App」，
+/// 应用版本只有 App 自己知道，所以走运行时注入而不是构建期写死。
+static CLIENT_INFO: std::sync::OnceLock<ClientInfo> = std::sync::OnceLock::new();
+
+struct ClientInfo {
+    device: String,
+    version: String,
+}
+
+/// 各端启动时调一次（建媒体源之前）：把「设备名 / 应用版本」交给核心，
+/// Emby / Jellyfin 的认证头和服务端面板都照它显示。
+///
+/// 空串表示该项用编译期兜底（[client_device] / [client_version]）。
+/// 只认第一次调用：启动时设一次，之后不再改。
+pub fn set_client_info(device: &str, version: &str) {
+    let _ = CLIENT_INFO.set(ClientInfo {
+        device: device.to_string(),
+        version: version.to_string(),
+    });
+}
+
+/// Emby / Jellyfin 客户端标识里的设备名：运行时注入优先，
+/// 没注入按编译目标平台推导。
+///
+/// 以前写死 `Windows`，Android 和 macOS 连上去，服务端面板里也全显示成 Windows。
+pub(crate) fn client_device() -> &'static str {
+    if let Some(info) = CLIENT_INFO.get() {
+        if !info.device.is_empty() {
+            return &info.device;
+        }
+    }
+    if cfg!(target_os = "android") {
+        "Android"
+    } else if cfg!(target_os = "macos") {
+        "macOS"
+    } else if cfg!(target_os = "windows") {
+        "Windows"
+    } else if cfg!(target_os = "ios") {
+        "iOS"
+    } else {
+        "Linux"
+    }
+}
+
+/// 客户端标识里的版本：运行时注入的应用版本优先，没注入退回共享核心版本。
+///
+/// 以前写死 `0.1.0`，和服务端面板对不上任何一端的安装包。
+pub(crate) fn client_version() -> &'static str {
+    if let Some(info) = CLIENT_INFO.get() {
+        if !info.version.is_empty() {
+            return &info.version;
+        }
+    }
+    env!("CARGO_PKG_VERSION")
+}
+
 /// 统一构造 HTTP 客户端：设了代理的服务器，接口请求全走代理。
 pub(crate) fn http_client(proxy: &str) -> reqwest::blocking::Client {
     let mut builder = reqwest::blocking::Client::builder()

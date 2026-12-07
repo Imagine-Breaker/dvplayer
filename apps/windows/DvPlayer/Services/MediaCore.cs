@@ -57,6 +57,21 @@ public sealed class MediaCore : IDisposable
         }
     }
 
+    /// <summary>
+    /// 注入客户端标识（设备名 / 应用版本）：启动时调一次，见 Rust <c>dv_set_client_info</c>。
+    /// 空串表示该项用编译期兜底；核心没加载时不拦着启动。
+    /// </summary>
+    public static void SetClientInfo(string device, string version)
+    {
+        try
+        {
+            dv_set_client_info(device, version);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+        {
+        }
+    }
+
     /// <summary>新建一个空聚合句柄；随后用 <see cref="Add"/> 逐个接源。</summary>
     public static MediaCore? Create()
     {
@@ -469,6 +484,11 @@ public sealed class MediaCore : IDisposable
 
     [DllImport(Lib, EntryPoint = "dv_source_kinds", CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr dv_source_kinds();
+
+    [DllImport(Lib, EntryPoint = "dv_set_client_info", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void dv_set_client_info(
+        [MarshalAs(UnmanagedType.LPStr)] string device,
+        [MarshalAs(UnmanagedType.LPStr)] string version);
 
     [DllImport(Lib, EntryPoint = "dv_string_free", CallingConvention = CallingConvention.Cdecl)]
     private static extern void dv_string_free(IntPtr text);

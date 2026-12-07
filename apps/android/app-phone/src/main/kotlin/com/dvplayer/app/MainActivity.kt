@@ -9,11 +9,14 @@ import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.dvplayer.core.DvClientInfo
 import com.dvplayer.ui.phone.PhoneApp
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Emby / Jellyfin 认证头要带设备名和应用版本：建源之前注入。
+        DvClientInfo.init(this, "Android")
         // 手机端界面是竖屏布局：固定竖屏。播放页会按片源临时转横屏，
         // 退出时回到这里也要转回来，否则会停在横屏。
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT

@@ -70,6 +70,21 @@ pub extern "system" fn Java_com_dvplayer_core_Native_version<'local>(
     }
 }
 
+/// `com.dvplayer.core.Native.setClientInfo(device, version)`
+///
+/// 启动时注入客户端标识，转发到 C ABI 的 `dv_set_client_info`。
+#[no_mangle]
+pub extern "system" fn Java_com_dvplayer_core_Native_setClientInfo<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    device: JString<'l>,
+    version: JString<'l>,
+) {
+    let device = read(&mut env, &device);
+    let version = read(&mut env, &version);
+    core::dv_set_client_info(cstr(&device), cstr(&version));
+}
+
 // —— 单源 ——
 
 #[no_mangle]

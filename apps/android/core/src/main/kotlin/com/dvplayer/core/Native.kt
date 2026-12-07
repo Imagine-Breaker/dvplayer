@@ -19,6 +19,11 @@ object Native {
     /// JNI 自检：证明 jniLibs 打包与 `System.loadLibrary` 这条链是通的。
     external fun version(): String
 
+    /// 启动时注入客户端标识（设备名 / 应用版本），转发到核心 `dv_set_client_info`。
+    ///
+    /// 各端在创建任何媒体源之前调一次；空串表示该项用编译期兜底。
+    external fun setClientInfo(device: String, version: String)
+
     // —— 单源 ——
     external fun sourceKinds(): String
     external fun sourceCreate(config: String): Long

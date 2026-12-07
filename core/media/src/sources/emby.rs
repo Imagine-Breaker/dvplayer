@@ -23,12 +23,11 @@ use crate::models::{
     MediaLibrary, Paged, PlayRecord, PlaySource, SubtitleTrack,
 };
 use crate::sources::{
-    iso8601_to_unix, job_label, language_label, login_error_context, redirect_note,
-    subtitle_extension, MediaSource,
+    client_device, client_version, iso8601_to_unix, job_label, language_label,
+    login_error_context, redirect_note, subtitle_extension, MediaSource,
 };
 
 const TICKS_PER_SECOND: i64 = 10_000_000;
-const CLIENT_VERSION: &str = "0.1.0";
 
 /// 列表接口要的字段：不带 MediaStreams（单集几十条，翻页会很重）。
 const LIST_FIELDS: &str = "Overview,ProductionYear,RunTimeTicks,UserData,ImageTags,\
@@ -1020,8 +1019,10 @@ impl EmbySource {
     /// `Authorization`，两个都带上；有 token 时顺便写进 Token 字段。
     fn client_header(&self) -> String {
         let mut header = format!(
-            "MediaBrowser Client=\"DVPlayer\", Device=\"Windows\", DeviceId=\"{}\", Version=\"{}\"",
-            self.id, CLIENT_VERSION
+            "MediaBrowser Client=\"DVPlayer\", Device=\"{}\", DeviceId=\"{}\", Version=\"{}\"",
+            client_device(),
+            self.id,
+            client_version()
         );
 
         if let Some(token) = &self.token {

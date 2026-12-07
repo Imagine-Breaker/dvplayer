@@ -91,6 +91,17 @@ pub extern "C" fn dv_source_kinds() -> *mut c_char {
     guard("dv_source_kinds", || reply(Ok(sources::SUPPORTED_KINDS)))
 }
 
+/// 注入客户端标识（设备名 / 应用版本），供 Emby / Jellyfin 的认证头用。
+///
+/// 各端启动时调一次（建媒体源之前）；空串表示该项用编译期兜底。详见
+/// [crate::sources::set_client_info]。
+#[no_mangle]
+pub extern "C" fn dv_set_client_info(device: *const c_char, version: *const c_char) {
+    let device = read_cstr(device).unwrap_or_default();
+    let version = read_cstr(version).unwrap_or_default();
+    sources::set_client_info(&device, &version);
+}
+
 /// 创建源。config 是 JSON：
 /// {"id":"fnos-1","name":"飞牛影视","kind":"fnos","base":"http://host:8005","username":"","password":""}
 ///

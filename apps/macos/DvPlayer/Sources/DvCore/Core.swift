@@ -56,6 +56,18 @@ public final class Core: @unchecked Sendable {
         return (try? decodeEnvelope(String.self, from: text)) ?? "unknown"
     }()
 
+    /// 注入客户端标识（设备名 / 应用版本）：启动时调一次，见 Rust `dv_set_client_info`。
+    ///
+    /// 版本号从安装包现读，保证和实际跑的那份一致；Emby / Jellyfin 面板照它显示。
+    public static func setClientInfo() {
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
+        version.withCString { versionPtr in
+            "macOS".withCString { devicePtr in
+                dv_set_client_info(devicePtr, versionPtr)
+            }
+        }
+    }
+
     public init?() {
         hub = dv_hub_new()
         if hub == nil {
