@@ -129,6 +129,18 @@ public sealed class AppSettings
     /// </summary>
     public int DanmakuAreaPercent { get; set; } = 50;
 
+    /// <summary>
+    /// 弹幕字号：相对基准字号（XML 25 → 50px）的百分比，70–150，默认 100。
+    /// 和显示区域无关：缩小区域只减少可用行数，不再把字缩小。
+    /// </summary>
+    public int DanmakuFontScalePercent { get; set; } = 100;
+
+    /// <summary>
+    /// 弹幕滚动速度：100 = 原来的 9 秒划过一屏；50 更慢（18 秒），200 更快（4.5 秒）。
+    /// 只影响滚动弹幕，顶部 / 底部固定弹幕仍然显示 4 秒。
+    /// </summary>
+    public int DanmakuSpeedPercent { get; set; } = 100;
+
     /// <summary>Trakt 观看记录同步：播放时自动 scrobble。</summary>
     public bool? TraktEnabled { get; set; }
 

@@ -1516,8 +1516,39 @@ public partial class SeriesPage : Page
                 string.Join(" · ", new[] { t.Resolution, t.Duration }
                     .Where(part => !string.IsNullOrWhiteSpace(part))),
                 t.PosterPath,
-                MediaText.Clean(t.Title)))
+                MediaText.Clean(t.Title),
+                t.SeasonNumber,
+                t.EpisodeNumber,
+                AbsoluteEpisode(t)))
             .ToList();
+    }
+
+    /// <summary>
+    /// 这一集在整部剧里的第几集。弹弹play 里有些作品是一整部连续编号
+    /// （遮天 196 话），库里却按季拆开：这时不能拿季内集号去搜。
+    /// 各季集数不全（服务器没给）就返回 null，让匹配退回按季。
+    /// </summary>
+    private int? AbsoluteEpisode(EpisodeTile tile)
+    {
+        if (tile.SeasonNumber <= 0 || tile.EpisodeNumber <= 0)
+        {
+            return null;
+        }
+
+        var before = _seasonItems
+            .Where(s => (s.SeasonNumber ?? 0) > 0 && (s.SeasonNumber ?? 0) < tile.SeasonNumber)
+            .ToList();
+        if (before.Count == 0)
+        {
+            return tile.EpisodeNumber;
+        }
+
+        var counts = before
+            .Select(s => s.LocalEpisodeCount ?? s.EpisodeCount)
+            .ToList();
+        return counts.Any(count => count is not > 0)
+            ? null
+            : counts.Sum(count => count!.Value) + tile.EpisodeNumber;
     }
 
     /// <summary>详情页的按钮组：重头看 / 已观看 / 收藏 / 音轨 / 字幕。</summary>

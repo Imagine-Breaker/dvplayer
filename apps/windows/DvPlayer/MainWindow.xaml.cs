@@ -1710,9 +1710,27 @@ public partial class MainWindow : FluentWindow
                     break;
 
                 case "danmakupanel":
-                    if (parts.Length > 1 && int.TryParse(parts[1], out var danmakuArea))
+                    // danmakupanel:<区域>[,<字号>,<速度>]：区域与字号/速度一起设定，便于回归截图。
+                    if (parts.Length > 1)
                     {
-                        player.SetDanmakuAreaForShot(danmakuArea);
+                        var danmakuValues = parts[1].Split(',');
+                        if (danmakuValues.Length > 0 &&
+                            int.TryParse(danmakuValues[0], out var danmakuArea))
+                        {
+                            player.SetDanmakuAreaForShot(danmakuArea);
+                        }
+
+                        if (danmakuValues.Length > 1 &&
+                            int.TryParse(danmakuValues[1], out var danmakuFont))
+                        {
+                            player.SetDanmakuFontForShot(danmakuFont);
+                        }
+
+                        if (danmakuValues.Length > 2 &&
+                            int.TryParse(danmakuValues[2], out var danmakuSpeed))
+                        {
+                            player.SetDanmakuSpeedForShot(danmakuSpeed);
+                        }
                     }
                     player.ShowChromeForShot();
                     player.OpenDanmakuPanelForShot();
