@@ -63,6 +63,10 @@ public struct AppSettings: Codable, Sendable {
     /// 弹幕显示区域占画面的百分比（10–100，默认 50 = 半屏）。
     /// 可选值是为了老配置（没有这个键）能直接解出来，读的时候用 `?? 50`。
     public var danmakuAreaPercent: Int?
+    /// 弹幕字号倍数（70–150，默认 100）。区域只控高度，字号由此单独调。
+    public var danmakuFontScalePercent: Int?
+    /// 弹幕滚动速度百分比（50–200，默认 100）。
+    public var danmakuSpeedPercent: Int?
 
     /// Trakt 观看记录同步：播放时自动 scrobble。token 不在这里，
     /// 单独存 `trakt.json`（见 TraktTokenStore）。
@@ -132,6 +136,8 @@ public struct AppSettings: Codable, Sendable {
         secondarySubtitlePosition = try c.decodeIfPresent(Double.self, forKey: .secondarySubtitlePosition)
         danmakuEnabled = try c.decodeIfPresent(Bool.self, forKey: .danmakuEnabled)
         danmakuAreaPercent = try c.decodeIfPresent(Int.self, forKey: .danmakuAreaPercent) ?? 50
+        danmakuFontScalePercent = try c.decodeIfPresent(Int.self, forKey: .danmakuFontScalePercent) ?? 100
+        danmakuSpeedPercent = try c.decodeIfPresent(Int.self, forKey: .danmakuSpeedPercent) ?? 100
         traktEnabled = try c.decodeIfPresent(Bool.self, forKey: .traktEnabled)
         traktClientId = try c.decodeIfPresent(String.self, forKey: .traktClientId)
         traktClientSecret = try c.decodeIfPresent(String.self, forKey: .traktClientSecret)

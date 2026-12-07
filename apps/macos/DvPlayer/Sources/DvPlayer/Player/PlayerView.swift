@@ -1049,7 +1049,7 @@ struct PlayerView: View {
     }
 
     /// 弹幕设置：控制条「弹」关→开时自动弹出，也可从「更多」进入。
-    /// 改值只走 `session.setDanmakuArea`：写全局设置 + 防抖重挂 ASS，不重新联网。
+    /// 区域 / 字号 / 速度改值都走 `session.setDanmaku*`：写全局设置 + 防抖重挂 ASS，不重新联网。
     private var danmakuAreaPanel: some View {
         VStack(spacing: 0) {
             HStack {
@@ -1071,7 +1071,7 @@ struct PlayerView: View {
             .padding(.top, 12)
             .padding(.bottom, 8)
 
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 Text("从画面顶部往下，播放中改立即生效")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Theme.faint)
@@ -1102,12 +1102,29 @@ struct PlayerView: View {
                     }
                 }
 
-                subtitleStyleSlider(
-                    title: "自定义区域",
-                    value: Binding(get: { Double(area) },
-                                   set: { session.setDanmakuArea(Int($0.rounded())) }),
-                    range: 10...100, step: 5,
-                    valueText: "\(area)%")
+                // 三个滑杆贴成一簇：组间距比区块间距更小，面板不显松散。
+                VStack(alignment: .leading, spacing: 8) {
+                    subtitleStyleSlider(
+                        title: "自定义区域",
+                        value: Binding(get: { Double(area) },
+                                       set: { session.setDanmakuArea(Int($0.rounded())) }),
+                        range: 10...100, step: 5,
+                        valueText: "\(area)%")
+
+                    subtitleStyleSlider(
+                        title: "弹幕字号",
+                        value: Binding(get: { Double(session.danmakuFont) },
+                                       set: { session.setDanmakuFont(Int($0.rounded())) }),
+                        range: 70...150, step: 5,
+                        valueText: "\(session.danmakuFont)%")
+
+                    subtitleStyleSlider(
+                        title: "弹幕速度",
+                        value: Binding(get: { Double(session.danmakuSpeed) },
+                                       set: { session.setDanmakuSpeed(Int(($0 / 10).rounded() * 10)) }),
+                        range: 50...200, step: 10,
+                        valueText: "\(session.danmakuSpeed)%")
+                }
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 14)

@@ -583,6 +583,18 @@ struct SettingsPage: View {
                                     valueText: "\(state.settings.danmakuAreaPercent ?? 50)%")
                             }
 
+                            subtitleSlider(
+                                title: "弹幕字号",
+                                value: danmakuFontBinding,
+                                range: 70...150, step: 5,
+                                valueText: "\(state.settings.danmakuFontScalePercent ?? 100)%")
+
+                            subtitleSlider(
+                                title: "弹幕速度",
+                                value: danmakuSpeedBinding,
+                                range: 50...200, step: 10,
+                                valueText: "\(state.settings.danmakuSpeedPercent ?? 100)%")
+
                             Text(danmakuHint)
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(Theme.faint)
@@ -1126,6 +1138,34 @@ struct SettingsPage: View {
         state.settings.save()
         // 播放窗开着就立刻重新生成 ASS 挂上去（内部防抖 350ms）。
         PlayerLauncher.shared.current?.setDanmakuArea(value)
+    }
+
+    /// 弹幕字号倍数（70–150）：区域只控高度，字号单独调。
+    private var danmakuFontBinding: Binding<Double> {
+        Binding(
+            get: { Double(state.settings.danmakuFontScalePercent ?? 100) },
+            set: { commitDanmakuFont(Int($0.rounded())) })
+    }
+
+    private func commitDanmakuFont(_ percent: Int) {
+        let value = min(150, max(70, percent))
+        state.settings.danmakuFontScalePercent = value
+        state.settings.save()
+        PlayerLauncher.shared.current?.setDanmakuFont(value)
+    }
+
+    /// 弹幕滚动速度（50–200）：和 Windows 一样按 10 的倍数取整。
+    private var danmakuSpeedBinding: Binding<Double> {
+        Binding(
+            get: { Double(state.settings.danmakuSpeedPercent ?? 100) },
+            set: { commitDanmakuSpeed(Int(($0 / 10).rounded() * 10)) })
+    }
+
+    private func commitDanmakuSpeed(_ percent: Int) {
+        let value = min(200, max(50, percent))
+        state.settings.danmakuSpeedPercent = value
+        state.settings.save()
+        PlayerLauncher.shared.current?.setDanmakuSpeed(value)
     }
 
     private var subtitleHint: String {

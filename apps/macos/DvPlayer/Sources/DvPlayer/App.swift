@@ -754,6 +754,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case "subpanel":
                 session.togglePanel(.subtitleStyle)
                 NSLog("[PlayTest] subpanel=\(session.panel)")
+            case "dmpanel":
+                session.togglePanel(.danmakuArea)
+                NSLog("[PlayTest] dmpanel=\(session.panel)")
+            case "danmakucheck":
+                let failures = Self.runDanmakuSelfTest()
+                NSLog("[PlayTest] danmakucheck %@", "failures=\(failures.count)"
+                      + (failures.isEmpty ? "" : " : \(failures.joined(separator: ", "))"))
             case "subfile":
                 // 自检：直接挂一份本地字幕（不联网），用来验证字号 / 位置。
                 let path = parts.count > 1 ? parts[1] : ""
@@ -766,6 +773,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         NSLog("[PlayTest] ui=\(spec) panel=\(session.panel) chrome=\(session.chromeVisible)")
+    }
+
+    /// 弹幕排版自检：断言与 Windows `TestDanmakuForShot` 对齐——同轨不重叠、
+    /// 密集段丢弃不硬叠、字号不随区域缩、恒速、缓存名带参数。
+    /// 经 `DVPLAYER_PLAY_UI=danmakucheck` 跑；逐条 NSLog，失败条目进返回值。
+    @MainActor
+    static func runDanmakuSelfTest() -> [String] {
+        var failures: [String] = []
+        func check(_ name: String, _ ok: Bool) {
+            // NSLog 第一个参数是格式串：名字里的 % 必须走 %@，否则被格式解析吃掉。
+            NSLog("[DanmakuCheck] %@  %@", ok ? "PASS" : "FAIL", name)
+            if !ok { failures.append(name) }
+        }
+
+        // 压力样例：同一秒滚动 + 顶部 + 底部混在一起，长短句都有。
+        var stress: [DanmakuComment] = []
+        for i in 0..<30 {
+            let text = i % 4 == 0
+                ? "长一点的滚动弹幕第\(i)条，用来验证同轨不会追尾"
+                : "短弹幕\(i)"
+            stress.append(DanmakuComment(time: 10 + Double(i) * 0.05, mode: 1, size: 25,
+                                         color: 16777215, text: text))
+        }
+        for i in 0..<6 {
+            stress.append(DanmakuComment(time: 10 + Double(i) * 0.1, mode: 5, size: 25,
+                                         color: 255, text: "顶部\(i)"))
+            stress.append(DanmakuComment(time: 10 + Double(i) * 0.1, mode: 4, size: 25,
+                                         color: 255, text: "底部\(i)"))
+        }
+
+        for area in [25, 100] {
+            let stats = DanmakuAss.buildDetailed(stress, area: area,
+                                                 fontPercent: 100, speedPercent: 100).stats
+            let overlaps = Self.countDanmakuLaneOverlaps(stats)
+            NSLog("[DanmakuCheck] area=\(area) lanes=\(stats.lanes) shown=\(stats.shown) "
+                  + "dropped=\(stats.dropped) overlap=\(overlaps)")
+            check("area=\(area) 同轨重叠 = 0", overlaps == 0)
+        }
+        check("25% 密集段有丢弃（不回落硬叠）",
+              DanmakuAss.buildDetailed(stress, area: 25, fontPercent: 100,
+                                       speedPercent: 100).stats.dropped > 0)
+
+        let sample = [DanmakuComment(time: 1.5, mode: 1, size: 25, color: 16777215,
+                                     text: "滚动弹幕")]
+        check("25% 区域字号仍是基准 \\fs50",
+              DanmakuAss.build(sample, area: 25, fontPercent: 100, speedPercent: 100)
+                  .contains("\\fs50"))
+        check("fontPercent=150 → \\fs75",
+              DanmakuAss.build(sample, area: 25, fontPercent: 150, speedPercent: 100)
+                  .contains("\\fs75"))
+
+        let slow = DanmakuAss.buildDetailed(sample, area: 100, fontPercent: 100,
+                                            speedPercent: 50).stats.events
+        let fast = DanmakuAss.buildDetailed(sample, area: 100, fontPercent: 100,
+                                            speedPercent: 200).stats.events
+        if let s = slow.first(where: { !$0.fixed }), let f = fast.first(where: { !$0.fixed }) {
+            check("50% 明显慢于 200%（>3.5 倍）",
+                  s.end - s.start > (f.end - f.start) * 3.5)
+        } else {
+            check("恒速样例存在滚动事件", false)
+        }
+
+        if let url = DanmakuAss.write(comments: sample, episodeId: 999999, area: 50,
+                                      fontPercent: 100, speedPercent: 100) {
+            check("缓存名带 -v2-a50-f100-s100",
+                  url.lastPathComponent.contains("-v2-a50-f100-s100"))
+        } else {
+            check("ASS 写入成功", false)
+        }
+        return failures
+    }
+
+    /// 与 Windows CountDanmakuLaneOverlaps 一致：同一轨道上两条弹幕不能重叠；
+    /// 滚动弹幕恒速，后一条进场时前一条尾巴须已进屏。
+    private static func countDanmakuLaneOverlaps(_ stats: DanmakuLayoutStats) -> Int {
+        var overlaps = 0
+        let lanes = Dictionary(grouping: stats.events, by: { $0.lane })
+        for (_, laneEvents) in lanes {
+            let events = laneEvents.sorted { $0.start < $1.start }
+            for i in 0..<events.count {
+                for j in (i + 1)..<events.count {
+                    let first = events[i]
+                    let second = events[j]
+                    if second.start >= first.end { continue }
+                    if first.fixed || second.fixed { overlaps += 1; continue }
+                    if first.textWidth > first.velocity * (second.start - first.start) {
+                        overlaps += 1
+                    }
+                }
+            }
+        }
+        return overlaps
     }
 
     @MainActor

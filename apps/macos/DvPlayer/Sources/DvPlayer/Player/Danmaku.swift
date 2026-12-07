@@ -201,7 +201,7 @@ final class DanmakuService {
 ///
 /// 弹弹play v2 的 `/api/v2/comment` 现在只回 JSON
 /// （`{"count":N,"comments":[{"p":"time,mode,color,uid","m":"text"}]}`），
-/// 老版本回 XML（`<i><d p="time,mode,size,color,…">text</d>`）。两种都认。
+/// 老版本回 XML（`<i><d p="time,mode,size,color,…">text</d></i>`）。两种都认。
 ///
 /// 之前只认 XML，接口换成 JSON 之后解析出 0 条，表现是「这一集没有弹幕」。
 enum DanmakuParser {
@@ -260,8 +260,8 @@ enum DanmakuXML {
         private var currentText = ""
 
         func parser(_ parser: XMLParser, didStartElement elementName: String,
-                    namespaceURI: String?, qualifiedName qName: String?,
-                    attributes attributeDict: [String: String]) {
+                     namespaceURI: String?, qualifiedName qName: String?,
+                     attributes attributeDict: [String: String]) {
             guard elementName == "d" else { return }
             currentAttributes = attributeDict["p"]
             currentText = ""
@@ -273,7 +273,7 @@ enum DanmakuXML {
         }
 
         func parser(_ parser: XMLParser, didEndElement elementName: String,
-                    namespaceURI: String?, qualifiedName qName: String?) {
+                     namespaceURI: String?, qualifiedName qName: String?) {
             guard elementName == "d", let raw = currentAttributes else { return }
             currentAttributes = nil
 
@@ -292,7 +292,31 @@ enum DanmakuXML {
     }
 }
 
-/// 弹幕 → ASS。滚动 / 顶部 / 底部三种，按行错开，避免同一秒叠在一起。
+/// 已排进 ASS 的一条弹幕，自检用它验证同一条轨道上没有重叠。
+struct DanmakuLayoutEvent: Sendable {
+    let start: Double
+    let end: Double
+    let lane: Int
+    let textWidth: Double
+    let fixed: Bool
+    let velocity: Double
+}
+
+/// 一次排版的结果：轨道数、显示 / 丢弃条数，以及每条弹幕的落点。
+struct DanmakuLayoutStats: Sendable {
+    let lanes: Int
+    let shown: Int
+    let dropped: Int
+    let events: [DanmakuLayoutEvent]
+}
+
+/// 弹幕 → ASS。滚动 / 顶部 / 底部统一轨道，避免同一行叠字。
+///
+/// 排版与 Windows 端 `DanmakuAss.Layout` 对齐：
+/// - 区域只收缩可用高度，不再连带缩小字号（字号由单独的 fontPercent 控制）；
+/// - 固定弹幕（顶 / 底）先占 4 秒轨道窗口，滚动弹幕整段避开；
+/// - 滚动按恒定像素速度移动，同轨前后两条不会追尾；
+/// - 轨道占满时丢弃这一条，不再回落到第 0 轨硬叠。
 enum DanmakuAss {
     static let width = 1920.0
     static let height = 1080.0
@@ -301,22 +325,59 @@ enum DanmakuAss {
     /// 最多写多少条：按全片时间均匀取样，不再只取最早的 3000 条。
     private static let maxComments = 1000
 
-    /// 写进缓存目录，返回文件路径。文件名带区域，改区域会重新生成一份。
-    static func write(comments: [DanmakuComment], episodeId: Int, area: Int) -> URL? {
+    /// 100% 速度下滚动弹幕的横向像素速度，平均一条约 9 秒划过一屏。
+    private static let baseScrollVelocity = 260.0
+
+    /// 同一条轨道上前后两条滚动弹幕之间至少留的像素空隙。
+    private static let gapWidth = 72.0
+
+    /// 排版版本：算法变了就换缓存名，旧缓存不能再被读到。
+    private static let layoutVersion = 2
+
+    /// 写进缓存目录，返回文件路径。缓存名带区域 / 字号 / 速度：
+    /// 任意一项变了就是另一份 ASS，不会读到旧设置的文件。
+    static func write(comments: [DanmakuComment], episodeId: Int, area: Int,
+                      fontPercent: Int = 100, speedPercent: Int = 100) -> URL? {
+        let areaClamped = min(100, max(10, area))
+        let font = min(150, max(70, fontPercent))
+        let speed = min(200, max(50, speedPercent))
         let folder = cacheFolder
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let percent = min(100, max(10, area))
         let url = folder.appendingPathComponent(
-            "DVPlayer-danmaku-\(episodeId)-a\(percent).ass")
+            "DVPlayer-danmaku-\(episodeId)-v\(layoutVersion)-a\(areaClamped)-f\(font)-s\(speed).ass")
 
-        let text = build(comments, area: percent)
+        let (ass, stats) = layout(comments, area: areaClamped,
+                                  fontPercent: font, speedPercent: speed)
         do {
-            try text.write(to: url, atomically: true, encoding: .utf8)
+            try ass.write(to: url, atomically: true, encoding: .utf8)
+            cleanupOlderCaches(episodeId: episodeId, current: url)
+            // 密集段落丢了几条、用了多少轨道，写进日志才能区分「丢了」和「还在叠」。
+            NSLog("[Danmaku] ass area=\(areaClamped) font=\(font) speed=\(speed) "
+                + "lanes=\(stats.lanes) shown=\(stats.shown) dropped=\(stats.dropped) "
+                + "file=\(url.lastPathComponent)")
             return url
         } catch {
             NSLog("[Danmaku] 写 ASS 失败：\(error.localizedDescription)")
             return nil
         }
+    }
+
+    /// 同一集的旧参数文件删掉，别让缓存目录随调设置越积越多。
+    private static func cleanupOlderCaches(episodeId: Int, current: URL) {
+        let folder = cacheFolder
+        let fm = FileManager.default
+        let prefix = "DVPlayer-danmaku-\(episodeId)-"
+        if let files = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+            for file in files
+            where file.lastPathComponent.hasPrefix(prefix)
+                && file.lastPathComponent.hasSuffix(".ass")
+                && file != current {
+                try? fm.removeItem(at: file)
+            }
+        }
+        // 早期版本的名字，没有参数后缀。
+        let legacy = folder.appendingPathComponent("DVPlayer-danmaku-\(episodeId).ass")
+        try? fm.removeItem(at: legacy)
     }
 
     static var cacheFolder: URL {
@@ -325,7 +386,31 @@ enum DanmakuAss {
         return base.appendingPathComponent("DvPlayer/danmaku", isDirectory: true)
     }
 
-    static func build(_ comments: [DanmakuComment], area: Int) -> String {
+    static func build(_ comments: [DanmakuComment], area: Int,
+                      fontPercent: Int = 100, speedPercent: Int = 100) -> String {
+        layout(comments, area: area, fontPercent: fontPercent, speedPercent: speedPercent).ass
+    }
+
+    /// 自检用：和 ASS 一起返回排版统计（轨道数、显示 / 丢弃条数、每条落点）。
+    static func buildDetailed(_ comments: [DanmakuComment], area: Int,
+                              fontPercent: Int = 100,
+                              speedPercent: Int = 100) -> (ass: String, stats: DanmakuLayoutStats) {
+        layout(comments, area: area, fontPercent: fontPercent, speedPercent: speedPercent)
+    }
+
+    /// 统一轨道排版：滚动 / 顶部 / 底部共用同一份轨道。
+    private static func layout(_ comments: [DanmakuComment], area: Int,
+                               fontPercent: Int, speedPercent: Int)
+        -> (ass: String, stats: DanmakuLayoutStats) {
+        let areaClamped = min(100, max(10, area))
+        let scale = Double(areaClamped) / 100.0
+        // 只用画面上方这一条带：区域只收缩可用高度，不再连带缩小字号——
+        // 字号由 fontPercent 单独控制，否则 1/4 屏会把弹幕缩成一半大。
+        let usableHeight = height * scale
+        let fontScale = Double(min(150, max(70, fontPercent))) / 100.0
+        let lineHeight = min(108, max(40, Int((62.0 * fontScale).rounded())))
+        let scrollInset = min(30, max(6, Int((30.0 * scale).rounded())))
+
         var lines: [String] = [
             "[Script Info]",
             "ScriptType: v4.00+",
@@ -342,44 +427,21 @@ enum DanmakuAss {
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
         ]
 
-        // 排序后按全片等距取样：不再只取最早的 3000 条，尾部也有弹幕。
-        let sorted = comments.sorted { $0.time < $1.time }
-        let sampled = uniformSample(sorted, limit: maxComments)
+        let lanes = max(1, Int((usableHeight - Double(scrollInset)
+                                    - Double(lineHeight) * 0.5) / Double(lineHeight)))
 
-        // 区域 = 从画面顶部往下的一块；全屏（100）时下面的算式和原行为一致。
-        let scale = min(1.0, max(0.1, Double(area) / 100.0))
-        let usableHeight = height * scale
-        let lineHeight = min(62, max(28, 62 * scale))
-        let verticalMargin = 120 * scale
-        let laneCount = max(1, Int((usableHeight - verticalMargin) / lineHeight))
-        let edgeInset = max(8, 40 * scale)
-        let scrollInset = max(6, 30 * scale)
-
-        var scrollFree = [Double](repeating: 0, count: laneCount)
-        var topFree = [Double](repeating: 0, count: max(1, laneCount / 2))
-        var bottomFree = [Double](repeating: 0, count: max(1, laneCount / 2))
-
-        // 样式串缓存：同一集里字号 / 颜色反复出现，别每条都做一次 String(format:)。
-        var styleCache: [Int: String] = [:]
-        // 清理后的文本也缓存：热门弹幕会重复上百次。
-        var textCache: [String: String] = [:]
-
-        for comment in sampled {
-            let text: String
-            if let cached = textCache[comment.text] {
-                text = cached
-            } else {
-                let cleaned = sanitize(comment.text)
-                textCache[comment.text] = cleaned
-                text = cleaned
-            }
+        // 字号 / 颜色的组合就那么几种，缓存整段 {\fs..\c..}，别让 1000 条各格式化一次。
+        var styleCache: [String: String] = [:]
+        var items: [(start: Double, mode: Int, size: Int, text: String, style: String)] = []
+        for comment in sample(comments) {
+            let text = sanitize(comment.text)
             guard !text.isEmpty else { continue }
 
-            // 全屏档不缩字号；只有区域受限时才收敛到 24–48。Style 保持 48，靠内联 \fs 覆盖。
+            // 基准字号来自弹幕本身（XML 的 25 → 50）；区域不再参与缩放，
+            // 只按用户的字号设置放大 / 缩小。
             let nominal = comment.size > 0 ? min(64, max(28, comment.size * 2)) : 48
-            let size = scale >= 1.0 ? nominal
-                : min(48, max(24, Int((Double(nominal) * scale).rounded())))
-            let styleKey = (size << 24) | (comment.color & 0x00FF_FFFF)
+            let size = min(100, max(20, Int((Double(nominal) * fontScale).rounded())))
+            let styleKey = "\(size)|\(comment.color)"
             let style: String
             if let cached = styleCache[styleKey] {
                 style = cached
@@ -388,57 +450,116 @@ enum DanmakuAss {
                 styleCache[styleKey] = made
                 style = made
             }
-            let start = max(0, comment.time)
-
-            switch comment.mode {
-                case 4, 5:
-                    // 顶部 / 底部：固定 4 秒，占一行。
-                    let isTop = comment.mode == 5
-                    var free = isTop ? topFree : bottomFree
-                    let lane = free.firstIndex { $0 <= start } ?? 0
-                    let y = edgeInset + Double(lane) * lineHeight
-                    free[lane] = start + 4
-                    if isTop { topFree = free } else { bottomFree = free }
-
-                    let position = isTop
-                        ? "{\\an8\\pos(\(Int(width / 2)),\(Int(y)))}"
-                        : "{\\an2\\pos(\(Int(width / 2)),\(Int(usableHeight - y)))}"
-                    lines.append(dialogue(start: start, end: start + 4,
-                                          text: position + text, style: style))
-
-                default:
-                    // 滚动：9 秒从右到左；估算文字宽度，排队等前面的让出位置。
-                    let textWidth = Double(text.count) * Double(size) * 0.95
-                    let duration = 9.0
-                    let lane = scrollFree.firstIndex { $0 <= start } ?? 0
-                    let y = scrollInset + Double(lane) * lineHeight
-                    scrollFree[lane] = start + duration * 0.45
-
-                    let x1 = width
-                    let x2 = -textWidth
-                    let effect = "{\\move(\(Int(x1)),\(Int(y)),\(Int(x2)),\(Int(y)))}"
-                    lines.append(dialogue(start: start, end: start + duration,
-                                          text: effect + text, style: style))
-            }
+            items.append((max(0, comment.time), comment.mode, size, text, style))
         }
 
-        return lines.joined(separator: "\n") + "\n"
+        // 固定弹幕优先：先给顶部 / 底部排 4 秒的轨道窗口，滚动弹幕再绕开。
+        // 否则密集滚动会一直占满每条轨道，顶部 / 底部弹幕几乎永远轮不到显示。
+        var fixedWindows: [[(start: Double, end: Double)]] =
+            Array(repeating: [], count: lanes)
+        var events: [DanmakuLayoutEvent] = []
+        var shown = 0
+        var dropped = 0
+
+        for item in items where item.mode == 4 || item.mode == 5 {
+            let isTop = item.mode == 5
+            var fixedLane = -1
+            for i in 0..<lanes {
+                // 顶部从最上面一条往下找，底部从最下面一条往上找：
+                // 同一秒的顶 / 底弹幕自然分散在不同行。
+                let index = isTop ? i : lanes - 1 - i
+                let windows = fixedWindows[index]
+                let freeAt = windows.last?.end ?? 0
+                if freeAt <= item.start {
+                    fixedLane = index
+                    break
+                }
+            }
+
+            if fixedLane < 0 {
+                dropped += 1
+                continue
+            }
+
+            let end = item.start + 4
+            let yTop = Double(scrollInset) + Double(fixedLane) * Double(lineHeight)
+            let position = isTop
+                ? "{\\an8\\pos(\(Int(width / 2)),\(Int(yTop)))}"
+                : "{\\an2\\pos(\(Int(width / 2)),\(Int(yTop + Double(lineHeight))))}"
+            lines.append(dialogue(start: item.start, end: end,
+                                  text: position + item.text, style: item.style))
+            events.append(DanmakuLayoutEvent(start: item.start, end: end, lane: fixedLane,
+                                             textWidth: 0, fixed: true, velocity: 0))
+            fixedWindows[fixedLane].append((item.start, end))
+            shown += 1
+        }
+
+        // 滚动弹幕：恒定像素速度（100% 平均约 9 秒一屏，50% 更慢，200% 更快）。
+        // 前一条尾巴进屏并留出空隙后，同一条轨道才放下一条；固定弹幕的 4 秒窗口整段避开。
+        let velocity = baseScrollVelocity * (Double(min(200, max(50, speedPercent))) / 100.0)
+        let gap = gapWidth * fontScale
+        var scrollFreeAt = [Double](repeating: 0, count: lanes)
+
+        for item in items where item.mode != 4 && item.mode != 5 {
+            let textWidth = Double(item.text.count) * Double(item.size) * 0.95
+            // 尾巴完全进屏并留出 gap 之后，才允许下一条进同一条轨道。
+            let releaseAfter = (textWidth + gap) / velocity
+            // 整条完全离开左边屏幕的时间。
+            let clearAfter = (width + textWidth) / velocity
+            let end = item.start + clearAfter
+            var scrollLane = -1
+            for lane in 0..<lanes {
+                if scrollFreeAt[lane] > item.start { continue }
+                if fixedWindowOverlaps(fixedWindows[lane], start: item.start, end: end) { continue }
+                scrollLane = lane
+                break
+            }
+
+            if scrollLane < 0 {
+                dropped += 1
+                continue
+            }
+
+            let laneY = Double(scrollInset) + Double(scrollLane) * Double(lineHeight)
+            scrollFreeAt[scrollLane] = item.start + releaseAfter
+            let effect = "{\\move(\(Int(width)),\(Int(laneY)),\(Int(-textWidth)),\(Int(laneY)))}"
+            lines.append(dialogue(start: item.start, end: end,
+                                  text: effect + item.text, style: item.style))
+            events.append(DanmakuLayoutEvent(start: item.start, end: end, lane: scrollLane,
+                                             textWidth: textWidth, fixed: false, velocity: velocity))
+            shown += 1
+        }
+
+        return (lines.joined(separator: "\n") + "\n",
+                DanmakuLayoutStats(lanes: lanes, shown: shown, dropped: dropped, events: events))
     }
 
-    /// 全片均匀取样：排序后按时间等距挑最多 limit 条，保持顺序、不重复。
-    private static func uniformSample(_ sorted: [DanmakuComment], limit: Int) -> [DanmakuComment] {
-        guard sorted.count > limit else { return sorted }
+    /// 滚动弹幕的整段轨迹会不会撞上这条轨道上已经排好的固定弹幕。
+    private static func fixedWindowOverlaps(_ windows: [(start: Double, end: Double)],
+                                            start: Double, end: Double) -> Bool {
+        for window in windows {
+            if window.start >= end { break }
+            if window.end > start { return true }
+        }
+        return false
+    }
+
+    /// 按时间排序后全片均匀取样，最多 `maxComments` 条。
+    /// 索引严格递增：不重复、时间顺序不变；Count 不够时保留全部。
+    private static func sample(_ comments: [DanmakuComment]) -> [DanmakuComment] {
+        let ordered = comments.sorted { $0.time < $1.time }
+        guard ordered.count > maxComments else { return ordered }
         var picked: [DanmakuComment] = []
-        picked.reserveCapacity(limit)
-        for i in 0..<limit {
-            let index = Int((Double(i) * Double(sorted.count)) / Double(limit))
-            if index < sorted.count { picked.append(sorted[index]) }
+        picked.reserveCapacity(maxComments)
+        for i in 0..<maxComments {
+            let index = Int(Int64(i) * Int64(ordered.count) / Int64(maxComments))
+            if index < ordered.count { picked.append(ordered[index]) }
         }
         return picked
     }
 
     private static func dialogue(start: Double, end: Double, text: String,
-                                 style: String) -> String {
+                                  style: String) -> String {
         "Dialogue: 0,\(timestamp(start)),\(timestamp(end)),DM,,0,0,0,,"
             + style + text
     }

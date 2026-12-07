@@ -331,6 +331,10 @@ final class PlayerSession: ObservableObject {
     @Published private(set) var danmakuEnabled: Bool
     /// 当前弹幕区域（百分比）：面板绑它，避免 UI 直接读全局设置造成漂移。
     @Published private(set) var danmakuArea: Int
+    /// 当前弹幕字号倍数（70–150）：区域只控高度，字号单独调。
+    @Published private(set) var danmakuFont: Int
+    /// 当前弹幕滚动速度（50–200）。
+    @Published private(set) var danmakuSpeed: Int
     @Published private(set) var danmakuStatus: String?
     private var danmakuTask: Task<Void, Never>?
     private var danmakuNoticeShown = false
@@ -449,6 +453,8 @@ final class PlayerSession: ObservableObject {
         self.aspect = PlayerAspect(rawValue: settings.videoAspect ?? "") ?? .fit
         self.danmakuEnabled = settings.danmakuEnabled ?? false
         self.danmakuArea = Self.clampArea(settings.danmakuAreaPercent)
+        self.danmakuFont = Self.clampFont(settings.danmakuFontScalePercent)
+        self.danmakuSpeed = Self.clampSpeed(settings.danmakuSpeedPercent)
         self.traktEnabled = settings.traktEnabled ?? true
         self.audioPassthrough = settings.audioPassthrough ?? false
         self.hdrPassthrough = settings.hdrPassthrough ?? false
@@ -2314,10 +2320,14 @@ final class PlayerSession: ObservableObject {
                 }
                 try Task.checkCancellation()
 
-                let area = Self.clampArea(AppSettings.load().danmakuAreaPercent)
+                let settings = AppSettings.load()
+                let area = Self.clampArea(settings.danmakuAreaPercent)
+                let font = Self.clampFont(settings.danmakuFontScalePercent)
+                let speed = Self.clampSpeed(settings.danmakuSpeedPercent)
                 // 排序 + 取样 + 拼接 + 同步写盘都在后台，别卡首帧。
                 let url = await Task.detached(priority: .userInitiated) {
-                    DanmakuAss.write(comments: comments, episodeId: episodeId, area: area)
+                    DanmakuAss.write(comments: comments, episodeId: episodeId, area: area,
+                                     fontPercent: font, speedPercent: speed)
                 }.value
                 try Task.checkCancellation()
 
@@ -2350,35 +2360,71 @@ final class PlayerSession: ObservableObject {
         AppState.shared.settings.danmakuAreaPercent = area
         AppState.shared.settings.save()
         danmakuArea = area
+        scheduleDanmakuReload()
+    }
+
+    /// 改弹幕字号倍数（70–150）：和区域一样防抖后只重生成 ASS。
+    func setDanmakuFont(_ percent: Int) {
+        let font = Self.clampFont(percent)
+        AppState.shared.settings.danmakuFontScalePercent = font
+        AppState.shared.settings.save()
+        danmakuFont = font
+        scheduleDanmakuReload()
+    }
+
+    /// 改弹幕滚动速度（50–200）：和区域一样防抖后只重生成 ASS。
+    func setDanmakuSpeed(_ percent: Int) {
+        let speed = Self.clampSpeed(percent)
+        AppState.shared.settings.danmakuSpeedPercent = speed
+        AppState.shared.settings.save()
+        danmakuSpeed = speed
+        scheduleDanmakuReload()
+    }
+
+    /// 区域 / 字号 / 速度任一变化都走这里：防抖 350ms，只重生成一次 ASS。
+    private func scheduleDanmakuReload() {
         guard danmakuEnabled else { return }
         danmakuAreaTask?.cancel()
         danmakuAreaTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled else { return }
-            await self?.reloadDanmakuArea(area: area)
+            await self?.reloadDanmaku()
         }
     }
 
-    /// 用内存里的弹幕重新生成 ASS 再挂上；`addSecondarySubtitle` 会先移除旧轨。
-    private func reloadDanmakuArea(area: Int) async {
+    /// 用内存里的弹幕按当前区域 / 字号 / 速度重新生成 ASS 再挂上；
+    /// `addSecondarySubtitle` 会先移除旧轨。
+    private func reloadDanmaku() async {
         guard danmakuEnabled,
               let episodeId = danmakuEpisodeId,
               let comments = danmakuCommentsCache[episodeId] else {
-            // 弹幕还在解析中：走正常加载，生成的 ASS 用的是最新区域。
+            // 弹幕还在解析中：走正常加载，生成的 ASS 用的是最新设置。
             loadDanmakuIfNeeded()
             return
         }
         let item = itemId
+        let area = danmakuArea
+        let font = danmakuFont
+        let speed = danmakuSpeed
         let url = await Task.detached(priority: .userInitiated) {
-            DanmakuAss.write(comments: comments, episodeId: episodeId, area: area)
+            DanmakuAss.write(comments: comments, episodeId: episodeId, area: area,
+                             fontPercent: font, speedPercent: speed)
         }.value
         guard !Task.isCancelled, self.itemId == item, let url else { return }
         self.mpv.addSecondarySubtitle(url.path)
-        NSLog("[Danmaku] 区域重载 area=\(area) episodeId=\(episodeId)")
+        NSLog("[Danmaku] 重载 area=\(area) font=\(font) speed=\(speed) episodeId=\(episodeId)")
     }
 
     private static func clampArea(_ value: Int?) -> Int {
         min(100, max(10, value ?? 50))
+    }
+
+    private static func clampFont(_ value: Int?) -> Int {
+        min(150, max(70, value ?? 100))
+    }
+
+    private static func clampSpeed(_ value: Int?) -> Int {
+        min(200, max(50, value ?? 100))
     }
 
     private func clock(_ seconds: Double) -> String {

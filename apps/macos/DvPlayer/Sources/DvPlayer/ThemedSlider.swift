@@ -49,11 +49,17 @@ struct ThemedSlider: NSViewRepresentable {
     }
 
     /// NSSlider 的 intrinsic width 比可用空间小；撑满外层给的宽度。
+    ///
+    /// 高度**永远**用 intrinsic：播放页浮层是 `maxHeight: .infinity` 的叠层，
+    /// 会把「剩下的整块高度」当 proposal 递进来；跟着 proposal 走的话滑杆会被
+    /// 拉成几十 pt 的高柱、轨道悬在中间，面板看起来松得离谱（字幕 / 弹幕面板都中过）。
+    /// 留 4pt 余量只是让拖拽好点一点，轨道依旧画在视图正中。
     func sizeThatFits(_ proposal: ProposedViewSize,
                       nsView: ThemedSliderControl,
                       context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? nsView.intrinsicContentSize.width,
-               height: proposal.height ?? nsView.intrinsicContentSize.height)
+        let height = max(nsView.intrinsicContentSize.height, 18)
+        return CGSize(width: proposal.width ?? nsView.intrinsicContentSize.width,
+                      height: height)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
