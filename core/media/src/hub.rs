@@ -721,12 +721,20 @@ impl MediaHub {
         // 在哪个库（两端 UI 都按「单源也显示」写的）。进度用播放源现算：
         // 飞牛和详情页共用 10 秒缓存，这里通常直接命中。
         if self.entries.len() <= 1 {
+            // 已看完的条目：飞牛标已看后会把续播点 ts 清零，live_progress 会算成 0，
+            // 但这一行要按 is_watched 显示成看完——详情页顶部按钮也读 is_watched，
+            // 不然「资源」卡显示「未看」、顶部却显示「标记为未观看」，自相矛盾。
+            let progress = if detail.is_watched == Some(true) {
+                1.0
+            } else {
+                live_progress(entry.source.as_ref(), raw).unwrap_or(0.0)
+            };
             return Ok(vec![ItemSource {
                 item_id: detail.id.clone(),
                 source_id: entry.id.clone(),
                 source_name: entry.source.name().to_string(),
                 resolution: detail.resolution.clone(),
-                progress: live_progress(entry.source.as_ref(), raw).unwrap_or(0.0),
+                progress,
             }]);
         }
 
@@ -778,7 +786,10 @@ impl MediaHub {
         // 在那里片长是 0，于是进度恒为 0——单源分支却是用播放源现算的，
         // 两条分支的口径必须一致，否则同一个源在一源 / 多源时显示「看过 4%」
         // 和「未看」两种结果。搜索说没看过时，再用播放源核一次。
-        let own_progress = if own_progress > 0.0 {
+        // 已看完的同单源分支：以 is_watched 为准，别被清零的 ts 骗成「未看」。
+        let own_progress = if detail.is_watched == Some(true) {
+            1.0
+        } else if own_progress > 0.0 {
             own_progress
         } else {
             live_progress(entry.source.as_ref(), raw).unwrap_or(0.0)
@@ -1634,6 +1645,11 @@ mod tests {
         tag: &'static str,
         hits: Vec<MediaItem>,
         fail_search: bool,
+        /// 详情页的「已看完」标记。飞牛标已看后会把续播点 ts 清零，
+        /// 用来测「资源」行按 is_watched 显示、而不是被清零的 ts 骗成未看。
+        is_watched: Option<bool>,
+        /// 播放源回报的续播点（秒）。飞牛标已看后会清零。
+        play_position: u64,
         /// 缓存用例要数「到底问了几次服务器」。
         detail_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         search_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -1646,6 +1662,8 @@ mod tests {
                 tag,
                 hits: Vec::new(),
                 fail_search: false,
+                is_watched: None,
+                play_position: 30,
                 detail_calls: Default::default(),
                 search_calls: Default::default(),
                 info_calls: Default::default(),
@@ -1657,6 +1675,22 @@ mod tests {
                 tag,
                 hits,
                 fail_search: false,
+                is_watched: None,
+                play_position: 30,
+                detail_calls: Default::default(),
+                search_calls: Default::default(),
+                info_calls: Default::default(),
+            })
+        }
+
+        /// 飞牛「标已看后 ts 清零」场景：detail 报 is_watched=true，播放源续播点为 0。
+        fn watched(tag: &'static str, hits: Vec<MediaItem>) -> Box<dyn MediaSource> {
+            Box::new(Self {
+                tag,
+                hits,
+                fail_search: false,
+                is_watched: Some(true),
+                play_position: 0,
                 detail_calls: Default::default(),
                 search_calls: Default::default(),
                 info_calls: Default::default(),
@@ -1668,6 +1702,8 @@ mod tests {
                 tag,
                 hits: Vec::new(),
                 fail_search: true,
+                is_watched: None,
+                play_position: 30,
                 detail_calls: Default::default(),
                 search_calls: Default::default(),
                 info_calls: Default::default(),
@@ -1691,6 +1727,8 @@ mod tests {
             tag,
             hits,
             fail_search,
+            is_watched: None,
+            play_position: 30,
             detail_calls: detail_calls.clone(),
             search_calls: search_calls.clone(),
             info_calls: Default::default(),
@@ -1793,7 +1831,7 @@ mod tests {
                 single_child_id: None,
                 parent_id: None,
                 is_favorite: None,
-                is_watched: None,
+                is_watched: self.is_watched,
                 tmdb_id: None,
                 imdb_id: None,
             })
@@ -1845,7 +1883,8 @@ mod tests {
                 audio_guid: None,
                 subtitle_guid: None,
                 // 非零进度：单源「资源」行的「看过 X%」由它现算。
-                position_seconds: 30,
+                // 飞牛标已看后会清零（play_position=0），资源行要改按 is_watched 显示。
+                position_seconds: self.play_position,
                 duration_seconds: 100,
                 overview: None,
                 poster_path: Some("/p.webp".into()),
@@ -1883,6 +1922,7 @@ mod tests {
                 runtime_seconds: None,
                 progress: 0.0,
                 is_favorite: false,
+                is_watched: None,
                 overview: None,
                 resolution: None,
                 last_played: None,
@@ -1921,6 +1961,7 @@ mod tests {
             runtime_seconds: None,
             progress,
             is_favorite: false,
+            is_watched: None,
             overview: None,
             resolution: Some("1080p".into()),
             last_played: None,
@@ -2126,6 +2167,46 @@ mod tests {
         assert!((own.progress - 0.3).abs() < 1e-9, "{}", own.progress);
     }
 
+    /// 飞牛标已看后会把续播点 ts 清零，播放源现算就成了 0，「资源」卡会显示「未看」，
+    /// 和顶部按钮（读 is_watched）打架。已看完时这一行要按 is_watched 显示成 100%。
+    #[test]
+    fn item_sources_counts_a_watched_item_as_fully_watched() {
+        // 单源：飞牛标已看 + ts 清零。
+        let mut hub = MediaHub::new();
+        hub.add_source(
+            "fnos",
+            Mock::watched(
+                "fnos",
+                vec![hit("fnos", "1", "黑", crate::models::MediaKind::Movie, Some(2023), 0.0)],
+            ),
+        )
+        .unwrap();
+
+        let rows = hub.item_sources("fnos:1").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!((rows[0].progress - 1.0).abs() < 1e-9, "{}", rows[0].progress);
+    }
+
+    /// 多源分支同样按 is_watched 兜底：当前源已看完（ts 清零）也要显示成看完，
+    /// 不能因为播放源进度是 0 就退回「未看」。
+    #[test]
+    fn item_sources_counts_a_watched_item_as_fully_watched_multi_source() {
+        let mut hub = MediaHub::new();
+        hub.add_source(
+            "a",
+            Mock::watched(
+                "a",
+                vec![hit("a", "1", "黑", crate::models::MediaKind::Movie, Some(2023), 0.0)],
+            ),
+        )
+        .unwrap();
+        hub.add_source("b", Mock::with_hits("b", vec![])).unwrap();
+
+        let rows = hub.item_sources("a:1").unwrap();
+        let own = rows.iter().find(|row| row.source_id == "a").unwrap();
+        assert!((own.progress - 1.0).abs() < 1e-9, "{}", own.progress);
+    }
+
     #[test]
     fn item_sources_skips_a_single_episode() {
         let hub = hub_with(
@@ -2220,6 +2301,8 @@ mod tests {
             hits: vec![hit("a", "1", "Some Movie",
                            crate::models::MediaKind::Movie, None, 0.0)],
             fail_search: false,
+            is_watched: None,
+            play_position: 30,
             detail_calls: Default::default(),
             search_calls: Default::default(),
             info_calls: info_calls.clone(),

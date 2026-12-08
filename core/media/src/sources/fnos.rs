@@ -576,6 +576,25 @@ impl FnOsSource {
         Ok(())
     }
 
+    /// 播放结束 / 关窗：先写续播点，看到片尾附近再标已观看。
+    ///
+    /// 飞牛的进度接口只写 `ts`，「看完」要另调 `/item/watched`——Emby /
+    /// Jellyfin 服务端收到 Stopped 会顺手标，飞牛不会，客户端补上这一步。
+    /// 阈值见 [`Self::finished`]；时长未知时不猜，宁可漏标不误标。
+    pub fn report_stopped(&self, item_id: &str, position: i64, duration: i64) -> Result<()> {
+        self.report_progress(item_id, position, duration)?;
+        if Self::finished(position, duration) {
+            self.set_watched(item_id, true)?;
+        }
+        Ok(())
+    }
+
+    /// 「看完」的阈值：看到片长的 90% 及以上就算。播完时 position 就是片长，
+    /// 差几秒手动关窗的也算；中途关窗（<90%）不碰已看标记。
+    fn finished(position: i64, duration: i64) -> bool {
+        duration > 0 && position * 10 >= duration * 9
+    }
+
     /// 丢掉某一部片的 `/play/info` + `/stream` 短缓存。
     ///
     /// 只在缓存正好是这一部片时才清：别的片的缓存跟这次回写无关。
@@ -674,6 +693,7 @@ impl FnOsSource {
             runtime_seconds: (duration > 0).then_some(duration as u64),
             progress,
             is_favorite: d.is_favorite.unwrap_or(0) > 0,
+            is_watched: d.watched.map(|v| v > 0),
             overview: empty_to_none(d.overview.unwrap_or_default()),
             resolution,
             last_played: d.watched_ts.filter(|v| *v > 0),
@@ -1809,6 +1829,10 @@ impl MediaSource for FnOsSource {
         FnOsSource::report_progress(self, item_id, position, duration)
     }
 
+    fn report_stopped(&self, item_id: &str, position: i64, duration: i64) -> Result<()> {
+        FnOsSource::report_stopped(self, item_id, position, duration)
+    }
+
     fn set_favorite(&self, item_id: &str, favorite: bool) -> Result<()> {
         FnOsSource::set_favorite(self, item_id, favorite)
     }
@@ -1887,6 +1911,19 @@ mod tests {
         assert!(!cache.ready);
     }
 
+    /// `report_stopped` 标已看的阈值：≥90% 才算看完；时长未知不猜。
+    #[test]
+    fn finished_threshold_only_marks_near_the_end() {
+        assert!(FnOsSource::finished(100, 100), "播完必须算");
+        assert!(FnOsSource::finished(90, 100), "90% 算看完");
+        assert!(!FnOsSource::finished(89, 100), "89% 不算");
+        assert!(!FnOsSource::finished(50, 100));
+        assert!(!FnOsSource::finished(0, 100));
+        assert!(!FnOsSource::finished(-5, 100));
+        assert!(!FnOsSource::finished(100, 0), "时长未知不猜");
+        assert!(!FnOsSource::finished(100, -1));
+    }
+
     /// 别的片正在播时清缓存，不能把它的数据一起丢了。
     #[test]
     fn invalidating_one_item_keeps_another_items_cache() {
@@ -1908,5 +1945,21 @@ mod tests {
         assert_eq!(pick_duration(Some(7519), Some(166)), 7519);
         assert_eq!(pick_duration(Some(0), None), 0);
         assert_eq!(pick_duration(Some(-5), Some(-1)), 0);
+    }
+
+    /// 飞牛列表的 `watched` 透传到 `is_watched`（选集「已看」角标靠它）；
+    /// 字段缺失（源不给）时是 None，不能误判成已看 / 未看。
+    #[test]
+    fn watched_flag_maps_to_is_watched() {
+        let dto: ItemDto =
+            serde_json::from_str(r#"{"guid":"g1","title":"T","watched":1}"#).unwrap();
+        assert_eq!(source().map_item(dto).is_watched, Some(true));
+
+        let dto: ItemDto =
+            serde_json::from_str(r#"{"guid":"g2","title":"T","watched":0}"#).unwrap();
+        assert_eq!(source().map_item(dto).is_watched, Some(false));
+
+        let dto: ItemDto = serde_json::from_str(r#"{"guid":"g3","title":"T"}"#).unwrap();
+        assert_eq!(source().map_item(dto).is_watched, None);
     }
 }

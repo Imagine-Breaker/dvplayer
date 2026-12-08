@@ -938,6 +938,9 @@ public partial class SeriesPage : Page
                 ProgressVisibility = item.Progress is > 0.01 and < 0.995
                     ? Visibility.Visible
                     : Visibility.Collapsed,
+                WatchedVisibility = item.IsWatched == true
+                    ? Visibility.Visible
+                    : Visibility.Collapsed,
             };
             tile.UseGradient(tile.Id + tile.Title);
 
@@ -3258,5 +3261,7 @@ public partial class SeriesPage : Page
         public double Progress { get; init; }
         public double ProgressWidth { get; init; }
         public Visibility ProgressVisibility { get; init; } = Visibility.Collapsed;
+        /// <summary>已看完的集显示「已看」角标（Emby / 飞牛 透传）。</summary>
+        public Visibility WatchedVisibility { get; init; } = Visibility.Collapsed;
     }
 }

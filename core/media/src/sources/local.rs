@@ -770,6 +770,7 @@ impl LocalSource {
                 (position as f64 / duration as f64).clamp(0.0, 1.0)
             },
             is_favorite: false,
+            is_watched: None,
             overview: film.meta.overview.clone(),
             resolution: resolution_label(&film.rel),
             last_played,
@@ -825,6 +826,7 @@ impl LocalSource {
             runtime_seconds: None,
             progress: progress_ratio,
             is_favorite: false,
+            is_watched: None,
             overview: show.meta.overview.clone(),
             resolution: None,
             last_played,
@@ -867,6 +869,7 @@ impl LocalSource {
                 watched as f64 / season.episodes.len() as f64
             },
             is_favorite: false,
+            is_watched: None,
             overview: None,
             resolution: None,
             last_played: None,
@@ -912,6 +915,7 @@ impl LocalSource {
                 (position as f64 / duration as f64).clamp(0.0, 1.0)
             },
             is_favorite: false,
+            is_watched: None,
             overview: episode
                 .meta
                 .overview

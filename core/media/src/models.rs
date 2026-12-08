@@ -64,6 +64,10 @@ pub struct MediaItem {
     pub progress: f64,
     #[serde(default)]
     pub is_favorite: bool,
+    /// 是否已看完。支持标记的源会给（Emby `UserData.Played` / 飞牛 `watched`），
+    /// 选集卡据此打「已看」标记；源不支持时是 None。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_watched: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overview: Option<String>,
     /// 服务器给的分辨率标签，如 2160p / 1080p。

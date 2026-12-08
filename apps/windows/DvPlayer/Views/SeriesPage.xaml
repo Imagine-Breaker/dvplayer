@@ -300,6 +300,18 @@
                                   Background="{DynamicResource AccentBrush}" HorizontalAlignment="Left"
                                   Width="{Binding ProgressWidth}" />
                         </Border>
+
+                        <!-- 已看完的集：右上「已看」角标（Emby / 飞牛 透传 watched） -->
+                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6"
+                                Padding="6,3" CornerRadius="6" Background="#A8000000"
+                                Visibility="{Binding WatchedVisibility}">
+                          <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}"
+                                       FontSize="11" Foreground="#4ADE80" VerticalAlignment="Center" />
+                            <TextBlock Text="已看" FontSize="10.5" FontWeight="SemiBold"
+                                       Foreground="#4ADE80" Margin="3,0,0,0" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Border>
                       </Grid>
                     </Border>
 

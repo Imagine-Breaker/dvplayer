@@ -738,6 +738,8 @@ public sealed record MediaItemDto(
     long? RuntimeSeconds,
     double Progress,
     bool IsFavorite,
+    /// <summary>是否已看完（Emby / 飞牛 透传）；源不支持时是 null。选集卡据此打「已看」标记。</summary>
+    bool? IsWatched,
     string? Overview,
     string? Resolution,
     long? LastPlayed,

@@ -1068,6 +1068,7 @@ impl JellyfinSource {
             runtime_seconds: (duration > 0).then_some(duration as u64),
             progress,
             is_favorite: user.map(|u| u.is_favorite).unwrap_or(false),
+            is_watched: user.map(|u| u.played),
             overview: d.overview.clone().filter(|s| !s.is_empty()),
             resolution: None,
             last_played: user

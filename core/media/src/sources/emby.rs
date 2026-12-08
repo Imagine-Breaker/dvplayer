@@ -1020,6 +1020,7 @@ impl EmbySource {
             runtime_seconds: (duration > 0).then_some(duration as u64),
             progress,
             is_favorite: user.map(|u| u.is_favorite).unwrap_or(false),
+            is_watched: user.map(|u| u.played),
             overview: d.overview.clone().filter(|s| !s.is_empty()),
             resolution: None,
             last_played: user
@@ -1700,6 +1701,7 @@ mod tests {
             "UserData": {
                 "PlaybackPositionTicks": 300000000,
                 "IsFavorite": true,
+                "Played": true,
                 "LastPlayedDate": "2026-11-19T12:00:00.0000000Z"
             }
         }"#;
@@ -1714,6 +1716,7 @@ mod tests {
         assert_eq!(item.runtime_seconds, Some(150));
         assert!((item.progress - 0.2).abs() < 0.0001);
         assert!(item.is_favorite);
+        assert_eq!(item.is_watched, Some(true));
         assert_eq!(item.poster_path.as_deref(), Some("abc123/Primary"));
         assert_eq!(item.backdrop_path.as_deref(), Some("abc123/Backdrop/0"));
         assert_eq!(item.last_played, parse_iso8601_seconds("2026-11-19T12:00:00Z"));

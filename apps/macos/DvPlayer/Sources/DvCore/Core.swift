@@ -351,11 +351,21 @@ public final class Core: @unchecked Sendable {
         return try Self.decodeEnvelope(T.self, from: text)
     }
 
-    /// 只关心 ok / error 的调用（收藏、标记看过这些没有 data）。
+    /// 只关心 ok / error 的调用（收藏、标记看过、删记录这些没有 data）。
+    ///
+    /// 不能走 `decodeEnvelope`：它要求 `data` 非空，而这类操作核心返回
+    /// `data: null`，会一律抛「核心没有返回数据」。直接解 `EnvelopeNoData`
+    /// （只读 ok / error，忽略 data）。
     private func performVoid(_ body: @escaping (DVHub) -> UnsafeMutablePointer<CChar>?)
         async throws {
         let text = try await raw(body)
-        let envelope = try Self.decodeEnvelope(EnvelopeNoData.self, from: text)
+        let envelope: EnvelopeNoData
+        do {
+            envelope = try JSONDecoder().decode(EnvelopeNoData.self, from: Data(text.utf8))
+        } catch {
+            NSLog("[DvCore] 解码无 data 返回失败：\(error)")
+            throw ApiError("核心返回的不是合法 JSON：\(text.prefix(120))")
+        }
         guard envelope.ok else {
             throw ApiError(envelope.error ?? "未知错误")
         }

@@ -123,6 +123,8 @@ public struct MediaItem: Codable, Identifiable, Hashable, Sendable {
     public var runtimeSeconds: Int?
     public var progress: Double = 0
     public var isFavorite: Bool = false
+    /// 是否已看完（Emby / 飞牛 会给；源不支持时缺省 nil）。选集卡据此打「已看」标记。
+    public var isWatched: Bool?
     public var overview: String?
     public var resolution: String?
     public var lastPlayed: Int?

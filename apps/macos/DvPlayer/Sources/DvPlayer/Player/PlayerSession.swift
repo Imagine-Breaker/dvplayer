@@ -1080,7 +1080,12 @@ final class PlayerSession: ObservableObject {
             }
         }
 
-        report(duration > 0 ? duration : Double(source?.durationSeconds ?? 0))
+        // 播完也要给服务端一次 Stopped，位置写片尾：Emby 会顺手标已看完，
+        // 飞牛靠 report_stopped 补这一步。自动连播不走 stop()（那是关窗才跑），
+        // 不在这里发，看完的那一集就永远收不到 Stopped。和 Windows 的
+        // HandleEof 对齐。
+        report(duration > 0 ? duration : Double(source?.durationSeconds ?? 0),
+               stopped: true)
         // 播完：progress 按 100 报，Trakt 才会把这一集记为已看。
         traktStop(progressOverride: 100)
 

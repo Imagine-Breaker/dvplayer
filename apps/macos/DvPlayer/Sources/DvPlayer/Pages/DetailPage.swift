@@ -1802,6 +1802,24 @@ private struct EpisodeCard: View {
                     }
                 }
 
+                .overlay(alignment: .topTrailing) {
+                    // 已看完的集打「已看」角标（Emby / 飞牛 的 watched 透传过来）。
+                    if episode.item.isWatched == true {
+                        HStack(spacing: 3) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                            Text("已看")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .foregroundStyle(Theme.successOnImage)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Theme.onImageBadgeBg,
+                                    in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
+                        .padding(6)
+                    }
+                }
+
                 HStack(spacing: 7) {
                     Text(episode.badge)
                         .font(.system(size: 13.5, weight: .semibold))

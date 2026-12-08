@@ -202,8 +202,9 @@ final class MpvEngine {
             // 免得同一张字幕被加两次。
             "sub-auto": "no",
             "msg-level": "all=info,vo/gpu-next=warn",
-            // 出问题看这个文件：.app 里没有终端。
-            "log-file": NSTemporaryDirectory() + "dvplayer-mpv.log",
+            // 出问题看这个文件：.app 里没有终端。名字带时间、只留最近几份：
+            // mpv 启动会截断 log-file，固定名会让上一场的现场被下一次启动抹掉。
+            "log-file": Self.sessionLogPath(),
             // HDR → SDR 的目标：render API 没有 swapchain，gpu-next 拿不到
             // 显示器信息（`libmpv_gpu_next.c` 传的是空 `display_csp`），会按
             // 203 nit 的 SDR 参考白回退。Windows 走 DXGI swapchain，报的是
@@ -676,6 +677,31 @@ final class MpvEngine {
 
     private static func fmt(_ value: Double) -> String {
         String(format: "%.3f", value)
+    }
+
+    /// 这一场的 mpv 日志：`dvplayer-mpv-<时间>.log`，连同之前四份一起保留。
+    ///
+    /// mpv 启动会截断 log-file，固定名的话上一场出了「播完不关窗」这类问题，
+    /// 现场就被下一次启动抹掉了。时间戳在文件名里，字典序就是时间序。
+    private static func sessionLogPath() -> String {
+        let dir = NSTemporaryDirectory()
+        pruneSessionLogs(in: dir)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return dir + "dvplayer-mpv-\(formatter.string(from: Date())).log"
+    }
+
+    /// 只留最近四份旧日志，加这一场共五份。
+    private static func pruneSessionLogs(in dir: String) {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: dir) else { return }
+        let logs = names
+            .filter { $0.hasPrefix("dvplayer-mpv-") && $0.hasSuffix(".log") }
+            .sorted()
+        for old in logs.dropLast(4) {
+            try? fm.removeItem(atPath: dir + old)
+        }
     }
 
     /// 把 `secondary-sid` 槽的字号 / 位置 / 样式覆盖还原成 mpv 默认。
