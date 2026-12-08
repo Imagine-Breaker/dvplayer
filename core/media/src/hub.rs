@@ -123,10 +123,16 @@ fn login_one(config: SourceConfig) -> LoginOutcome {
     };
 
     let base = result.is_ok().then(|| effective.base.clone());
+    // 登录后适配器可能把占位名换成服务器自己的名字（Emby/Jellyfin 从
+    // `/System/Info/Public` 读），界面要拿到这个最终名字，而不是配置里的「Emby」。
+    let name = match &result {
+        Ok(source) => source.name().to_string(),
+        Err(_) => config.name.clone(),
+    };
     let info = match &result {
         Ok(_) => SourceConnect {
             id: config.id.clone(),
-            name: config.name.clone(),
+            name,
             kind: config.kind.clone(),
             ok: true,
             error: None,
