@@ -313,6 +313,10 @@ struct ContinueCard: View {
 struct LibraryCard: View {
     let library: MediaLibrary
     let arts: [String?]
+    /// 随机播放按钮（设置开关开了才传）；放在卡片主 Button 外面，不跟它抢点击。
+    var onShuffle: (() -> Void)? = nil
+    /// 正在挑选中：按钮换成转圈指示器，用户知道点上了、也不用再点。
+    var isShuffling: Bool = false
     var onTap: () -> Void
 
     private var columns: Int { max(1, min(3, arts.count)) }
@@ -322,38 +326,61 @@ struct LibraryCard: View {
     }
 
     var body: some View {
-        Button(action: onTap) {
-            ZStack(alignment: .bottomLeading) {
-                HStack(spacing: 0) {
-                    if let cover {
-                        PosterImage(path: cover, title: library.title)
-                    } else if arts.isEmpty {
-                        Palette.gradient(for: library.id)
-                    } else {
-                        ForEach(Array(arts.enumerated()), id: \.offset) { _, art in
-                            PosterImage(path: art, title: library.title)
+        ZStack(alignment: .bottomTrailing) {
+            Button(action: onTap) {
+                ZStack(alignment: .bottomLeading) {
+                    HStack(spacing: 0) {
+                        if let cover {
+                            PosterImage(path: cover, title: library.title)
+                        } else if arts.isEmpty {
+                            Palette.gradient(for: library.id)
+                        } else {
+                            ForEach(Array(arts.enumerated()), id: \.offset) { _, art in
+                                PosterImage(path: art, title: library.title)
+                            }
                         }
                     }
+
+                    LinearGradient(colors: [.clear, Color.black.opacity(0.85)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 96)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .allowsHitTesting(false)
+
+                    Text(library.title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.95))
+                        .lineLimit(1)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 13)
                 }
-
-                LinearGradient(colors: [.clear, Color.black.opacity(0.85)],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: 96)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .allowsHitTesting(false)
-
-                Text(library.title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.95))
-                    .lineLimit(1)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 13)
+                .frame(width: 420, height: 220)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .contentShape(Rectangle())
             }
-            .frame(width: 420, height: 220)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            if let onShuffle {
+                Button(action: onShuffle) {
+                    ZStack {
+                        if isShuffling {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "shuffle")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.95))
+                        }
+                    }
+                    .frame(width: 36, height: 36)
+                    .background(Color.black.opacity(0.55), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isShuffling)
+                .help(isShuffling ? "正在随机挑选…" : "随机播放")
+                .padding(12)
+            }
         }
-        .buttonStyle(.plain)
     }
 }
 

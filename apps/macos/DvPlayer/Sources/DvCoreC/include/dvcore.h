@@ -28,6 +28,7 @@ char *dv_hub_libraries(const DVHub handle);
 
 char *dv_hub_items(const DVHub handle, const char *library_id,
                    int32_t page, int32_t page_size, const char *query);
+char *dv_hub_shuffle_pick(const DVHub handle, const char *library_id);
 char *dv_hub_children(const DVHub handle, const char *parent_id,
                       int32_t page, int32_t page_size, const char *query);
 char *dv_hub_genres(const DVHub handle, const char *scope_id);

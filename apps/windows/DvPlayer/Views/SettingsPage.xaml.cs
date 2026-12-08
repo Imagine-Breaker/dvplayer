@@ -131,6 +131,7 @@ public partial class SettingsPage : Page
         ResolutionSwitch.IsChecked = settings.ShowResolution;
         ResumeSwitch.IsChecked = settings.ResumePlayback;
         PrefetchSwitch.IsChecked = settings.PrefetchNextEpisode;
+        ShuffleSwitch.IsChecked = settings.LibraryShuffle;
 
         switch ((settings.Appearance ?? "system").ToLowerInvariant())
         {
@@ -879,6 +880,7 @@ public partial class SettingsPage : Page
         settings.ShowResolution = ResolutionSwitch.IsChecked == true;
         settings.ResumePlayback = ResumeSwitch.IsChecked == true;
         settings.PrefetchNextEpisode = PrefetchSwitch.IsChecked == true;
+        settings.LibraryShuffle = ShuffleSwitch.IsChecked == true;
         settings.DanmakuEnabled = DanmakuSwitch.IsChecked == true;
         settings.TraktEnabled = TraktEnabledSwitch.IsChecked == true;
         settings.StartPage = (StartPageBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "libraries";

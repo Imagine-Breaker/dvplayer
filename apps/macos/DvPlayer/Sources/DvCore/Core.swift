@@ -153,6 +153,11 @@ public final class Core: @unchecked Sendable {
         }
     }
 
+    /// 随机播放：库顶层条目里均匀随机挑一条可播的（核心分页拉取 + 过滤目录）。
+    public func shufflePick(_ libraryId: String) async throws -> MediaItem {
+        try await perform { hub in libraryId.withCString { dv_hub_shuffle_pick(hub, $0) } }
+    }
+
     public func children(_ parentId: String, page: Int = 1, pageSize: Int = 200,
                          query: ListQuery? = nil) async throws -> Paged<MediaItem> {
         let filter = queryJSON(query)

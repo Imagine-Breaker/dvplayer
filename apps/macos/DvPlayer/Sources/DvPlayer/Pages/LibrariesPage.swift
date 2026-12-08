@@ -52,6 +52,8 @@ struct LibrariesPage: View {
     @EnvironmentObject private var state: AppState
 
     @State private var sections: [LibrarySection] = []
+    /// 正在随机挑选的库 id：按钮转圈 + 挡住连点（nil = 没在挑）。
+    @State private var shufflingLibrary: String?
     @State private var heroes: [HeroItem] = []
     @State private var heroIndex = 0
     /// 当前帧已经取好的图。切帧时先取图，取到后和 `heroIndex` 一起更新，
@@ -810,11 +812,36 @@ struct LibrariesPage: View {
                                 arts: section.items.prefix(3)
                                     .compactMap(\.posterPath)
                                     .filter { !$0.isEmpty }
-                                    .map { Optional($0) }) {
+                                    .map { Optional($0) },
+                                onShuffle: state.settings.libraryShuffle ? {
+                                    shufflePlay(section.library.id)
+                                } : nil,
+                                isShuffling: shufflingLibrary == section.library.id) {
                         browseTarget = BrowseTarget(id: section.library.id,
                                                     title: MediaText.clean(section.library.title),
                                                     isLibrary: true)
                     }
+                }
+            }
+        }
+    }
+
+    /// 随机播放：核心从库顶层随机挑一条可播条目，直接起播。
+    /// 挑选要等服务器拉页（几秒），先让按钮转圈给反馈，期间再点无效。
+    private func shufflePlay(_ libraryId: String) {
+        guard shufflingLibrary == nil, let core = state.core else { return }
+        shufflingLibrary = libraryId
+        Task {
+            do {
+                let item = try await core.shufflePick(libraryId)
+                await MainActor.run {
+                    shufflingLibrary = nil
+                    PlayerLauncher.shared.play(itemId: item.id, startSeconds: nil)
+                }
+            } catch {
+                await MainActor.run {
+                    shufflingLibrary = nil
+                    state.showToast("随机播放失败：\(error.localizedDescription)")
                 }
             }
         }

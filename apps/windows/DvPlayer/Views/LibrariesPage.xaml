@@ -31,6 +31,39 @@
       </Setter>
     </Style>
 
+    <!-- 库卡上的随机播放按钮：设置开关开了才可见；圆底半透明，和 Hero 箭头同款 -->
+    <Style x:Key="LibraryShuffle" TargetType="Button">
+      <Setter Property="Width" Value="36" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" CornerRadius="18" Background="#66000000">
+              <Grid Width="16" Height="16">
+                <!-- 常态：随机播放字形 -->
+                <TextBlock x:Name="Glyph" Text="{TemplateBinding Content}"
+                           FontFamily="{StaticResource IconFont}"
+                           FontSize="13" Foreground="#F2FFFFFF"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <!-- 挑选中：code-behind 隐藏字形、显示这个虚线环并让它转。
+                     字形（交叉箭头）自转看起来是乱的，环才像「正在挑」。 -->
+                <Ellipse x:Name="Spin" Visibility="Collapsed" Margin="1"
+                         Stroke="#F2FFFFFF" StrokeThickness="2"
+                         StrokeDashArray="1.1 1.5" StrokeDashCap="Round" />
+              </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="#B3000000" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <!-- 媒体库卡片（「我的媒体」）：最近入库的三张竖版海报拼成一张横卡 -->
     <DataTemplate x:Key="LibraryTemplate">
       <StackPanel Margin="0,0,16,16" Cursor="Hand">
@@ -71,6 +104,11 @@
             <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
                        Foreground="#F2FFFFFF" Margin="12,0,12,11"
                        VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis" />
+            <!-- 右下角随机播放：设置「媒体库随机播放」开了才出现 -->
+            <Button Style="{StaticResource LibraryShuffle}" Content="&#xE8B1;" Tag="{Binding Id}"
+                    Visibility="{Binding ShuffleVisibility}"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,10"
+                    Click="OnLibraryShuffleClick" />
           </Grid>
         </Border>
       </StackPanel>

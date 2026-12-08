@@ -16,6 +16,9 @@ public struct AppSettings: Codable, Sendable {
     public var resumePlayback: Bool = true
     /// 剧集快播完时预加载下一集（提前取地址 + 预热连接）。
     public var prefetchNextEpisode: Bool = true
+    /// 媒体库随机播放：开了首页库封面卡右下角出随机播放按钮，
+    /// 点一下从库里随机挑一条可播条目直接起播。默认关。
+    public var libraryShuffle: Bool = false
     /// 图标导航栏是否钉住展开（v2：56px 紧凑 ↔ 216px 常驻展开）。
     public var railPinned: Bool = false
 
@@ -121,6 +124,7 @@ public struct AppSettings: Codable, Sendable {
         showResolution = try c.decodeIfPresent(Bool.self, forKey: .showResolution) ?? true
         resumePlayback = try c.decodeIfPresent(Bool.self, forKey: .resumePlayback) ?? true
         prefetchNextEpisode = try c.decodeIfPresent(Bool.self, forKey: .prefetchNextEpisode) ?? true
+        libraryShuffle = try c.decodeIfPresent(Bool.self, forKey: .libraryShuffle) ?? false
         railPinned = try c.decodeIfPresent(Bool.self, forKey: .railPinned) ?? false
         bufferSizeMb = try c.decodeIfPresent(Int.self, forKey: .bufferSizeMb)
         videoAspect = try c.decodeIfPresent(String.self, forKey: .videoAspect)

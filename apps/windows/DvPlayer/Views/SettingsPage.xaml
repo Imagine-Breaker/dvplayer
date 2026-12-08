@@ -358,6 +358,22 @@
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel>
+                  <TextBlock Text="媒体库随机播放" FontSize="14"
+                             Foreground="{DynamicResource TextBrush}" />
+                  <TextBlock Text="开了首页库封面右下角出随机播放按钮，点一下从库里随机挑一条直接起播" FontSize="12.5"
+                             Foreground="{DynamicResource FaintBrush}" Margin="0,4,0,0" />
+                </StackPanel>
+                <ToggleButton x:Name="ShuffleSwitch" Grid.Column="1"
+                              Style="{StaticResource Switch}" VerticalAlignment="Center"
+                              Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+              </Grid>
+
+              <Grid Margin="0,20,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
                   <TextBlock Text="预加载下一集" FontSize="14"
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="本集快播完时提前取好下一集的地址并预热连接，连播衔接更快"

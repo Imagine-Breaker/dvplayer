@@ -380,6 +380,12 @@ struct SettingsPage: View {
                                 .toggleStyle(DvSwitchStyle())
                                 .help("本集快播完时提前取好下一集的地址并预热连接，连播时衔接更快")
 
+                            Toggle("媒体库随机播放", isOn: $state.settings.libraryShuffle)
+                                .font(.system(size: 14))
+                                .foregroundStyle(Theme.text)
+                                .toggleStyle(DvSwitchStyle())
+                                .help("开了首页库封面右下角出随机播放按钮，点一下从库里随机挑一条直接起播")
+
                             // v3：分辨率角标全线撤掉，设置项一并移除（旧配置字段仍兼容读取）。
 
                             Toggle("启动时自动连接所有源", isOn: $state.settings.autoConnect)
@@ -745,6 +751,7 @@ struct SettingsPage: View {
             }
         }
         .onChange(of: state.settings.resumePlayback) { _ in state.settings.save() }
+        .onChange(of: state.settings.libraryShuffle) { _ in state.settings.save() }
         .onChange(of: state.settings.prefetchNextEpisode) { _ in state.settings.save() }
         .onChange(of: state.settings.showResolution) { _ in state.settings.save() }
         .onChange(of: state.settings.autoConnect) { _ in state.settings.save() }

@@ -498,6 +498,51 @@ impl MediaHub {
         Ok(paged)
     }
 
+    /// 随机播放：从库顶层条目里均匀随机挑一条可播的。
+    ///
+    /// Emby / Jellyfin 的标准接口没有服务端随机播放端点（官方客户端的
+    /// 「shuffle」也是取回列表后在客户端随机），所以随机做在客户端。但**不能**分页
+    /// 拉完整库再挑：大库就是十来次串行请求，点一下按钮要等十几秒才弹播放窗。
+    /// 改成「探页 + 随机页」：先拉第 1 页拿 total，再在 1..总页数 里随机抽一页拉，
+    /// 页内均匀随机；抽到的页全是目录就再抽（最多 3 次），最后兜底第 1 页。
+    /// 正常情况两次请求出结果。
+    pub fn shuffle_pick(&self, library_id: &str) -> Result<MediaItem> {
+        const PAGE_SIZE: i32 = 100;
+        const MAX_PROBE: i32 = 3;
+        let query = ListQuery::default();
+        let first = self.items(library_id, 1, PAGE_SIZE, &query)?;
+        let first_has_more = first.has_more();
+        let first_total = first.total;
+        let first_pool: Vec<MediaItem> = first
+            .items
+            .into_iter()
+            .filter(|item| is_playable_kind(item.kind))
+            .collect();
+        if !first_has_more {
+            return pick_random(&first_pool).ok_or_else(no_playable_err);
+        }
+        let total_pages = (((first_total as i64) + PAGE_SIZE as i64 - 1)
+            / PAGE_SIZE as i64)
+            .clamp(1, 1000) as i32;
+        let mut seed = shuffle_seed();
+        for _ in 0..MAX_PROBE {
+            let page = 1 + (xorshift64(&mut seed) % total_pages as u64) as i32;
+            let pool: Vec<MediaItem> = if page == 1 {
+                first_pool.clone()
+            } else {
+                self.items(library_id, page, PAGE_SIZE, &query)?
+                    .items
+                    .into_iter()
+                    .filter(|item| is_playable_kind(item.kind))
+                    .collect()
+            };
+            if let Some(item) = pick_random(&pool) {
+                return Ok(item);
+            }
+        }
+        pick_random(&first_pool).ok_or_else(no_playable_err)
+    }
+
     /// 某个库可用的风格列表，id 与 [`ListQuery::genre`] 对得上。
     pub fn genres(&self, scope_id: &str) -> Result<Vec<Genre>> {
         let (entry, raw) = self.route(scope_id)?;
@@ -1267,9 +1312,211 @@ impl Group {
     }
 }
 
+/// 能直接起播的类型。目录和未知类型不能：目录只进浏览，点播放没有意义。
+fn is_playable_kind(kind: MediaKind) -> bool {
+    matches!(
+        kind,
+        MediaKind::Movie | MediaKind::Series | MediaKind::Episode | MediaKind::Video
+    )
+}
+
+fn no_playable_err() -> MediaError {
+    MediaError::Other("这个库里还没有能直接播放的条目".into())
+}
+
+/// 从池里均匀随机取一条。种子取时间纳秒混进程 id：随机播放不需要密码学强度。
+fn pick_random(pool: &[MediaItem]) -> Option<MediaItem> {
+    if pool.is_empty() {
+        return None;
+    }
+    let mut seed = shuffle_seed();
+    let idx = (xorshift64(&mut seed) % pool.len() as u64) as usize;
+    pool.get(idx).cloned()
+}
+
+fn shuffle_seed() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut seed = nanos ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    xorshift64(&mut seed) | 1
+}
+
+fn xorshift64(x: &mut u64) -> u64 {
+    *x ^= *x << 13;
+    *x ^= *x >> 7;
+    *x ^= *x << 17;
+    *x
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shuffle_pool_skips_folders_and_unknown() {
+        assert!(is_playable_kind(MediaKind::Movie));
+        assert!(is_playable_kind(MediaKind::Series));
+        assert!(is_playable_kind(MediaKind::Episode));
+        assert!(is_playable_kind(MediaKind::Video));
+        assert!(!is_playable_kind(MediaKind::Folder));
+        assert!(!is_playable_kind(MediaKind::Unknown));
+        assert!(!is_playable_kind(MediaKind::Season));
+    }
+
+    #[test]
+    fn pick_random_returns_a_member_and_none_for_empty() {
+        let pool: Vec<MediaItem> = (0..8)
+            .map(|i| hit("a", &format!("m{i}"), "T", MediaKind::Movie, None, 0.0))
+            .collect();
+        for _ in 0..32 {
+            let picked = pick_random(&pool).expect("非空池必须能挑出一条");
+            assert!(pool.iter().any(|m| m.id == picked.id));
+        }
+        assert!(pick_random(&[]).is_none());
+    }
+
+    /// 随机播放的假源：按页生成条目（每 5 条一个目录），total 驱动 has_more；
+    /// `folder_pages` 里的页整页都是目录，用来测随机页抽空后的兜底。
+    struct ShuffleStub {
+        total: i64,
+        folder_pages: Vec<i32>,
+        pages: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl ShuffleStub {
+        fn gen(&self, page: i32, page_size: i32) -> Paged<MediaItem> {
+            let start = ((page - 1) * page_size) as i64;
+            let count = (self.total - start).max(0).min(page_size as i64) as usize;
+            let all_folders = self.folder_pages.contains(&page);
+            let items = (0..count)
+                .map(|i| {
+                    let n = start + i as i64;
+                    let kind = if all_folders || n % 5 == 4 {
+                        crate::models::MediaKind::Folder
+                    } else {
+                        crate::models::MediaKind::Movie
+                    };
+                    hit("s", &n.to_string(), "T", kind, None, 0.0)
+                })
+                .collect();
+            Paged { items, total: self.total, page, page_size }
+        }
+    }
+
+    impl MediaSource for ShuffleStub {
+        fn kind(&self) -> &'static str {
+            "local"
+        }
+        fn name(&self) -> &str {
+            "shuffle-stub"
+        }
+        fn login(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn libraries(&self) -> Result<Vec<MediaLibrary>> {
+            Ok(vec![MediaLibrary {
+                id: "lib".into(),
+                title: "影视".into(),
+                source_id: "s".into(),
+                poster_path: None,
+                category: "Movie".into(),
+            }])
+        }
+        fn items(
+            &self,
+            _library_id: &str,
+            page: i32,
+            page_size: i32,
+            _query: &ListQuery,
+        ) -> Result<Paged<MediaItem>> {
+            self.pages.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(self.gen(page, page_size))
+        }
+        fn children(
+            &self,
+            _parent_id: &str,
+            page: i32,
+            page_size: i32,
+            _query: &ListQuery,
+        ) -> Result<Paged<MediaItem>> {
+            Ok(Paged::empty(page, page_size))
+        }
+        fn search(&self, _query: &str) -> Result<Vec<MediaItem>> {
+            Ok(Vec::new())
+        }
+        fn detail(&self, _item_id: &str) -> Result<MediaDetail> {
+            Err(MediaError::Other("stub".into()))
+        }
+        fn records(&self) -> Result<Vec<PlayRecord>> {
+            Ok(Vec::new())
+        }
+        fn report_progress(&self, _item_id: &str, _position: i64, _duration: i64) -> Result<()> {
+            Ok(())
+        }
+        fn play_source(&self, _item_id: &str) -> Result<PlaySource> {
+            Err(MediaError::Other("stub".into()))
+        }
+        fn image_source(&self, _path: &str) -> Result<ImageSource> {
+            Err(MediaError::Other("stub".into()))
+        }
+    }
+
+    #[test]
+    fn shuffle_pick_probe_pages_and_skips_folders() {
+        // PAGE_SIZE=100、total=250：第 1 页探到还有更多，再随机抽一页。
+        // 单次挑选最多 2 次请求（抽中第 1 页则复用，不再发请求）。
+        let pages = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut hub = MediaHub::new();
+        hub.add_source(
+            "s",
+            Box::new(ShuffleStub { total: 250, folder_pages: Vec::new(), pages: pages.clone() }),
+        )
+        .unwrap();
+
+        for _ in 0..50 {
+            let picked = hub.shuffle_pick("s:lib").unwrap();
+            let n: i64 = picked.id.trim_start_matches("s:").parse().unwrap();
+            assert!(n < 250, "只能挑库内条目，挑到 {n}");
+            assert_ne!(n % 5, 4, "目录不能进随机池");
+        }
+        let used = pages.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(used <= 100, "每次挑选最多 2 次请求，50 次用了 {used} 次");
+    }
+
+    #[test]
+    fn shuffle_pick_falls_back_when_probed_pages_are_folders() {
+        // 第 2、3 页整页目录：随机抽到它们要能重试，最终兜底第 1 页。
+        let mut hub = MediaHub::new();
+        hub.add_source(
+            "s",
+            Box::new(ShuffleStub {
+                total: 250,
+                folder_pages: vec![2, 3],
+                pages: Default::default(),
+            }),
+        )
+        .unwrap();
+        for _ in 0..20 {
+            let picked = hub.shuffle_pick("s:lib").unwrap();
+            let n: i64 = picked.id.trim_start_matches("s:").parse().unwrap();
+            assert!(n < 100, "目录页抽空后应兜底第 1 页，挑到 {n}");
+        }
+    }
+
+    #[test]
+    fn shuffle_pick_errors_on_library_without_playable_items() {
+        let mut hub = MediaHub::new();
+        hub.add_source(
+            "s",
+            Box::new(ShuffleStub { total: 0, folder_pages: Vec::new(), pages: Default::default() }),
+        )
+        .unwrap();
+        let err = hub.shuffle_pick("s:lib").unwrap_err();
+        assert!(err.to_string().contains("能直接播放"), "{err}");
+    }
 
     fn key(title: &str, year: Option<i32>, episodes: Option<i32>) -> GroupKey {
         GroupKey {

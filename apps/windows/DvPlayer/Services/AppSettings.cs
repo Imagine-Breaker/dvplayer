@@ -68,6 +68,9 @@ public sealed class AppSettings
     /// <summary>剧集快播完时预加载下一集（提前取地址 + 预热连接）。</summary>
     public bool PrefetchNextEpisode { get; set; } = true;
 
+    /// <summary>媒体库随机播放：开了首页库封面卡右下角出随机播放按钮，点一下从库里随机挑一条直接起播。</summary>
+    public bool LibraryShuffle { get; set; }
+
     /// <summary>播放窗置顶（播放页右上角图钉）：置顶后切到别的 App 也盖在上面。</summary>
     public bool AlwaysOnTop { get; set; }
 

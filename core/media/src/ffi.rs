@@ -633,6 +633,24 @@ pub extern "C" fn dv_hub_items(
     })
 }
 
+/// 随机播放：库顶层条目里均匀随机挑一条可播的（见 [`MediaHub::shuffle_pick`]）。
+#[no_mangle]
+pub extern "C" fn dv_hub_shuffle_pick(
+    handle: *const HubHandle,
+    library_id: *const c_char,
+) -> *mut c_char {
+    guard("dv_hub_shuffle_pick", || {
+        let Some(h) = (unsafe { handle.as_ref() }) else {
+            return reply::<MediaItem>(Err(MediaError::Other("null handle".into())));
+        };
+        let Some(id) = read_cstr(library_id) else {
+            return reply::<MediaItem>(Err(MediaError::Other("null library id".into())));
+        };
+        let _gate = h.lists.enter();
+        reply(h.read().shuffle_pick(&id))
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn dv_hub_search(handle: *const HubHandle, query: *const c_char) -> *mut c_char {
     guard("dv_hub_search", || {

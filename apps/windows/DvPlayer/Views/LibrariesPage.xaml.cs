@@ -216,6 +216,14 @@ public partial class LibrariesPage : Page
         if (_loaded && signature == _loadedSignature)
         {
             Services.Trace.Write($"home onload skip sig={signature}");
+            // 随机播放开关可能在设置页改过：卡片不重建，就地刷按钮可见性。
+            var shuffleVis = AppServices.Instance.Settings.LibraryShuffle
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            foreach (var card in _libraryCards)
+            {
+                card.ShuffleVisibility = shuffleVis;
+            }
             // 从详情页返回：网格留在原处，只把已加载的页重拉一遍。
             // 不重置分类 / 排序 / 分页，也不跳回顶部（进度、收藏状态会变）。
             if (BrowseRoot.Visibility == Visibility.Visible)
@@ -615,6 +623,9 @@ public partial class LibrariesPage : Page
                     PosterPath = library.PosterPath,
                 };
                 card.UseGradient(library.Id + library.Title);
+                card.ShuffleVisibility = AppServices.Instance.Settings.LibraryShuffle
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
                 return card;
             })
             .ToList();
@@ -2089,6 +2100,61 @@ public partial class LibrariesPage : Page
         }
     }
 
+    /// 正在随机挑选：挡住连点（挑一条要等服务器拉页，几秒内重复点没意义）。
+    private bool _shuffleBusy;
+
+    /// <summary>随机播放：核心从库顶层随机挑一条可播条目，直接进播放窗。</summary>
+    private async void OnLibraryShuffleClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string libraryId } btn) return;
+        if (_shuffleBusy) return;
+        _shuffleBusy = true;
+        btn.IsEnabled = false;
+        // 挑选反馈：隐藏字形、换虚线环自转。拉页要几秒，没反馈用户会以为没点上；
+        // 字形（交叉箭头）自转看起来是乱的，环才像「正在挑」（对齐 mac 的转圈）。
+        var glyph = btn.Template?.FindName("Glyph", btn) as TextBlock;
+        var ring = btn.Template?.FindName("Spin", btn) as System.Windows.Shapes.Ellipse;
+        var turn = new RotateTransform();
+        if (ring is not null)
+        {
+            ring.RenderTransformOrigin = new Point(0.5, 0.5);
+            ring.RenderTransform = turn;
+            turn.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(
+                0, 360, TimeSpan.FromSeconds(0.9))
+            {
+                RepeatBehavior = RepeatBehavior.Forever,
+            });
+            ring.Visibility = Visibility.Visible;
+        }
+        if (glyph is not null) glyph.Visibility = Visibility.Collapsed;
+        try
+        {
+            Trace($"shuffle click lib={libraryId}");
+            var core = AppServices.Instance.Core;
+            if (core is null) return;
+
+            // 取数放后台线程：同步 FFI 会把 UI 冻住整个拉页过程。
+            var pick = await Task.Run(() => core.ShufflePick(libraryId)).ConfigureAwait(true);
+            if (!pick.Ok || pick.Data is null)
+            {
+                Trace($"随机播放失败：{pick.Error}");
+                // 挑选阶段的失败要在状态行闪一下，不然用户只看到圆环悄悄停掉（mac 同场景有 toast）。
+                FlashStatus(pick.Error ?? "随机播放失败");
+                return;
+            }
+            Trace($"shuffle picked id={pick.Data.Id}");
+            await PlayWindow.OpenAsync(Window.GetWindow(this), pick.Data.Id).ConfigureAwait(true);
+        }
+        finally
+        {
+            turn.BeginAnimation(RotateTransform.AngleProperty, null);
+            if (ring is not null) ring.Visibility = Visibility.Collapsed;
+            if (glyph is not null) glyph.Visibility = Visibility.Visible;
+            btn.IsEnabled = true;
+            _shuffleBusy = false;
+        }
+    }
+
     private void OnBackToOverview(object sender, RoutedEventArgs e)
     {
         BrowseRoot.Visibility = Visibility.Collapsed;
@@ -3112,6 +3178,20 @@ public partial class LibrariesPage : Page
         public ObservableCollection<LibraryArt> Arts { get; } = new();
 
         public int ArtColumns => Math.Max(1, Arts.Count);
+
+        private Visibility _shuffleVisibility = Visibility.Collapsed;
+
+        /// <summary>设置「媒体库随机播放」开了才显示右下角的随机播放按钮。
+        /// 页面 KeepAlive、卡片不重建，设置页改开关后靠这个通知就地刷新。</summary>
+        public Visibility ShuffleVisibility
+        {
+            get => _shuffleVisibility;
+            set
+            {
+                _shuffleVisibility = value;
+                Raise(nameof(ShuffleVisibility));
+            }
+        }
     }
 
     private sealed class LibraryArt : CardVisual

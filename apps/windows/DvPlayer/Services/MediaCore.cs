@@ -174,6 +174,13 @@ public sealed class MediaCore : IDisposable
         return Read(ptr, root => root.Deserialize<PagedDto<MediaItemDto>>(Json)!);
     }
 
+    /// <summary>随机播放：库顶层条目里均匀随机挑一条可播的（目录不算）。</summary>
+    public ApiResult<MediaItemDto> ShufflePick(string libraryId)
+    {
+        var ptr = dv_hub_shuffle_pick(_handle, libraryId);
+        return Read(ptr, root => root.Deserialize<MediaItemDto>(Json)!);
+    }
+
     public ApiResult<PagedDto<MediaItemDto>> Children(
         string parentId, int page, int pageSize, ListQuery? query = null)
     {
@@ -503,6 +510,11 @@ public sealed class MediaCore : IDisposable
         int page,
         int pageSize,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string query);
+
+    [DllImport(Lib, EntryPoint = "dv_hub_shuffle_pick", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr dv_hub_shuffle_pick(
+        HubHandle handle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string libraryId);
 
     [DllImport(Lib, EntryPoint = "dv_hub_children", CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr dv_hub_children(
