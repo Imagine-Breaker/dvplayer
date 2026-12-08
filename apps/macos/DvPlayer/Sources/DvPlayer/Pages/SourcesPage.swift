@@ -8,7 +8,10 @@ struct SourcesPage: View {
 
     @State private var editing: SourceConfig?
     @State private var kind = "fnos"
-    @State private var name = "飞牛影视"
+    /// 留空 = 用服务器自己的名字（Emby / Jellyfin 从 /System/Info/Public 读）。
+    /// 不预填「飞牛影视」：切换类型时它会被当成用户取的名字存下来，
+    /// 之后清空名称也拿不回真名。
+    @State private var name = ""
     @State private var base = ""
     /// 本地文件夹可以加多个目录；非本地类型不用。
     @State private var folderPaths: [String] = [""]
@@ -449,9 +452,13 @@ struct SourcesPage: View {
 
         return Button {
             kind = value
-            // 切类型时把默认名称一起换掉，别把「飞牛影视」留给本地目录。
-            if name == defaultName || name.isEmpty {
-                name = Self.defaultName(for: value)
+            // 名称留空 = 用服务器自己的名字（Emby / Jellyfin 读 /System/Info/Public）。
+            // 以前切类型会填入「飞牛影视」/「Emby」，那会被当成用户取的名字存下来，
+            // 之后清空名称也拿不回真名。只有本地目录需要默认名（路径末段更好认）。
+            if value == "local", name.isEmpty {
+                name = Self.defaultName(for: "local")
+            } else if Self.defaultNames.contains(name) {
+                name = ""
             }
         } label: {
             Text(label)
@@ -601,9 +608,9 @@ struct SourcesPage: View {
     }
 
     private func beginAdd() {
-        editing = SourceConfig(name: "飞牛影视", kind: "fnos", base: "")
+        editing = SourceConfig(name: "", kind: "fnos", base: "")
         kind = "fnos"
-        name = "飞牛影视"
+        name = ""
         base = ""
         folderPaths = [""]
         username = ""
@@ -623,6 +630,11 @@ struct SourcesPage: View {
     }
 
     private var defaultName: String { Self.defaultName(for: kind) }
+
+    /// 表单曾经的默认名：用户没真的取过名字的迹象（与核心 has_placeholder_name 对齐）。
+    private static let defaultNames: Set<String> = [
+        "飞牛影视", "Emby", "Jellyfin", "SMB", "NFS", "WebDAV", "本地文件夹", "本地文件", "服务器",
+    ]
 
     /// 选目录或单个 ISO / 视频文件；可以一次选多个。
     private func chooseFolders() {

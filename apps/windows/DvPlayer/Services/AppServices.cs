@@ -372,13 +372,26 @@ public sealed class AppServices
         }
     }
 
-    /// <summary>名字为空、或是产品名 / 表单占位符时，说明用户没真的给它取过名字。</summary>
+    /// <summary>
+    /// 名字为空、或是产品名 / 表单占位符时，说明用户没真的给它取过名字。
+    /// 口径要和核心里的 <c>has_placeholder_name</c> 一致，否则「清空名称后
+    /// 拿不回服务器真名」：核心已经换成真名了，界面却认为用户取过名而丢弃。
+    /// </summary>
     private static bool IsPlaceholderName(SourceConfig source)
     {
         var name = source.Name.Trim();
-        return name.Length == 0
-            || name == "服务器"
-            || (source.Kind == "emby" && name.Equals("Emby", StringComparison.OrdinalIgnoreCase))
+        if (name.Length == 0)
+        {
+            return true;
+        }
+
+        // 「飞牛影视」是旧默认名：从飞牛类型改成 Emby / Jellyfin 时会被带过来。
+        if (name == "服务器" || name == "飞牛影视")
+        {
+            return true;
+        }
+
+        return (source.Kind == "emby" && name.Equals("Emby", StringComparison.OrdinalIgnoreCase))
             || (source.Kind == "jellyfin" && name.Equals("Jellyfin", StringComparison.OrdinalIgnoreCase));
     }
 

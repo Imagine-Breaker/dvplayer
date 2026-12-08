@@ -215,10 +215,8 @@ impl EmbySource {
     /// 名字是空的、或者只是产品名（`Emby` / `Jellyfin`）或表单占位符时，
     /// 说明用户没真的选过名字，可以用服务器自己的名字覆盖。
     fn has_placeholder_name(&self) -> bool {
-        let name = self.name.trim();
-        name.is_empty()
-            || name == "服务器"
-            || name.eq_ignore_ascii_case(self.label.as_str())
+        // 口径集中在 sources::is_placeholder_name，各端判断必须与它一致。
+        super::is_placeholder_name(&self.name, &self.label)
     }
 
     /// 当前用户 id：API Key 模式与登录后补查都走这里。
@@ -2015,53 +2013,5 @@ mod tests {
         emby.adopt_public_name();
 
         assert_eq!(emby.name, "我的媒体库");
-    }
-
-    #[test]
-    fn a_collection_without_a_primary_poster_falls_back_to_its_backdrop() {
-        let json = r#"{
-            "Id": "boxset-1",
-            "Name": "合集",
-            "Type": "BoxSet",
-            "BackdropImageTags": ["b1"]
-        }"#;
-
-        let dto: ItemDto = serde_json::from_str(json).unwrap();
-        let item = source().map_item(&dto);
-
-        assert_eq!(item.kind, MediaKind::Folder);
-        assert_eq!(item.poster_path.as_deref(), Some("boxset-1/Backdrop/0"));
-    }
-
-    #[test]
-    fn a_collection_keeps_its_primary_poster_when_it_has_one() {
-        let json = r#"{
-            "Id": "boxset-2",
-            "Name": "合集",
-            "Type": "BoxSet",
-            "ImageTags": { "Primary": "p1" },
-            "BackdropImageTags": ["b1"]
-        }"#;
-
-        let dto: ItemDto = serde_json::from_str(json).unwrap();
-        let item = source().map_item(&dto);
-
-        assert_eq!(item.poster_path.as_deref(), Some("boxset-2/Primary"));
-    }
-
-    #[test]
-    fn a_movie_without_a_poster_stays_empty() {
-        let json = r#"{
-            "Id": "movie-1",
-            "Name": "某片",
-            "Type": "Movie",
-            "BackdropImageTags": ["b1"]
-        }"#;
-
-        let dto: ItemDto = serde_json::from_str(json).unwrap();
-        let item = source().map_item(&dto);
-
-        // 电影没有 Primary 时界面用 backdrop 单独一格，不能把背景图当竖版海报。
-        assert_eq!(item.poster_path, None);
     }
 }

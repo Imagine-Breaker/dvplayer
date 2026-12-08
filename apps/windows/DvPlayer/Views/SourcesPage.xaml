@@ -170,7 +170,10 @@
             </Border>
 
             <TextBlock Text="名称" Style="{StaticResource FieldLabel}" />
-            <TextBox x:Name="NameBox" Text="飞牛影视" Style="{StaticResource Input}" />
+            <!-- 留空就用服务器自己的名字（Emby / Jellyfin 从 /System/Info/Public 读）；
+                 别预填「飞牛影视」，否则切换类型时会被当成用户取的名字锁住。 -->
+            <TextBox x:Name="NameBox" Style="{StaticResource Input}"
+                     ToolTip="留空则使用服务器自己的名字" />
 
             <TextBlock x:Name="BaseLabel" Text="服务器地址" Style="{StaticResource FieldLabel}" />
             <Grid x:Name="AddressPanel">
