@@ -63,6 +63,9 @@ public partial class SeriesPage : Page
     /// <summary>当前视口 / 续播所在的季与集号，用来同步季选择器和区间高亮。</summary>
     private int _activeSeason;
     private int _activeEpisode;
+
+    /// <summary>点过快捷选集段：高亮跟着点的那段走（季号 0 也是有效季）；没点过跟续播点。</summary>
+    private bool _rangePicked;
     private readonly List<EpisodeRangeChip> _rangeChips = new();
 
     /// <summary>补页和「跳段」共用：同一时间只拉一页，别两边各拉一遍。</summary>
@@ -635,6 +638,7 @@ public partial class SeriesPage : Page
         _episodesParentId = parentId;
         _activeSeason = 0;
         _activeEpisode = 0;
+        _rangePicked = false;
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var query = _crossSeason ? CrossSeasonQuery() : null;
@@ -831,6 +835,7 @@ public partial class SeriesPage : Page
             _resumeSeason = 0;
             _activeSeason = 0;
             _activeEpisode = 0;
+            _rangePicked = false;
             EpisodeSection.Visibility = Visibility.Collapsed;
 
             if (_episodesError is not null)
@@ -1058,8 +1063,20 @@ public partial class SeriesPage : Page
 
     private bool IsActiveRange(int seasonNumber, int from, int to)
     {
-        var season = _activeSeason > 0 ? _activeSeason : _resumeSeason;
-        var episode = _activeSeason > 0 ? _activeEpisode : _resumeEpisode;
+        // 点过段就用点的那段（季号 0 也有效）；没点过跟续播点所在的季。
+        int season;
+        int episode;
+        if (_rangePicked)
+        {
+            season = _activeSeason;
+            episode = _activeEpisode;
+        }
+        else
+        {
+            season = _activeSeason > 0 ? _activeSeason : _resumeSeason;
+            episode = _activeSeason > 0 ? _activeEpisode : _resumeEpisode;
+        }
+
         return season == seasonNumber && episode >= from && episode <= to;
     }
 
@@ -1079,6 +1096,7 @@ public partial class SeriesPage : Page
     {
         _activeSeason = chip.SeasonNumber;
         _activeEpisode = chip.From;
+        _rangePicked = true;
         BuildRangeChips();
 
         var parentId = _episodesParentId;
