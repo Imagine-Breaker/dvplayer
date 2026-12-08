@@ -42,7 +42,7 @@
               <RectangleGeometry Rect="0,0,315,165" RadiusX="12" RadiusY="12" />
             </Grid.Clip>
 
-            <ItemsControl ItemsSource="{Binding Arts}">
+            <ItemsControl ItemsSource="{Binding Arts}" Visibility="{Binding CollageVisibility}">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
                   <UniformGrid Rows="1" Columns="{Binding ArtColumns}" />
