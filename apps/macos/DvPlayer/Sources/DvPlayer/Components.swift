@@ -446,7 +446,7 @@ struct HorizontalRow<Item: Identifiable, Content: View>: View {
     @ViewBuilder var content: (Item) -> Content
 
     @State private var index = 0
-    @State private var hovering = ProcessInfo.processInfo.environment["DVPLAYER_ARROWS"] == "1"
+    @State private var hovering = false
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -460,18 +460,25 @@ struct HorizontalRow<Item: Identifiable, Content: View>: View {
                 .padding(.vertical, 2)
             }
             .background(RowWheelBridge())
+            .background(RowOffsetBridge { x, _ in
+                // move() 翻页仍以 index 为锚：从真实偏移同步，触控板滚之后
+                // 再点箭头就从当前位置接着翻。
+                let step = max(itemWidth, 1)
+                index = min(max(0, Int((x + step / 2) / step)), max(0, items.count - 1))
+            })
             .overlay {
                 GeometryReader { geo in
                     let perPage = max(1, Int(geo.size.width / max(itemWidth, 1)))
                     let scrollable = CGFloat(items.count) * itemWidth > geo.size.width + 1
 
                     // 内容一屏放得下就不出箭头；箭头和整行垂直居中。
+                    // 鼠标放上去左右箭头始终显示（端点处点了也不动，move() 有边界保护）。
                     HStack {
-                        if hovering && scrollable && index > 0 {
+                        if hovering && scrollable {
                             arrow("chevron.left") { move(proxy, by: -perPage) }
                         }
                         Spacer()
-                        if hovering && scrollable && index < items.count - 1 {
+                        if hovering && scrollable {
                             arrow("chevron.right") { move(proxy, by: perPage) }
                         }
                     }

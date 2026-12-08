@@ -163,3 +163,116 @@ final class RowJumpView: NSView {
         return nil
     }
 }
+
+/// 横向行滚动偏移桥：把行当前的横向偏移报回 SwiftUI。
+///
+/// 触控板滚动不走箭头的 `move()`，`index` 不会动——不同步偏移的话，
+/// 滚走了再点箭头会从起点翻回去。
+struct RowOffsetBridge: NSViewRepresentable {
+    var onScroll: (CGFloat, CGFloat) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        RowOffsetView(frame: .zero)
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        (view as? RowOffsetView)?.onScroll = onScroll
+    }
+}
+
+final class RowOffsetView: NSView {
+    var onScroll: ((CGFloat, CGFloat) -> Void)?
+
+    private var observation: NSKeyValueObservation?
+    private var lastX: CGFloat = -1
+    private var hasReported = false
+    private var attachTries = 0
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        observation?.invalidate()
+        observation = nil
+        lastX = -1
+        hasReported = false
+        guard window != nil else { return }
+        // 等这一轮布局落定，行自己的 NSScrollView 才在层级里。
+        DispatchQueue.main.async { [weak self] in self?.attach() }
+    }
+
+    deinit {
+        observation?.invalidate()
+    }
+
+    private func attach() {
+        guard observation == nil, window != nil else { return }
+        attachTries += 1
+        guard let scroll = Self.rowScroll(for: self) else {
+            // 还没就位：隔 0.1s 再找。同一帧里密集重试会在布局落定前
+            // 就把次数烧完（20 次全在 2ms 内）。视图销毁了 weak self 会停。
+            if attachTries < 50 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    self?.attach()
+                }
+            }
+            return
+        }
+        observation = scroll.contentView.observe(\.bounds, options: [.new, .initial]) { [weak self] _, _ in
+            self?.report(scroll)
+        }
+    }
+
+    private func report(_ scroll: NSScrollView) {
+        guard let document = scroll.documentView else { return }
+        let x = scroll.contentView.bounds.origin.x
+        let maxX = max(0, document.bounds.width - scroll.contentView.bounds.width)
+        // 第一报无条件送出去（挂载时偏移 0，index 也要同步）；
+        // 之后差不到 2 点不重报，省得空刷。
+        guard !hasReported || abs(x - lastX) >= 2 else { return }
+        hasReported = true
+        lastX = x
+        onScroll?(x, maxX)
+    }
+
+    /// 和 `RowJumpView` 同一套找法：按兄弟节点找这一行的横向 NSScrollView。
+    private static func rowScroll(for view: NSView) -> NSScrollView? {
+        var node: NSView? = view.superview
+        while let current = node {
+            if String(describing: type(of: current)).contains("PlatformGroupContainer") {
+                for sibling in current.subviews {
+                    if let scroll = firstHorizontalScroll(in: sibling) {
+                        return scroll
+                    }
+                }
+            }
+            node = current.superview
+        }
+
+        // 兜底：上一级能横向滚的那个。
+        var up: NSView? = view.superview
+        while let current = up {
+            if let scroll = current as? NSScrollView,
+               let document = scroll.documentView,
+               document.bounds.width > scroll.contentView.bounds.width + 1 {
+                return scroll
+            }
+            up = current.superview
+        }
+        return nil
+    }
+
+    private static func firstHorizontalScroll(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView,
+           let document = scroll.documentView,
+           document.bounds.width > scroll.contentView.bounds.width + 1 {
+            return scroll
+        }
+
+        for child in view.subviews {
+            if let found = firstHorizontalScroll(in: child) {
+                return found
+            }
+        }
+
+        return nil
+    }
+}

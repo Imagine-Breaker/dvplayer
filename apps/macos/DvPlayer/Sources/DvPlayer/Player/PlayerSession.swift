@@ -372,6 +372,12 @@ final class PlayerSession: ObservableObject {
     private let discSource: DiscPlayback?
     private var initialStart: Double?
     private var loadToken = 0
+
+    /// loadURL 之后到新文件的 `file-loaded` 之前为 true：切集复用同一个 mpv，
+    /// 旧文件的 time-pos 回调这时还在路上。放过去会把刚重置的播放位置盖成
+    /// 上一集的片尾，周期上报 / 关窗上报还会把旧集片尾记到新集头上
+    /// （飞牛 ≥90% 标已看、续播点写错都出在这一段）。
+    private var ignoringStalePositions = false
     /// 音轨 / 字幕各自套用一次：字幕轨常比音轨晚到，不能共用标记。
     private var audioPrefsApplied = false
     private var subtitlePrefsApplied = false
@@ -531,6 +537,8 @@ final class PlayerSession: ObservableObject {
         }
         engine.onLoaded = { [weak self] duration in
             guard let self else { return }
+            // 新文件的回调开始进来了，旧文件的尾巴到此为止。
+            self.ignoringStalePositions = false
             // 这里只代表文件头拿到了，不代表已经出了第一帧（慢网络下还会继续缓冲）。
             // 黑底等 `video-frame-info` 或 handlePosition 确认真的出画再收。
             if duration > 1 {
@@ -547,6 +555,8 @@ final class PlayerSession: ObservableObject {
             // 换集时旧进程可能还有一帧在路上：只认当前这个 mpv。
             guard let self, let engine, self.mpv === engine,
                   !Self.openingHold else { return }
+            // 兜底：个别流不发 file-loaded 时，首帧也当作新文件回调的开始。
+            self.ignoringStalePositions = false
             self.finishLoading("first-frame")
             // 真正出画了才算在播：这时按当前 paused / eof 决定是否阻止熄屏。
             // 不在这里补一次的话，起播时 paused 可能还是上一集的值。
@@ -665,6 +675,8 @@ final class PlayerSession: ObservableObject {
         eof = false
         position = 0
         seekPosition = 0
+        // 同 begin()：守卫和 position = 0 一起置，别等 loadURL 前。
+        ignoringStalePositions = true
         // 切集前把上一集挂起的按影片样式落盘（此时 itemId / 样式值还是旧的）。
         flushSubtitleStyle()
         audioPrefsApplied = false
@@ -727,6 +739,7 @@ final class PlayerSession: ObservableObject {
             discMenuActive = false
         }
 
+        ignoringStalePositions = true
         mpv.loadURL(local.url, headers: [:], start: start)
         startReporting()
         startLoadTimeout(token: token)
@@ -753,6 +766,11 @@ final class PlayerSession: ObservableObject {
         eof = false
         position = 0
         seekPosition = 0
+        // 守卫必须在这里（和 position = 0 同一同步块）就置上：接着要 await 取
+        // 播放地址，这一秒里旧文件的 time-pos / duration 尾巴还在路上（EOF 时
+        // 必发），放进来会把上一集片尾写进这一集的 position——Emby 按 ≥90%
+        // 标已看就出在这一段。等 loadURL 前再置就晚了。
+        ignoringStalePositions = true
         // 切集前把上一集挂起的按影片样式落盘（此时 itemId / 样式值还是旧的）。
         flushSubtitleStyle()
         audioPrefsApplied = false
@@ -828,6 +846,7 @@ final class PlayerSession: ObservableObject {
             NSLog("[Play] load \(itemId) from=\(String(format: "%.1f", start)) dur=\(source.durationSeconds)")
             // 拿到地址、真正要 loadfile 了才盖上黑底。
             loading = true
+            ignoringStalePositions = true
             mpv.loadURL(source.url, headers: headers, start: start, proxy: source.proxy)
             prepareServerSubtitles(source, token: token)
             startReporting()
@@ -982,6 +1001,9 @@ final class PlayerSession: ObservableObject {
     // MARK: - mpv 回调
 
     private func handlePosition(_ position: Double, _ duration: Double) {
+        // 旧文件在路上的回调：见 ignoringStalePositions。
+        if ignoringStalePositions { return }
+
         if duration > 1 {
             self.duration = duration
         }
@@ -1075,6 +1097,8 @@ final class PlayerSession: ObservableObject {
                 position = 0
                 launchStart = 0
                 launchAt = Date()
+                // 旧文件的尾巴回调还在路上，见 begin() 的守卫说明。
+                ignoringStalePositions = true
                 mpv.loadURL(url, headers: headers, start: 0)
                 return
             }
