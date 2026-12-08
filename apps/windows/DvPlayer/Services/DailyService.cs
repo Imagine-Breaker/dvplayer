@@ -93,9 +93,13 @@ public static class DailyService
         }
     }
 
+    /// <summary>缓存格式版本：低于它的缓存没有分栏，启动时丢掉重抓。</summary>
+    public const int CacheVersion = 1;
+
     static DailyService()
     {
-        Feed = LoadCache();
+        var cached = LoadCache();
+        Feed = cached is { Version: >= CacheVersion } ? cached : null;
     }
 
     // MARK: - 刷新
@@ -142,10 +146,37 @@ public static class DailyService
             var settings = AppServices.Instance.Settings;
             var apiKey = settings.TmdbApiKey?.Trim() ?? "";
 
-            var tmdbTask = LoadTmdbAsync(apiKey);
-            var doubanTask = LoadDoubanAsync();
-            var tmdb = await tmdbTask;
-            var douban = await doubanTask;
+            // 八路并发，同 mac / 手机端「发现」页：TMDB 趋势 / 即将上映 / 动漫 / 番剧，
+            // 豆瓣 电影 / 剧集 / 动漫 / 番剧。每路自己吞异常，一路失败不拖累别的。
+            var trendTask = LoadTmdbRouteAsync(apiKey, "趋势", () => LoadTmdbTrendingAsync(apiKey));
+            var upcomingTask = LoadTmdbRouteAsync(apiKey, "即将上映", () => LoadTmdbUpcomingAsync(apiKey));
+            var animeTask = LoadTmdbRouteAsync(apiKey, "动漫", () => LoadTmdbGenreAsync("movie", apiKey));
+            var bangumiTask = LoadTmdbRouteAsync(apiKey, "番剧", () => LoadTmdbGenreAsync("tv", apiKey));
+            var dbMovieTask = LoadDoubanRouteAsync("电影", () => LoadDoubanTypeAsync("movie"));
+            var dbTvTask = LoadDoubanRouteAsync("剧集", () => LoadDoubanTypeAsync("tv"));
+            var dbAnimeTask = LoadDoubanRouteAsync("动漫", () => LoadDoubanTypeAsync("movie", "动画"));
+            var dbBgmTask = LoadDoubanRouteAsync("番剧", () => LoadDoubanTypeAsync("tv", "动画"));
+
+            var trend = await trendTask;
+            var upcoming = await upcomingTask;
+            var anime = await animeTask;
+            var bangumi = await bangumiTask;
+            var dbMovie = await dbMovieTask;
+            var dbTv = await dbTvTask;
+            var dbAnime = await dbAnimeTask;
+            var dbBgm = await dbBgmTask;
+
+            // 每路打上栏目标签，再合并成一份列表：按归一化标题全局去重（TMDB 在前），
+            // 栏目标签累加——同一部片可以同时出现在「热门剧集」和「番剧」里。
+            var tagged = new List<(DailyItem Item, string Section)>();
+            tagged.AddRange(trend.Items.Select(item => (item, item.IsSeries ? "hotTv" : "hotMovie")));
+            tagged.AddRange(upcoming.Items.Select(item => (item, "upcoming")));
+            tagged.AddRange(anime.Items.Select(item => (item, "anime")));
+            tagged.AddRange(bangumi.Items.Select(item => (item, "bangumi")));
+            tagged.AddRange(dbMovie.Items.Select(item => (item, "hotMovie")));
+            tagged.AddRange(dbTv.Items.Select(item => (item, "hotTv")));
+            tagged.AddRange(dbAnime.Items.Select(item => (item, "anime")));
+            tagged.AddRange(dbBgm.Items.Select(item => (item, "bangumi")));
 
             // 重新抓取保留上次的匹配 / 订阅状态：同一条片不用再匹配一遍，
             // 已订阅的也不会因为刷新变回「可订阅」。
@@ -156,14 +187,20 @@ public static class DailyService
             }
 
             var merged = new List<DailyItem>();
-            var seen = new HashSet<string>();
-            foreach (var item in tmdb.Items.Concat(douban.Items))
+            var byKey = new Dictionary<string, int>();
+            foreach (var (item, section) in tagged)
             {
-                if (!seen.Add(item.MatchKey))
+                if (byKey.TryGetValue(item.MatchKey, out var index))
                 {
+                    if (!merged[index].Sections.Contains(section))
+                    {
+                        merged[index].Sections.Add(section);
+                    }
+
                     continue;
                 }
 
+                item.Sections = new List<string> { section };
                 if (previous.TryGetValue(item.MatchKey, out var old))
                 {
                     item.MatchedItemId = old.MatchedItemId;
@@ -171,22 +208,40 @@ public static class DailyService
                     item.Subscribed = old.Subscribed;
                 }
 
+                byKey[item.MatchKey] = merged.Count;
                 merged.Add(item);
             }
+
+            var tmdbErrors = new[] { trend.Error, upcoming.Error, anime.Error, bangumi.Error }
+                .Where(error => error is not null)
+                .Select(error => error!)
+                .ToList();
+            // 四路 TMDB 失败通常是同一件事（连不上），别在页头铺四行 IP / 端口。
+            string? tmdbError = tmdbErrors.Count == 4
+                ? "TMDB：连不上（4 路），检查网络 / 代理 / Key"
+                : tmdbErrors.Count == 0 ? null : string.Join("；", tmdbErrors);
+            var doubanErrors = new[] { dbMovie.Error, dbTv.Error, dbAnime.Error, dbBgm.Error }
+                .Where(error => error is not null)
+                .Select(error => error!)
+                .ToList();
+            string? doubanError = doubanErrors.Count == 0 ? null : string.Join("；", doubanErrors);
 
             Feed = new DailyFeed
             {
                 Date = Today,
                 FetchedAt = DateTime.Now,
                 Items = merged,
-                TmdbError = tmdb.Error,
-                DoubanError = douban.Error,
+                TmdbError = tmdbError,
+                DoubanError = doubanError,
+                Version = CacheVersion,
             };
 
+            var doubanCount = dbMovie.Items.Count + dbTv.Items.Count
+                              + dbAnime.Items.Count + dbBgm.Items.Count;
             Error = merged.Count == 0
-                ? tmdb.Error ?? douban.Error ?? "没有取到热门资源"
-                : apiKey.Length > 0 && tmdb.Error is not null && douban.Items.Count == 0
-                    ? tmdb.Error
+                ? tmdbError ?? doubanError ?? "没有取到热门资源"
+                : apiKey.Length > 0 && tmdbError is not null && doubanCount == 0
+                    ? tmdbError
                     : null;
 
             _matchSignature = "";
@@ -208,30 +263,51 @@ public static class DailyService
         _ = LoadPostersAsync();
     }
 
-    private static async Task<(List<DailyItem> Items, string? Error)> LoadTmdbAsync(string apiKey)
+    /// <summary>TMDB 一路抓取：Key 没填时静默跳过，失败只记文案不抛异常。</summary>
+    private static async Task<(List<DailyItem> Items, string? Error)> LoadTmdbRouteAsync(
+        string apiKey, string label, Func<Task<(List<DailyItem> Items, string? Error)>> load)
     {
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             return (new List<DailyItem>(), null);
         }
 
+        var (items, error) = await load();
+        return error is null ? (items, null) : (items, "TMDB " + label + "：" + error);
+    }
+
+    private static Task<(List<DailyItem> Items, string? Error)> LoadTmdbTrendingAsync(string apiKey) =>
+        LoadTmdbListAsync(apiKey, "trending/all/day", "", null);
+
+    /// <summary>即将上映：同 mac / 手机端「即将上映」栏。</summary>
+    private static Task<(List<DailyItem> Items, string? Error)> LoadTmdbUpcomingAsync(string apiKey) =>
+        LoadTmdbListAsync(apiKey, "movie/upcoming", "", "movie");
+
+    /// <summary>按风格（16 = 动画）发现：动漫 / 番剧按风格拆，同 mac / 手机端。</summary>
+    private static Task<(List<DailyItem> Items, string? Error)> LoadTmdbGenreAsync(string type, string apiKey) =>
+        LoadTmdbListAsync(apiKey, "discover/" + type, "&with_genres=16&sort_by=popularity.desc", type);
+
+    private static async Task<(List<DailyItem> Items, string? Error)> LoadTmdbListAsync(
+        string apiKey, string path, string extraQuery, string? kindOverride)
+    {
         try
         {
-            var url = "https://api.themoviedb.org/3/trending/all/day"
-                      + "?api_key=" + Uri.EscapeDataString(apiKey) + "&language=zh-CN";
+            var url = "https://api.themoviedb.org/3/" + path
+                      + "?api_key=" + Uri.EscapeDataString(apiKey) + "&language=zh-CN" + extraQuery;
             // TMDB 走外网，超时给短一点：不通时别让豆瓣的数据跟着等 25 秒。
             using var document = await GetJsonAsync(url, timeoutSeconds: 10, client: TmdbClient());
             var root = document.RootElement;
 
             if (!root.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array)
             {
-                return (new List<DailyItem>(), "TMDB：返回格式不对");
+                return (new List<DailyItem>(), "返回格式不对");
             }
 
             var items = new List<DailyItem>();
             foreach (var result in results.EnumerateArray())
             {
-                var mediaType = result.TryGetProperty("media_type", out var type) ? type.GetString() : null;
+                var mediaType = kindOverride
+                                ?? (result.TryGetProperty("media_type", out var type) ? type.GetString() : null);
                 if (mediaType is not ("movie" or "tv"))
                 {
                     continue;
@@ -285,42 +361,29 @@ public static class DailyService
         }
         catch (Exception ex)
         {
-            return (new List<DailyItem>(), "TMDB：" + ex.Message);
+            return (new List<DailyItem>(), ex.Message);
         }
     }
 
-    private static async Task<(List<DailyItem> Items, string? Error)> LoadDoubanAsync()
+    /// <summary>豆瓣一路抓取：失败只记文案不抛异常。</summary>
+    private static async Task<(List<DailyItem> Items, string? Error)> LoadDoubanRouteAsync(
+        string label, Func<Task<List<DailyItem>>> load)
     {
-        // 电影和剧集分开抓：一页失败不应该把另一页也丢掉。
-        var items = new List<DailyItem>();
-        var errors = new List<string>();
-
         try
         {
-            items.AddRange(await LoadDoubanTypeAsync("movie"));
+            return (await load(), null);
         }
         catch (Exception ex)
         {
-            errors.Add("电影 " + ex.Message);
+            return (new List<DailyItem>(), "豆瓣" + label + "：" + ex.Message);
         }
-
-        try
-        {
-            items.AddRange(await LoadDoubanTypeAsync("tv"));
-        }
-        catch (Exception ex)
-        {
-            errors.Add("剧集 " + ex.Message);
-        }
-
-        return (items, errors.Count == 0 ? null : "豆瓣：" + string.Join("；", errors));
     }
 
-    private static async Task<List<DailyItem>> LoadDoubanTypeAsync(string type)
+    private static async Task<List<DailyItem>> LoadDoubanTypeAsync(string type, string tag = "热门")
     {
         var url = "https://movie.douban.com/j/search_subjects"
                   + "?type=" + type
-                  + "&tag=" + Uri.EscapeDataString("热门")
+                  + "&tag=" + Uri.EscapeDataString(tag)
                   + "&page_limit=30&page_start=0";
 
         using var document = await GetJsonAsync(url, "https://movie.douban.com/");
@@ -1219,6 +1282,25 @@ public sealed class DailyFeed
     public List<DailyItem> Items { get; set; } = new();
     public string? TmdbError { get; set; }
     public string? DoubanError { get; set; }
+    /// <summary>缓存格式版本：分栏（Sections）从 1 开始；旧缓存没有，一律重抓。</summary>
+    public int Version { get; set; }
+}
+
+/// <summary>
+/// 每日推荐的分栏，和 mac / 手机端「发现」页同一套：
+/// 热门电影 / 热门剧集 / 动漫 / 番剧 / 即将上映。
+/// Key 进缓存，Label 上 tab。
+/// </summary>
+public static class DailySections
+{
+    public static readonly (string Key, string Label)[] All =
+    {
+        ("hotMovie", "热门电影"),
+        ("hotTv", "热门剧集"),
+        ("anime", "动漫"),
+        ("bangumi", "番剧"),
+        ("upcoming", "即将上映"),
+    };
 }
 
 /// <summary>推荐里的一条；匹配到的媒体源条目 id 有值就能直接进详情。</summary>
@@ -1229,6 +1311,8 @@ public sealed class DailyItem : CardVisual
     public int? Year { get; set; }
     /// <summary>movie / tv</summary>
     public string Kind { get; set; } = "movie";
+    /// <summary>所属分栏（<see cref="DailySections"/> 的 Key），一条片可能同属多栏。</summary>
+    public List<string> Sections { get; set; } = new();
     public double? Rating { get; set; }
     public string? PosterUrl { get; set; }
     /// <summary>TMDB 横图（w1280）；卡片画面优先用它。</summary>

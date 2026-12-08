@@ -11,23 +11,20 @@ struct DailyPage: View {
     /// 媒体源里没有的条目：点开后盖在列表上的资料页。
     @State private var detailItem: DailyItem?
 
-    /// 电影 / 剧集分开看：原来上下叠着，用户不知道下面还有剧集。
-    private enum DailyTab: String, CaseIterable {
-        case movie = "电影"
-        case series = "剧集"
-    }
+    /// 分栏和手机端「发现」页同一套：热门电影 / 热门剧集 / 动漫 / 番剧 / 即将上映。
+    @State private var tab: DailySection = .hotMovie
 
-    @State private var tab: DailyTab = .movie
-
-    /// 某一类为空时直接落到另一类，不留下一个空 tab。
-    private var activeTab: DailyTab {
-        if store.movies.isEmpty && !store.series.isEmpty { return .series }
-        if store.series.isEmpty && !store.movies.isEmpty { return .movie }
+    /// 当前栏为空时落到第一个有内容的栏，不留下一个空 tab。
+    private var activeTab: DailySection {
+        if !store.sectionItems(tab).isEmpty { return tab }
+        for section in DailySection.allCases where !store.sectionItems(section).isEmpty {
+            return section
+        }
         return tab
     }
 
-    private func count(of tab: DailyTab) -> Int {
-        tab == .movie ? store.movies.count : store.series.count
+    private func count(of tab: DailySection) -> Int {
+        store.sectionItems(tab).count
     }
 
     private var columns: [GridItem] {
@@ -65,11 +62,8 @@ struct DailyPage: View {
                     } else if store.items.isEmpty {
                         emptyBlock
                     } else {
-                        if activeTab == .movie && !store.movies.isEmpty {
-                            grid(store.movies)
-                        }
-                        if activeTab == .series && !store.series.isEmpty {
-                            grid(store.series)
+                        if !store.sectionItems(activeTab).isEmpty {
+                            grid(store.sectionItems(activeTab))
                         }
                         footer
                     }
@@ -81,9 +75,15 @@ struct DailyPage: View {
             }
         }
         .task {
-            // 自检：`DVPLAYER_DAILY_TAB=series` 直接停在剧集。
-            if ProcessInfo.processInfo.environment["DVPLAYER_DAILY_TAB"] == "series" {
-                tab = .series
+            // 自检：`DVPLAYER_DAILY_TAB=<栏名>` 直接停在某一栏；
+            // 旧值 movie / series 兼容映射到热门电影 / 热门剧集。
+            if let wanted = ProcessInfo.processInfo.environment["DVPLAYER_DAILY_TAB"] {
+                switch wanted {
+                case "movie": tab = .hotMovie
+                case "series": tab = .hotTv
+                default:
+                    if let section = DailySection(rawValue: wanted) { tab = section }
+                }
             }
             await firstLoad()
             await openDebugDetailIfRequested()
@@ -147,22 +147,26 @@ struct DailyPage: View {
 
     @ViewBuilder
     private var tabs: some View {
-        if !store.movies.isEmpty && !store.series.isEmpty {
+        if DailySection.allCases.filter({ !store.sectionItems($0).isEmpty }).count > 1 {
             HStack(spacing: 2) {
-                ForEach(DailyTab.allCases, id: \.self) { item in
+                ForEach(DailySection.allCases, id: \.self) { item in
+                    let n = count(of: item)
                     Button {
                         tab = item
                     } label: {
-                        Text("\(item.rawValue) \(count(of: item))")
+                        Text(n > 0 ? "\(item.label) \(n)" : item.label)
                             .font(.system(size: 13.5, weight: activeTab == item
                                           ? .semibold : .regular))
-                            .foregroundStyle(activeTab == item ? Theme.accentInk : Theme.muted)
+                            .foregroundStyle(activeTab == item
+                                             ? Theme.accentInk
+                                             : (n > 0 ? Theme.muted : Theme.faint))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
                             .background(RoundedRectangle(cornerRadius: 9)
                                 .fill(activeTab == item ? Theme.accentSoft : .clear))
                     }
                     .buttonStyle(.plain)
+                    .disabled(n == 0)
                 }
             }
             .padding(2)
@@ -189,8 +193,9 @@ struct DailyPage: View {
                 note(error, tint: Theme.faint)
             }
 
-            if let error = store.feed?.doubanError, !store.items.isEmpty,
-               store.movies.isEmpty || store.series.isEmpty {
+            // 豆瓣某路挂了但列表还在：提示一句，别让用户以为这就是全部。
+            // （条目全空时走上面的 store.error，不重复提示。）
+            if let error = store.feed?.doubanError, !store.items.isEmpty {
                 note(error, tint: Theme.faint)
             }
 
