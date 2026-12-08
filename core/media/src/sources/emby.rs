@@ -245,7 +245,15 @@ impl EmbySource {
         }
 
         let user = self.user_id()?;
-        let views: ViewsDto = self.get(&format!("/Users/{user}/Views"), &[])?;
+        // `/Views` 默认不带 `ImageTags`：合集库（BoxSet）的封面就在 Primary 上，
+        // 不显式要图的话库卡片只剩一块渐变占位。
+        let query = vec![
+            ("Fields", "ImageTags,PrimaryImageAspectRatio".to_string()),
+            ("EnableImages", "true".to_string()),
+            ("ImageTypeLimit", "1".to_string()),
+            ("EnableImageTypes", "Primary".to_string()),
+        ];
+        let views: ViewsDto = self.get(&format!("/Users/{user}/Views"), &query)?;
 
         Ok(views
             .items

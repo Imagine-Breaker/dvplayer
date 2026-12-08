@@ -291,10 +291,18 @@ impl JellyfinSource {
         }
 
         let user = self.user_id()?;
+        // 两个端点都默认不带 `ImageTags`：合集库的封面在 Primary 上，必须显式要图。
+        let mut query = vec![
+            ("Fields", "ImageTags,PrimaryImageAspectRatio".to_string()),
+            ("EnableImages", "true".to_string()),
+            ("ImageTypeLimit", "1".to_string()),
+            ("EnableImageTypes", "Primary".to_string()),
+        ];
         let views: ViewsDto = if self.legacy {
-            self.get(&format!("/Users/{user}/Views"), &[])?
+            self.get(&format!("/Users/{user}/Views"), &query)?
         } else {
-            self.get("/UserViews", &[("userId", user.to_string())])?
+            query.push(("userId", user.to_string()));
+            self.get("/UserViews", &query)?
         };
 
         Ok(views
