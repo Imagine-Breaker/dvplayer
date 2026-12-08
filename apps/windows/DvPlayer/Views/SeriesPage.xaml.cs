@@ -386,13 +386,23 @@ public partial class SeriesPage : Page
         _ = LoadTraktProgressAsync();
 
         clock.Restart();
-        var children = await Task.Run(() => core.Children(_itemId, 1, EpisodePageSize))
-            .ConfigureAwait(true);
-        var kids = children.Ok
-            ? children.Data?.Items ?? new List<MediaItemDto>()
+        // 电影 / 单集 / 视频没有「子项」。Emby 对 Movie 的 ParentId 查询回 404
+        // （「找不到所请求的项目」），以前这个错误被当成「选集读取失败」，
+        // 顺手把播放目标清空，底部报错、播放按钮也跟着禁用了。
+        ApiResult<PagedDto<MediaItemDto>>? children = null;
+        if (!IsLeafKind(_detail?.Kind))
+        {
+            children = await Task.Run(() => core.Children(_itemId, 1, EpisodePageSize))
+                .ConfigureAwait(true);
+        }
+
+        var listed = children.GetValueOrDefault();
+        var hasChildren = children.HasValue;
+        var kids = hasChildren && listed.Ok
+            ? listed.Data?.Items ?? new List<MediaItemDto>()
             : new List<MediaItemDto>();
-        _episodesError = children.Ok ? null : children.Error ?? "未知错误";
-        var childTotal = children.Ok ? children.Data?.Total ?? kids.Count : kids.Count;
+        _episodesError = hasChildren && !listed.Ok ? listed.Error ?? "未知错误" : null;
+        var childTotal = hasChildren && listed.Ok ? listed.Data?.Total ?? kids.Count : kids.Count;
 
         Trace.Write($"detail id={_itemId} ok={detail.Ok} title={_detail?.Title} " +
                     $"backdrop={_detail?.BackdropPath is not null} poster={_detail?.PosterPath is not null} " +
@@ -1480,6 +1490,19 @@ public partial class SeriesPage : Page
             : "重头看";
     }
 
+    /// <summary>
+    /// 播放在顶栏拼「剧名 E01」用的剧名：只有剧集容器才给。
+    /// 电影 / 单集返回 null，否则顶栏会出现「文件夹名 E01」。
+    /// </summary>
+    private string? SeriesTitleForPlayer() =>
+        _detail?.Kind?.ToLowerInvariant() is "series" or "season" or "tv" or "folder"
+            ? MediaText.Clean(_detail?.Title)
+            : null;
+
+    /// <summary>没有「子项」的条目：电影、单集、视频。目录（folder）仍是容器。</summary>
+    private static bool IsLeafKind(string? kind) =>
+        kind?.ToLowerInvariant() is "movie" or "video" or "episode";
+
     /// <summary>已观看 / 收藏的图标状态：亮起 = 已标记。</summary>
     private void UpdateStateButtons()
     {
@@ -1946,7 +1969,7 @@ public partial class SeriesPage : Page
 
         var player = await PlayWindow.OpenAsync(
             Window.GetWindow(this), itemId, startSeconds, BuildPlaylist(),
-            MediaText.Clean(_detail?.Title), seriesYear: DetailYear(),
+            SeriesTitleForPlayer(), seriesYear: DetailYear(),
             seriesTmdbId: _detail?.TmdbId,
             seriesImdbId: _detail?.ImdbId).ConfigureAwait(true);
 

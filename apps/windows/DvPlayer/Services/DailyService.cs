@@ -392,6 +392,13 @@ public static class DailyService
             return;
         }
 
+        // 源被删 / 重建后，缓存里指向旧源的 id 要先清掉，否则下面的循环会
+        // 因为「已经有匹配」直接跳过，坏 id 永远留着。
+        if (LiveSourceIds() is { } liveIds)
+        {
+            DropStaleMatches(feed, liveIds);
+        }
+
         Matching = true;
         Changed?.Invoke();
 
@@ -422,8 +429,14 @@ public static class DailyService
         }
     }
 
+    /// <summary>
+    /// 需要重跑的判断依据：条目集合 + 当前可用的源。
+    /// 只比条目 id 的话，删源 / 重建源之后匹配结果会一直停在旧 id 上不重算。
+    /// </summary>
     private static string SignatureOf(DailyFeed feed) =>
-        string.Join(",", feed.Items.Select(item => item.Id));
+        string.Join(",", feed.Items.Select(item => item.Id))
+        + "|"
+        + string.Join(",", (LiveSourceIds() ?? Array.Empty<string>()).OrderBy(id => id, StringComparer.Ordinal));
 
     private static async Task<MediaItemDto?> MatchAsync(DailyItem item, MediaCore core)
     {
@@ -459,16 +472,65 @@ public static class DailyService
             }
         }
 
-        if (exact.Count > 0)
+        // 只认归一化后完全同名。互相包含会把「八仙」匹配到「八仙饭店」，
+        // 点进详情就变成另一部片；没匹配上就老实显示「可订阅」。
+        return exact.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// 上次缓存里留下的错配：清掉，重跑匹配。
+    /// 两类都要清：标题归一化后不同名（互相包含的模糊命中），
+    /// 以及 id 前缀指向已删掉的媒体源（重建源会换 id，旧 id 查不到）。
+    /// </summary>
+    private static bool DropStaleMatches(DailyFeed feed, IReadOnlyList<string> liveSourceIds)
+    {
+        var dropped = false;
+        foreach (var item in feed.Items)
         {
-            return exact[0];
+            if (item.MatchedItemId is null) continue;
+
+            var own = Normalize(item.Title);
+            var matched = Normalize(item.MatchedTitle ?? "");
+            var fuzzy = own.Length > 0 && matched.Length > 0 && own != matched;
+            var orphan = !HasLiveSource(item.MatchedItemId, liveSourceIds);
+
+            if (fuzzy || orphan)
+            {
+                item.MatchedItemId = null;
+                item.MatchedTitle = null;
+                dropped = true;
+            }
+        }
+        return dropped;
+    }
+
+    /// <summary>
+    /// 媒体项 id 形如 <c>src-xxxx:12345</c>，冒号前是源 id。
+    /// 没有冒号（理论上不该出现）时按可用处理，别误删用户数据。
+    /// </summary>
+    private static bool HasLiveSource(string itemId, IReadOnlyList<string> liveSourceIds)
+    {
+        var colon = itemId.IndexOf(':');
+        if (colon <= 0)
+        {
+            return true;
         }
 
-        return pool.FirstOrDefault(candidate =>
+        var sourceId = itemId[..colon];
+        return liveSourceIds.Contains(sourceId);
+    }
+
+    /// <summary>当前配置里的源 id；静默失败时返回 null，表示「无法判断」，别清。</summary>
+    private static IReadOnlyList<string>? LiveSourceIds()
+    {
+        try
         {
-            var other = Normalize(candidate.Title);
-            return other.Length > 0 && (other.Contains(key) || key.Contains(other));
-        });
+            return AppServices.Instance.Settings.Sources.Select(s => s.Id).ToList();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     // MARK: - 订阅
@@ -946,6 +1008,14 @@ public static class DailyService
             var feed = JsonSerializer.Deserialize<DailyFeed>(File.ReadAllText(CachePath), Json);
             // 老缓存里的条目没有界面状态字段，读进来后补一遍。
             feed?.Items.ForEach(item => item.RaiseState());
+            if (feed is null) return null;
+            // 清掉的错配要立刻写回：否则下次启动又读回同一份错数据。
+            // 此时静态 Feed 还没赋值，不能走 SaveCache()。
+            var liveIds = LiveSourceIds();
+            if (liveIds is not null && DropStaleMatches(feed, liveIds))
+            {
+                File.WriteAllText(CachePath, JsonSerializer.Serialize(feed, Json));
+            }
             return feed;
         }
         catch (Exception)
