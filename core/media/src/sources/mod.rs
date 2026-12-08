@@ -332,7 +332,11 @@ pub(crate) fn http_client(proxy: &str) -> reqwest::blocking::Client {
     let mut builder = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         // 多线路自动切换时，对端不回包不能让每条线路各等满 30 秒。
-        .connect_timeout(std::time::Duration::from_secs(8));
+        .connect_timeout(std::time::Duration::from_secs(8))
+        // reqwest 默认**不发** User-Agent 头，而 Emby（及其前的反代 / 防护）
+        // 把空 UA 的请求直接挡在登录校验之前：403 EMPTY_OR_AMBIGUOUS_USER_AGENT。
+        // 统一带一个带版本的身份头，服务端面板里也认得出是哪一端。
+        .user_agent(format!("DVPlayer/{}", client_version()));
     if let Some(proxy) = normalize_proxy(proxy) {
         match reqwest::Proxy::all(&proxy) {
             Ok(configured) => builder = builder.proxy(configured),
@@ -767,6 +771,38 @@ mod proxy_tests {
         assert!(
             request.starts_with("GET http://media.invalid/probe "),
             "代理没有收到绝对地址请求：{request}"
+        );
+    }
+
+    /// Emby（及其前的反代 / 防护）把空 User-Agent 的请求挡在登录校验之前：
+    /// 403 EMPTY_OR_AMBIGUOUS_USER_AGENT，而 reqwest 默认不发 UA 头。
+    /// 锁住共享客户端一定带身份 UA，别再让整源 403。
+    #[test]
+    fn http_client_sends_user_agent() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                .unwrap();
+            let mut buf = [0u8; 2048];
+            let n = socket.read(&mut buf).unwrap();
+            let _ = socket.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            String::from_utf8_lossy(&buf[..n]).to_lowercase()
+        });
+
+        let client = http_client("");
+        let _ = client
+            .get(format!("http://127.0.0.1:{port}/probe"))
+            .send();
+
+        let request = handle.join().unwrap();
+        assert!(
+            request.contains("user-agent: dvplayer/"),
+            "请求没带 User-Agent：{request}"
         );
     }
 }
