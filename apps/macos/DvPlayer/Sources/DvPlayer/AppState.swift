@@ -112,14 +112,17 @@ final class AppState: ObservableObject {
     }
 
     init() {
-        let loaded = AppSettings.load()
+        var loaded = AppSettings.load()
         settings = loaded
         var scope = loaded.lastSourceId ?? Self.scopeAll
         if scope != Self.scopeAll, !loaded.sources.contains(where: { $0.id == scope }) {
             scope = Self.scopeAll
         }
         self.scope = scope
-        searchText = loaded.searchKeyword ?? ""
+        // 顶栏搜索框不接上次的词：历史里已经有了，重启别带回来。
+        // 内存里清空；会话内切页续搜照旧（搜索页会现写这个字段）。
+        loaded.searchKeyword = nil
+        searchText = ""
         railOpen = loaded.railPinned
         // 截图巡检：`DVPLAYER_RAIL=0|1` 强制收起 / 展开，别动本机记住的状态。
         switch ProcessInfo.processInfo.environment["DVPLAYER_RAIL"] {

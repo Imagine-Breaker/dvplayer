@@ -99,7 +99,7 @@ struct SearchPage: View {
         .onAppear {
             history = state.settings.searchHistory
             // 截图巡检：`DVPLAYER_SEARCH=<关键词>` 优先；
-            // 否则接着上次的查询词，切页 / 重启回来还在。
+            // 否则接着上次的查询词，切页回来还在（重启不带，见 AppState）。
             let env = ProcessInfo.processInfo.environment
             if let pick = env["DVPLAYER_SEARCH_PICK"], !pick.isEmpty {
                 // 和点「最近搜索」标签走同一条路径。

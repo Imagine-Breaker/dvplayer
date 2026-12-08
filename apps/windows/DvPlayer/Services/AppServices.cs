@@ -32,6 +32,9 @@ public sealed class AppServices
     private AppServices()
     {
         Settings = AppSettings.Load();
+        // 顶栏搜索框不接上次的词：历史里已经有了，重启别带回来。
+        // 内存里清空；会话内切页续搜照旧（搜索页会现写这个字段）。
+        Settings.SearchKeyword = null;
     }
 
     public AppSettings Settings { get; }
