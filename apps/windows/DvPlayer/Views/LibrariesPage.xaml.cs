@@ -1774,7 +1774,10 @@ public partial class LibrariesPage : Page
             return;
         }
 
-        if (hero.Kind == "tv")
+        // 核心把剧集叫 "series"（Emby / Plex / 本地都这样），只有旧数据写 "tv"。
+        // 只认 "tv" 时，剧集 hero 会拿整部剧的 id 直接起播，Emby 报
+        // 「Unable to cast Series to IHasMediaSources」。剧集一律先进详情选集。
+        if (hero.Kind is "tv" or "series" or "season" or "folder")
         {
             OpenHero();
             return;

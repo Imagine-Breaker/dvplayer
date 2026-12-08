@@ -459,16 +459,31 @@ public static class DailyService
             }
         }
 
-        if (exact.Count > 0)
-        {
-            return exact[0];
-        }
+        // 只认归一化后完全同名。互相包含会把「八仙」匹配到「八仙饭店」，
+        // 点进详情就变成另一部片；没匹配上就老实显示「可订阅」。
+        return exact.FirstOrDefault();
+    }
 
-        return pool.FirstOrDefault(candidate =>
+    /// <summary>
+    /// 上次缓存里留下的「互相包含」错配：清掉，重跑精确匹配。
+    /// 只清标题归一化后不同名的，用户真正在库里的条目不受影响。
+    /// </summary>
+    private static bool DropFuzzyMatches(DailyFeed feed)
+    {
+        var dropped = false;
+        foreach (var item in feed.Items)
         {
-            var other = Normalize(candidate.Title);
-            return other.Length > 0 && (other.Contains(key) || key.Contains(other));
-        });
+            if (item.MatchedItemId is null) continue;
+            var own = Normalize(item.Title);
+            var matched = Normalize(item.MatchedTitle ?? "");
+            if (own.Length > 0 && matched.Length > 0 && own != matched)
+            {
+                item.MatchedItemId = null;
+                item.MatchedTitle = null;
+                dropped = true;
+            }
+        }
+        return dropped;
     }
 
     // MARK: - 订阅
@@ -946,6 +961,13 @@ public static class DailyService
             var feed = JsonSerializer.Deserialize<DailyFeed>(File.ReadAllText(CachePath), Json);
             // 老缓存里的条目没有界面状态字段，读进来后补一遍。
             feed?.Items.ForEach(item => item.RaiseState());
+            if (feed is null) return null;
+            // 清掉的错配要立刻写回：否则下次启动又读回同一份错数据。
+            // 此时静态 Feed 还没赋值，不能走 SaveCache()。
+            if (DropFuzzyMatches(feed))
+            {
+                File.WriteAllText(CachePath, JsonSerializer.Serialize(feed, Json));
+            }
             return feed;
         }
         catch (Exception)
