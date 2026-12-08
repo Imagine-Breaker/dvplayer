@@ -268,6 +268,32 @@ class PlaybackActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
         if (inPip) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // API 31+ 由 auto-enter 接管：这里不能再调 enterPictureInPictureMode，
+            // 系统会以 "Skip client enterPictureInPictureMode request while pausing,
+            // auto-enter-pip is enabled" 拒绝并返回 false。
+            syncAutoEnterPip()
+            return
+        }
+        // API 26–30：没有 auto-enter，必须在 onUserLeaveHint 里手动进。
+        val ok = runCatching { enterPictureInPictureMode(pipParams(auto = false)) }.getOrDefault(false)
+        android.util.Log.i(TAG, "进入 PiP -> $ok（比例 ${"%.3f".format(videoAspect)}）")
+    }
+
+    /** API 31+ 的 auto-enter：媒体就绪才注册，加载中/出错时撤销，避免黑屏小窗。 */
+    private fun syncAutoEnterPip() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val ok = runCatching {
+            setPictureInPictureParams(pipParams(auto = playbackReady && !inPip))
+        }.isSuccess
+        android.util.Log.i(
+            TAG,
+            "PiP auto-enter=${playbackReady && !inPip} 已提交 -> $ok（比例 ${"%.3f".format(videoAspect)}）",
+        )
+    }
+
+    /** PiP 参数：按真实视频比例取常见宽高比。 */
+    private fun pipParams(auto: Boolean): PictureInPictureParams {
         val aspect = videoAspect.takeIf { it > 0.1f && it < 10f } ?: (16f / 9f)
         // 用 16:9 / 4:3 / 9:16 这类常见比例近似，避免 Rational 化简出 1:1。
         val (num, den) = when {
@@ -279,17 +305,11 @@ class PlaybackActivity : ComponentActivity() {
             aspect >= 0.7f -> 3 to 4
             else -> 9 to 16                 // 竖屏短剧
         }
-        val builder = PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(num, den))
+        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(num, den))
         // setAutoEnterEnabled 是 API 31 才有的（Android 12）。minSdk 26 上直接调
         // 会 NoSuchMethodError，所以必须按版本判断。
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // 播放页是主动作，切 PiP 时不用系统弹说明。
-            builder.setAutoEnterEnabled(true)
-        }
-        val params = builder.build()
-        val ok = runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
-        android.util.Log.i(TAG, "进入 PiP -> $ok（比例 ${"%.3f".format(aspect)}）")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(auto)
+        return builder.build()
     }
 
     override fun onPictureInPictureModeChanged(
@@ -599,6 +619,9 @@ class PlaybackActivity : ComponentActivity() {
         LaunchedEffect(reportedAspect, playback.durationMs) {
             reportedAspect?.let { if (it > 0.1f) videoAspect = it }
             playbackReady = playback.durationMs > 0
+            // API 31+：注册 auto-enter 后系统自己接管 Home 键进 PiP；
+            // 媒体没就绪前要关掉，否则会把加载中的黑屏缩成小窗。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) syncAutoEnterPip()
         }
 
         // 按画面比例自动选方向：竖屏短剧保持竖屏，16:9 电影转横屏。
