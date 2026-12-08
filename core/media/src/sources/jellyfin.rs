@@ -125,6 +125,7 @@ impl JellyfinSource {
             self.token = Some(key);
             self.user_id = Some(self.current_user_id()?);
             self.legacy = self.detect_legacy();
+            self.adopt_public_name();
             return Ok(());
         }
 
@@ -195,8 +196,41 @@ impl JellyfinSource {
             _ => Some(self.current_user_id()?),
         };
         self.legacy = self.detect_legacy();
+        self.adopt_public_name();
 
         Ok(())
+    }
+
+    /// Emby / Jellyfin 的 `/System/Info/Public` 不需要登录就能读到服务器名。
+    /// 用户没填名称（或只留了类型名）时用它，别把「Jellyfin」当成服务器名。
+    fn adopt_public_name(&mut self) {
+        if !self.has_placeholder_name() {
+            return;
+        }
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct PublicInfo {
+            #[serde(default)]
+            server_name: String,
+        }
+
+        let Ok(info) = self.get::<PublicInfo>("/System/Info/Public", &[]) else {
+            return;
+        };
+        let name = info.server_name.trim();
+        if !name.is_empty() {
+            self.name = name.to_string();
+        }
+    }
+
+    /// 名字是空的、或者只是产品名（`Emby` / `Jellyfin`）或表单占位符时，
+    /// 说明用户没真的选过名字，可以用服务器自己的名字覆盖。
+    fn has_placeholder_name(&self) -> bool {
+        let name = self.name.trim();
+        name.is_empty()
+            || name == "服务器"
+            || name.eq_ignore_ascii_case(self.label.as_str())
     }
 
     /// 当前用户 id：API Key 模式与登录后补查都走这里。

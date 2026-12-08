@@ -114,6 +114,7 @@ impl EmbySource {
             }
             self.token = Some(key);
             self.user_id = Some(self.current_user_id()?);
+            self.adopt_public_name();
             return Ok(());
         }
 
@@ -183,8 +184,41 @@ impl EmbySource {
             Some(user) if !user.id.is_empty() => Some(user.id),
             _ => Some(self.current_user_id()?),
         };
+        self.adopt_public_name();
 
         Ok(())
+    }
+
+    /// Emby / Jellyfin 的 `/System/Info/Public` 不需要登录就能读到服务器名。
+    /// 用户没填名称（或只留了类型名）时用它，别把「Emby」当成服务器名。
+    fn adopt_public_name(&mut self) {
+        if !self.has_placeholder_name() {
+            return;
+        }
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct PublicInfo {
+            #[serde(default)]
+            server_name: String,
+        }
+
+        let Ok(info) = self.get::<PublicInfo>("/System/Info/Public", &[]) else {
+            return;
+        };
+        let name = info.server_name.trim();
+        if !name.is_empty() {
+            self.name = name.to_string();
+        }
+    }
+
+    /// 名字是空的、或者只是产品名（`Emby` / `Jellyfin`）或表单占位符时，
+    /// 说明用户没真的选过名字，可以用服务器自己的名字覆盖。
+    fn has_placeholder_name(&self) -> bool {
+        let name = self.name.trim();
+        name.is_empty()
+            || name == "服务器"
+            || name.eq_ignore_ascii_case(self.label.as_str())
     }
 
     /// 当前用户 id：API Key 模式与登录后补查都走这里。
@@ -1906,5 +1940,60 @@ mod tests {
         assert_eq!(page.items.len(), 1);
         assert_eq!(page.items[0].id, "series-in-folder");
         assert_eq!(page.items[0].kind, MediaKind::Series);
+    }
+
+    #[test]
+    fn placeholder_name_uses_the_public_server_name() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            loop {
+                let read = stream.read(&mut buffer).unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+
+            let body = r#"{"ServerName":"StevenEmby","Id":"server-1"}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+
+            String::from_utf8(request).unwrap()
+        });
+
+        let mut emby = source();
+        emby.base = format!("http://{address}");
+        emby.adopt_public_name();
+        let request = server.join().unwrap();
+
+        assert!(request.starts_with("GET /System/Info/Public "));
+        assert_eq!(emby.name, "StevenEmby");
+    }
+
+    #[test]
+    fn a_name_the_user_chose_is_never_overwritten() {
+        let mut emby = source();
+        emby.name = "我的媒体库".into();
+        emby.base = "http://127.0.0.1:1".into();
+
+        emby.adopt_public_name();
+
+        assert_eq!(emby.name, "我的媒体库");
     }
 }

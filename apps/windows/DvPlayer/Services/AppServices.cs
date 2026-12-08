@@ -297,11 +297,16 @@ public sealed class AppServices
             var app = System.Windows.Application.Current;
             if (app is null)
             {
+                AdoptNames(data);
                 AdoptActiveLines(data, attemptedBase);
             }
             else
             {
-                app.Dispatcher.Invoke(() => AdoptActiveLines(data, attemptedBase));
+                app.Dispatcher.Invoke(() =>
+                {
+                    AdoptNames(data);
+                    AdoptActiveLines(data, attemptedBase);
+                });
             }
         }
 
@@ -332,6 +337,49 @@ public sealed class AppServices
         var proxy = string.IsNullOrEmpty(config.Proxy) ? "-" : config.Proxy;
         return $"{config.Name} id={config.Id} kind={config.Kind} base={config.Base} " +
                $"user={user} pass={pass} proxy={proxy}";
+    }
+
+    /// <summary>
+    /// Emby / Jellyfin 没填名称时，核心登录后会从 `/System/Info/Public`
+    /// 读服务器自己的名字，并随连接结果回报。这里把它写回配置：卡片和下次
+    /// 启动都不用再显示「Emby」这个占位名。
+    /// </summary>
+    private static void AdoptNames(IEnumerable<SourceConnectDto> results)
+    {
+        var settings = Instance.Settings;
+        foreach (var dto in results)
+        {
+            if (!dto.Ok || string.IsNullOrWhiteSpace(dto.Name))
+            {
+                continue;
+            }
+
+            var index = settings.Sources.FindIndex(s => s.Id == dto.Id);
+            if (index < 0)
+            {
+                continue;
+            }
+
+            var current = settings.Sources[index];
+            if (string.Equals(current.Name, dto.Name, StringComparison.Ordinal) ||
+                !IsPlaceholderName(current))
+            {
+                continue;
+            }
+
+            settings.Sources[index] = current with { Name = dto.Name };
+            Trace.Write($"source {current.Id} name -> {dto.Name}");
+        }
+    }
+
+    /// <summary>名字为空、或是产品名 / 表单占位符时，说明用户没真的给它取过名字。</summary>
+    private static bool IsPlaceholderName(SourceConfig source)
+    {
+        var name = source.Name.Trim();
+        return name.Length == 0
+            || name == "服务器"
+            || (source.Kind == "emby" && name.Equals("Emby", StringComparison.OrdinalIgnoreCase))
+            || (source.Kind == "jellyfin" && name.Equals("Jellyfin", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>核心回报了实际连上的线路时，把它写回设置（下次启动优先试它）。</summary>
