@@ -2014,4 +2014,52 @@ mod tests {
 
         assert_eq!(emby.name, "我的媒体库");
     }
+
+    #[test]
+    fn a_collection_without_a_primary_poster_falls_back_to_its_backdrop() {
+        let json = r#"{
+            "Id": "boxset-1",
+            "Name": "合集",
+            "Type": "BoxSet",
+            "BackdropImageTags": ["b1"]
+        }"#;
+
+        let dto: ItemDto = serde_json::from_str(json).unwrap();
+        let item = source().map_item(&dto);
+
+        assert_eq!(item.kind, MediaKind::Folder);
+        assert_eq!(item.poster_path.as_deref(), Some("boxset-1/Backdrop/0"));
+    }
+
+    #[test]
+    fn a_collection_keeps_its_primary_poster_when_it_has_one() {
+        let json = r#"{
+            "Id": "boxset-2",
+            "Name": "合集",
+            "Type": "BoxSet",
+            "ImageTags": { "Primary": "p1" },
+            "BackdropImageTags": ["b1"]
+        }"#;
+
+        let dto: ItemDto = serde_json::from_str(json).unwrap();
+        let item = source().map_item(&dto);
+
+        assert_eq!(item.poster_path.as_deref(), Some("boxset-2/Primary"));
+    }
+
+    #[test]
+    fn a_movie_without_a_poster_stays_empty() {
+        let json = r#"{
+            "Id": "movie-1",
+            "Name": "某片",
+            "Type": "Movie",
+            "BackdropImageTags": ["b1"]
+        }"#;
+
+        let dto: ItemDto = serde_json::from_str(json).unwrap();
+        let item = source().map_item(&dto);
+
+        // 电影没有 Primary 时界面用 backdrop 单独一格，不能把背景图当竖版海报。
+        assert_eq!(item.poster_path, None);
+    }
 }

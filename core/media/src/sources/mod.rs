@@ -327,7 +327,6 @@ pub(crate) fn client_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// 统一构造 HTTP 客户端：设了代理的服务器，接口请求全走代理。
 /// 显示名是否只是占位：空、产品名（Emby / Jellyfin）、旧版表单默认值。
 ///
 /// 各端都有一份对应的判断，口径必须一致；否则会出现「核心已经换上服务器真名，
@@ -342,6 +341,7 @@ pub fn is_placeholder_name(name: &str, label: &str) -> bool {
         || name.eq_ignore_ascii_case(label)
 }
 
+/// 统一构造 HTTP 客户端：设了代理的服务器，接口请求全走代理。
 pub(crate) fn http_client(proxy: &str) -> reqwest::blocking::Client {
     let mut builder = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
