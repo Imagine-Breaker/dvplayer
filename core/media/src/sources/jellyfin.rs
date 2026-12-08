@@ -227,10 +227,8 @@ impl JellyfinSource {
     /// 名字是空的、或者只是产品名（`Emby` / `Jellyfin`）或表单占位符时，
     /// 说明用户没真的选过名字，可以用服务器自己的名字覆盖。
     fn has_placeholder_name(&self) -> bool {
-        let name = self.name.trim();
-        name.is_empty()
-            || name == "服务器"
-            || name.eq_ignore_ascii_case(self.label.as_str())
+        // 口径集中在 sources::is_placeholder_name，各端判断必须与它一致。
+        super::is_placeholder_name(&self.name, &self.label)
     }
 
     /// 当前用户 id：API Key 模式与登录后补查都走这里。

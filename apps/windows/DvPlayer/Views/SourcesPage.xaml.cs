@@ -187,10 +187,17 @@ public partial class SourcesPage : Page
             BaseBox.Text = sample;
         }
 
-        // 名称还是默认值（或空）就跟着类型走。
-        if (string.IsNullOrWhiteSpace(NameBox.Text) || IsDefaultName(NameBox.Text))
+        // 名称不再按类型预填：留空 = 用服务器自己的名字（Emby / Jellyfin 从
+        // /System/Info/Public 读）。以前预填「飞牛影视」，切类型时又被 IsDefaultName
+        // 判定成默认值改写成「Emby」，存下来就变成真的叫「Emby」的源，
+        // 之后清空名称也拿不回服务器真名。
+        //
+        // 反向也一样：从飞牛（名字还是默认的「飞牛影视」）改成 Emby，得把这个
+        // 默认名清掉，否则「飞牛影视」会被当成用户取的名字存进 Emby 源里，
+        // 之后既不会重新获取，卡片也一直叫飞牛影视。
+        if (IsDefaultName(NameBox.Text))
         {
-            NameBox.Text = TypeNoun(kind);
+            NameBox.Text = string.Empty;
         }
     }
 
@@ -208,6 +215,7 @@ public partial class SourcesPage : Page
     private static readonly string[] DefaultNames =
     {
         "飞牛影视", "Emby", "Jellyfin", "SMB", "NFS", "WebDAV", "本地文件夹",
+        "本地文件", "服务器",
     };
 
     private static bool IsDefaultName(string text) => DefaultNames.Contains(text);
@@ -856,7 +864,7 @@ public partial class SourcesPage : Page
         AddTitle.Text = "添加服务器";
         AddSubmitButton.Content = "添加并连接";
         AddStatus.Text = "";
-        NameBox.Text = "飞牛影视";
+        NameBox.Text = string.Empty;
         BaseBox.Text = DefaultBase;
         LocalPathList.Children.Clear();
         AddLocalPathRow(string.Empty);
@@ -1045,7 +1053,10 @@ public partial class SourcesPage : Page
 
     private async void OnAddClick(object sender, RoutedEventArgs e)
     {
-        var name = string.IsNullOrWhiteSpace(NameBox.Text) ? "飞牛影视" : NameBox.Text.Trim();
+        // 留空 = 让核心用服务器自己的名字（Emby / Jellyfin 读 /System/Info/Public）。
+        // 以前回退成「飞牛影视」，对 Emby 就是错的名字，而且会被当成用户取名，
+        // 之后清空名称也不会再重新获取。
+        var name = NameBox.Text.Trim();
         var baseUri = BaseBox.Text.Trim();
         var proxy = ProxyBox.Text.Trim();
         var user = UserBox.Text.Trim();

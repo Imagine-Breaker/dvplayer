@@ -64,6 +64,13 @@ public struct SourceConfig: Codable, Identifiable, Hashable, Sendable {
         updated.lines = rest.isEmpty ? nil : rest
         return updated
     }
+
+    /// 换显示名：登录后核心会把占位名换成服务器自己的名字。
+    public func withName(_ name: String) -> SourceConfig {
+        var updated = self
+        updated.name = name
+        return updated
+    }
 }
 
 public struct SourceInfo: Codable, Identifiable, Hashable, Sendable {

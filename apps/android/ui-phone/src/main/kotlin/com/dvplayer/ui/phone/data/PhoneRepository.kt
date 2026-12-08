@@ -141,6 +141,8 @@ class PhoneRepository(context: Context) {
             }
             // 多线路源自动换过线路：把真正连上的那条记下来，下次启动先试它。
             adoptActiveLines(results, attemptedBase)
+            // Emby / Jellyfin 登录后会把占位名换成服务器自己的名字，写回设置。
+            adoptNames(results)
         } finally {
             connecting = false
             ready = true
@@ -175,6 +177,7 @@ class PhoneRepository(context: Context) {
                     },
                 )
                 connections[sourceId] = conn
+                adoptNames(listOf(conn))
                 libraries = runCatching { h.libraries() }.getOrDefault(emptyList())
                 counts = loadCounts(h, libraries, connections)
             }
@@ -211,6 +214,32 @@ class PhoneRepository(context: Context) {
             if (current.base == active) continue
             if (active !in current.allLines) continue
             store.upsert(current.withActiveLine(active))
+            changed = true
+        }
+        if (changed) configs = store.load().sortedBy { it.name }
+    }
+
+    /**
+     * Emby / Jellyfin 没填名称时，核心登录后会从 `/System/Info/Public` 读服务器
+     * 自己的名字，并随连接结果回报。这里把它写回配置，卡片和下次启动都不用再
+     * 显示占位名。
+     *
+     * 口径要和核心的 `is_placeholder_name` 一致，否则「清空名称后拿回服务器真名」
+     * 会失效：核心换成真名了，界面却认为用户取过名而丢弃。
+     */
+    private fun adoptNames(results: List<SourceConnection>) {
+        if (results.isEmpty()) return
+        val latest = store.load()
+        var changed = false
+        for (conn in results) {
+            if (!conn.ok) continue
+            val name = conn.name.trim()
+            if (name.isEmpty()) continue
+            val current = latest.firstOrNull { it.id == conn.id } ?: continue
+            if (current.name == name) continue
+            val placeholder = SourceNames.isPlaceholder(current.name, current.kind)
+            if (!placeholder) continue
+            store.upsert(current.copy(name = name))
             changed = true
         }
         if (changed) configs = store.load().sortedBy { it.name }
@@ -516,3 +545,25 @@ internal fun imageSampleSize(sourceWidth: Int, targetWidth: Int): Int {
 internal fun imageCacheKey(path: String, targetWidth: Int): String =
     if (targetWidth > 0) "$path@$targetWidth" else path
 
+/**
+ * 源显示名的占位判断。
+ *
+ * 口径必须和核心的 `is_placeholder_name` 一致，否则「核心已经换上服务器真名，
+ * 界面却认为用户取过名而丢弃」——表现为清空名称后拿不回真名。
+ */
+internal object SourceNames {
+
+    /** 旧表单预填过的默认名：不是用户取的名字。 */
+    private val defaultNames = setOf("服务器", "飞牛影视", "本地文件", "本地文件夹")
+
+    fun isPlaceholder(name: String, kind: String): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return true
+        if (trimmed in defaultNames) return true
+        return when (kind.lowercase()) {
+            "emby" -> trimmed.equals("Emby", ignoreCase = true)
+            "jellyfin" -> trimmed.equals("Jellyfin", ignoreCase = true)
+            else -> false
+        }
+    }
+}

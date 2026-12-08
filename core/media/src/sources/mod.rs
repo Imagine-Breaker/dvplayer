@@ -328,6 +328,20 @@ pub(crate) fn client_version() -> &'static str {
 }
 
 /// 统一构造 HTTP 客户端：设了代理的服务器，接口请求全走代理。
+/// 显示名是否只是占位：空、产品名（Emby / Jellyfin）、旧版表单默认值。
+///
+/// 各端都有一份对应的判断，口径必须一致；否则会出现「核心已经换上服务器真名，
+/// 界面却认为用户取过名而丢弃」，表现为清空名称后拿不回真名。
+pub fn is_placeholder_name(name: &str, label: &str) -> bool {
+    let name = name.trim();
+    // 「飞牛影视」是 Windows / macOS 旧表单的默认名：从飞牛类型改成 Emby / Jellyfin
+    // 时会被带过来，那不是用户取的名字。
+    name.is_empty()
+        || name == "服务器"
+        || name == "飞牛影视"
+        || name.eq_ignore_ascii_case(label)
+}
+
 pub(crate) fn http_client(proxy: &str) -> reqwest::blocking::Client {
     let mut builder = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(30))

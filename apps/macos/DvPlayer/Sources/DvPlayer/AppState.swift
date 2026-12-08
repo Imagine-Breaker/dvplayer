@@ -488,6 +488,8 @@ final class AppState: ObservableObject {
                         self.applyConnection(connection)
                         // 多线路源谁先连上就先写回，不用等最慢的那个源。
                         self.adoptActiveLines([connection], attemptedBase: attemptedBase)
+                        // Emby / Jellyfin 登录后会把占位名换成服务器自己的名字。
+                        self.adoptNames([connection])
                     }
                 }
                 for connect in streamed {
@@ -577,6 +579,43 @@ final class AppState: ObservableObject {
         }
         if changed {
             settings.save()
+        }
+    }
+
+    /// Emby / Jellyfin 没填名称时，核心登录后会从 `/System/Info/Public`
+    /// 读服务器自己的名字，并随连接结果回报。这里把它写回配置：卡片和下次
+    /// 启动都不用再显示「Emby」这个占位名。
+    ///
+    /// 判断口径要和核心的 `has_placeholder_name` 一致，否则「清空名称后拿回
+    /// 服务器真名」这条会失效：核心换成真名了，界面却认为用户取过名而丢弃。
+    private func adoptNames(_ connections: [SourceConnection]) {
+        var changed = false
+        for connection in connections where connection.ok {
+            let name = connection.name.trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty,
+                  let index = settings.sources.firstIndex(where: { $0.id == connection.id })
+            else { continue }
+            let config = settings.sources[index]
+            guard config.name != name, Self.isPlaceholderName(config) else { continue }
+            settings.sources[index] = config.withName(name)
+            NSLog("[Source] %@ 名称取到 %@", config.id, name)
+            changed = true
+        }
+        if changed {
+            settings.save()
+        }
+    }
+
+    /// 名字为空、或是产品名 / 表单占位符时，说明用户没真的给它取过名字。
+    private static func isPlaceholderName(_ source: SourceConfig) -> Bool {
+        let name = source.name.trimmingCharacters(in: .whitespaces)
+        if name.isEmpty { return true }
+        // 「飞牛影视」是旧默认名：从飞牛类型改成 Emby / Jellyfin 时会被带过来。
+        if name == "服务器" || name == "飞牛影视" { return true }
+        switch source.kind {
+        case "emby": return name.lowercased() == "emby"
+        case "jellyfin": return name.lowercased() == "jellyfin"
+        default: return false
         }
     }
 
