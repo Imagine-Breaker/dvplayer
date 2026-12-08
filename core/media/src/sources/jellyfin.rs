@@ -1059,7 +1059,7 @@ impl JellyfinSource {
             title,
             kind,
             source_id: self.id.clone(),
-            poster_path: has_image(d, "Primary").then(|| format!("{}/Primary", d.id)),
+            poster_path: item_poster(d, kind),
             parent_id: d.parent_id.clone().filter(|s| !s.is_empty()),
             parent_title: d
                 .series_name
@@ -1643,6 +1643,18 @@ fn has_image(item: &ItemDto, kind: &str) -> bool {
         .as_ref()
         .map(|tags| tags.contains_key(kind))
         .unwrap_or(false)
+}
+
+/// 合集（BoxSet）常常只有 backdrop、没有 Primary 海报。用 backdrop 当封面，
+/// 别让卡片只剩一块渐变占位。
+fn item_poster(item: &ItemDto, kind: MediaKind) -> Option<String> {
+    if has_image(item, "Primary") {
+        return Some(format!("{}/Primary", item.id));
+    }
+    if kind == MediaKind::Folder && has_backdrop(item) {
+        return Some(format!("{}/Backdrop/0", item.id));
+    }
+    None
 }
 
 fn has_backdrop(item: &ItemDto) -> bool {
