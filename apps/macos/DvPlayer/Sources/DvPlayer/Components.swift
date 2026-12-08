@@ -308,19 +308,26 @@ struct ContinueCard: View {
     }
 }
 
-/// 「我的媒体」卡片：420×220，横向拼 1–3 张海报。
+/// 「我的媒体」卡片：420×220。库自己的封面优先（和 Windows 一致），
+/// 没封面时横向拼最近入库的 1–3 张海报。
 struct LibraryCard: View {
     let library: MediaLibrary
     let arts: [String?]
     var onTap: () -> Void
 
     private var columns: Int { max(1, min(3, arts.count)) }
+    private var cover: String? {
+        guard let poster = library.posterPath, !poster.isEmpty else { return nil }
+        return poster
+    }
 
     var body: some View {
         Button(action: onTap) {
             ZStack(alignment: .bottomLeading) {
                 HStack(spacing: 0) {
-                    if arts.isEmpty {
+                    if let cover {
+                        PosterImage(path: cover, title: library.title)
+                    } else if arts.isEmpty {
                         Palette.gradient(for: library.id)
                     } else {
                         ForEach(Array(arts.enumerated()), id: \.offset) { _, art in

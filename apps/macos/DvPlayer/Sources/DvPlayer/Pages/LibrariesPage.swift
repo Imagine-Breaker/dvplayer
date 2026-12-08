@@ -38,7 +38,8 @@ struct HeroItem: Identifiable {
     var resume: PlayRecord?
 }
 
-/// 首页（docs/UI-DESIGN.md §6.3）：继续观看（当前源范围，「全部源」才跨源）→ 聚焦横幅 → 每库一行。
+/// 首页（docs/UI-DESIGN.md §6.3）：聚焦横幅 → 我的媒体 → 继续观看（当前源范围，
+/// 「全部源」才跨源）→ 每库一行。区块顺序和 Windows 一致。
 /// 源范围由 `AppState.scope` 决定：「全部源」跨源聚合，选中单源只看该源；
 /// 卡片进详情 / 库网格都在这个页面里换路由，和 Windows 一样不另开窗口。
 /// 首页 Hero 当前帧已经取好的图：文字和海报 / 横版图靠它同帧切换。
@@ -176,6 +177,11 @@ struct LibrariesPage: View {
                         // 切帧时文字和图片由同一份 `heroArt` 驱动，整块直接换，
                         // 不做半截动画：不会出现文字先到、图后到。
                         heroBanner(hero, height: heroHeight(geo.size.height), art: heroArt)
+                    }
+
+                    // 「我的媒体」拼图卡：和 Windows 一样排在横幅和继续观看之间。
+                    if !sections.isEmpty {
+                        librariesBlock
                     }
 
                     if !continueRecords.isEmpty {
@@ -782,6 +788,35 @@ struct LibrariesPage: View {
             // 把用户点的那一张顶掉。
             if heroHovering || heroTarget != heroIndex { continue }
             await advanceHero(1)
+        }
+    }
+
+    // MARK: - 我的媒体
+
+    /// 「我的媒体」：每库一张拼图卡（库封面优先，没封面拼最近三张海报），
+    /// 点卡片进库内网格。排在横幅和继续观看之间，和 Windows 一致。
+    private var librariesBlock: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            SectionTitle(text: "我的媒体",
+                         trailing: sections.isEmpty ? nil : "\(sections.count)")
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 420, maximum: 420),
+                                         spacing: 16, alignment: .leading)],
+                      alignment: .leading, spacing: 16) {
+                ForEach(sections) { section in
+                    // 和 Windows 一样只用有海报的前三张：不过滤的话，
+                    // 缺海报的那一格会画成一块渐变占位，拼图看起来是断的。
+                    LibraryCard(library: section.library,
+                                arts: section.items.prefix(3)
+                                    .compactMap(\.posterPath)
+                                    .filter { !$0.isEmpty }
+                                    .map { Optional($0) }) {
+                        browseTarget = BrowseTarget(id: section.library.id,
+                                                    title: MediaText.clean(section.library.title),
+                                                    isLibrary: true)
+                    }
+                }
+            }
         }
     }
 
