@@ -523,6 +523,7 @@ public partial class LibrariesPage : Page
         Trace("items 全部回来");
 
         _libraryCards = BuildLibraryCards(_libraries);
+        _ = ApplyLibraryCoversAsync();
 
         var snapshots = pages
             .Where(p => p.Page.Ok && p.Page.Data is not null)
@@ -611,11 +612,22 @@ public partial class LibrariesPage : Page
                     Id = library.Id,
                     Title = library.Title,
                     Initial = Palette.InitialOf(library.Title),
+                    PosterPath = library.PosterPath,
                 };
                 card.UseGradient(library.Id + library.Title);
                 return card;
             })
             .ToList();
+
+    /// <summary>库自己的封面优先于三张海报拼图。</summary>
+    private async Task ApplyLibraryCoversAsync()
+    {
+        foreach (var card in _libraryCards.Where(card =>
+                     !string.IsNullOrWhiteSpace(card.PosterPath)))
+        {
+            await card.ApplyPosterAsync(card.PosterPath).ConfigureAwait(true);
+        }
+    }
 
     private List<LibrarySection> BuildSections(IReadOnlyList<LibrarySnapshot> pages)
     {
@@ -632,7 +644,8 @@ public partial class LibrariesPage : Page
 
             // 「我的媒体」用最近入库的三张海报拼图，和列表顺序一致。
             var card = _libraryCards.FirstOrDefault(c => c.Id == page.Library.Id);
-            if (card is not null && card.Arts.Count == 0)
+            if (card is not null && card.Arts.Count == 0 &&
+                string.IsNullOrWhiteSpace(card.PosterPath))
             {
                 foreach (var item in page.Items
                              .Where(i => !string.IsNullOrWhiteSpace(i.PosterPath))
@@ -860,6 +873,7 @@ public partial class LibrariesPage : Page
         _libraries = snapshot.Pages.Select(p => p.Library).ToList();
         LibrariesCount.Text = $"{_libraries.Count} 个";
         _libraryCards = BuildLibraryCards(_libraries);
+        _ = ApplyLibraryCoversAsync();
         LibraryCards.ItemsSource = _libraryCards;
         Sections.ItemsSource = BuildSections(snapshot.Pages);
         StatusText.Text = "";
@@ -3085,6 +3099,14 @@ public partial class LibrariesPage : Page
         public string Id { get; init; } = "";
         public string Title { get; init; } = "";
         public string Initial { get; init; } = "";
+
+        /// <summary>库自己的封面（Emby 的库图、Plex 的 section art）；空时退回三张海报拼图。</summary>
+        public string? PosterPath { get; init; }
+
+        /// <summary>有库封面时不再显示拼图。</summary>
+        public Visibility CollageVisibility => string.IsNullOrWhiteSpace(PosterPath)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
         /// <summary>最近入库的三张海报，没凑齐时按实际张数分栏。</summary>
         public ObservableCollection<LibraryArt> Arts { get; } = new();
