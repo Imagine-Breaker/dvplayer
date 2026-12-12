@@ -633,7 +633,12 @@ public partial class MainWindow : FluentWindow
         {
             var filePlayer = PlayWindow.OpenFile(this, localFile);
 
-            if (ArgumentAfter("--play-check") is { Length: > 0 } fileCheckDir)
+            if (ArgumentAfter("--play-focus-shot") is { Length: > 0 } focusDir)
+            {
+                Directory.CreateDirectory(focusDir);
+                await filePlayer.RunChromeFocusHideTestAsync(focusDir);
+            }
+            else if (ArgumentAfter("--play-check") is { Length: > 0 } fileCheckDir)
             {
                 await RunPlayCheckAsync(null, fileCheckDir, filePlayer);
             }

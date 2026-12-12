@@ -208,6 +208,9 @@ public partial class PlayWindow : Window
     private int _sinceReport;
     private bool _chromeVisible = true;
 
+    /// <summary>浮层按钮自己的 ToolTip 实例：控制条隐藏时要主动关掉，Popup 不跟 Opacity 走。</summary>
+    private readonly List<ToolTip> _chromeToolTips = new();
+
     /// <summary>首帧已经到了：控制条这时才允许出现。打开 / 切集期间黑底盖着。</summary>
     private bool _ready;
 
@@ -469,6 +472,8 @@ public partial class PlayWindow : Window
 
         ApplySourceToUi(source);
         SyncDanmakuButton();
+        // 浮层按钮的提示换成可关闭的实例：控制条隐藏时它们不能留在 Popup 层。
+        InstallChromeToolTips();
         SyncSubtitleStylePanel();
         DurationText.Text = Format(source.DurationSeconds);
 
@@ -4800,7 +4805,16 @@ public partial class PlayWindow : Window
         DanmakuGlyph.Foreground = on
             ? (Brush)FindResource("AccentBrush")
             : new SolidColorBrush(Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF));
-        ToolTipService.SetToolTip(DanmakuButton, on ? "弹幕：开" : "弹幕：关");
+        var danmakuTipText = on ? "弹幕：开" : "弹幕：关";
+        if (DanmakuButton.ToolTip is ToolTip danmakuTip)
+        {
+            // InstallChromeToolTips 换成实例后只改内容，别把实例换回字符串。
+            danmakuTip.Content = danmakuTipText;
+        }
+        else
+        {
+            ToolTipService.SetToolTip(DanmakuButton, danmakuTipText);
+        }
         DanmakuButton.Visibility = _danmakuSettings.Enabled && !_compactChrome
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -7933,16 +7947,13 @@ public partial class PlayWindow : Window
             element.BeginAnimation(OpacityProperty, fade);
         }
 
-        // 鼠标点过控制条按钮（比如「弹」）后按钮还留着键盘焦点，焦点环画在
-        // AdornerLayer，不跟着 Chrome 的 Opacity 淡出，会残留在画面上。
-        // 隐藏时清掉焦点即可，不必全局关掉 FocusRing（Tab 导航还要用）。
+        // 鼠标点过控制条按钮（比如「下一集」）后按钮还留着键盘焦点，焦点环画在
+        // AdornerLayer，不跟着 Chrome 的 Opacity 淡出；按钮的 ToolTip 又是独立
+        // Popup，同样留在画面上。隐藏时把焦点停到 Root 上即可，不必关掉
+        // FocusRing（Tab 导航还要用）。
         if (target <= 0)
         {
-            // 清掉按钮上的焦点环，但把键盘焦点交回窗口本身：直接 ClearFocus 会让
-            // FocusedElement 变成 null，之后 WPF 不再触发 PreviewKeyDown，左右键 /
-            // 空格等快捷键全部失灵（窗口在前台也没反应）。
-            Keyboard.ClearFocus();
-            Focus();
+            ParkChromeFocus();
         }
 
         // 淡出后控件看不见，但 WPF 里 Opacity=0 照样接鼠标：不收命中测试
@@ -7953,6 +7964,75 @@ public partial class PlayWindow : Window
         Cursor = (target > 0 || !_ready || _discMenuKeyForward)
             ? Cursors.Arrow
             : Cursors.None;
+    }
+
+    /// <summary>
+    /// 控制条隐藏时把键盘焦点停到 Root 上。
+    ///
+    /// 不能只 <see cref="Keyboard.ClearFocus"/>：FocusedElement 变成 null 后窗口收不到
+    /// PreviewKeyDown，左右键 / 空格等快捷键全部失灵。也不能 <c>Focus()</c> 窗口本身：
+    /// Window 是焦点域，会把焦点按 FocusManager 记住的逻辑焦点还给上次那个按钮。
+    /// 按钮的焦点环画在 AdornerLayer、ToolTip 是独立 Popup，都不跟 Chrome 的
+    /// Opacity 走，控制条透明后仍会留在画面上（「下一集（PageDown）」的琥珀色框
+    /// 和提示就是这么来的）。Root 没有焦点环、没有提示，键事件照常冒泡到窗口。
+    /// </summary>
+    private void ParkChromeFocus()
+    {
+        // 提示（Popup）不跟控制条淡出：先关掉。焦点随后停到 Root，键盘焦点提示
+        // 自己也会收掉；这里主要照顾鼠标悬停到提示框上、控制条仍会到点隐藏的情况。
+        CloseChromeToolTips();
+        Keyboard.ClearFocus();
+        FocusManager.SetFocusedElement(this, Root);
+        Keyboard.Focus(Root);
+    }
+
+    /// <summary>
+    /// 把浮层里的字符串 ToolTip 换成 ToolTip 实例。
+    ///
+    /// WPF 按 ToolTip 属性自动建的提示拿不到引用，控制条 Opacity 到 0 后它留在
+    /// 独立 Popup 层，鼠标停在提示框上时还能一直显示。换成实例后，
+    /// <see cref="CloseChromeToolTips"/> 能在隐藏时把打开的提示一起关掉。
+    /// </summary>
+    private void InstallChromeToolTips()
+    {
+        foreach (var element in Descendants(Root))
+        {
+            if (ToolTipService.GetToolTip(element) is not string text)
+            {
+                continue;
+            }
+
+            var tip = new ToolTip { Content = text };
+            ToolTipService.SetToolTip(element, tip);
+            _chromeToolTips.Add(tip);
+        }
+    }
+
+    private void CloseChromeToolTips()
+    {
+        foreach (var tip in _chromeToolTips)
+        {
+            if (tip.IsOpen)
+            {
+                tip.IsOpen = false;
+            }
+        }
+    }
+
+    private static IEnumerable<FrameworkElement> Descendants(DependencyObject root)
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+        {
+            if (child is FrameworkElement element)
+            {
+                yield return element;
+            }
+
+            foreach (var nested in Descendants(child))
+            {
+                yield return nested;
+            }
+        }
     }
 
     /// <summary>
@@ -7982,6 +8062,13 @@ public partial class PlayWindow : Window
             // 淡入 / 淡出的动画会 HoldEnd，直接改 Opacity 会被动画压住。
             element.BeginAnimation(OpacityProperty, null);
             element.Opacity = opacity;
+        }
+
+        // 打开遮罩 / 盘内菜单 / 错误面板也会直接把控制条压到 0：
+        // 这条路径同样得把按钮焦点收走，否则焦点环和提示会留在黑底或画面上。
+        if (opacity <= 0)
+        {
+            ParkChromeFocus();
         }
 
         SetChromeHitTest(opacity > 0);
@@ -8388,6 +8475,80 @@ public partial class PlayWindow : Window
         await Task.Delay(700);
         Trace.Write($"key-hide after {before:0.0} -> {_position:0.0} delta={_position - before:0.0} " +
                     $"focus={Keyboard.FocusedElement?.GetType().Name ?? "null"}");
+    }
+
+    /// <summary>
+    /// 巡检用：模拟「点过下一集按钮」后等控制条自动隐藏，确认两件事：
+    /// 1. 按钮的键盘焦点被收走（焦点环、键盘 ToolTip 不会留在画面上）；
+    /// 2. 隐藏后右键仍然生效（焦点停在 Root 上，PreviewKeyDown 照常触发）。
+    /// 截图隐藏前 / 隐藏后，隐藏后应看不到琥珀色焦点框和按钮提示。
+    /// </summary>
+    public async Task RunChromeFocusHideTestAsync(string dir)
+    {
+        for (var i = 0; i < 40 && !_ready; i++)
+        {
+            await Task.Delay(250);
+        }
+
+        BringToFrontForShot();
+        await Task.Delay(500);
+        ShowChrome();
+        await Task.Delay(300);
+
+        // 鼠标挪开：不然控制条上有 hover 提示，也永远不会自动隐藏。
+        SetCursorPos(5, 5);
+        await Task.Delay(200);
+
+        // 用 Tab 走到“下一集”：只有键盘导航到按钮才会出焦点环（AppTheme 的 FocusRing
+        // 注释里就写了“只有 Tab 到达时出现”），这和用户点过按钮再按键后的状态一致。
+        PrevButton.Focus();
+        for (var i = 0; i < 10 && !NextButton.IsKeyboardFocused; i++)
+        {
+            keybd_event(0x09, 0, 0, UIntPtr.Zero); // VK_TAB
+            keybd_event(0x09, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            await Task.Delay(150);
+        }
+
+        // Tab 过程花了不到 3 秒，但别赌计时器：重新亮一次控制条，拿一个完整的隐藏周期。
+        ShowChrome();
+        await Task.Delay(300);
+        var nextTip = NextButton.ToolTip as ToolTip;
+        if (nextTip is not null)
+        {
+            nextTip.PlacementTarget = NextButton;
+            nextTip.Placement = PlacementMode.Top;
+            nextTip.IsOpen = true;
+        }
+
+        await Task.Delay(300);
+        Trace.Write($"focus-hide before nextKb={NextButton.IsKeyboardFocused} " +
+                    $"focus={FocusName()} chrome={_chromeVisible} tipOpen={nextTip?.IsOpen}");
+        UiCapture.Save(this, Path.Combine(dir, "before-hide.png"));
+        UiCapture.SaveScreen(this, Path.Combine(dir, "before-hide-screen.png"));
+
+        await Task.Delay(4200); // 控制条 3 秒后自动隐藏
+        Trace.Write($"focus-hide after nextKb={NextButton.IsKeyboardFocused} " +
+                    $"focus={FocusName()} chrome={_chromeVisible} tipOpen={nextTip?.IsOpen}");
+        UiCapture.Save(this, Path.Combine(dir, "after-hide.png"));
+        UiCapture.SaveScreen(this, Path.Combine(dir, "after-hide-screen.png"));
+
+        var before = _position;
+        keybd_event(VK_RIGHT, 0, 0, UIntPtr.Zero);
+        keybd_event(VK_RIGHT, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        await Task.Delay(700);
+        Trace.Write($"focus-hide key {before:0.0} -> {_position:0.0} " +
+                    $"delta={_position - before:0.0} focus={FocusName()}");
+    }
+
+    private static string FocusName()
+    {
+        var element = Keyboard.FocusedElement;
+        if (element is FrameworkElement { Name.Length: > 0 } named)
+        {
+            return named.Name;
+        }
+
+        return element?.GetType().Name ?? "null";
     }
 
     private async Task SendKeyTestAsync(byte key, string label)

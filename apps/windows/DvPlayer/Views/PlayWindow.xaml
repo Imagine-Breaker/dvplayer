@@ -31,7 +31,11 @@
     底色用 #01000000 而不是 Transparent：分层窗口的 0 alpha 像素会让鼠标
     穿透到下面的视频窗，点视频就收不到事件了。
   -->
+  <!-- Focusable + 无焦点环：控制条隐藏后键盘焦点停在这里（见 ParkChromeFocus）。
+       它不画焦点视觉、不带 ToolTip，键事件照常冒泡到窗口的 PreviewKeyDown。 -->
   <Grid x:Name="Root" Background="#01000000"
+        Focusable="True" FocusVisualStyle="{x:Null}"
+        KeyboardNavigation.IsTabStop="False"
         MouseLeftButtonDown="OnSurfaceMouseDown"
         MouseLeftButtonUp="OnSurfaceMouseUp"
         MouseWheel="OnSurfaceWheel">
