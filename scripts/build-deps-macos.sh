@@ -118,6 +118,29 @@ else
   make install
 fi
 
+# lcms2（LittleCMS 2）：libplacebo 的 ICC 分支靠它（-Dlcms=enabled 会硬依赖
+# lcms2.pc，缺了直接配置失败），mpv 的 -Dlcms2 用的也是同一份，所以必须编在
+# libplacebo 之前。上游 tag 是 `lcms2.20`，不是 `lcms2.2.20`（直接拼版本号会 404）。
+LCMS2_VER=2.20
+LCMS2_TAG=lcms2.20
+if dep_fresh lcms2 "$LCMS2_VER"; then
+  step "lcms2 $LCMS2_VER 已安装，跳过"
+else
+  step "lcms2 $LCMS2_VER"
+  ensure_tar lcms2 "lcms2-$LCMS2_VER.tar.gz" \
+    "https://github.com/mm2/Little-CMS/archive/refs/tags/$LCMS2_TAG.tar.gz"
+  rm -rf "$SRC/lcms2/_build"
+  cmake -S "$SRC/lcms2" -B "$SRC/lcms2/_build" \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
+    -DBUILD_SHARED_LIBS=ON \
+    -DLCMS2_BUILD_UTILS=OFF
+  cmake --build "$SRC/lcms2/_build" --parallel "$JOBS"
+  cmake --install "$SRC/lcms2/_build"
+  dep_stamp lcms2 "$LCMS2_VER"
+fi
+
 # ------------------------------------------------------------ libplacebo 7.387
 if [ -f "$PREFIX/lib/pkgconfig/libplacebo.pc" ]; then
   step "libplacebo 已安装，跳过"
@@ -145,9 +168,13 @@ else
     -Dd3d11=disabled \
     -Dglslang=disabled \
     -Dshaderc=disabled \
-    -Dlcms=disabled \
+    -Dlcms=enabled \
     -Ddemos=false \
     -Dtests=false
+  # lcms 必须开：编掉了 libplacebo 的 ICC 分支，运行期每次播放都打 ERROR
+  # 「libplacebo compiled without LittleCMS 2 support!」（mpv gpu-next 经
+  # update_icc_opts 必调一次 pl_icc_update），内嵌 ICC 的视频也被静默忽略。
+  # lcms2 在上面已编进 prefix（mpv 的 -Dlcms2 用同一份），这里直接复用。
   meson compile -C "$SRC/libplacebo/_build"
   meson install -C "$SRC/libplacebo/_build"
 fi
@@ -168,11 +195,10 @@ FREETYPE_VER=2.15.0
 FONTCONFIG_VER=2.17.1
 FRIBIDI_VER=1.0.18
 HARFBUZZ_VER=15.2.0
-LCMS2_VER=2.20
-# 上游 tag 是 `lcms2.20`，不是 `lcms2.2.20`（用版本号直接拼会 404）。
-LCMS2_TAG=lcms2.20
 JPEGTURBO_VER=3.2.1
 MEDIA_LIBS_FP="png=${LIBPNG_VER} freetype=${FREETYPE_VER} fontconfig=${FONTCONFIG_VER} fribidi=${FRIBIDI_VER} harfbuzz=${HARFBUZZ_VER} lcms2=${LCMS2_VER} jpeg-turbo=${JPEGTURBO_VER}"
+# （lcms2 的版本定义和构建块挪到了 libplacebo 之前：libplacebo -Dlcms=enabled
+#  硬依赖 lcms2.pc；MEDIA_LIBS_FP 里的 ${LCMS2_VER} 用的就是上面那份。）
 
 # 每个库编完写一个 stamp，版本一变就自动重编。
 dep_fresh() { [ "$(cat "$PREFIX/.dep-$1" 2>/dev/null)" = "$2" ]; }
@@ -309,24 +335,6 @@ else
   meson compile -C "$SRC/harfbuzz/_build"
   meson install -C "$SRC/harfbuzz/_build"
   dep_stamp harfbuzz "$HARFBUZZ_VER"
-fi
-
-if dep_fresh lcms2 "$LCMS2_VER"; then
-  step "lcms2 $LCMS2_VER 已安装，跳过"
-else
-  step "lcms2 $LCMS2_VER"
-  ensure_tar lcms2 "lcms2-$LCMS2_VER.tar.gz" \
-    "https://github.com/mm2/Little-CMS/archive/refs/tags/$LCMS2_TAG.tar.gz"
-  rm -rf "$SRC/lcms2/_build"
-  cmake -S "$SRC/lcms2" -B "$SRC/lcms2/_build" \
-    -DCMAKE_INSTALL_PREFIX="$PREFIX" \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
-    -DBUILD_SHARED_LIBS=ON \
-    -DLCMS2_BUILD_UTILS=OFF
-  cmake --build "$SRC/lcms2/_build" --parallel "$JOBS"
-  cmake --install "$SRC/lcms2/_build"
-  dep_stamp lcms2 "$LCMS2_VER"
 fi
 
 if dep_fresh libjpeg-turbo "$JPEGTURBO_VER"; then

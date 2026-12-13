@@ -158,6 +158,11 @@ fi
 # shaderc 必须开：libplacebo 的 D3D11 后端要它把内置 GLSL 编成 SPIR-V，
 # 关掉的话运行时会报「Failed initializing any SPIR-V compiler」、拿不到
 # D3D11 上下文（gpu-next 直接失败）。libdovi 和 mpv 一样解析 DV 元数据。
+# lcms 必须开：编掉了 libplacebo 的 ICC 分支，运行期每次播放都打 ERROR
+# 「libplacebo compiled without LittleCMS 2 support!」（mpv gpu-next 经
+# update_icc_opts 必调一次 pl_icc_update）。lcms2 由 MSYS2 的
+# mingw-w64-x86_64-lcms2 提供（见 .github/workflows/windows.yml 的安装清单），
+# libplacebo.dll 链上后，下面 collect 的 ldd 扫描会自动把 lcms2.dll 收进产物。
 if [ -f "$PREFIX/lib/pkgconfig/libplacebo.pc" ]; then
   step "libplacebo 已安装，跳过"
 else
@@ -173,7 +178,7 @@ else
     -Dd3d11=enabled \
     -Dglslang=disabled \
     -Dshaderc=enabled \
-    -Dlcms=disabled \
+    -Dlcms=enabled \
     -Dlibdovi=enabled \
     -Ddovi=enabled \
     -Ddemos=false \
@@ -308,6 +313,9 @@ fi
 # gpu-next + d3d11（DV P7 FEL 合成走这条路），GPL 打开才有 dvdnav。
 # 其余能关的都关：不编 Vulkan / OpenGL / Wayland / X11 / 各种音频后端，
 # 音频用 WASAPI（Windows 自带）。
+# lcms2 例外——开着：libplacebo 的 ICC 已依赖 lcms2（MSYS2 包），mpv 自己的
+# lcms2 与 macOS 端对齐；mpv.exe 会链上 lcms2.dll，下面 collect 的 ldd
+# 扫描自动收进产物目录。
 MPV_STAMP="$PREFIX/lib/pkgconfig/mpv.pc"
 if [ -f "$PREFIX/bin/mpv.exe" ] \
   && [ "$(cat "$PREFIX/.mpv-commit" 2>/dev/null)" = "$MPV_COMMIT" ] \
@@ -370,7 +378,7 @@ else
     -Drubberband=disabled \
     -Dzimg=disabled \
     -Duchardet=disabled \
-    -Dlcms2=disabled \
+    -Dlcms2=enabled \
     -Dlibcurl=disabled \
     -Dsubrandr=disabled
   meson compile -C _build
@@ -421,7 +429,7 @@ DVPlayer 的 mpv（共享链接自建）
 ================================
 
 FFmpeg $FFMPEG_TAG（shared，只用解码 / 封装，D3D11VA + DXVA2 + SChannel + dav1d）
-libplacebo $PLACEBO_TAG（仅 D3D11，libdovi）
+libplacebo $PLACEBO_TAG（仅 D3D11，libdovi + lcms2 ICC）
 libass $LIBASS_VER（DirectWrite 字体，不用 fontconfig）
 libbluray $BLURAY_VER + libudfread $UDFREAD_VER（无 BD-J）
 libdvdnav $DVDNAV_VER（GPL，DVD 盘内菜单）
