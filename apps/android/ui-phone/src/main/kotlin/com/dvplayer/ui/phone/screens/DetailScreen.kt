@@ -549,9 +549,7 @@ private fun DetailBody(
 
                                     // meta 行（CapyPlayer 形态）：星评 · 年 ·
                                     // 时长 · 单个质量 badge。技术 chip 排去掉——4k / DTS 等
-                                    // 技术信息底部媒体信息已有，不丢信息。本轮不做 genre 行
-                                    // （per-item genres 数据不通 core、桌面库详情页不显示
-                                    // genres；genreLabel 中文映射保留备用）。
+                                    // 技术信息底部媒体信息已有，不丢信息。
                                     // 时长口径：优先选中集的实际时长（children
                                     // 里就有），缺了再退系列级。
                                     val metaText = listOfNotNull(
@@ -581,6 +579,28 @@ private fun DetailBody(
                                             }
                                             if (badge != null) QualityBadge(badge)
                                         }
+                                    }
+
+                                    // genre 行：点分隔、随主题墨色；源没给 genres 就整行
+                                    // 隐藏（不留空行 / 占位）。名字按 genreLabel 映射中文，
+                                    // 没收录的原样显示。
+                                    val genreText = d.genres.joinToString(" · ") { genreLabel(it) }
+                                    if (genreText.isNotBlank()) {
+                                        Text(
+                                            genreText,
+                                            fontSize = DvType.CardTitle.fontSize,
+                                            color = photoSubText(),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 6.dp),
+                                            textAlign = if (twoColumn) {
+                                                TextAlign.Start
+                                            } else {
+                                                TextAlign.Center
+                                            },
+                                        )
                                     }
 
                                     val overview = d.overview

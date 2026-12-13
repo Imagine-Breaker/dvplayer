@@ -55,7 +55,7 @@ const DETAIL_FIELDS: &str = "Overview,ProductionYear,RunTimeTicks,UserData,Image
 BackdropImageTags,ParentId,SeriesId,SeriesName,IndexNumber,ParentIndexNumber,\
 ChildCount,RecursiveItemCount,CommunityRating,OfficialRating,Status,PremiereDate,\
 OriginalTitle,MediaStreams,MediaSources,Path,Container,PrimaryImageAspectRatio,People,\
-ProviderIds";
+ProviderIds,Genres";
 
 pub struct JellyfinSource {
     pub id: String,
@@ -494,6 +494,7 @@ impl JellyfinSource {
                 .as_ref()
                 .and_then(|p| p.imdb.clone())
                 .filter(|s| !s.is_empty()),
+            genres: d.genres.clone(),
         })
     }
 
@@ -1543,6 +1544,9 @@ struct ItemDto {
     people: Option<Vec<PersonDto>>,
     #[serde(default)]
     provider_ids: Option<ProviderIdsDto>,
+    /// 风格名数组（`Genres`），详情页 genre 行用；源没给就为空。
+    #[serde(default)]
+    genres: Vec<String>,
 }
 
 /// 服务器刮削时记下的外部库 id（Emby / Jellyfin 都有）。

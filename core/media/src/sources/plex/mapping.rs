@@ -171,7 +171,7 @@ impl MediaSource for PlexSource {
             play_item_id:playable.then(|| id.to_owned()), single_child_id:None,
             parent_id:identifier(&item["parentRatingKey"]), is_favorite:None,
             is_watched:number(&item["viewCount"]).map(|count| count > 0),
-            tmdb_id:guid(item,"tmdb://"), imdb_id:guid(item,"imdb://") })
+            tmdb_id:guid(item,"tmdb://"), imdb_id:guid(item,"imdb://"), genres:genre_names(item) })
     }
 
     fn people(&self, id: &str) -> Result<Vec<Person>> {
@@ -539,6 +539,18 @@ pub(super) fn identifier(value: &Value) -> Option<String> {
 }
 pub(super) fn required<'a>(value: &'a Value, field: &str) -> Option<&'a str> { value.get(field)?.as_str().filter(|field| !field.is_empty()) }
 fn text(value: &Value, field: &str) -> Option<String> { required(value,field).map(str::to_owned) }
+/// Plex 的 `Genre` 通常是 `{tag}` 对象数组，个别版本给字符串数组；都认，没数据为空。
+fn genre_names(item: &Value) -> Vec<String> {
+    match item.get("Genre") {
+        Some(Value::Array(items)) => items.iter().filter_map(|g| {
+            g.as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| g.get("tag").and_then(|t| t.as_str()).filter(|s| !s.is_empty()).map(str::to_owned))
+        }).collect(),
+        _ => Vec::new(),
+    }
+}
 pub(super) fn number(value: &Value) -> Option<u64> { value.as_u64().or_else(|| value.as_str()?.parse().ok()) }
 fn positive_int(value: &Value, field: &str) -> Option<i32> { i32::try_from(number(value.get(field)?)?).ok().filter(|number| *number > 0) }
 fn rating(value: &Value) -> Option<f64> { value["rating"].as_f64().filter(|rating| (0.0..=10.0).contains(rating)) }

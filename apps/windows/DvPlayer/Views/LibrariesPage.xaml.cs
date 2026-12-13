@@ -1347,7 +1347,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
                     h.Id, h.Title, h.Kind, h.OriginalTitle, h.Overview,
                     h.PosterPath, h.BackdropPath,
                     null, null, null, null, null, null, null, null, null, null, null, null,
-                    null, null, null, null, null, null, null))
+                    null, null, null, null, null, null, null, null))
                 .ToList();
 
             var file = SnapshotPath(sourceId);
@@ -3709,8 +3709,8 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
             .ToList();
     }
 
-    /// <summary>飞牛返回的是 TMDB 的英文风格名，界面上用中文。</summary>
-    private static string GenreLabel(string title) => title switch
+    /// <summary>飞牛返回的是 TMDB 的英文风格名，界面上用中文。详情页 genre 行共用。</summary>
+    internal static string GenreLabel(string title) => title switch
     {
         "Action" => "动作",
         "Adventure" => "冒险",

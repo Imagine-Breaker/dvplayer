@@ -1601,6 +1601,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         }
 
         BuildTags();
+        UpdateGenreLine();
 
         // 背景图走同一套鉴权下载；没有横版图时用海报放大模糊兜底。
         if (!string.IsNullOrWhiteSpace(_detail?.BackdropPath))
@@ -1710,6 +1711,34 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         }
 
         return string.Join("  ·  ", parts);
+    }
+
+    /// <summary>
+    /// genre 行：点分隔、TMDB 英文名映射中文（和库页风格 chips 共用
+    /// <see cref="LibrariesPage.GenreLabel"/>）；源没给 genres 时整行收起，
+    /// 不留空行 / 占位。前景色跟技术徽标同一套（图上白字 / 页底弱化色）。
+    /// </summary>
+    private void UpdateGenreLine()
+    {
+        var genres = _detail?.Genres;
+        if (genres is { Length: > 0 })
+        {
+            GenreText.Text = string.Join(" · ", genres.Select(LibrariesPage.GenreLabel));
+            GenreText.Visibility = Visibility.Visible;
+            if (_heroOnImage)
+            {
+                GenreText.Foreground = White(0xF2);
+            }
+            else
+            {
+                GenreText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            }
+        }
+        else
+        {
+            GenreText.Text = null;
+            GenreText.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void BuildTags()

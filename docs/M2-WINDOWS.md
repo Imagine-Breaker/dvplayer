@@ -320,6 +320,9 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   （`imdb.com/title/{id}/`）。Emby / Jellyfin 取 `ProviderIds`；飞牛取详情
   的 `imdb_id` 和 `trim_id`（`tm<数字>` 电影 / `tt<数字>` 剧集，去前缀就是 TMDB
   id，见 `FNOS-API.md` §4.3）。未刮削的 `Directory` 没有 id，只显示豆瓣。
+- **详情页 genre 行**（TagBar 下、简介上）：点分隔的风格名，`LibrariesPage.GenreLabel`
+  映射中文、没收录的原样显示；per-item genres 由 core 各源提取（`MediaDetailDto.Genres`），
+  源没给数据时整行收起（不留空行 / 占位），前景色跟技术徽标同一套（图上白字 / 页底弱化色）。
 - **详情页「文件信息」**：放在媒体信息之后，三行——文件大小、添加日期、位置。
   电影 / 单集显示完整文件路径；剧集 / 季的「位置」是目录，大小 / 日期不显示
   （拿某一集的数据当整部剧会误导）。数据都在 `MediaInfo`：飞牛取 `/stream` 的

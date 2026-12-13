@@ -407,6 +407,8 @@ data class MediaDetail(
     val isWatched: Boolean? = null,
     val tmdbId: String? = null,
     val imdbId: String? = null,
+    /** Per-item 风格标签：服务器给了就提取，源没有数据时为空。 */
+    val genres: List<String> = emptyList(),
 )
 
 @Serializable

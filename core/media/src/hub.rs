@@ -1829,6 +1829,7 @@ mod tests {
                 is_watched: self.is_watched,
                 tmdb_id: None,
                 imdb_id: None,
+                genres: Vec::new(),
             })
         }
 
