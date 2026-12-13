@@ -33,11 +33,12 @@ class MainActivity : ComponentActivity() {
         applySystemBars()
         setContent {
             PhoneApp(
-                onPlay = { itemId, seriesId ->
+                onPlay = { itemId, seriesId, fromStart ->
                     startActivity(
                         Intent(this, PlaybackActivity::class.java)
                             .putExtra("item", itemId)
-                            .putExtra("series", seriesId),
+                            .putExtra("series", seriesId)
+                            .putExtra("from_start", fromStart),
                     )
                 },
                 onPlayLive = { url, title, headersJson, proxy ->

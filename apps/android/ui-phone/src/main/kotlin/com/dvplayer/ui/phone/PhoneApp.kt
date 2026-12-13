@@ -100,10 +100,10 @@ private val PhoneTabs = listOf(
 @Composable
 /**
  * [onPlay] 第二个参数是「这部剧」的条目 id（剧集播放时用来取同季的其他集）；
- * 电影没有父级，传 null。
+ * 电影没有父级，传 null。第三个参数 = 从头播放（忽略续播点，详情页「从头播放」钮）。
  */
 fun PhoneApp(
-    onPlay: (String, String?) -> Unit = { _, _ -> },
+    onPlay: (String, String?, Boolean) -> Unit = { _, _, _ -> },
     onPlayLive: (url: String, title: String, headersJson: String, proxy: String) -> Unit = { _, _, _, _ -> },
 ) {
     val context = LocalContext.current
@@ -227,7 +227,7 @@ fun PhoneApp(
                         2 -> WatchScreen(
                             repo = repo,
                             revision = watchRevision,
-                            onPlay = onPlay,
+                            onPlay = { id, sid -> onPlay(id, sid, false) },
                             onOpenDetail = { stack.add(PhoneRoute.Detail(it)); tab = 0 },
                         )
                         3 -> DiscoverScreen(
@@ -266,6 +266,8 @@ fun PhoneApp(
                         itemId = id,
                         onBack = { discoverResourceId = null },
                         onPlay = onPlay,
+                        // 「资源」卡切源：盖在发现页根层上换条目，返回留发现页。
+                        onOpenDetail = { discoverResourceId = it },
                     )
                 }
 
@@ -404,7 +406,7 @@ private fun MediaHost(
     homePrefs: HomeLibraryPrefs,
     stack: MutableList<PhoneRoute>,
     onOpenWatch: () -> Unit,
-    onPlay: (String, String?) -> Unit,
+    onPlay: (String, String?, Boolean) -> Unit,
     onAddSource: () -> Unit,
     onEditSource: (SourceConfig) -> Unit,
     onDeleteSource: (SourceConfig) -> Unit,
@@ -438,7 +440,6 @@ private fun MediaHost(
             repo = repo,
             sourceId = route.sourceId,
             homePrefs = homePrefs,
-            onPlay = onPlay,
             onOpenCategory = { libId, title -> stack.add(PhoneRoute.Category(route.sourceId, libId, title)) },
             onOpenDetail = { stack.add(PhoneRoute.Detail(it)) },
             onOpenSwitcher = onOpenSwitcher,
@@ -450,7 +451,6 @@ private fun MediaHost(
             repo = repo,
             sourceId = route.sourceId,
             homePrefs = homePrefs,
-            onPlay = onPlay,
             onOpenCategory = { libId, title -> stack.add(PhoneRoute.Category(route.sourceId, libId, title)) },
             onOpenDetail = { stack.add(PhoneRoute.Detail(it)) },
             onOpenSwitcher = onOpenSwitcher,
@@ -483,6 +483,8 @@ private fun MediaHost(
             itemId = route.itemId,
             onBack = { stack.removeAt(stack.lastIndex) },
             onPlay = onPlay,
+            // 「资源」卡切源：压一页进栈，返回键退回来。
+            onOpenDetail = { stack.add(PhoneRoute.Detail(it)) },
         )
     }
 }

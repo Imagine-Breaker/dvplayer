@@ -1,6 +1,7 @@
 package com.dvplayer.ui.phone.screens
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -17,6 +18,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -69,8 +71,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,6 +99,8 @@ import com.dvplayer.data.libraryFallbackArts
 import com.dvplayer.data.usePlexLibraryFallback
 import com.dvplayer.ui.phone.data.HomeLibraryPrefs
 import com.dvplayer.ui.phone.ui.HeroBackdrop
+import com.dvplayer.ui.phone.ui.ambientWashColor
+import com.dvplayer.ui.phone.ui.rememberAmbientColor
 import com.dvplayer.ui.phone.ui.cleanTitle
 import com.dvplayer.ui.phone.ui.RemoteImage
 import com.dvplayer.ui.phone.ui.PosterCard
@@ -122,7 +124,6 @@ fun SourceHomeScreen(
     homePrefs: HomeLibraryPrefs,
     // 顶部不放返回键了：返回走系统手势 / 返回键，或点「源名 ⌄」弹出的面板里
     // 那一行「返回媒体库列表」。
-    onPlay: (String, String?) -> Unit,
     onOpenCategory: (String, String) -> Unit,
     onOpenDetail: (String) -> Unit,
     /** 左上角「源名 ▾」点开：由上层弹出整个窗口的切换面板。 */
@@ -259,7 +260,54 @@ fun SourceHomeScreen(
         }
     }
 
-    PullToRefreshBox(
+    // 媒体首页下部背景纯色部分换详情同口径的氛围
+    // wash——色源 = 当前轮播 hero 条目的海报，复用详情 rememberAmbientColor /
+    // ambientCache（同一套取色算法、同一张缓存，不另复制一份漂移）。wash 只
+    // 接管 hero 下沿往下的纯色区，hero / 继续观看 / 我的媒体 / 库行 / 底部 nav
+    // 全部不动。视口高度用 BoxWithConstraints 实量（LocalDvWindow.height 是
+    // scaffold 内容高、不是视口，真机调过一轮才抓住）：渐变起点锚在 hero 未滚
+    // 时底边——hero 底边只会上移，该区域刷色恒等于 hero 渐隐终点色，交界 C0
+    // 连续、任何滚动态零缝；滚动后 tint 区向下展开即 wash。
+    // 渐隐终点 / ramp 顶从页面底色改 wash(0.5)
+    // 合成色——image→wash 直连、消掉 hero 下沿那条白 band（浅色主题页面底色
+    // 近白最明显）；wash 层顶同值，零缝不变量原样成立。空库 / 无图：ambient
+    // 为 null → washTint 恒页面底色，wash(0.5) 也恒等于页面底色，等价现态。
+    // 浅色主题 wash 走浅档 alpha（ambientWashColor 内 0.19–0.30 压主题底色），
+    // 深字坐 wash 上读得住；深色档同详情。
+    val washWindow = LocalDvWindow.current
+    val washHeroSlot = if (washWindow.width < 600.dp) 392.dp
+    else (washWindow.height * 0.58f).coerceIn(360.dp, 560.dp)
+    val washHero = if (myMediaMode) null
+    else heroes.getOrNull(heroIndex) ?: heroes.firstOrNull()
+    val washAmbient = if (myMediaMode) null
+    else rememberAmbientColor(repo, washHero?.backdrop ?: washHero?.poster)
+    // 轮播换条目 wash 颜色跟着过渡，整页不跳色。
+    val washTint by animateColorAsState(
+        targetValue = washAmbient ?: DvTheme.palette.background,
+        animationSpec = tween(450),
+        label = "homeAmbientWash",
+    )
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val vpPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        // 括号必须包住整个除法：否则 coerce 链 binds 到分母上（真机调过一轮）。
+        val washRampStart = (with(LocalDensity.current) { washHeroSlot.toPx() } / vpPx)
+            .coerceIn(0.35f, 0.75f)
+        // ramp 顶 = wash(0.5) 合成色，与 hero 渐隐终点（ProgressiveFadeBackdrop
+        // 的 pageColor）同值：hero 底边与 wash 层交界 C0 连续；无 ambient 时
+        // 两值都退化为页面底色，兜底不变。
+        val washTop = ambientWashColor(p.background, washTint, p.isDark, 0.5f)
+        val washBrush = Brush.verticalGradient(
+            0f to washTop,
+            washRampStart to washTop,
+            0.85f to ambientWashColor(p.background, washTint, p.isDark, 0.7f),
+            1f to ambientWashColor(p.background, washTint, p.isDark, 1f),
+        )
+        if (!myMediaMode) {
+            // 视口锚定的 wash 垫在内容底下：LazyColumn 透明、直接透出来。
+            Box(Modifier.matchParentSize().background(washBrush))
+        }
+        PullToRefreshBox(
         isRefreshing = state.refreshing,
         onRefresh = {
             if (state.loaded && !state.refreshing) {
@@ -312,11 +360,10 @@ fun SourceHomeScreen(
             // 顶部大图：和详情页同一套「上半清晰、往下渐模糊」，标题压在图的下沿。
             item {
                 val hero = heroes.getOrNull(heroIndex) ?: heroes.firstOrNull()
-                // 手机上沿用设计定稿的 392dp；平板按宽度折算，避免 720dp 宽时
-                // 一张 16:9 图被拉成一条、或者 4:3 屏上 hero 占掉半屏。
+                // 手机图区 392dp；平板按宽度折算，避免 720dp 宽时一张 16:9 图
+                // 被拉成一条、或者 4:3 屏上 hero 占掉半屏。
                 val window = LocalDvWindow.current
-                // 规则在 core/media/src/layout.rs：宽屏 = 视口 58% 夹 360–560，
-                // 窄屏（宽度 < 600）= 固定 392。和卡片缩放用同一个阈值。
+                // 规则在 core/media/src/layout.rs：宽屏 = 视口 58% 夹 360–560。
                 val heroHeight = if (window.width < 600.dp) {
                     392.dp
                 } else {
@@ -352,15 +399,14 @@ fun SourceHomeScreen(
                     kenBurns.snapTo(1f)
                     kenBurns.animateTo(1.045f, tween(6_500, easing = LinearEasing))
                 }
-                Box(
+                // 渐隐几何：0.46 起、smoothstep 到底；图区 392dp。文案块为图内
+                // overlay（块底贴齐图底、标题落渐隐起点下方），圆点坐图下 wash。
+                // 轮播控件 = 图区 + 文案块整体：横向拖拽切图、整块点进详情都挂在
+                // 这一层（文案区滑动 / 点击也响应）。竖向不拦截，LazyColumn 照常滚。
+                // 零缝不变量不动。
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(heroSlotHeight)
-                        .clipToBounds()
-                        // 左右滑动切换 hero：左滑下一张、右滑上一张。
-                        // 用横向拖拽而不是 Pager，是因为这块已经有 Crossfade + Ken Burns
-                        // 的换图动画；只要在松手时按拖动方向切 index 就能复用它们。
-                        // 竖向滑动不拦截，LazyColumn 照常滚动。
                         .then(
                             if (heroPresent && heroes.size > 1) {
                                 Modifier.pointerInput(heroes.size) {
@@ -396,8 +442,6 @@ fun SourceHomeScreen(
                                 Modifier
                             },
                         )
-                        // 整块都能点进详情：之前只有底部那几行字挂了 clickable，
-                        // 点图片中间没反应。
                         .then(
                             if (hero != null) {
                                 Modifier.clickableNoRipple { onOpenDetail(hero.id) }
@@ -405,6 +449,12 @@ fun SourceHomeScreen(
                                 Modifier
                             },
                         ),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(heroSlotHeight)
+                        .clipToBounds(),
                 ) {
                     if (!loaded && hero == null) {
                         // 首屏还没拉到数据：先铺一块呼吸的骨架，避免「黑一下再蹦出来」。
@@ -416,6 +466,12 @@ fun SourceHomeScreen(
                             label = "heroCrossfade",
                         ) { index ->
                             val shown = heroes.getOrNull(index)
+                            // hero 渐隐终点收进 wash(0.5) 合成色
+                            // （image→wash 直连、消白 band），与 wash 层顶同口径
+                            // 同值——静止态交界 C0 连续零缝。按 shown 条目各取各
+                            // 的氛围色（Crossfade 期间旧 hero 保持自己的终点色）。
+                            val shownAmbient =
+                                rememberAmbientColor(repo, shown?.backdrop ?: shown?.poster)
                             HeroBackdrop(
                                 path = shown?.backdrop ?: shown?.poster,
                                 modifier = Modifier
@@ -428,197 +484,18 @@ fun SourceHomeScreen(
                                         translationY = heroProgress * heroSlotHeight.value *
                                             density * 0.55f
                                     },
-                                // 和详情页同一套：上半清晰，下半渐变模糊 + 渐隐到页面
-                                // 底色，标题压在柔软的画面上、和下面的列表连成一片。
+                                // 和详情页同一套：上半清晰，下半渐变模糊 + 渐隐
+                                // 进 wash 合成色，标题压在柔软的画面上、和下面的
+                                // 列表连成一片。
+                                // 渐隐几何：0.46 起、smoothstep 到底。零缝不变。
                                 progressiveFade = true,
                                 progressiveFadeStart = 0.46f,
+                                ambient = shownAmbient,
                             )
                         }
                     }
 
-                    if (hero != null) {
-                        // hero 底部已经渐隐到页面底色，所以文字颜色要跟着主题走：
-                        // 深色下白字，浅色下深字——否则浅色主题里标题是一白片。
-                        val p = DvTheme.palette
-                        val onHero = if (p.isDark) DvOnImage.Primary else p.text
-                        val onHeroSub = if (p.isDark) DvOnImage.Secondary else p.muted
-                        // 玻璃小胶囊：半透明底 + 一圈发丝边。实心 0.22 的白是一块
-                        // 灰方块，压在剧照上很硬；描边才让它像一片玻璃片。
-                        val chipBg =
-                            if (p.isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.62f)
-                        val chipLine =
-                            if (p.isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.05f)
-                        // 参考图版式：左下角大号中文标题 + 英文原名 + 元信息 +
-                        // 两行简介 + 评分徽章。手机屏幕窄，字号按宽度折算而不是
-                        // 照搬桌面像素，但层级和桌面一致。
-                        val titleSize = if (window.compact) 30.sp else 40.sp
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .clickableNoRipple { onOpenDetail(hero.id) }
-                                .padding(
-                                    start = 24.dp,
-                                    end = 24.dp,
-                                    bottom = if (heroes.size > 1) 40.dp else 16.dp,
-                                )
-                                // 视差：背景图留在原地、内容滚上去盖住它；文字先淡出。
-                                // 与桌面版 ParallaxStage + ScrollFade 同一套关系。
-                                .graphicsLayer {
-                                    alpha = (1f - heroProgress / 0.55f).coerceIn(0f, 1f)
-                                },
-                            horizontalAlignment = Alignment.Start,
-                        ) {
-                            Text(
-                                hero.title,
-                                fontSize = titleSize,
-                                lineHeight = (titleSize.value * 1.16f).sp,
-                                fontWeight = FontWeight.Bold,
-                                color = onHero,
-                                style = TextStyle(
-                                    shadow = if (p.isDark) {
-                                        Shadow(Color.Black.copy(alpha = 0.45f), blurRadius = 14f)
-                                    } else {
-                                        null
-                                    },
-                                ),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Start,
-                            )
 
-                            hero.originalTitle
-                                ?.takeIf { it.isNotBlank() && !it.equals(hero.title, ignoreCase = true) }
-                                ?.let { original ->
-                                    Text(
-                                        original.uppercase(),
-                                        fontSize = (titleSize.value * 0.34f).sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = 1.sp,
-                                        color = onHero.copy(alpha = 0.92f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(top = 4.dp),
-                                    )
-                                }
-
-                            if (hero.meta.isNotBlank()) {
-                                Text(
-                                    hero.meta,
-                                    fontSize = DvType.Caption.fontSize,
-                                    color = onHeroSub,
-                                    maxLines = 1,
-                                    textAlign = TextAlign.Start,
-                                    modifier = Modifier.padding(top = 7.dp),
-                                )
-                            }
-
-                            hero.overview?.takeIf { it.isNotBlank() }?.let { overview ->
-                                Text(
-                                    overview,
-                                    fontSize = DvType.Caption.fontSize,
-                                    lineHeight = 18.sp,
-                                    color = onHeroSub,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Start,
-                                    modifier = Modifier.padding(top = 7.dp),
-                                )
-                            }
-
-                            if (hero.chips.isNotEmpty() || hero.rating > 0) {
-                                Row(
-                                    modifier = Modifier.padding(top = 9.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    if (hero.rating > 0) {
-                                        // 评分徽章：和桌面同一颗星 + 数值的胶囊，
-                                        // 星与数字同色（白）、11.5，与 mac / Windows 一致。
-                                        Text(
-                                            "★ %.1f".format(hero.rating),
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = onHero,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(percent = 50))
-                                                .background(chipBg)
-                                                .border(1.dp, chipLine, RoundedCornerShape(percent = 50))
-                                                .padding(horizontal = 9.dp, vertical = 3.dp),
-                                        )
-                                    }
-                                    hero.chips.take(3).forEach { text ->
-                                        val chipShape = RoundedCornerShape(6.dp)
-                                        Text(
-                                            text,
-                                            fontSize = DvType.Caption.fontSize,
-                                            color = onHero,
-                                            modifier = Modifier
-                                                .clip(chipShape)
-                                                .background(chipBg)
-                                                .border(1.dp, chipLine, chipShape)
-                                                .padding(horizontal = 9.dp, vertical = 3.dp),
-                                        )
-                                    }
-                                }
-                            }
-
-                            // 动作按钮：主 = 播放 / 继续观看 · 第 N 集（墨色胶囊），
-                            // 副 = 详情（玻璃胶囊）。和 mac `heroPrimaryButton` /
-                            // Windows `HeroActions` 同一套版式、同一条起播规则。
-                            Row(
-                                modifier = Modifier.padding(top = 14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                HeroInkPill(
-                                    label = heroPlayLabel(hero.resume),
-                                    resuming = hero.resume != null,
-                                    onClick = { heroPlayAction(hero, onPlay, onOpenDetail) },
-                                )
-                                HeroGlassPill(label = "详情") { onOpenDetail(hero.id) }
-                            }
-                        }
-                    }
-
-                    if (heroes.size > 1) {
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 13.dp),
-                            horizontalArrangement = Arrangement.spacedBy(0.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            heroes.indices.forEach { index ->
-                                val active = index == heroIndex
-                                val dotWidth by animateDpAsState(
-                                    targetValue = if (active) 16.dp else 6.dp,
-                                    label = "heroDot",
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .clickableNoRipple {
-                                            state.heroIndex = index
-                                            state.heroManualTick++
-                                        }
-                                        // 视觉上只有 6dp，可点区撑到 48dp。
-                                        .minimumInteractiveComponentSize(),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(dotWidth)
-                                            .height(6.dp)
-                                            .clip(RoundedCornerShape(percent = 50))
-                                            .background(
-                                                (if (DvTheme.palette.isDark) Color.White else DvTheme.palette.text)
-                                                    .copy(alpha = if (active) 0.92f else 0.30f),
-                                            ),
-                                    )
-                                }
-                            }
-                        }
-                    }
 
                     // 左右圆形切换箭头：和 macOS / Windows 一致的元素。
                     // 手机上主要靠左右滑动；箭头在窄屏会压住文字，所以只在大屏 /
@@ -695,6 +572,177 @@ fun SourceHomeScreen(
                         )
                     }
 
+                if (hero != null) {
+                    // 文字颜色跟着主题走：标题带坐渐隐起点下方一点的可见图区，
+                    // 墨色每主题固定。
+                    val p = DvTheme.palette
+                    // 文案块为图内 overlay：块底贴齐图底，标题落渐隐起点下方、
+                    // 坐渐隐前段图色残高；圆点在图下 wash 上。墨色每主题固定：
+                    // 浅色近黑系 p.text / p.subtle（wash 上 14.5 / 7.7:1），
+                    // 深色白系 Primary / Secondary（11.9 / 7.2:1）。chips 随主题
+                    // 配浅 / 深胶囊。
+                    val onHero = if (p.isDark) DvOnImage.Primary else p.text
+                    val onHeroSub = if (p.isDark) DvOnImage.Secondary else p.subtle
+                    // 玻璃小胶囊：半透明底 + 一圈发丝边。实心 0.22 的白是一块
+                    // 灰方块，压在剧照上很硬；描边才让它像一片玻璃片。
+                    val chipBg =
+                        if (p.isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.62f)
+                    val chipLine =
+                        if (p.isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.05f)
+                    // 版式：左下角大号中文标题 + 英文原名 + 元信息 +
+                    // 两行简介 + 评分徽章。手机屏幕窄，字号按宽度折算而不是
+                    // 照搬桌面像素，但层级和桌面一致。
+                    // 字号按 ui-ux-pro-max 规范收进 26-28sp 档（原 30）。
+                    val titleSize = if (window.compact) 28.sp else 40.sp
+                    Column(
+                        modifier = Modifier
+                            // 文案块为图内 overlay：块底贴齐图底（bottom=0），标题
+                            // 自然落在渐隐起点（0.46H）附近、坐渐隐前段图色残高；
+                            // 圆点在图下 wash 上。轮播总高 ≈392dp + 圆点，列表卡
+                            // 可见。块高随简介行数微变、底对齐不溢出（clipToBounds）。
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .clickableNoRipple { onOpenDetail(hero.id) }
+                            .padding(
+                                start = 24.dp,
+                                end = 24.dp,
+                                bottom = 0.dp,
+                            ),
+                        horizontalAlignment = Alignment.Start,
+                    ) {
+                        Text(
+                            hero.title,
+                            fontSize = titleSize,
+                            lineHeight = (titleSize.value * 1.16f).sp,
+                            fontWeight = FontWeight.Bold,
+                            color = onHero,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Start,
+                        )
+                        // 效果层撤净后对比度纯靠色 / 字号（见 onHero 注）。
+
+                        hero.originalTitle
+                            ?.takeIf { it.isNotBlank() && !it.equals(hero.title, ignoreCase = true) }
+                            ?.let { original ->
+                                Text(
+                                    original.uppercase(),
+                                    // 原名归副档：12.5sp + 副色（规范 12-13sp）。
+                                    fontSize = DvType.Caption.fontSize,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 1.sp,
+                                    color = onHeroSub,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+
+                        if (hero.meta.isNotBlank()) {
+                            Text(
+                                hero.meta,
+                                fontSize = DvType.Caption.fontSize,
+                                color = onHeroSub,
+                                maxLines = 1,
+                                textAlign = TextAlign.Start,
+                                modifier = Modifier.padding(top = 7.dp),
+                            )
+                        }
+
+                        hero.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                            Text(
+                                overview,
+                                // 简介正文档：15sp / 行高 1.5（规范）。
+                                fontSize = DvType.Body.fontSize,
+                                lineHeight = 22.5.sp,
+                                color = onHeroSub,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Start,
+                                modifier = Modifier.padding(top = 7.dp),
+                            )
+                        }
+
+                        if (hero.chips.isNotEmpty() || hero.rating > 0) {
+                            Row(
+                                modifier = Modifier.padding(top = 9.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (hero.rating > 0) {
+                                    // 评分徽章：和桌面同一颗星 + 数值的胶囊，
+                                    // 星与数字同色（白）、11.5，与 mac / Windows 一致。
+                                    Text(
+                                        "★ %.1f".format(hero.rating),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = onHero,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(percent = 50))
+                                            .background(chipBg)
+                                            .border(1.dp, chipLine, RoundedCornerShape(percent = 50))
+                                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                                    )
+                                }
+                                hero.chips.take(3).forEach { text ->
+                                    val chipShape = RoundedCornerShape(6.dp)
+                                    Text(
+                                        text,
+                                        fontSize = DvType.Caption.fontSize,
+                                        color = onHero,
+                                        modifier = Modifier
+                                            .clip(chipShape)
+                                            .background(chipBg)
+                                            .border(1.dp, chipLine, chipShape)
+                                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        // 播放 / 详情两钮移除；进详情
+                        // 入口 = 整块 clickable（外层轮播 Column 挂横拖 + 点击）。
+                    }
+                }
+                }
+                if (heroes.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        heroes.indices.forEach { index ->
+                            val active = index == heroIndex
+                            val dotWidth by animateDpAsState(
+                                targetValue = if (active) 16.dp else 6.dp,
+                                label = "heroDot",
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clickableNoRipple {
+                                        state.heroIndex = index
+                                        state.heroManualTick++
+                                    }
+                                    // 视觉上只有 6dp，可点区撑到 48dp。
+                                    .minimumInteractiveComponentSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(dotWidth)
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(percent = 50))
+                                        .background(
+                                            (if (DvTheme.palette.isDark) Color.White else DvTheme.palette.text)
+                                                .copy(alpha = if (active) 0.92f else 0.30f),
+                                        ),
+                                )
+                            }
+                        }
+                    }
+                }
                 }
             }
             }
@@ -871,6 +919,7 @@ fun SourceHomeScreen(
 
             item { Spacer(Modifier.height(8.dp)) }
         }
+        }
     }
 }
 
@@ -901,106 +950,6 @@ private fun BoxScope.HeroArrow(
             glyph = if (align == Alignment.CenterStart) DvGlyph.Back else DvGlyph.ChevronRight,
             tint = foreground,
             sizeDp = 18,
-        )
-    }
-}
-
-/** 主按钮文案：和 macOS `heroPlayLabel` / Windows `HeroPlayLabel` 一字不差。 */
-private fun heroPlayLabel(resume: PlayRecord?): String {
-    if (resume == null) return "播放"
-    val episode = resume.episodeNumber ?: 0
-    return if (episode > 0) "继续观看 · 第 $episode 集" else "继续观看"
-}
-
-/**
- * 主按钮动作：和桌面 `heroPlay` 一条规则——有进度直接续播；剧集没有进度时
- * 落详情让人选集；电影 / 单文件直接起播。
- */
-private fun heroPlayAction(
-    hero: HeroCard,
-    onPlay: (String, String?) -> Unit,
-    onOpenDetail: (String) -> Unit,
-) {
-    val resume = hero.resume
-    if (resume != null) {
-        // 续播带剧集父级 id：播放页按整部剧列选集，不会退化成只有这一集。
-        onPlay(resume.itemId, resume.seriesId ?: resume.parentId)
-        return
-    }
-    val kind = hero.kind
-    if (kind == "tv" || kind == "series" || kind == "season" || kind == "folder") {
-        onOpenDetail(hero.id)
-        return
-    }
-    onPlay(hero.id, null)
-}
-
-/** 墨色胶囊主按钮（同 mac `Theme.inkButton` / Windows `HeroInkPill`）。 */
-@Composable
-private fun HeroInkPill(
-    label: String,
-    resuming: Boolean,
-    onClick: () -> Unit,
-) {
-    val p = DvTheme.palette
-    // 深色下是亮底深字，浅色下是深底白字——和桌面两端同一对颜色。
-    val bg = p.text
-    val fg = if (p.isDark) Color(0xFF0A0E16) else Color.White
-    val pillShape = RoundedCornerShape(percent = 50)
-    Row(
-        modifier = Modifier
-            .height(38.dp)
-            .clip(pillShape)
-            .background(bg)
-            .clickableNoRipple(onClick)
-            .padding(horizontal = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        DvGlyph(
-            glyph = DvGlyph.Play,
-            tint = fg,
-            sizeDp = if (resuming) 14 else 11,
-        )
-        Text(
-            label,
-            color = fg,
-            fontSize = DvType.CardTitle.fontSize,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 7.dp),
-        )
-    }
-}
-
-/** 玻璃胶囊副按钮（同 mac 的「详情」/ Windows `HeroGlassPill`）。 */
-@Composable
-private fun HeroGlassPill(label: String, onClick: () -> Unit) {
-    val p = DvTheme.palette
-    val fg = if (p.isDark) DvOnImage.Primary else p.text
-    val pillShape = RoundedCornerShape(percent = 50)
-    Box(
-        modifier = Modifier
-            .height(38.dp)
-            .clip(pillShape)
-            .background(
-                if (p.isDark) Color.Black.copy(alpha = 0.40f) else Color.White.copy(alpha = 0.62f),
-            )
-            .border(
-                1.dp,
-                if (p.isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.06f),
-                pillShape,
-            )
-            .clickableNoRipple(onClick)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            color = fg,
-            fontSize = DvType.CardTitle.fontSize,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
         )
     }
 }
@@ -1448,10 +1397,6 @@ private suspend fun loadSourceHome(
         // 记录通常比列表先回来（同一份连接），但首屏两条是并发拉的：
         // 这里再挂一次，保证第一帧就能出「继续观看 · 第 N 集」。
         applyResumes(state)
-        android.util.Log.d(
-            "DvHero",
-            "候选 ${allItems.size} 条：${allItems.take(8).map { "${it.kind}/${it.backdropPath != null}" }}",
-        )
     }
 
     refreshWatches(repo, state, sourceId)

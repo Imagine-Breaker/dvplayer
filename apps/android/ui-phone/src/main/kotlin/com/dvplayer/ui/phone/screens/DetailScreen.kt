@@ -44,15 +44,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dvplayer.core.ItemSource
 import com.dvplayer.core.MediaDetail
 import com.dvplayer.core.MediaInfo
 import androidx.compose.ui.unit.Dp
@@ -70,6 +72,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvOnImage
+import com.dvplayer.design.DvPalette
 import com.dvplayer.design.DvSafeTop
 import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
@@ -87,6 +90,9 @@ import com.dvplayer.ui.phone.ui.DvPill
 import com.dvplayer.ui.phone.ui.PickerSheet
 import com.dvplayer.ui.phone.screens.cloud.CloudFolderScreen
 import com.dvplayer.ui.phone.ui.HeroBackdrop
+import com.dvplayer.ui.phone.ui.PosterFieldBackdrop
+import com.dvplayer.ui.phone.ui.ambientWashBrush
+import com.dvplayer.ui.phone.ui.rememberAmbientColor
 import com.dvplayer.ui.phone.ui.runtimeLabel
 import com.dvplayer.ui.phone.ui.cleanTitle
 import com.dvplayer.ui.phone.ui.WatchedBadge
@@ -96,24 +102,50 @@ import kotlinx.coroutines.launch
 import com.dvplayer.data.runCatchingNoCancellation
 
 /**
- * 详情页，照 macOS 的 `DetailPage` 移植：
+ * 手机详情页信息区起点：屏高的 40%。
  *
- * - 背景是一张图，上半清晰、往下渐模糊（`HeroBackdrop`），文字和按钮直接浮在图上；
- * - 标题、年份、chips、简介、操作按钮贴着图的下沿排；
- * - 操作是一排胶囊按钮（主按钮强调色，其余半透明），手机放不下就横向滑；
- * - 图下方是页面底色，放媒体信息和链接。
+ * 一张预合成位图当整个滚动内容的背景（清晰顶随内容上移 +
+ * 融合带连续变柔 + 糊场延续，见 PosterFieldBackdrop）+ 保色相低 alpha
+ * scrim，hero 文案居中排在这一位置往下；没有面板、没有面板上沿、没有
+ * 第二条结构边。
+ */
+internal const val InfoTopFraction = 0.40f
+
+/**
+ * 详情页，照 macOS 的 `DetailPage` 移植；手机路径：
+ *
+ * - 背景是 **一张预合成位图（清晰顶随内容上移 + 融合带 + 糊场延续）+
+ *   保色相低 alpha scrim**（铺满整个滚动内容，滚到底也是它；文字 / 按钮
+ *   浮在上面）；
+ * - hero 文案居中：标题 / meta / 简介 / 播放胶囊 / 动作行水平居中，
+ *   分区标题左对齐；
+ * - meta 行 = 星评 · 年 · 时长 · 单个质量 badge（CapyPlayer 形态），技术
+ *   chip 排去掉（4k / DTS 等技术信息底部媒体信息已有，不丢信息）；
+ * - 播放胶囊白底深字两行；动作行描线圆钮；
+ * - 媒体信息 / 存储位置 / 链接 / 资源卡套半透玻璃底（低 alpha 透氛围 wash +
+ *   细描边），不回实心色块。
+ *
+ * 平板双栏沿用旧背景（HeroBackdrop 上清下糊 + wash）；无图回纯色底。
  */
 @Composable
 fun DetailScreen(
     repo: DvRepository,
     itemId: String,
     onBack: () -> Unit,
-    onPlay: (String, String?) -> Unit,
+    onPlay: (String, String?, Boolean) -> Unit,
+    /** 「资源」卡点其它源：切到那个源的详情（桌面 SourceCard 同行为）。 */
+    onOpenDetail: (String) -> Unit,
 ) {
     // 详情页整页压在大图（它的模糊版）上：浅色主题下背景压白雾、正文和卡片走浅色，
     // 深色主题照旧。深浅和强调色都跟随 App 设置（不能自己读系统主题——那样在
     // 「固定浅色 / 固定深色」下会和其它页不一致，主题色也会掉回默认蓝）。
-    DetailBody(repo = repo, itemId = itemId, onBack = onBack, onPlay = onPlay)
+    DetailBody(
+        repo = repo,
+        itemId = itemId,
+        onBack = onBack,
+        onPlay = onPlay,
+        onOpenDetail = onOpenDetail,
+    )
 }
 
 @Composable
@@ -121,7 +153,8 @@ private fun DetailBody(
     repo: DvRepository,
     itemId: String,
     onBack: () -> Unit,
-    onPlay: (String, String?) -> Unit,
+    onPlay: (String, String?, Boolean) -> Unit,
+    onOpenDetail: (String) -> Unit,
 ) {
     val p = DvTheme.palette
     val window = LocalDvWindow.current
@@ -130,6 +163,12 @@ private fun DetailBody(
     val posterWidth = if (window.expanded) 250.dp else 200.dp
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    // 「资源」跨源条目（桌面 DetailPage loadSources 同链路）：不挡首屏，
+    // 到了再渲染该分栏；失败 / 空就不渲染。
+    var sources by remember(itemId) { mutableStateOf<List<ItemSource>>(emptyList()) }
+    LaunchedEffect(itemId) {
+        sources = runCatching { repo.itemSources(itemId) }.getOrDefault(emptyList())
+    }
     var detail by remember(itemId) { mutableStateOf<MediaDetail?>(null) }
     var favorite by remember(itemId) { mutableStateOf(false) }
     var watched by remember(itemId) { mutableStateOf(false) }
@@ -154,6 +193,9 @@ private fun DetailBody(
     var pickingSubtitle by remember { mutableStateOf(false) }
     // 选集：按季动态分出的快捷段要能把这一行滚过去。
     val episodeListState = rememberLazyListState()
+    // 滚动内容高度（px）：手机背景预合成位图按它出图（清晰顶 + 融合带 +
+    // 糊场延续铺满整个滚动内容，见 PosterFieldBackdrop）。
+    var contentHeight by remember(itemId) { mutableIntStateOf(0) }
     var selectedRangeFrom by remember(itemId) { mutableIntStateOf(0) }
     // 续播集的集号与 id：集号做分段高亮的兜底，id 用于首屏自动定位到
     // 看到一半的那一集（macOS 的 autoJumpToResumeIfNeeded）。
@@ -316,32 +358,22 @@ private fun DetailBody(
         episodeListState.scrollToItem(index)
     }
 
-    // 背景图实际占的高度（由 HeroBackdrop 量出来）：手机的文字从图下沿往下排，
-    // 首帧还没量到时先按 240dp 兜底。
-    var backdropImageHeight by remember(itemId) { mutableStateOf(0.dp) }
-    // 没有剧照 / 海报的条目（本地文件、源没刮到图）不要留那 240dp 的空位：
-    // 图高量到 0 就说明确实没图，正文直接从顶上排。详情还没回来时先按有图算，
-    // 免得首帧先塌下去再撑开。
+    // 没有剧照 / 海报的条目（本地文件、源没刮到图）：没有底图也没有毛玻璃，
+    // 正文直接从顶上排。详情还没回来时先按有图算，免得首帧先塌下去再撑开。
     val hasHero = detail?.let {
         !(it.backdropPath ?: it.posterPath).isNullOrBlank()
     } ?: true
+    // 手机背景是一张预合成位图（清晰顶随内容上移 + 融合带 +
+    // 糊场延续，见 PosterFieldBackdrop）铺满滚动内容 + 保色相 scrim；hero
+    // 文案仍从屏高 40%（InfoTopFraction）起排。平板双栏沿用旧背景；无图回纯色底。
+    val panelTop = window.height * InfoTopFraction
     val textTopPadding = when {
         twoColumn -> 0.dp
-        // 图片底边已经渐隐到页面底色，文字紧贴着排即可——中间留白会断开
-        // 「图 → 文字」的连贯性（用户看到的那块空白就是它）。
-        backdropImageHeight > 0.dp -> backdropImageHeight + 8.dp
-        hasHero -> 248.dp
-        else -> 30.dp
+        // 没有图（本地文件 / 没刮到）：没有底图，正文从顶上排。
+        !hasHero -> 30.dp
+        else -> panelTop
     }
-    // 手机：信息层是一张压在图上沿的板子——从图下沿往上盖 [sheetOverlap]，
-    // 图的下边缘收在板子后面，不再是一条「渐变刚好走完」的直线。
-    // 平板是双栏、文字本来就压在模糊图上，不套这层。
-    //
-    // [sheetOverlap] 只用来「收边」：压在图上那一小段是为了让图的下沿不要
-    // 硬切，不能大——压得越多，图上的人/物就被雾化得越高，看着像被拉长了。
-    // 过渡带的高度交给 [GlassTail] 那条模糊尾带，它在图片下方，不碰图片本身。
-    val sheetOverlap = 24.dp
-    val sheetTop = if (twoColumn) 0.dp else (textTopPadding - 8.dp - sheetOverlap).coerceAtLeast(0.dp)
+    val sheetTop = textTopPadding
 
     val d = detail
     // 网盘目录不是「剧集」：直接进文件浏览器，别再画空的选集行。
@@ -351,10 +383,21 @@ private fun DetailBody(
             parentId = d.id,
             title = d.title,
             onBack = onBack,
-            onOpenDetail = { id -> onPlay(id, d.id) },
+            onOpenDetail = { id -> onPlay(id, d.id, false) },
         )
         return
     }
+    // 整页氛围色：从详情图（backdrop 缺省海报）提主色，把整页
+    // 滚动内容的纯白 / 纯黑底换成氛围 wash（见 ambientWashBrush）；无图条目
+    // 取不到色 → null，回纯色底，不强加氛围。
+    // 手机背景清晰顶用**海报**优先：CapyPlayer 清晰区是竖海报，且竖海报
+    // 高度足够覆盖融合带；fanart 是横图（高度可能不足视口一半），会把融合带整条
+    // 跳过、图底硬切进 wash。平板双栏仍 fanart 优先（铺满第一屏的旧口径）。
+    val heroPath = if (twoColumn) d?.backdropPath ?: d?.posterPath
+    else d?.posterPath ?: d?.backdropPath
+    // 氛围色这里只给平板双栏的 wash 用；手机侧 wash 主色在 PosterFieldBackdrop
+    // 内取样（糊场已废，手机背景不再是预糊场层），不在这里重复取样。
+    val ambient = if (twoColumn) rememberAmbientColor(repo, heroPath) else null
     // 选中集的对象：meta 行时长、播放按钮、选集高亮都按它走。
     val selectedEpisode = episodes.firstOrNull { it.id == selectedEpisodeId }
     // 播放按钮的集号与续播位置按选中集实时派生（item 177）：单击换集后文案
@@ -379,22 +422,57 @@ private fun DetailBody(
         ?: d?.singleChildId
         ?: effectiveId
 
-    Box(modifier = Modifier.fillMaxSize().background(p.background)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            // 详情页恒暗底：有图时整层被 PosterFieldBackdrop
+            // 盖住，无图时露这层深纯色（不跟浅色主题回浅底——文字恒白）。
+            .background(if (twoColumn) p.background else Color(0xFF141419)),
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState()),
         ) {
             // 背景分两种：
-            // - 手机：图按宽度完整显示在顶部，图的下沿一段渐变收到页面底色
-            //   （浅色白 / 深色黑），正文排在底色上。不做模糊、不做延伸。
-            // - 平板：双栏，海报和文字都压在图上，图要铺满第一屏并在下部
-            //   继续模糊，否则白字会落到浅底上看不清。
-            Box(modifier = Modifier.fillMaxWidth().heightIn(min = LocalDvWindow.current.height)) {
+            // - 手机：一张预合成位图（清晰顶 + 融合带 + 糊场延续）画在
+            //   **滚动内容里**（PosterFieldBackdrop），清晰图随内容上移，
+            //   背景场铺满整个滚动内容，滚到底也是它。
+            // - 平板：双栏沿用旧背景（HeroBackdrop 上清下糊 + 整页 wash），
+            //   海报和文字都压在图上，图要铺满第一屏并在下部继续模糊。
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = LocalDvWindow.current.height)
+                    // 量滚动内容高度：手机预合成背景位图按它出图。
+                    .onSizeChanged { contentHeight = it.height }
+                    .then(
+                        when {
+                            twoColumn && ambient != null ->
+                                Modifier.background(ambientWashBrush(ambient, p.isDark))
+                            twoColumn -> Modifier.background(p.background)
+                            else -> Modifier
+                        },
+                    ),
+            ) {
+                // 一张预合成位图当整个滚动内容的背景——
+                // 清晰顶随内容上移、融合带连续变柔、糊场延续到内容底部，整页
+                // 连续场。画在滚动内容里（不再 viewport 固定）。无图条目不画。
+                if (!twoColumn && hasHero) {
+                    val viewHeightPx = with(LocalDensity.current) {
+                        window.height.toPx().toInt()
+                    }
+                    PosterFieldBackdrop(
+                        heroPath,
+                        Modifier.matchParentSize(),
+                        contentHeight = contentHeight,
+                        viewHeight = viewHeightPx,
+                    )
+                }
                 if (twoColumn) {
                     val heroBlock = 88.dp + posterWidth * 1.5f + 26.dp
                     HeroBackdrop(
-                        path = d?.backdropPath ?: d?.posterPath,
+                        path = heroPath,
                         modifier = Modifier.matchParentSize(),
                         fitWhole = true,
                         blurStart = 0.32f,
@@ -403,44 +481,14 @@ private fun DetailBody(
                         blurEndDp = heroBlock + 280.dp,
                         fadeStartDp = 310.dp,
                         fadeEndDp = 500.dp,
-                    )
-                } else {
-                    HeroBackdrop(
-                        path = d?.backdropPath ?: d?.posterPath,
-                        modifier = Modifier.matchParentSize(),
-                        imageOnly = true,
-                        // 手机的文字从图下沿往下排；图高由背景量出来回调上来。
-                        onImageHeight = { backdropImageHeight = it },
-                        // 图下面接一条糊掉的延续，板子的半透明渐变压在它上面。
-                        glassTail = true,
+                        // 过渡带以下不收纯色，延续整页 wash（见 HeroBackdrop）。
+                        ambient = ambient,
                     )
                 }
-                // 内容整块往上提 sheetOverlap，压在图上 = 一张信息板。
-                //
-                // 板子不是一块纯色：一层半透明渐变（从「全透」压到页面底色）
-                // + 一小段强调色冷光。渐变的头 56dp 压在剧照上（图被压暗但还
-                // 看得见），后面压的是 HeroBackdrop 接在图下面的模糊尾带，所以
-                // 颜色从图里一路流进页面底色——这才是「玻璃」，而不是一条把图
-                // 切开的实心板。
-                //
-                // 这里**不能**给板子裁圆角：圆角会把渐变也裁掉，于是圆角处的
-                // 压暗突然消失，看起来就像板子在图上投了一道弧形阴影。
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = sheetTop)
-                        .then(
-                            if (twoColumn || !hasHero) {
-                                // 双栏不套板子；没有图时也没东西可压，画出来只是
-                                // 凭空多一道高光线。
-                                Modifier
-                            } else {
-                                // 颜色延续带已经在 HeroBackdrop 的位图里渐变到页面
-                                // 底色了（图片 → 底边色 → 背景色），这里再压一层
-                                // 半透明渐变只会把过渡带重复压暗一次，反而更脏。
-                                Modifier
-                            },
-                        ),
+                        .padding(top = sheetTop),
                 ) {
                     // 平板：左海报 + 右信息并排，标题不再孤零零地漂在大图上；
                     // 手机（compact）保持原样：图 240dp，文字照旧往下排。
@@ -449,7 +497,7 @@ private fun DetailBody(
                             .fillMaxWidth()
                             .padding(
                                 start = if (twoColumn) 32.dp else 0.dp,
-                                top = if (twoColumn) 88.dp else sheetOverlap + 8.dp,
+                                top = if (twoColumn) 88.dp else 0.dp,
                             ),
                         horizontalArrangement = Arrangement.spacedBy(if (twoColumn) 28.dp else 0.dp),
                         verticalAlignment = Alignment.Top,
@@ -490,33 +538,48 @@ private fun DetailBody(
                                         color = photoText(),
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
+                                        // 手机 hero 文案居中；平板双栏保持左对齐。
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = if (twoColumn) {
+                                            TextAlign.Start
+                                        } else {
+                                            TextAlign.Center
+                                        },
                                     )
 
-                                    // 时长口径（item 177）：优先选中集的实际时长（children 里就有），
-                                    // 缺了再退系列级——短剧的 TMDB 系列片长 45 分钟、每集实际
-                                    // 24 分钟，显示系列级值会和播放器对不上。
-                                    val meta = listOfNotNull(
+                                    // meta 行（CapyPlayer 形态）：星评 · 年 ·
+                                    // 时长 · 单个质量 badge。技术 chip 排去掉——4k / DTS 等
+                                    // 技术信息底部媒体信息已有，不丢信息。本轮不做 genre 行
+                                    // （per-item genres 数据不通 core、桌面库详情页不显示
+                                    // genres；genreLabel 中文映射保留备用）。
+                                    // 时长口径：优先选中集的实际时长（children
+                                    // 里就有），缺了再退系列级。
+                                    val metaText = listOfNotNull(
+                                        d.rating?.takeIf { it > 0 }?.let { "★ %.1f".format(it) },
                                         d.releaseDate?.take(4),
                                         runtimeLabel(selectedEpisode?.runtimeSeconds ?: d.runtimeSeconds),
-                                        d.status?.takeIf { it.isNotBlank() },
-                                        d.rating?.takeIf { it > 0 }?.let { "%.1f 分".format(it) },
                                     ).joinToString(" · ")
-                                    if (meta.isNotBlank()) {
-                                        Text(
-                                            meta,
-                                            fontSize = DvType.CardTitle.fontSize,
-                                            color = photoSubText(),
-                                            modifier = Modifier.padding(top = 8.dp),
-                                        )
-                                    }
-
-                                    val chips = chipsOf(d)
-                                    if (chips.isNotEmpty()) {
+                                    val badge = qualityBadgeOf(d)
+                                    if (metaText.isNotBlank() || badge != null) {
                                         Row(
-                                            modifier = Modifier.padding(top = 9.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 8.dp),
+                                            horizontalArrangement = if (twoColumn) {
+                                                Arrangement.spacedBy(6.dp)
+                                            } else {
+                                                Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                                            },
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            chips.take(5).forEach { Chip(it) }
+                                            if (metaText.isNotBlank()) {
+                                                Text(
+                                                    metaText,
+                                                    fontSize = DvType.CardTitle.fontSize,
+                                                    color = photoSubText(),
+                                                )
+                                            }
+                                            if (badge != null) QualityBadge(badge)
                                         }
                                     }
 
@@ -529,24 +592,35 @@ private fun DetailBody(
                                             color = photoSubText(),
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(top = 11.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 11.dp),
+                                            textAlign = if (twoColumn) {
+                                                TextAlign.Start
+                                            } else {
+                                                TextAlign.Center
+                                            },
                                         )
                                     }
 
-                                    // 播放：白色整条胶囊，位置不变；看过的带「第 N 集 01:53」。
-                                    // 集号与位置跟着选中集（= 要播的那一集，item 177）。
-                                    val playLabel = buildString {
-                                        append("播放")
-                                        playEpisodeNumber?.let { append(" 第 $it 集") }
+                                    // 白色胶囊**单行**——
+                                    // 播放三角 + 「播放」（粗黑）+ 集信息同行灰字
+                                    // （S1 E46 · 4:25 式，季节/集/进度 inline；电影无集
+                                    // 信息只「播放」）。集号与位置跟着选中集。
+                                    val playMeta = buildString {
+                                        val seasonNo = seasons.firstOrNull { it.id == selectedSeasonId }?.seasonNumber
+                                        playEpisodeNumber?.let { append(if (seasonNo != null) "S$seasonNo E$it" else "E$it") }
                                         if (playTargetSeconds >= 5) {
-                                            append(" ${formatDuration(playTargetSeconds)}")
+                                            if (isNotEmpty()) append(" · ")
+                                            append(formatDuration(playTargetSeconds))
                                         }
-                                    }
+                                    }.takeIf { it.isNotEmpty() }
                                     PlayPill(
-                                        text = playLabel,
+                                        title = "播放",
+                                        meta = playMeta,
                                         // 播放器第二个参数用来列同一季的选集：传当前季 id，
                                         // 传整部剧 id 会让它永远取第一季（下一集 / 高亮都会坏）。
-                                        onClick = { onPlay(playTarget, selectedSeasonId ?: effectiveId) },
+                                        onClick = { onPlay(playTarget, selectedSeasonId ?: effectiveId, false) },
                                         modifier = Modifier
                                             .align(Alignment.CenterHorizontally)
                                             .padding(top = 16.dp),
@@ -561,14 +635,8 @@ private fun DetailBody(
                                     val audioActive = audioChoice in audios.indices
                                     val subtitleActive = subtitleChoice in subtitles.indices
 
-                                    // 入口按钮带当前轨名（item 223）：格式对齐桌面详情页
-                                    // （macOS DetailPage.audioLabel / Windows SeriesPage
-                                    // .UpdateTrackButtons）：「音轨：粤语」「字幕：中文」
-                                    // 「字幕：关」。名字用本端 TrackLabels 同一套规则
-                                    // （音轨 audioName、字幕 subtitleLabel，和弹层列表
-                                    // 里的名字同源）。媒体信息没回来 / 没有对应轨时退化
-                                    // 回固定文案，不露空。选完弹层 audioChoice /
-                                    // subtitleChoice 立即更新，这里跟着重组即时刷新。
+                                    // 入口按钮带当前轨名（恢复旧版）：格式对齐
+                                    // 桌面详情页；媒体信息没回来退化回固定文案，不露空。
                                     val audioLabel = mediaInfo?.audios?.getOrNull(audioChoice)?.let {
                                         "音轨：" + TrackLabels.audioName(it.language, it.title, it.codec)
                                     } ?: "音轨"
@@ -579,6 +647,14 @@ private fun DetailBody(
                                         }
                                     } ?: "字幕"
 
+                                    // 入口按钮带当前轨名：格式对齐桌面详情页
+                                    // （macOS DetailPage.audioLabel / Windows SeriesPage
+                                    // .UpdateTrackButtons）：「音轨：粤语」「字幕：中文」
+                                    // 「字幕：关」。名字用本端 TrackLabels 同一套规则
+                                    // （音轨 audioName、字幕 subtitleLabel，和弹层列表
+                                    // 里的名字同源）。媒体信息没回来 / 没有对应轨时退化
+                                    // 回固定文案，不露空。选完弹层 audioChoice /
+                                    // subtitleChoice 立即更新，这里跟着重组即时刷新。
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
@@ -598,6 +674,13 @@ private fun DetailBody(
                                                     }
                                                 }
                                             },
+                                            modifier = Modifier,
+                                        )
+                                        // 从头播放：忽略续播点从头起播。
+                                        RoundAction(
+                                            glyph = DvGlyph.Restart,
+                                            label = "从头播放",
+                                            onClick = { onPlay(playTarget, selectedSeasonId ?: effectiveId, true) },
                                             modifier = Modifier,
                                         )
                                         RoundAction(
@@ -645,7 +728,7 @@ private fun DetailBody(
                     // 海报（300dp）决定，文字列上的 bottom padding 会被吃掉。
                     Spacer(Modifier.height(32.dp))
 
-                    // 图下方：媒体信息和链接。它们也压在图的下半部，滚过图之后才落在底色上。
+                    // 面板以下：媒体信息和链接，落在整页氛围 wash 上。
                     // 大屏收在 1040dp 里居中：否则三条轨道卡摊在 1280dp 上，中间全是洞。
                     Column(
                         modifier = Modifier
@@ -745,7 +828,7 @@ private fun DetailBody(
                                                     // 清掉点击记录，第三击不会再被误判成一次双击。
                                                     lastTapEpisodeId = null
                                                     lastTapAt = 0L
-                                                    onPlay(ep.id, selectedSeasonId ?: effectiveId)
+                                                    onPlay(ep.id, selectedSeasonId ?: effectiveId, false)
                                                 } else {
                                                     // 单击：只选中（高亮 + 媒体信息切到该集），不再直接起播。
                                                     lastTapEpisodeId = ep.id
@@ -753,6 +836,32 @@ private fun DetailBody(
                                                     if (selectedEpisodeId != ep.id) selectedEpisodeId = ep.id
                                                 }
                                             },
+                                        )
+                                    }
+                                }
+                            }
+
+                            // 「资源」：跨源找回同一部片的条目（桌面 DetailPage 里
+                            // 这个分栏也在演职人员之前）。半透玻璃卡、源名 + 当前 /
+                            // 推荐标 + 分辨率 chip + 进度，点卡切源。
+                            if (sources.isNotEmpty()) {
+                                SectionTitle(
+                                    "资源",
+                                    trailing = "${sources.size} 个来源",
+                                    modifier = Modifier.padding(top = 32.dp),
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .padding(top = 10.dp)
+                                        .fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    sources.forEachIndexed { index, src ->
+                                        SourceCard(
+                                            source = src,
+                                            current = src.itemId == itemId,
+                                            best = index == 0,
+                                            onTap = { onOpenDetail(src.itemId) },
                                         )
                                     }
                                 }
@@ -795,7 +904,7 @@ private fun DetailBody(
                                         .fillMaxWidth()
                                         .horizontalScroll(rememberScrollState())
                                         .height(IntrinsicSize.Max),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(22.dp),
                                 ) {
                                     tracks.forEach { card ->
                                         InfoCard(
@@ -818,7 +927,7 @@ private fun DetailBody(
                                             .fillMaxWidth()
                                             .horizontalScroll(rememberScrollState())
                                             .height(IntrinsicSize.Max),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(24.dp),
                                     ) {
                                         info.forEach { (title, rows) ->
                                             InfoCard(title, rows, fillHeight = true)
@@ -832,15 +941,21 @@ private fun DetailBody(
                             if (location != null) {
                                 SectionTitle("存储位置", modifier = Modifier.padding(top = 32.dp))
                                 Row(
-                                    modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
+                                    modifier = Modifier
+                                        .padding(top = 10.dp)
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(glassCardFill(p))
+                                        .border(1.dp, glassCardStroke(p), RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.Top,
                                 ) {
-                                    DvGlyph(glyph = DvGlyph.Folder, tint = p.faint, sizeDp = 13)
+                                    DvGlyph(glyph = DvGlyph.Folder, tint = DvOnImage.Tertiary, sizeDp = 13)
                                     Text(
                                         location,
                                         fontSize = DvType.Micro.fontSize,
                                         lineHeight = 17.sp,
-                                        color = p.muted,
+                                        color = DvOnImage.Secondary,
                                         fontFamily = FontFamily.Monospace,
                                         modifier = Modifier.padding(start = 8.dp),
                                     )
@@ -942,46 +1057,49 @@ private fun DetailBody(
     }
 }
 
-/** 白色胶囊播放键：模糊背景上最亮的那一层。 */
+/** 白底深字全圆角播放胶囊：不借 accent 色相，两行（播放 / 集号）。
+ *
+ *  播放键是页面上唯一的大白块——深色模糊底上它自己就是最亮的一层，
+ *  不需要 accent 渐变再喊一遍；浅色主题下白胶囊配深字同样成立。
+ */
 @Composable
 private fun PlayPill(
-    text: String,
+    title: String,
+    meta: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // 强调色渐变胶囊：顶部提亮、底部压深，再加一圈白色细描边。纯白 / 纯黑
-    // 的实心胶囊在深色页面上像贴纸，渐变 + 描边才有「灯从上面打下来」的立体感。
-    val p = DvTheme.palette
-    val pillShape = RoundedCornerShape(percent = 50)
-    val fill = Brush.verticalGradient(
-        listOf(
-            lerp(p.accent, Color.White, 0.18f),
-            p.accent,
-            lerp(p.accent, Color.Black, 0.20f),
-        ),
-    )
-    // 宽度写死：续播文案长短（第几集 / 时间）不再让按钮忽大忽小。
+    val ink = Color(0xFF17191B)
+    // 白色胶囊**单行**——播放三角 + 「播放」（粗黑）
+    // + 集信息同行灰字（S1 E46 · 4:25 式）。内容宽居中，不再拉通栏。
     Row(
         modifier = modifier
-            .width(208.dp)
-            .height(50.dp)
-            .clip(pillShape)
-            .background(fill)
-            .border(1.dp, Color.White.copy(alpha = 0.20f), pillShape)
-            .clickableNoRipple(onClick),
+            .clip(RoundedCornerShape(percent = 50))
+            .background(Color.White)
+            .clickableNoRipple(onClick)
+            .padding(horizontal = 24.dp, vertical = 13.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        DvGlyph(glyph = DvGlyph.Play, tint = p.onAccent, sizeDp = 17)
+        DvGlyph(glyph = DvGlyph.Play, tint = ink, sizeDp = 15)
         Text(
-            text,
-            color = p.onAccent,
+            title,
+            color = ink,
             fontSize = DvType.SectionTitle.fontSize,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 7.dp),
         )
+        if (meta != null) {
+            Text(
+                meta,
+                color = ink.copy(alpha = 0.62f),
+                fontSize = DvType.Micro.fontSize,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        }
     }
 }
 
@@ -994,10 +1112,10 @@ private fun PlayPill(
  */
 private val TrackActionWidth = 82.dp
 
-/** 圆形底 + 图标 + 小字：操作行里每个按钮各自带一个圆，不共用一条底色。
- *
- *  [width] 默认 62dp；音轨 / 字幕要带当前轨名（item 223），用更宽的
- *  [TrackActionWidth]。
+/**
+ * 圆形底 + 图标 + 小字（恢复旧版带标签）：半透深灰底
+ *  + 白色图标，钮**下方带文字标签**；坐在恒暗背景场上，两主题可读。
+ *  音轨 / 字幕要带当前轨名，用更宽的 [TrackActionWidth]。
  */
 @Composable
 private fun RoundAction(
@@ -1017,67 +1135,11 @@ private fun RoundAction(
             modifier = Modifier
                 .size(48.dp)
                 .clip(RoundedCornerShape(percent = 50))
-                .background(
-                    when {
-                        active -> p.accent.copy(alpha = 0.26f)
-                        onLightPage() -> p.glassPill
-                        else -> p.surface.copy(alpha = if (p.isDark) 0.44f else 0.52f)
-                    },
-                )
+                .background(Color.White.copy(alpha = if (active) 0.30f else 0.16f))
                 .border(
                     1.dp,
-                    if (onLightPage()) Color.Black.copy(alpha = 0.08f)
-                    else Color.White.copy(alpha = 0.16f),
-                    RoundedCornerShape(percent = 50),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            DvGlyph(
-                glyph = glyph,
-                // 这几个按钮压在照片上，不能用调色板里的灰（浅色主题下几乎看不见），
-                // 统一走白色 alpha，和 GlassAction 一致。
-                tint = if (active) p.accent else if (onLightPage()) p.text else DvOnImage.Icon,
-                sizeDp = 22,
-                strokeWidth = if (active) 0.085f else 0.07f,
-            )
-        }
-        Text(
-            label,
-            color = if (active) p.accent else photoSubText(),
-            fontSize = DvType.Micro.fontSize,
-            maxLines = 1,
-            // 带轨名的按钮（item 223）名字可能超宽：省略号收尾，别硬切。
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-    }
-}
-
-/** 圆形玻璃按钮 + 小字，参考图里收藏 / 已观看的样子。 */
-@Composable
-private fun GlassAction(
-    glyph: DvGlyph,
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val p = DvTheme.palette
-    Column(
-        modifier = modifier.width(62.dp).clickableNoRipple(onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(52.dp)
-                .clip(RoundedCornerShape(percent = 50))
-                .background(
-                    if (active) p.accent.copy(alpha = 0.26f)
-                    else Color.White.copy(alpha = if (p.isDark) 0.14f else 0.44f),
-                )
-                .border(
-                    1.dp,
-                    Color.White.copy(alpha = 0.22f),
+                    if (active) Color.White.copy(alpha = 0.85f)
+                    else Color.White.copy(alpha = 0.42f),
                     RoundedCornerShape(percent = 50),
                 ),
             contentAlignment = Alignment.Center,
@@ -1085,15 +1147,18 @@ private fun GlassAction(
             DvGlyph(
                 glyph = glyph,
                 tint = if (active) p.accent else DvOnImage.Icon,
-                sizeDp = 21,
+                sizeDp = 22,
                 strokeWidth = if (active) 0.085f else 0.07f,
             )
         }
         Text(
             label,
-            color = if (active) p.accent else DvOnImage.Secondary,
+            color = DvOnImage.Secondary,
             fontSize = DvType.Micro.fontSize,
-            modifier = Modifier.padding(top = 7.dp),
+            maxLines = 1,
+            // 带轨名的按钮名字可能超宽：省略号收尾，别硬切。
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
         )
     }
 }
@@ -1161,7 +1226,7 @@ private fun EpisodeCard(ep: MediaItem, active: Boolean = false, onClick: () -> U
         Text(
             if (number != null) "第 $number 集" else cleanTitle(ep.title),
             fontSize = DvType.Caption.fontSize,
-            color = if (active) p.accentInk else p.text,
+            color = DvOnImage.Primary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
@@ -1172,7 +1237,6 @@ private fun EpisodeCard(ep: MediaItem, active: Boolean = false, onClick: () -> U
 /** 演员卡：竖版头像 + 名字 + 角色。 */
 @Composable
 private fun CastCard(person: Person) {
-    val p = DvTheme.palette
     Column(modifier = Modifier.width(88.dp)) {
         Box(
             modifier = Modifier
@@ -1183,20 +1247,28 @@ private fun CastCard(person: Person) {
             if (person.imagePath != null) {
                 RemoteImage(person.imagePath, Modifier.fillMaxSize())
             } else {
+                // 无照片态：占位片随主题——深色场用白 0.08、浅色场用黑 0.06，
+                // 保证在糊场 wash 上始终是一块「有意的占位」而不是隐进背景的洞
+                // （旧版恒白 0.08 在浅色亮场上几乎看不见）。
+                val tint = if (DvTheme.palette.isDark) {
+                    Color.White.copy(alpha = 0.08f)
+                } else {
+                    Color.Black.copy(alpha = 0.06f)
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(p.surface),
+                        .background(tint),
                     contentAlignment = Alignment.Center,
                 ) {
-                    DvGlyph(glyph = DvGlyph.Star, tint = p.faint, sizeDp = 22)
+                    DvGlyph(glyph = DvGlyph.Star, tint = DvOnImage.Tertiary, sizeDp = 22)
                 }
             }
         }
         Text(
             person.name,
             fontSize = DvType.Caption.fontSize,
-            color = p.text,
+            color = DvOnImage.Primary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
@@ -1206,7 +1278,7 @@ private fun CastCard(person: Person) {
             Text(
                 role,
                 fontSize = DvType.Micro.fontSize,
-                color = p.muted.copy(alpha = 0.85f),
+                color = DvOnImage.Secondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 1.dp),
@@ -1215,109 +1287,32 @@ private fun CastCard(person: Person) {
     }
 }
 
-/** 主按钮强调色底，其余半透明玻璃胶囊 —— 和 macOS 的 Primary/SecondaryButtonStyle 一致。 */
+/** 单个质量 badge（CapyPlayer 的 PG chip 形态）：描线小片、不填充、白字。 */
 @Composable
-private fun ActionPill(
-    glyph: DvGlyph,
-    label: String,
-    primary: Boolean = false,
-    active: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val p = DvTheme.palette
-    val background = when {
-        primary -> p.accent
-        active -> p.accent.copy(alpha = 0.26f)
-        else -> p.surface.copy(alpha = 0.55f)
-    }
-    val content = when {
-        primary -> p.onAccent
-        active -> p.accent
-        else -> DvOnImage.Primary
-    }
-    Row(
-        modifier = Modifier
-            .height(38.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(background)
-            .border(
-                width = 1.dp,
-                color = when {
-                    primary -> Color.Transparent
-                    p.isDark -> Color.White.copy(alpha = 0.10f)
-                    else -> Color.Black.copy(alpha = 0.08f)
-                },
-                shape = RoundedCornerShape(10.dp),
-            )
-            .clickableNoRipple(onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        DvGlyph(glyph = glyph, tint = content, sizeDp = 14)
-        Text(
-            label,
-            color = content,
-            fontSize = DvType.CardTitle.fontSize,
-            fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Normal,
-            modifier = Modifier.padding(start = 7.dp),
-        )
-    }
-}
-
-/** 图上的一行小标签：white 0.18 底。 */
-@Composable
-private fun Chip(text: String) {
-    val p = DvTheme.palette
-    val onImage = LocalDvWindow.current.medium
-    val shape = RoundedCornerShape(5.dp)
+private fun QualityBadge(text: String) {
+    val shape = RoundedCornerShape(4.dp)
     Text(
         text = text,
-        // 规格全是拉丁（720p / SDR / 1080×1920）；「26 集」的汉字会自然回落系统字体。
+        // 规格全是拉丁（1080p / SDR / DTS）；汉字会自然回落系统字体。
         fontSize = DvType.Caption.fontSize,
-        color = if (onImage) DvOnImage.Primary else p.subtle,
+        // 详情页恒暗底：白字 + 描线，和动作行同一套。
+        color = DvOnImage.Primary,
         modifier = Modifier
             .clip(shape)
-            // 落在板子上时用「一档浅底 + 1dp 发丝边」：深色下原来的白 0.22
-            // 是一块实心灰，和纯黑背景拼在一起很硬。
-            .background(
-                when {
-                    onImage -> Color.White.copy(alpha = 0.18f)
-                    p.isDark -> Color.White.copy(alpha = 0.06f)
-                    else -> p.surface
-                },
-            )
-            .then(
-                if (onImage) {
-                    Modifier
-                } else {
-                    Modifier.border(
-                        1.dp,
-                        if (p.isDark) Color.White.copy(alpha = 0.10f)
-                        else Color.Black.copy(alpha = 0.06f),
-                        shape,
-                    )
-                },
-            )
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .border(1.dp, Color.White.copy(alpha = 0.42f), shape)
+            .padding(horizontal = 6.dp, vertical = 1.dp),
     )
 }
 
 /**
- * 正文颜色：平板双栏时文字压在图上（恒白）；手机上文字落在图的下面、
- * 页面底色上——浅色主题用正文色，深色主题仍然是白字。
+ * 正文颜色：详情页恒暗底——两主题下文字都压模糊
+ * 暗图上，恒白；平板双栏同样压图恒白。
  */
 @Composable
-private fun photoText(): Color =
-    if (LocalDvWindow.current.medium) DvOnImage.Primary else DvTheme.palette.text
+private fun photoText(): Color = DvOnImage.Primary
 
 @Composable
-private fun photoSubText(): Color =
-    if (LocalDvWindow.current.medium) DvOnImage.Secondary else DvTheme.palette.muted
-
-/** 手机上浅色主题：文字在浅色底上，胶囊/圆底要换成白玻璃。 */
-@Composable
-private fun onLightPage(): Boolean =
-    !LocalDvWindow.current.medium && !DvTheme.palette.isDark
+private fun photoSubText(): Color = DvOnImage.Secondary
 
 @Composable
 private fun SectionTitle(
@@ -1331,20 +1326,17 @@ private fun SectionTitle(
             text,
             fontSize = DvType.SectionTitle.fontSize,
             fontWeight = FontWeight.SemiBold,
-            color = p.text,
+            color = DvOnImage.Primary,
             modifier = Modifier.weight(1f),
         )
         if (trailing != null) {
             Text(
                 trailing,
                 style = DvType.Micro,
-                color = p.faint,
+                color = DvOnImage.Tertiary,
                 modifier = Modifier
                     .clip(RoundedCornerShape(99.dp))
-                    .background(
-                        if (p.isDark) Color.White.copy(alpha = 0.07f)
-                        else Color.Black.copy(alpha = 0.045f),
-                    )
+                    .background(Color.White.copy(alpha = 0.08f))
                     .padding(horizontal = 8.dp, vertical = 3.dp),
             )
         }
@@ -1373,31 +1365,22 @@ private fun InfoCardBody(
         modifier = Modifier
             .width(220.dp)
             .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
-            .clip(RoundedCornerShape(14.dp))
-            // 照 macOS 的 MediaInfoCard：详情页整页是模糊大图，卡片用半透明，
-            // 让底下的画面透一点出来；实心 surfaceAlt 会变成一块死黑的板子，
-            // 和暖色调的背景也接不上。深色下 0.80 是「能看出底下有画面、但不再透字」
-            // 的厚度；浅色主题下卡是白的，给到 0.92 才是真的白玻璃。
-            .background(
-                if (p.isDark) p.surface.copy(alpha = 0.80f)
-                else Color.White.copy(alpha = 0.92f),
-            )
-            .border(
-                1.dp,
-                if (p.isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.06f),
-                RoundedCornerShape(14.dp),
-            )
-            .padding(14.dp),
+            .clip(RoundedCornerShape(12.dp))
+            .background(glassCardFill(p))
+            .border(1.dp, glassCardStroke(p), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        // 信息卡要有底色但不回实心色块——半透玻璃底（低 alpha
+        // 透氛围 wash）+ 细描边，两主题白字都读得住。
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (glyph != null) {
-                DvGlyph(glyph = glyph, tint = p.faint, sizeDp = 13)
+                DvGlyph(glyph = glyph, tint = DvOnImage.Tertiary, sizeDp = 13)
                 Spacer(Modifier.width(6.dp))
             }
             Text(
                 title,
                 fontSize = DvType.CardTitle.fontSize,
-                color = p.subtle,
+                color = DvOnImage.Primary,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1405,11 +1388,11 @@ private fun InfoCardBody(
         }
         rows.forEach { (key, value) ->
             Row(modifier = Modifier.padding(top = 5.dp)) {
-                Text(key, fontSize = DvType.Micro.fontSize, color = p.faint, modifier = Modifier.width(58.dp))
+                Text(key, fontSize = DvType.Micro.fontSize, color = DvOnImage.Secondary, modifier = Modifier.width(58.dp))
                 Text(
                     value,
                     fontSize = DvType.Micro.fontSize,
-                    color = p.subtle,
+                    color = DvOnImage.Secondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1430,22 +1413,116 @@ private fun LinkPillBody(label: String, onClick: () -> Unit) {
         modifier = Modifier
             .height(36.dp)
             .clip(RoundedCornerShape(percent = 50))
-            .background(
-                if (p.isDark) p.surface.copy(alpha = 0.80f)
-                else Color.White.copy(alpha = 0.92f),
-            )
+            // 与信息卡同口径：半透玻璃底 + 描边 + 链接图标，
+            // 低 alpha 透氛围、不回实心底；详情页场两主题都微暗，白字读得住。
+            .background(glassCardFill(p))
             .border(
                 1.dp,
-                if (p.isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.06f),
+                Color.White.copy(alpha = 0.42f),
                 RoundedCornerShape(percent = 50),
             )
             .clickableNoRipple(onClick)
             .padding(horizontal = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        DvGlyph(glyph = DvGlyph.Link, tint = p.muted, sizeDp = 13)
-        Text(label, fontSize = DvType.CardTitle.fontSize, color = p.text, modifier = Modifier.padding(start = 7.dp))
+        DvGlyph(glyph = DvGlyph.Link, tint = DvOnImage.Tertiary, sizeDp = 13)
+        Text(label, fontSize = DvType.CardTitle.fontSize, color = DvOnImage.Primary, modifier = Modifier.padding(start = 7.dp))
     }
+}
+
+/**
+ * 信息区半透玻璃底（媒体信息 / 存储位置 / 链接 / 资源卡要底色，
+ * 但不许回实心大白 / 大暗块）：低 alpha 透氛围 wash，细描边勾轮廓。形态对齐
+ * 桌面 SourceCard（surface 0.7 + 描边）与 CapyPlayer 资源卡（半透白玻璃
+ * 带描边）；详情页场两主题都微暗，alpha 取低档两主题白字都读得住。
+ */
+internal fun glassCardFill(p: DvPalette): Color =
+    if (p.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
+
+internal fun glassCardStroke(p: DvPalette): Color =
+    if (p.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.22f)
+
+/**
+ * 详情页「资源」卡：与桌面 DetailPage `SourceCard` 同形态——源名 + 当前 /
+ * 推荐标 + 分辨率 chip + 进度（看过 x% / 未看）；半透玻璃底 + 细描边。当前源
+ * 不可点（免得白刷一次详情），其它源点一下切过去。
+ */
+@Composable
+private fun SourceCard(
+    source: ItemSource,
+    current: Boolean,
+    best: Boolean,
+    onTap: () -> Unit,
+) {
+    val p = DvTheme.palette
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(glassCardFill(p))
+            .border(1.dp, glassCardStroke(p), RoundedCornerShape(12.dp))
+            .then(if (current) Modifier else Modifier.clickableNoRipple(onTap))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                source.sourceName,
+                fontSize = DvType.CardTitle.fontSize,
+                color = DvOnImage.Primary,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (current || best) {
+                SourceTag(
+                    text = if (current) "当前" else "推荐",
+                    fill = if (current) p.accentSoft else Color.White.copy(alpha = 0.12f),
+                    ink = if (current) p.accentInk else DvOnImage.Tertiary,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val res = source.resolution?.takeIf { it.isNotBlank() }
+            if (res != null) {
+                Text(
+                    res,
+                    fontSize = DvType.Micro.fontSize,
+                    color = DvOnImage.Secondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(
+                if (source.progress > 0.01) {
+                    "看过 ${(source.progress * 100).toInt()}%"
+                } else {
+                    "未看"
+                },
+                fontSize = DvType.Micro.fontSize,
+                color = DvOnImage.Tertiary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SourceTag(text: String, fill: Color, ink: Color) {
+    Text(
+        text,
+        fontSize = DvType.Micro.fontSize,
+        color = ink,
+        modifier = Modifier
+            .padding(start = 8.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(fill)
+            .padding(horizontal = 6.dp, vertical = 1.5.dp),
+    )
 }
 
 private data class TrackCard(
@@ -1574,22 +1651,14 @@ private fun bitRateText(value: Long?): String? {
     }
 }
 
-private fun chipsOf(d: MediaDetail): List<String> {
-    val kind = when (d.kind.lowercase()) {
-        "movie" -> "电影"
-        "series", "tv" -> "剧集"
-        "season" -> "季"
-        "episode" -> "剧集"
-        else -> "视频"
-    }
-    return listOfNotNull(
-        kind,
-        d.resolution?.takeIf { it.isNotBlank() },
-        d.audioType?.takeIf { it.isNotBlank() },
-        d.colorRange?.takeIf { it.isNotBlank() },
-        (d.localEpisodeCount ?: d.episodeCount)?.takeIf { it > 0 }?.let { "$it 集" },
-    )
-}
+/**
+ * 单个质量 badge（CapyPlayer 形态只有一个描线小片）：分辨率 / 动态范围 /
+ * 音频类型取第一个非空。技术 chip 排去掉后这些字段在底部媒体信息里仍有。
+ */
+private fun qualityBadgeOf(d: MediaDetail): String? =
+    d.resolution?.takeIf { it.isNotBlank() }
+        ?: d.colorRange?.takeIf { it.isNotBlank() }
+        ?: d.audioType?.takeIf { it.isNotBlank() }
 
 /**
  * 兜底信息卡：源没给轨道表（Plex / 本地 / 老版本服务器）时用详情里的摘要字段。
@@ -1802,34 +1871,19 @@ internal fun buildEpisodeRanges(episodes: List<MediaItem>): List<EpisodeRange> {
 /** 选集分段按钮：压在图上的半透明胶囊，选中段用更亮的底。 */
 @Composable
 private fun RangeChip(label: String, active: Boolean, onClick: () -> Unit) {
-    val p = DvTheme.palette
     val shape = RoundedCornerShape(percent = 50)
     Text(
         text = label,
         fontSize = DvType.Caption.fontSize,
         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-        // 选集总落在图的下沿之后（页面底色上），跟着正文色走：
-        // 深色主题白字，浅色主题深色字。
-        color = if (active) p.text else p.muted,
+        // 详情页恒暗底：白字压模糊图，active 提一档亮度。
+        color = if (active) DvOnImage.Primary else DvOnImage.Secondary,
         modifier = Modifier
             .clip(shape)
-            .background(
-                when {
-                    !LocalDvWindow.current.medium -> {
-                        // 手机：压在图外时是白胶囊，压在图上时仍是白色半透。
-                        if (onLightPage()) Color.White.copy(alpha = if (active) 0.92f else 0.55f)
-                        else Color.White.copy(alpha = if (active) 0.26f else 0.12f)
-                    }
-                    else -> Color.White.copy(alpha = if (active) 0.26f else 0.12f)
-                },
-            )
+            .background(Color.White.copy(alpha = if (active) 0.26f else 0.12f))
             .border(
                 1.dp,
-                if (onLightPage()) {
-                    Color.Black.copy(alpha = if (active) 0.10f else 0.06f)
-                } else {
-                    Color.White.copy(alpha = if (active) 0.32f else 0.14f)
-                },
+                Color.White.copy(alpha = if (active) 0.32f else 0.14f),
                 shape,
             )
             .clickableNoRipple(onClick)

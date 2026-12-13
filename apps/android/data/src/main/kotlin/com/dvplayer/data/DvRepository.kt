@@ -8,6 +8,7 @@ import android.util.LruCache
 import com.dvplayer.core.CoreException
 import com.dvplayer.core.Genre
 import com.dvplayer.core.ImageSource
+import com.dvplayer.core.ItemSource
 import com.dvplayer.core.ListQuery
 import com.dvplayer.core.MediaDetail
 import com.dvplayer.core.MediaHub
@@ -495,6 +496,16 @@ class DvRepository(context: Context) {
     suspend fun search(query: String): SearchResult = withContext(Dispatchers.IO) {
         val h = ensureHub() ?: throw CoreException("核心未加载")
         h.search(query)
+    }
+
+    /**
+     * 详情页「资源」分栏：跨源找回同一部片的条目（core `hub_item_sources`，
+     * 与桌面 DetailPage `loadSources` 同一条链路）。hub 没加载时回空列表，
+     * 调用方不渲染该分栏。
+     */
+    suspend fun itemSources(itemId: String): List<ItemSource> = withContext(Dispatchers.IO) {
+        val h = ensureHub() ?: return@withContext emptyList()
+        h.itemSources(itemId)
     }
 
     suspend fun records(): List<PlayRecord> = withContext(Dispatchers.IO) {

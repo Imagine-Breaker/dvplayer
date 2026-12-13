@@ -21,6 +21,13 @@ import java.net.URLEncoder
  * 豆瓣 / TMDB 的原始接口。全部用 JDK 自带的 HttpURLConnection：
  * 手机端没有引入 OkHttp，新增网络库不值得；这些接口都是一次性 JSON。
  */
+/**
+ * 取图偏好：卡片默认 [Auto]（宽度大才用横图 backdrop）；外部资料页背景取
+ * 图按 poster → backdrop 显式兜底（[Poster] / [Backdrop]），与宽度无关——
+ * 「只有 backdrop 无 poster」的条目在 64px 取色调用上也能拿到图（评审 Low）。
+ */
+enum class DiscoverImagePrefer { Auto, Poster, Backdrop }
+
 object DiscoverApi {
 
     private const val UA =
@@ -441,27 +448,45 @@ object DiscoverApi {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
-    private fun imageUrl(item: DiscoverItem, width: Int): String? =
-        item.backdrop.takeIf { width > 600 } ?: item.poster
+    private fun imageUrl(
+        item: DiscoverItem,
+        width: Int,
+        prefer: DiscoverImagePrefer = DiscoverImagePrefer.Auto,
+    ): String? = when (prefer) {
+        DiscoverImagePrefer.Poster -> item.poster
+        DiscoverImagePrefer.Backdrop -> item.backdrop
+        // 卡片宽度大时才值得用横图 backdrop；小图一律海报（省带宽）。
+        DiscoverImagePrefer.Auto -> item.backdrop.takeIf { width > 600 } ?: item.poster
+    }
 
     /** 同步查缓存：滚回来的卡片可以先画出已有位图，不闪一帧占位。 */
     fun cachedImage(item: DiscoverItem, width: Int): Bitmap? =
         imageUrl(item, width)?.let { imageCache.get(imageCacheKey(it, width)) }
 
     /** 图片也走这里的缓存：豆瓣要 Referer、TMDB 要走专用代理，RemoteImage 那套不够用。 */
-    suspend fun image(item: DiscoverItem, width: Int, prefs: DiscoverPrefs): Bitmap? =
+    suspend fun image(
+        item: DiscoverItem,
+        width: Int,
+        prefs: DiscoverPrefs,
+        prefer: DiscoverImagePrefer = DiscoverImagePrefer.Auto,
+    ): Bitmap? =
         withContext(Dispatchers.IO) {
-            val url = imageUrl(item, width) ?: return@withContext null
+            val url = imageUrl(item, width, prefer)
+            url ?: return@withContext null
             val key = imageCacheKey(url, width)
-            imageCache.get(key)?.let { return@withContext it }
+            imageCache.get(key)?.let {
+                return@withContext it
+            }
             val bytes = requestBytes(
                 url,
                 browser = true,
                 referer = if (item.source == "豆瓣") "$DOUBAN/" else null,
                 proxy = if (item.source == "TMDB") parseProxy(prefs.tmdbProxy) else null,
                 timeoutMs = 25_000,
-            ) ?: return@withContext null
-            decodeScaled(bytes, width)?.also { imageCache.put(key, it) }
+            )
+            bytes ?: return@withContext null
+            val bmp = decodeScaled(bytes, width)
+            bmp?.also { imageCache.put(key, it) }
         }
 
     /**

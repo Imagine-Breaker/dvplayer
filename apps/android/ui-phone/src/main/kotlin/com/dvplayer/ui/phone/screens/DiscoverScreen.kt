@@ -22,20 +22,22 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,28 +47,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dvplayer.design.DvGlyph
+import com.dvplayer.design.DvOnImage
 import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
+import com.dvplayer.design.LocalDvWindow
 import com.dvplayer.design.TabReserve
 import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.data.DiscoverPrefs
+import com.dvplayer.data.discover.DiscoverApi
+import com.dvplayer.data.discover.DiscoverImagePrefer
 import com.dvplayer.data.discover.DiscoverItem
 import com.dvplayer.data.discover.DiscoverKind
 import com.dvplayer.data.discover.DiscoverSection
 import com.dvplayer.data.discover.DiscoverStore
+import com.dvplayer.ui.phone.ui.BitmapLoader
 import com.dvplayer.ui.phone.ui.DiscoverImage
 import com.dvplayer.ui.phone.ui.DvPill
 import com.dvplayer.ui.phone.ui.EmptyHint
+import com.dvplayer.ui.phone.ui.PosterFieldBackdrop
 import com.dvplayer.ui.phone.ui.PrimaryButton
 import com.dvplayer.ui.phone.ui.RoundIconButton
-import com.dvplayer.ui.phone.ui.SoftButton
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -346,7 +355,13 @@ private fun DiscoverCard(
     }
 }
 
-/** 未命中媒体源的条目：豆瓣 / TMDB 资料页，只有订阅，没有播放。 */
+/**
+ * 未命中媒体源的条目：豆瓣 / TMDB 资料页，只有订阅，没有播放。
+ *
+ * 背景与库详情页统一：同一套 PosterFieldBackdrop 预合成场
+ * （清晰顶 + 融合带 + dominant wash + 暗底恒白字），取图注入 DiscoverApi；
+ * 内容按现态——没有播放钮 / 资源栏，TMDB 徽标 / 订阅 / 外链保留。
+ */
 @Composable
 private fun DiscoverDetailScreen(
     item: DiscoverItem,
@@ -355,7 +370,6 @@ private fun DiscoverDetailScreen(
     onBack: () -> Unit,
     onOpenResource: (String) -> Unit,
 ) {
-    val p = DvTheme.palette
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var detail by remember(item.id) { mutableStateOf(item) }
@@ -377,55 +391,90 @@ private fun DiscoverDetailScreen(
         }.onFailure { Toast.makeText(context, "打不开链接", Toast.LENGTH_SHORT).show() }
     }
 
+    // 外部资料页与库详情页共用同一套背景机制（所有媒体详情统一
+    // 背景样式」）：PosterFieldBackdrop 预合成「清晰顶 + 融合带 + dominant
+    // color wash」+ 保色相 scrim，主题无关暗底恒白字。唯一差别是图从哪来——
+    // 库详情走 core repo，这里注入 DiscoverApi（TMDB / 豆瓣，带代理取数）。
+    // 清晰顶海报优先（同库详情手机口径：竖海报高度够覆盖融合带），缺海报退
+    // backdrop；无图回暗纯色底。
+    val heroKey = detail.poster?.takeIf { it.isNotBlank() } ?: detail.backdrop
+    val hasHero = heroKey != null
+    val window = LocalDvWindow.current
+    val viewHeightPx = with(LocalDensity.current) { window.height.toPx().toInt() }
+    // 文案起点同库详情手机：屏高 40%（融合带以上的清晰区里）。
+    val panelTop = window.height * InfoTopFraction
+    var contentHeight by remember(item.id) { mutableIntStateOf(0) }
+    val loader: BitmapLoader = { _, width ->
+        // poster → backdrop 显式兜底、与宽度无关：取色调用（64px）在
+        // 「只有 backdrop 无 poster」的条目上也能拿到图，wash 不退化暗底。
+        DiscoverApi.image(detail, width, prefs, DiscoverImagePrefer.Poster)
+            ?: DiscoverApi.image(detail, width, prefs, DiscoverImagePrefer.Backdrop)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(p.background),
+            // 与库详情手机同一底色值：有图时整层被 PosterFieldBackdrop 盖住，
+            // 无图时露这层深纯色（不跟浅色主题回浅底——文字恒白）。
+            .background(Color(0xFF141419)),
     ) {
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            item {
-                Box(modifier = Modifier.fillMaxWidth().height(230.dp)) {
-                    DiscoverImage(
-                        item = detail,
-                        prefs = prefs,
-                        modifier = Modifier.fillMaxSize(),
-                        preferBackdrop = true,
-                    )
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(
-                                androidx.compose.ui.graphics.Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    0.6f to Color.Transparent,
-                                    1f to p.background,
-                                ),
-                            ),
-                    )
-                    RoundIconButton(
-                        glyph = DvGlyph.Back,
-                        onClick = onBack,
-                        modifier = Modifier.padding(12.dp),
-                        onImage = true,
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = window.height)
+                    // 量滚动内容高度：预合成背景位图按它出图（同库详情）。
+                    .onSizeChanged { contentHeight = it.height },
+            ) {
+                if (hasHero) {
+                    PosterFieldBackdrop(
+                        heroKey,
+                        Modifier.matchParentSize(),
+                        contentHeight = contentHeight,
+                        viewHeight = viewHeightPx,
+                        loader = loader,
                     )
                 }
-            }
-
-            item {
-                Column(modifier = Modifier.padding(horizontal = DvSpace.Gutter)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = panelTop)
+                        .padding(horizontal = DvSpace.Gutter),
+                ) {
                     Text(
                         detail.source + " · " + if (detail.kind == DiscoverKind.Tv) "剧集" else "电影",
                         style = DvType.Micro,
-                        color = p.accentInk,
+                        // 徽标压在清晰海报亮区上（正文起点在屏高 40%，融合带
+                        // 还没到），Tertiary 0.50 白读不住——升一档 Secondary。
+                        color = DvOnImage.Secondary,
+                        // 构图对齐库详情手机（CapyPlayer 同片图）：
+                        // hero 文案整块居中、标题压清晰区下沿。
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center,
                     )
                     Text(
                         detail.title,
                         style = DvType.PageTitle,
-                        color = p.text,
-                        modifier = Modifier.padding(top = 4.dp),
+                        color = DvOnImage.Primary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        textAlign = TextAlign.Center,
                     )
                     detail.originalTitle?.takeIf { it.isNotBlank() && it != detail.title }?.let {
-                        Text(it, style = DvType.Caption, color = p.muted, modifier = Modifier.padding(top = 2.dp))
+                        Text(
+                            it,
+                            style = DvType.Caption,
+                            color = DvOnImage.Secondary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                            textAlign = TextAlign.Center,
+                        )
                     }
                     val meta = listOfNotNull(
                         detail.year,
@@ -434,14 +483,25 @@ private fun DiscoverDetailScreen(
                         detail.episodes,
                     ).joinToString(" · ")
                     if (meta.isNotBlank()) {
-                        Text(meta, style = DvType.Caption, color = p.muted, modifier = Modifier.padding(top = 6.dp))
+                        Text(
+                            meta,
+                            style = DvType.Caption,
+                            color = DvOnImage.Secondary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            textAlign = TextAlign.Center,
+                        )
                     }
                     if (detail.genres.isNotEmpty()) {
                         Text(
                             detail.genres.take(4).joinToString(" / "),
                             style = DvType.Micro,
-                            color = p.faint,
-                            modifier = Modifier.padding(top = 4.dp),
+                            color = DvOnImage.Tertiary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            textAlign = TextAlign.Center,
                         )
                     }
                     detail.rating?.let { rating ->
@@ -449,8 +509,11 @@ private fun DiscoverDetailScreen(
                         Text(
                             "★ $rating$votes",
                             style = DvType.Body,
-                            color = p.accentInk,
-                            modifier = Modifier.padding(top = 8.dp),
+                            color = DvOnImage.Primary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            textAlign = TextAlign.Center,
                         )
                     }
 
@@ -458,13 +521,16 @@ private fun DiscoverDetailScreen(
                         Text(
                             "资料没取全：$loadError",
                             style = DvType.Micro,
-                            color = p.faint,
+                            color = DvOnImage.Tertiary,
                             modifier = Modifier.padding(top = 8.dp),
                         )
                     }
 
                     Spacer(Modifier.height(16.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    ) {
                         PrimaryButton(
                             text = if (detail.subscribed) "已订阅" else "添加订阅",
                             glyph = if (detail.subscribed) DvGlyph.Check else DvGlyph.Plus,
@@ -484,7 +550,7 @@ private fun DiscoverDetailScreen(
                             },
                         )
                         detail.matchedItemId?.let { id ->
-                            SoftButton(
+                            DiscoverGlassPill(
                                 text = "打开媒体详情",
                                 glyph = DvGlyph.ChevronRight,
                                 onClick = { onOpenResource(id) },
@@ -493,13 +559,16 @@ private fun DiscoverDetailScreen(
                     }
 
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    ) {
                         val sourceLink = detail.link
                         if (!sourceLink.isNullOrBlank()) {
-                            SoftButton(text = detail.source, glyph = DvGlyph.Link, onClick = { openLink(sourceLink) })
+                            DiscoverGlassPill(text = detail.source, glyph = DvGlyph.Link, onClick = { openLink(sourceLink) })
                         }
                         detail.imdbId?.let { id ->
-                            SoftButton(
+                            DiscoverGlassPill(
                                 text = "IMDb",
                                 glyph = DvGlyph.Link,
                                 onClick = { openLink("https://www.imdb.com/title/$id/") },
@@ -508,16 +577,23 @@ private fun DiscoverDetailScreen(
                     }
 
                     detail.overview?.takeIf { it.isNotBlank() }?.let { overview ->
-                        Section("简介") { Text(overview, style = DvType.Caption, color = p.text) }
+                        Section("简介") {
+                            Text(
+                                overview,
+                                style = DvType.Caption,
+                                color = DvOnImage.Secondary,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                     if (detail.director.isNotEmpty()) {
                         Section("导演") {
-                            Text(detail.director.joinToString(" / "), style = DvType.Caption, color = p.text)
+                            Text(detail.director.joinToString(" / "), style = DvType.Caption, color = DvOnImage.Secondary)
                         }
                     }
                     if (detail.actors.isNotEmpty()) {
                         Section("主演") {
-                            Text(detail.actors.joinToString(" / "), style = DvType.Caption, color = p.text)
+                            Text(detail.actors.joinToString(" / "), style = DvType.Caption, color = DvOnImage.Secondary)
                         }
                     }
                     if (!prefs.pilotConfigured) {
@@ -525,7 +601,7 @@ private fun DiscoverDetailScreen(
                             Text(
                                 "要订阅到 MoviePilot，去设置 → 发现 里填地址和 API Token。",
                                 style = DvType.Micro,
-                                color = p.faint,
+                                color = DvOnImage.Tertiary,
                             )
                         }
                     }
@@ -533,14 +609,46 @@ private fun DiscoverDetailScreen(
                 }
             }
         }
+        // 返回键固定在视口左上（内容滚走它不滚；场是暗的，onImage 白箭头读得住）。
+        RoundIconButton(
+            glyph = DvGlyph.Back,
+            onClick = onBack,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(12.dp),
+            onImage = true,
+        )
+    }
+}
+
+/**
+ * 外部资料页的玻璃 pill（TMDB / IMDb / 打开媒体详情）：与库详情页链接 pill
+ * 同一套半透玻璃底 + 细描边 + 恒白字（glassCardFill / glassCardStroke 共用，
+ * 不另调一套值）。
+ */
+@Composable
+private fun DiscoverGlassPill(text: String, glyph: DvGlyph, onClick: () -> Unit) {
+    val p = DvTheme.palette
+    Row(
+        modifier = Modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(DvSpace.ControlRadius))
+            .background(glassCardFill(p))
+            .border(1.dp, glassCardStroke(p), RoundedCornerShape(DvSpace.ControlRadius))
+            .clickableNoRipple(onClick)
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DvGlyph(glyph = glyph, tint = DvOnImage.Secondary, sizeDp = 13)
+        Spacer(Modifier.width(4.dp))
+        Text(text, style = DvType.Caption, color = DvOnImage.Primary)
     }
 }
 
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
-    val p = DvTheme.palette
     Column(modifier = Modifier.padding(top = 18.dp)) {
-        Text(title, style = DvType.SectionTitle, color = p.text)
+        Text(title, style = DvType.SectionTitle, color = DvOnImage.Primary)
         Spacer(Modifier.height(6.dp))
         content()
     }

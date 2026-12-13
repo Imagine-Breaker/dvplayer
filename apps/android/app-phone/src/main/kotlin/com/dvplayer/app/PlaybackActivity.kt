@@ -186,6 +186,8 @@ class PlaybackActivity : ComponentActivity() {
         val noHide = intent.getBooleanExtra("no_hide", false)
         val menuOpen = mode == "menu" || intent.getBooleanExtra("menu", false)
         val itemId = intent.getStringExtra("item")?.takeIf { it.isNotBlank() }
+        // 从头播放（详情页「从头播放」钮）：忽略续播点，从 0 起播。
+        val fromStart = intent.getBooleanExtra("from_start", false)
         // IPTV 直播：直链 + 订阅请求头，不经过媒体库 core。
         val liveUrl = intent.getStringExtra("live_url")?.takeIf { it.isNotBlank() }
         val liveTitle = intent.getStringExtra("live_title")?.takeIf { it.isNotBlank() } ?: "直播"
@@ -232,6 +234,7 @@ class PlaybackActivity : ComponentActivity() {
                     } else {
                         RealPlayback(
                             itemId = itemId,
+                            fromStart = fromStart,
                             panel = panel,
                             menuOpen = menuOpen,
                             autoHide = !noHide,
@@ -512,6 +515,7 @@ class PlaybackActivity : ComponentActivity() {
     @Composable
     private fun RealPlayback(
         itemId: String,
+        fromStart: Boolean = false,
         panel: PlayerPanel,
         menuOpen: Boolean,
         autoHide: Boolean,
@@ -551,6 +555,7 @@ class PlaybackActivity : ComponentActivity() {
             is Load.Failed -> PlayerErrorScreen(current.message, onBack)
             is Load.Ready -> RealPlayerScreen(
                 model = current.model,
+                fromStart = fromStart,
                 play = current.play,
                 engineId = current.engine,
                 dvProfile = current.dvProfile,
@@ -588,6 +593,8 @@ class PlaybackActivity : ComponentActivity() {
     @Composable
     private fun RealPlayerScreen(
         model: PlayerUiModel,
+        // 从头播放：忽略续播点从 0 起播（详情页「从头播放」钮经 intent 传入）。
+        fromStart: Boolean = false,
         play: PlaySource,
         engineId: EngineId,
         dvProfile: Int?,
@@ -634,7 +641,7 @@ class PlaybackActivity : ComponentActivity() {
         // 换设备后本地 key 对不上），也不会因为服务端上报慢半拍而回退。
         // 不能走 PlaybackController.resume：local 源首播的 durationSeconds 是 0，
         // 会被它当成「时长未知」直接放弃续播。
-        val startMs = remember(play.url, play.positionSeconds) {
+        val startMs = remember(play.url, play.positionSeconds, fromStart) {
             val local = PlaybackMemory(context).position(play.url)
             val server = play.positionSeconds.coerceAtLeast(0) * 1000
             val saved = maxOf(local, server)
@@ -652,7 +659,7 @@ class PlaybackActivity : ComponentActivity() {
                 "续播位置 local=$local server=$server duration=$knownDuration " +
                     "nearEnd=$nearEnd -> $result",
             )
-            result
+            if (fromStart) 0L else result
         }
         // 片头片尾标记：先读出来，起播位置要按片头标记调整。会话本身已经在
         // 第一次拿到时长时处理 pendingSeek，这里把目标位置交给它，避免 UI
