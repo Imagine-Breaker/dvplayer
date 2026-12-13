@@ -140,10 +140,13 @@ ensure_tar libbluray libbluray-1.5.0.tar.xz \
 # compiled without LittleCMS 2 support!」——mpv 的 gpu-next 每次播放都会经
 # update_icc_opts 调一次（即使没配 ICC），应用侧的错误原因捕获就会把它当成
 # 播放失败的理由；视频内嵌的 ICC（MP4/MOV colr、HEIF、动图 WebP）也会被静默忽略。
-# 上游 tag 是 `lcms2.20`（直接拼版本号会 404），与桌面端 build-deps-macos.sh 同版。
+# 上游 tag 是 `lcms` + 版本号（2.20 → `lcms2.20`，拼成 `lcms2.2.20` 会 404），
+# 与桌面端 build-deps-macos.sh 同版。
 LCMS2_VER=${LCMS2_VER:-2.20}
+# URL 的 tag 跟着 $LCMS2_VER 拼：覆盖版本时拿对应源码包，不拿旧 tag 充数
+# （tarball 名 / .tarball 记录本来就带版本，会同步重下重解）。
 ensure_tar lcms2 "lcms2-$LCMS2_VER.tar.gz" \
-    "https://github.com/mm2/Little-CMS/archive/refs/tags/lcms2.20.tar.gz"
+    "https://github.com/mm2/Little-CMS/archive/refs/tags/lcms${LCMS2_VER}.tar.gz"
 
 # 大件一律用干净 tarball。桌面端的 build/src/* 是 in-tree 配置过的，
 # autotools 会拒绝在「已经配置过的源码目录」外面再 configure

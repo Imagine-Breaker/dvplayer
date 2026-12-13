@@ -163,8 +163,13 @@ fi
 # update_icc_opts 必调一次 pl_icc_update）。lcms2 由 MSYS2 的
 # mingw-w64-x86_64-lcms2 提供（见 .github/workflows/windows.yml 的安装清单），
 # libplacebo.dll 链上后，下面 collect 的 ldd 扫描会自动把 lcms2.dll 收进产物。
-if [ -f "$PREFIX/lib/pkgconfig/libplacebo.pc" ]; then
-  step "libplacebo 已安装，跳过"
+# 守卫不能只看 .pc 在不在：老 prefix 是 -Dlcms=disabled 编的，.pc 也在，照旧
+# 跳过就让新的 -Dlcms=enabled 不生效，运行期每次播放照旧刷 LittleCMS ERROR。
+# 对齐 Android 端（stamp 带开关 + verify() 查 PL_HAVE_LCMS）：再核 config.h
+# 里的 PL_HAVE_LCMS，不满足就当没装、走重编。
+if [ -f "$PREFIX/lib/pkgconfig/libplacebo.pc" ] \
+  && grep -q '^#define PL_HAVE_LCMS 1' "$PREFIX/include/libplacebo/config.h" 2>/dev/null; then
+  step "libplacebo 已安装（lcms 已开），跳过"
 else
   step "libplacebo $PLACEBO_TAG"
   cd "$SRC/libplacebo"
