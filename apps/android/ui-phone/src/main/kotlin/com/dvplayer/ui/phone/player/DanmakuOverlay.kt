@@ -8,7 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -69,6 +69,25 @@ internal fun danmakuEventTop(
 }).toFloat()
 
 /**
+ * 两次位置上报之间的插值时间（秒）。
+ *
+ * [anchorNanos] 是 [positionMs] 被上报那一刻的墙钟：必须和位置更新落在同一次
+ * 组合里重置（调用方用 `remember(positionMs)` 取），否则会出现「新位置 + 旧
+ * 偏移」的帧——每轮上报跳前一帧再拽回，看着就是卡顿加拖影。[frameNanos] 比
+ * 锚点旧时（刚换锚点的那一帧）夹成 0，宁可停一帧也不往前跳。
+ * 倍速播放时外推按 [speed] 放大，跟住真实时钟；上限 [capMs] 防锚点过期后外推飞走。
+ */
+internal fun danmakuElapsedMs(
+    anchorNanos: Long,
+    frameNanos: Long,
+    speed: Float,
+    capMs: Long = 400L,
+): Long {
+    val elapsed = ((frameNanos - anchorNanos) / 1_000_000L).coerceIn(0L, capMs)
+    return (elapsed * speed.coerceIn(0.1f, 4f)).toLong()
+}
+
+/**
  * 弹幕覆盖层：直接按 [DanmakuAss.Plan] 在 Compose 里画，两个内核共用。
  *
  * 不再交给 libass / Media3 的 SubtitleView，因此字号、行距、滚动速度
@@ -85,23 +104,26 @@ fun DanmakuOverlay(
     contentHeight: Dp,
     offsetX: Dp = 0.dp,
     offsetY: Dp = 0.dp,
+    speed: Float = 1f,
 ) {
     if (plan == null) return
     val density = LocalDensity.current
 
     // 两次位置上报之间按帧插值，避免 200–250ms 一跳的阶梯感；暂停 / seek 时不外推。
-    var frameOffsetMs by remember { mutableFloatStateOf(0f) }
+    // 锚点用 remember(positionMs)：位置一变，同一次组合里就换锚点，组合内不存在
+    // 「新位置 + 旧偏移」的中间帧；frameNanos 落后锚点时由 danmakuElapsedMs 夹 0。
+    val anchorNanos = remember(positionMs) { System.nanoTime() }
+    var frameNanos by remember { mutableLongStateOf(anchorNanos) }
     LaunchedEffect(positionMs, paused) {
-        frameOffsetMs = 0f
-        if (paused) return@LaunchedEffect
-        val start = System.nanoTime()
+        if (paused) {
+            frameNanos = anchorNanos
+            return@LaunchedEffect
+        }
         while (true) {
-            withFrameNanos { now ->
-                frameOffsetMs = ((now - start) / 1_000_000L).coerceAtMost(400L).toFloat()
-            }
+            withFrameNanos { now -> frameNanos = now }
         }
     }
-    val seconds = (positionMs + frameOffsetMs.toLong()) / 1000.0
+    val seconds = (positionMs + danmakuElapsedMs(anchorNanos, frameNanos, speed)) / 1000.0
 
     // 脚本坐标（1920×1080）→ 视频内容矩形；字号和位置用同一比例。
     val scale = contentHeight.value / DanmakuAss.HEIGHT

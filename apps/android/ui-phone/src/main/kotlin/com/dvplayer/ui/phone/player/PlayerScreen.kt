@@ -660,6 +660,7 @@ fun PlayerScreen(
                 contentHeight = contentHeight,
                 offsetX = danmakuOffsetX,
                 offsetY = danmakuOffsetY,
+                speed = playback?.speed ?: 1f,
             )
         }
         // 手势盖满整屏：画面外的黑边也能点出控制层、滑动调亮度音量。
