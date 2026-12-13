@@ -642,6 +642,10 @@ public partial class MainWindow : FluentWindow
             {
                 await RunPlayCheckAsync(null, fileCheckDir, filePlayer);
             }
+            else if (ArgumentAfter("--chrome-shot") is { Length: > 0 } chromeDir)
+            {
+                await CaptureChromeShotAsync(filePlayer, chromeDir);
+            }
             else
             {
                 await Task.Delay(9000);
@@ -1547,6 +1551,131 @@ public partial class MainWindow : FluentWindow
         }
 
         player.Close();
+    }
+
+    /// <summary>
+    /// --play-file ... --chrome-shot <目录>：本地样片验控制条外观 / 自动隐藏。
+    ///
+    /// 1）胶囊闲置 / 悬停两色；2）矮窗口里右侧长面板不压控制条；3）鼠标停在面板 /
+    /// 菜单上超过 5 秒也不收；4）鼠标挪开 5 秒后面板 + 菜单 + 控制条一起收；
+    /// 5）重复 ShowChrome 不再反复起重淡入。结果都写 player.log。
+    /// </summary>
+    private async Task CaptureChromeShotAsync(PlayWindow player, string dir)
+    {
+        Directory.CreateDirectory(dir);
+
+        for (var i = 0; i < 60 && !player.ReadyForShot; i++)
+        {
+            await Task.Delay(250);
+        }
+
+        player.BringToFrontForShot();
+        player.ShowChromeForShot();
+        await Task.Delay(500);
+
+        if (ArgumentAfter("--play-bounds")?.Split('x') is { Length: 2 } bounds &&
+            double.TryParse(bounds[0], out var boundsWidth) &&
+            double.TryParse(bounds[1], out var boundsHeight))
+        {
+            player.SetBoundsForShot(boundsWidth, boundsHeight);
+            await Task.Delay(800);
+        }
+
+        Trace.Write("chrome shot idle " + player.DescribeChromeForShot());
+
+        // 闲置色：鼠标先挪开，别把悬停态拍进去。
+        player.ParkCursorAwayForShot();
+        await Task.Delay(600);
+        UiCapture.SaveDesktop(Path.Combine(dir, "chrome-idle.png"));
+        UiCapture.SaveScreen(player, Path.Combine(dir, "chrome-idle-screen.png"));
+
+        // 悬停色。
+        player.HoverChromeForShot();
+        await Task.Delay(600);
+        UiCapture.SaveDesktop(Path.Combine(dir, "chrome-hover.png"));
+
+        // 长面板 + 矮窗口：底边必须在控制条上沿以上。
+        player.ShowSubtitleStyleForShot();
+        await Task.Delay(900);
+        player.HoverSubtitleStylePanelForShot();
+        await Task.Delay(500);
+        Trace.Write("chrome shot panel " + player.DescribeChromeForShot());
+        UiCapture.SaveDesktop(Path.Combine(dir, "chrome-panel.png"));
+
+        // 鼠标停在面板上：过了 5 秒也不该收。
+        await Task.Delay(6500);
+        Trace.Write("chrome shot panel-hover " + player.DescribeChromeForShot());
+
+        // 鼠标挪开：5 秒后面板和控制条一起收。
+        player.ParkCursorAwayForShot();
+        await Task.Delay(6500);
+        Trace.Write("chrome shot idle-closed " + player.DescribeChromeForShot());
+        UiCapture.SaveScreen(player, Path.Combine(dir, "chrome-closed.png"));
+
+        // 菜单开着、鼠标停在菜单上：不收；挪开后菜单和控制条一起收。
+        player.ShowChromeForShot();
+        await Task.Delay(500);
+        if (player.OpenMoreMenuForShot() is { } menu)
+        {
+            await Task.Delay(600);
+            UiCapture.SaveDesktop(Path.Combine(dir, "chrome-menu.png"));
+            player.HoverOpenMenuForShot();
+            await Task.Delay(6500);
+            Trace.Write("chrome shot menu-hover " + player.DescribeChromeForShot());
+
+            player.ParkCursorAwayForShot();
+            await Task.Delay(6500);
+            Trace.Write("chrome shot menu-closed " + player.DescribeChromeForShot());
+            menu.IsOpen = false;
+        }
+
+        // 二级菜单：画面比例 / 定时关闭这些现在挂在同一棵菜单树上，不再另开 ContextMenu。
+        player.ShowChromeForShot();
+        player.OpenMoreMenuForShot();
+        await Task.Delay(600);
+        Trace.Write("chrome shot submenu " + player.ExpandMoreSubmenuForShot("画面比例"));
+        await Task.Delay(900);
+        UiCapture.SaveDesktop(Path.Combine(dir, "chrome-submenu.png"));
+        player.CloseMenusForShot();
+        await Task.Delay(500);
+
+        // 菜单和右侧面板同一时间只留一层：开菜单会把面板收掉。
+        player.ShowChromeForShot();
+        player.ShowSubtitleStyleForShot();
+        await Task.Delay(400);
+        Trace.Write("chrome shot overlay-panel " + player.DescribeChromeForShot());
+
+        var clickMenu = player.OpenMoreMenuForShot();
+        await Task.Delay(600);
+        Trace.Write("chrome shot click-before paused=" + player.PausedForShot + " " +
+                    player.DescribeChromeForShot());
+        await player.ClickSurfaceBlankForShotAsync(1);
+        await Task.Delay(500);
+        Trace.Write("chrome shot click-single paused=" + player.PausedForShot + " " +
+                    player.DescribeChromeForShot());
+        await player.ClickSurfaceBlankForShotAsync(2);
+        await Task.Delay(500);
+        Trace.Write("chrome shot click-double paused=" + player.PausedForShot + " " +
+                    player.DescribeChromeForShot());
+        if (clickMenu is { IsOpen: true })
+        {
+            clickMenu.IsOpen = false;
+        }
+
+        // 打开面板后单击空白同样只收面板、不暂停（先等过 1 秒双击窗口）。
+        player.ShowChromeForShot();
+        player.ShowSubtitleStyleForShot();
+        await Task.Delay(1400);
+        await player.ClickSurfaceBlankForShotAsync(1);
+        await Task.Delay(500);
+        Trace.Write("chrome shot click-panel paused=" + player.PausedForShot + " " +
+                    player.DescribeChromeForShot());
+
+        // 淡入去重：控制条已经亮着时再叫 30 次，fadeStart 不该再涨。
+        player.ShowChromeForShot();
+        await Task.Delay(500);
+        Trace.Write("chrome shot repeat-before " + player.DescribeChromeForShot());
+        Trace.Write("chrome shot repeat-after " + player.RepeatShowChromeForShot(30));
     }
 
     /// <summary>

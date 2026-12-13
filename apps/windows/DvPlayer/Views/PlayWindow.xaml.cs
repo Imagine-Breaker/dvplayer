@@ -47,7 +47,8 @@ public sealed record DanmakuTarget(
 /// 永远压在同一个窗口的 WPF 内容上面，控制条画在自己窗口里根本看不见
 /// （airspace）。所以视频沉底，这个窗口只画浮层，两者保持同一矩形。
 ///
-/// 点画面暂停、双击全屏、滚轮调音量都在这一层处理，键盘焦点也在这里。
+/// 单击画面收菜单、1 秒内双击暂停 / 播放、滚轮调音量都在这一层处理，
+/// 键盘焦点也在这里。
 /// </summary>
 public partial class PlayWindow : Window
 {
@@ -58,7 +59,7 @@ public partial class PlayWindow : Window
     private readonly IMpvEngine _mpv = MpvBackend.Create();
 
     private readonly DispatcherTimer _ticker = new() { Interval = TimeSpan.FromSeconds(1) };
-    private readonly DispatcherTimer _hideTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private readonly DispatcherTimer _hideTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     /// <summary>音量落盘去抖：拖动时不要每帧写配置。</summary>
     private readonly DispatcherTimer _volumeSaveTimer =
         new() { Interval = TimeSpan.FromMilliseconds(500) };
@@ -207,6 +208,24 @@ public partial class PlayWindow : Window
     private bool _eof;
     private int _sinceReport;
     private bool _chromeVisible = true;
+
+    /// <summary>
+    /// 控制条当前（或正在淡去的）透明度目标：0 / 1。
+    ///
+    /// 鼠标在画面上移动会不停叫 <see cref="ShowChrome"/>：目标没变时不能再起一次
+    /// 180ms 淡入，否则缓动曲线被反复拉回起点，看起来一顿一顿（尤其是淡入）。
+    /// </summary>
+    private double _chromeTargetOpacity = 1;
+
+    /// <summary>壳控件的命中测试状态：没变化就不重复写，免得每次 MouseMove 都翻一遍。</summary>
+    private bool _chromeHitTest = true;
+
+    /// <summary>自检用：淡入 / 淡出真正起了几次、被去重跳过几次。</summary>
+    private int _chromeFadeStarts;
+    private int _chromeFadeSkips;
+
+    /// <summary>自检用：右侧面板的尺寸重排在跟下一帧，一次勾选只排一次。</summary>
+    private bool _sidePanelLayoutQueued;
 
     /// <summary>浮层按钮自己的 ToolTip 实例：控制条隐藏时要主动关掉，Popup 不跟 Opacity 走。</summary>
     private readonly List<ToolTip> _chromeToolTips = new();
@@ -419,8 +438,13 @@ public partial class PlayWindow : Window
         BottomRight,
     }
 
-    /// <summary>双击里的第一次点击已经切过暂停，双击时要还原。</summary>
-    private bool _clickToggledPause;
+    /// <summary>
+    /// 画面点击判定：1 秒内第二下才算「双击」（暂停 / 播放），单击只收菜单。
+    /// 系统双击间隔默认 500ms，比产品要的窄，所以自己记时间戳，不用 ClickCount。
+    /// </summary>
+    private const int SurfaceDoubleClickMs = 1000;
+    private long _lastSurfaceClickTick;
+    private Point _lastSurfaceClickPoint;
 
     public PlayWindow(
         PlaySourceDto source,
@@ -1322,11 +1346,14 @@ public partial class PlayWindow : Window
         {
             SyncSurface();
             UpdateChromeLayout();
-            UpdateEpisodePanelSize();
-            UpdateSubtitleStylePanelSize();
-            UpdateDanmakuPanelSize();
+            // 面板限高要用底部控制条的真实位置，等这一轮布局排完再算
+            // （见 QueueSidePanelResize）。
+            QueueSidePanelResize();
             UpdateSeekBars();
         };
+
+        // chips 换行 / 窄窗紧凑模式都会改胶囊高度：控制条一变，右侧面板就得重新让位。
+        ChromeGlass.SizeChanged += (_, _) => QueueSidePanelResize();
     }
 
     // —— 窗口尺寸 / 全屏 / 视频层同步 ——
@@ -1393,31 +1420,89 @@ public partial class PlayWindow : Window
         SpeedText.Visibility = !compact && _cacheSpeed >= 0.05
             ? Visibility.Visible
             : Visibility.Collapsed;
+
+        // 紧凑模式的胶囊底边距变了（18 → 14），左侧面板要让的高度跟着变。
+        QueueSidePanelResize();
     }
 
     /// <summary>
-    /// 右侧选集 / 标题面板跟着窗口走：竖屏短剧的窗口只有 400 来像素宽，
-    /// 固定 380 宽 + 右侧 74 的留白会让面板左边被切掉；矮窗口还要限高。
-    /// 列表自己滚动，面板始终完整可见。
+    /// 右侧面板的尺寸重排推迟到这一轮布局结束（Loaded 优先级早于渲染）：
+    /// 面板限高要量 ChromeGlass 的真实位置，窗口 SizeChanged 触发时子元素还停在
+    /// 上一轮的坐标上，直接算会差一个窗口高度差。
     /// </summary>
-    private void UpdateEpisodePanelSize()
+    private void QueueSidePanelResize()
+    {
+        if (_sidePanelLayoutQueued)
+        {
+            return;
+        }
+
+        _sidePanelLayoutQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            _sidePanelLayoutQueued = false;
+            UpdateSidePanelSizes();
+        });
+    }
+
+    private void UpdateSidePanelSizes()
+    {
+        UpdateEpisodePanelSize();
+        UpdateSubtitleStylePanelSize();
+        UpdateDanmakuPanelSize();
+        UpdateMediaInfoPanelSize();
+    }
+
+    /// <summary>底部控制条胶囊的上沿（窗口坐标）。布局还没量过时退回窗口高度。</summary>
+    private double ChromeTop => ChromeGlass.ActualHeight > 0 && ActualHeight > 0
+        ? ChromeGlass.TranslatePoint(new Point(0, 0), this).Y
+        : ActualHeight;
+
+    /// <summary>
+    /// 右侧面板跟着窗口走：竖屏窗口夹宽；矮窗口限高，而且**不能压到底部控制条**。
+    ///
+    /// 面板默认垂直居中。窗口矮到「居中时的底边会碰到控制条」时，改成贴着控制条
+    /// 上沿往上摆，用满中间那块高度（列表 / 设置自己滚）。控制条高度不是常数
+    /// （chips 换行、窄窗紧凑模式都会变），所以量 ChromeGlass 的真实位置，不写死。
+    /// </summary>
+    private void ApplySidePanelBounds(Border panel, double preferredHeight, double maxWidth)
     {
         var width = ActualWidth > 0 ? ActualWidth : Width;
         var height = ActualHeight > 0 ? ActualHeight : Height;
 
         // 构造时窗口还没量过，Width/Height 是 NaN：保持 XAML 里的默认值，
-        // 等 SizeChanged 再按真实尺寸算。
+        // 等 SizeChanged / ChromeGlass.SizeChanged 再按真实尺寸算。
         if (!double.IsFinite(width) || !double.IsFinite(height) || width <= 0 || height <= 0)
         {
             return;
         }
 
         // 右边 74 留给截图 / 选集按钮，左边至少留 12，别贴着画面边缘。
-        EpisodePanel.Width = Math.Clamp(width - 74 - 12, 280, 380);
+        panel.Width = Math.Clamp(width - 74 - 12, 280, maxWidth);
 
-        // 上下留白：大窗口 40，矮窗口收一点；高度不够就让列表滚动。
+        const double gap = 12;
         var inset = height >= 640 ? 40 : 16;
-        EpisodePanel.MaxHeight = Math.Clamp(height - inset * 2, 200, 580);
+        var chromeTop = ChromeTop;
+
+        // 居中放得下：底边 = 窗口中线 + 高度 / 2，只要还在控制条上面就保持居中。
+        if (2 * (chromeTop - gap) - height >= preferredHeight)
+        {
+            panel.VerticalAlignment = VerticalAlignment.Center;
+            panel.Margin = new Thickness(0, 0, 74, 0);
+            panel.MaxHeight = preferredHeight;
+            return;
+        }
+
+        // 放不下：贴着控制条上沿，占满中间可用高度，内容自己滚动。
+        panel.VerticalAlignment = VerticalAlignment.Bottom;
+        panel.Margin = new Thickness(0, 0, 74, Math.Max(0, height - chromeTop + gap));
+        panel.MaxHeight = Math.Clamp(chromeTop - inset - gap, 160, preferredHeight);
+    }
+
+    /// <summary>选集面板：宽度 / 高度跟着窗口，缩略图也跟着宽度缩。</summary>
+    private void UpdateEpisodePanelSize()
+    {
+        ApplySidePanelBounds(EpisodePanel, 580, 380);
 
         // 面板窄的时候缩略图跟着缩，别把标题 / 时长挤没。
         var thumb = EpisodePanel.Width < 340 ? 100.0 : 132.0;
@@ -1431,24 +1516,11 @@ public partial class PlayWindow : Window
         }
     }
 
-    /// <summary>
-    /// 字幕样式面板跟选集面板一样按窗口夹宽 / 限高：竖屏窗口只有 400 来像素宽，
-    /// 固定 380 + 右侧 74 的留白会把面板左边切掉；矮窗口里内容自己滚动。
-    /// </summary>
-    private void UpdateSubtitleStylePanelSize()
-    {
-        var width = ActualWidth > 0 ? ActualWidth : Width;
-        var height = ActualHeight > 0 ? ActualHeight : Height;
+    /// <summary>字幕样式面板跟选集面板一样夹宽 / 限高，还要给底部控制条让位。</summary>
+    private void UpdateSubtitleStylePanelSize() => ApplySidePanelBounds(SubtitleStylePanel, 580, 380);
 
-        if (!double.IsFinite(width) || !double.IsFinite(height) || width <= 0 || height <= 0)
-        {
-            return;
-        }
-
-        SubtitleStylePanel.Width = Math.Clamp(width - 74 - 12, 280, 380);
-        var inset = height >= 640 ? 40 : 16;
-        SubtitleStylePanel.MaxHeight = Math.Clamp(height - inset * 2, 200, 580);
-    }
+    /// <summary>媒体信息面板：内容是文本，同样不能压到底部控制条。</summary>
+    private void UpdateMediaInfoPanelSize() => ApplySidePanelBounds(MediaInfoPanel, 520, 380);
 
     private void ApplyBounds(Rect bounds)
     {
@@ -1558,7 +1630,7 @@ public partial class PlayWindow : Window
 
     /// <summary>
     /// 全屏时把右上角的最小化 / 最大化 / 关闭收掉：真正的全屏里不该有窗口按钮。
-    /// 退出全屏用 Esc / F11 / 双击画面，或底部控制条的全屏按钮。
+    /// 退出全屏用 Esc / F11，或底部控制条的全屏按钮。
     /// </summary>
     private void SetCaptionButtonsVisible(bool visible)
     {
@@ -1617,7 +1689,7 @@ public partial class PlayWindow : Window
     private void OnMaximizeClick(object sender, RoutedEventArgs e)
     {
         // 出画后「最大化」就是真正的全屏（铺满整块屏幕、盖住任务栏），
-        // 和双击画面 / 底部全屏按钮同一条路径；还在打开黑底时只铺满工作区。
+        // 和底部全屏按钮同一条路径；还在打开黑底时只铺满工作区。
         if (_ready)
         {
             ToggleFullscreen();
@@ -1689,8 +1761,8 @@ public partial class PlayWindow : Window
         // E740 = 进全屏，E73F = 退出全屏。
         FullscreenGlyph.Text = _fullscreen ? "\uE73F" : "\uE740";
         FullscreenButton.ToolTip = _fullscreen
-            ? "退出全屏（F11 / 双击画面 / Esc）"
-            : "全屏（F11 / 双击画面）";
+            ? "退出全屏（F11 / Esc）"
+            : "全屏（F11）";
 
         UpdateMaximizeGlyph();
     }
@@ -1728,7 +1800,7 @@ public partial class PlayWindow : Window
             (info.rcMonitor.Bottom - info.rcMonitor.Top) / scaleY);
     }
 
-    // —— 画面上的鼠标：单击暂停、双击全屏、滚轮音量 ——
+    // —— 画面上的鼠标：单击收菜单、1 秒内双击暂停、滚轮音量 ——
 
     private void OnSurfaceMouseDown(object sender, MouseButtonEventArgs e)
     {
@@ -1737,7 +1809,9 @@ public partial class PlayWindow : Window
             return;
         }
 
-        if (e.ClickCount == 2)
+        // 打开 / 切集阶段（黑底）：双击最大化还是走系统 ClickCount，1 秒那套
+        // 只给「暂停」用；出画后的单击 / 双击在 MouseUp 里按时间戳判。
+        if (!_ready && e.ClickCount == 2)
         {
             OnSurfaceDoubleClick();
             e.Handled = true;
@@ -1783,23 +1857,15 @@ public partial class PlayWindow : Window
     }
 
     /// <summary>
-    /// 双击画面：出画后进 / 退全屏；打开 / 切集阶段（黑底 + 顶栏）按 Windows 习惯
-    /// 最大化 / 还原。这段时间进全屏会把顶栏和右上角窗口按钮收掉，窗口也没法拖，
-    /// 而且全屏里控制条是藏着的，鼠标指针会跟着一起消失。
+    /// 画面双击（1 秒内两下）：出画后暂停 / 播放；打开 / 切集阶段（黑底 + 顶栏）
+    /// 按 Windows 习惯最大化 / 还原。双击不再切全屏——全屏走全屏按钮 / F11。
     /// </summary>
     private void OnSurfaceDoubleClick()
     {
-        // 盘内菜单里双击就是连点两次按钮，别顺带切全屏。
+        // 盘内菜单里双击就是连点两次按钮，别顺带切暂停。
         if (_discMenuKeyForward)
         {
             return;
-        }
-
-        // 双击时的第一次单击已经切过暂停，这里还原，只当全屏 / 最大化用。
-        if (_clickToggledPause)
-        {
-            _clickToggledPause = false;
-            TogglePause();
         }
 
         if (!_ready)
@@ -1808,7 +1874,8 @@ public partial class PlayWindow : Window
             return;
         }
 
-        ToggleFullscreen();
+        TogglePause();
+        ShowChrome();
     }
 
     private void OnSurfaceMouseUp(object sender, MouseButtonEventArgs e)
@@ -1824,7 +1891,7 @@ public partial class PlayWindow : Window
             return;
         }
 
-        if (e.ClickCount > 1 || _ipc is null || _pressInTopBar)
+        if (_pressInTopBar)
         {
             return;
         }
@@ -1848,10 +1915,60 @@ public partial class PlayWindow : Window
             return;
         }
 
-        TogglePause();
-        _clickToggledPause = true;
+        // 点在控制条 / 顶栏 / 右侧面板的空白上：交给它们自己的命中区，
+        // 不当成「点画面」，否则点面板会把它自己关掉。
+        if (IsChromeSurfaceSource(e.OriginalSource))
+        {
+            return;
+        }
+
+        var point = e.GetPosition(this);
+        var tick = Environment.TickCount64;
+        var isDoubleClick =
+            tick - _lastSurfaceClickTick <= SurfaceDoubleClickMs &&
+            Math.Abs(point.X - _lastSurfaceClickPoint.X) <= 16 &&
+            Math.Abs(point.Y - _lastSurfaceClickPoint.Y) <= 16;
+
+        if (isDoubleClick)
+        {
+            _lastSurfaceClickTick = 0;
+            OnSurfaceDoubleClick(); // 出画后暂停 / 播放；黑底阶段最大化 / 还原
+            e.Handled = true;
+            return;
+        }
+
+        // 单击空白：收掉开着的菜单和右侧面板，不切暂停。暂停要 1 秒内双击。
+        _lastSurfaceClickTick = tick;
+        _lastSurfaceClickPoint = point;
+        CloseOpenMenu();
+
+        CloseSidePanels();
         ShowChrome();
         e.Handled = true;
+    }
+
+    /// <summary>
+    /// 这次抬起是不是落在控制条 / 顶栏 / 右侧面板里（含它们的子元素）。面板自己的
+    /// 空白处点一下不该被当成「点画面」而把面板收掉。
+    /// </summary>
+    private bool IsChromeSurfaceSource(object original)
+    {
+        var node = original as DependencyObject;
+        while (node is not null)
+        {
+            if (node == Chrome || node == TopBar || node == RightActions ||
+                node == EpisodePanel || node == MediaInfoPanel ||
+                node == SubtitleStylePanel || node == DanmakuPanel)
+            {
+                return true;
+            }
+
+            node = node is Visual
+                ? VisualTreeHelper.GetParent(node)
+                : LogicalTreeHelper.GetParent(node);
+        }
+
+        return false;
     }
 
     private void BeginDrag(DragKind kind, MouseEventArgs e)
@@ -4207,6 +4324,7 @@ public partial class PlayWindow : Window
 
     private void ToggleSubtitleStyle()
     {
+        CloseOpenMenu();
         EpisodePanel.Visibility = Visibility.Collapsed;
         MediaInfoPanel.Visibility = Visibility.Collapsed;
         DanmakuPanel.Visibility = Visibility.Collapsed;
@@ -4261,19 +4379,24 @@ public partial class PlayWindow : Window
             return null;
         }
 
+        return OpenMenu(anchor ?? AudioButton, AudioEntries());
+    }
+
+    private List<MenuEntry> AudioEntries()
+    {
         var choices = _audioTracks
-            .Select(track => (
+            .Select(track => MenuEntry.Item(
                 // 「语言 · 标题 · 编码 · 声道」；外挂轨末尾补「外挂」，与详情页字幕菜单
                 // 同一惯例，对齐 Android / macOS 内核轨菜单的外挂标记。
-                Label: string.Join("  ", new[] { track.Describe(), track.IsExternal ? "外挂" : null }
+                string.Join("  ", new[] { track.Describe(), track.IsExternal ? "外挂" : null }
                     .Where(part => !string.IsNullOrWhiteSpace(part))),
-                Selected: track.Selected,
-                Action: (Action)(() => SelectAudio(track.Id))))
+                track.Selected,
+                () => SelectAudio(track.Id)))
             .ToList();
 
-        choices.Add(("禁用", !_audioTracks.Any(t => t.Selected), () => SelectAudio("no")));
-
-        return OpenMenu(anchor ?? AudioButton, choices);
+        choices.Add(MenuEntry.Item("禁用", !_audioTracks.Any(t => t.Selected),
+            () => SelectAudio("no")));
+        return choices;
     }
 
     private void SelectAudio(object id)
@@ -4296,13 +4419,21 @@ public partial class PlayWindow : Window
         }
     }
 
-    private ContextMenu OpenSubtitleMenu(FrameworkElement? anchor = null)
+    private ContextMenu OpenSubtitleMenu(FrameworkElement? anchor = null) =>
+        OpenMenu(anchor ?? SubtitleButton, SubtitleEntries());
+
+    /// <summary>
+    /// 字幕菜单：主字幕列表 + 「辅字幕」子菜单。所有层级都挂在同一棵菜单树上，
+    /// 不再另开 ContextMenu。辅字幕走 mpv 的 `secondary-sid`，和主字幕同时显示，
+    /// 字号 / 位置按设置里的字幕样式；同一轨不能选两次，列表里剔掉主字幕。
+    /// </summary>
+    private List<MenuEntry> SubtitleEntries()
     {
         // 主字幕只认 `sid`：双字幕时 `track-list` 会把主、辅两条都标成 selected。
         var anySelected = _primarySubtitleId > 0;
-        var choices = new List<(string Label, bool Selected, Action Action)>
+        var choices = new List<MenuEntry>
         {
-            ("关闭字幕", !anySelected, TurnSubtitlesOff),
+            MenuEntry.Item("关闭字幕", !anySelected, TurnSubtitlesOff),
         };
 
         var tracks = _subtitleTracks.Select(t => (t.Language, t.Title)).ToList();
@@ -4342,48 +4473,11 @@ public partial class PlayWindow : Window
         {
             var track = _subtitleTracks[i];
             var position = i;
-            choices.Add((labels[i], track.Id == _primarySubtitleId,
-                (Action)(() => SelectSubtitle(position))));
+            choices.Add(MenuEntry.Item(labels[i], track.Id == _primarySubtitleId,
+                () => SelectSubtitle(position)));
         }
 
         Trace.Write("submenu labels=" + string.Join(";", labels));
-
-        // 辅字幕（双语）需要二级菜单，和上面扁平的字幕列表分开建。
-        return OpenSubtitleMenu(anchor ?? SubtitleButton, choices, labels);
-    }
-
-    /// <summary>
-    /// 字幕菜单：主字幕列表 + 「辅字幕」子菜单。
-    /// 辅字幕走 mpv 的 `secondary-sid`，和主字幕同时显示，字号 / 位置按设置里的
-    /// 字幕样式；同一轨不能选两次，列表里剔掉主字幕。
-    /// </summary>
-    private ContextMenu OpenSubtitleMenu(
-        FrameworkElement anchor,
-        List<(string Label, bool Selected, Action Action)> choices,
-        IReadOnlyList<string> labels)
-    {
-        _openMenu?.IsOpen = false;
-
-        var menu = new ContextMenu
-        {
-            Style = (Style)FindResource("DarkContextMenu"),
-            PlacementTarget = anchor,
-            Placement = PlacementMode.Top,
-        };
-
-        foreach (var choice in choices)
-        {
-            if (choice.Label == "-")
-            {
-                menu.Items.Add(new Separator
-                {
-                    Style = (Style)FindResource("DarkMenuSeparator"),
-                });
-                continue;
-            }
-
-            menu.Items.Add(BuildMenuItem(choice.Label, choice.Selected, choice.Action));
-        }
 
         // 辅字幕子菜单：只在有其它轨可选时才出现。
         var primaryIndex = _subtitleTracks.FindIndex(t => t.Id == _primarySubtitleId);
@@ -4394,57 +4488,39 @@ public partial class PlayWindow : Window
 
         if (_subtitleTracks.Count > 1)
         {
-            menu.Items.Add(new Separator
-            {
-                Style = (Style)FindResource("DarkMenuSeparator"),
-            });
+            choices.Add(MenuEntry.Separator);
 
-            var secondary = new MenuItem
+            var secondary = new List<MenuEntry>
             {
-                Header = "辅字幕",
-                Style = (Style)FindResource("DarkMenuItem"),
+                MenuEntry.Item("关闭辅字幕", _secondarySubtitleId < 0,
+                    () => SelectSecondarySubtitle(-1)),
             };
-
-            secondary.Items.Add(BuildMenuItem(
-                "关闭辅字幕", _secondarySubtitleId < 0, () => SelectSecondarySubtitle(-1)));
 
             foreach (var (track, index) in candidates)
             {
                 var id = track.Id;
-                var label = index < labels.Count ? labels[index] : track.Describe();
-                secondary.Items.Add(BuildMenuItem(
-                    label, _secondarySubtitleId == id, () => SelectSecondarySubtitle(id)));
+                var label = index < labels.Length ? labels[index] : track.Describe();
+                secondary.Add(MenuEntry.Item(label, _secondarySubtitleId == id,
+                    () => SelectSecondarySubtitle(id)));
             }
 
-            menu.Items.Add(secondary);
+            choices.Add(MenuEntry.Submenu("辅字幕", _secondarySubtitleId >= 0, secondary));
         }
 
         // 字号 / 位置：播放中随时调，改完立刻生效。
-        menu.Items.Add(new Separator
-        {
-            Style = (Style)FindResource("DarkMenuSeparator"),
-        });
-        menu.Items.Add(BuildMenuItem("字幕样式…", false, ToggleSubtitleStyle));
+        choices.Add(MenuEntry.Separator);
+        choices.Add(MenuEntry.Item("字幕样式…", false, ToggleSubtitleStyle));
 
-        _openMenu = menu;
-        menu.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_openMenu, menu))
-            {
-                _openMenu = null;
-            }
-        };
-        menu.IsOpen = true;
-        return menu;
+        return choices;
     }
 
     /// <summary>菜单项：选中态用主色勾，样式跟 OpenMenu 里的一致。</summary>
-    private MenuItem BuildMenuItem(string label, bool selected, Action action)
+    private MenuItem BuildMenuItem(string label, bool selected, Action? action)
     {
         var item = new MenuItem
         {
             Header = label,
-            Style = (Style)FindResource("DarkMenuItem"),
+            Style = (Style)FindResource("PlayMenuItem"),
         };
 
         if (selected)
@@ -4458,7 +4534,11 @@ public partial class PlayWindow : Window
             };
         }
 
-        item.Click += (_, _) => action();
+        if (action is not null)
+        {
+            item.Click += (_, _) => action();
+        }
+
         return item;
     }
 
@@ -4607,19 +4687,20 @@ public partial class PlayWindow : Window
 
     private void OnSpeedClick(object sender, RoutedEventArgs e) => OpenSpeedMenu();
 
-    private void OpenSpeedMenu(FrameworkElement? anchor = null)
+    private void OpenSpeedMenu(FrameworkElement? anchor = null) =>
+        OpenMenu(anchor ?? SpeedButton, SpeedEntries());
+
+    private List<MenuEntry> SpeedEntries()
     {
         double[] speeds = { 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3 };
         var current = Math.Round(_lastSpeed, 2);
 
-        var choices = speeds
-            .Select(speed => (
-                Label: speed == 1 ? "正常（1.0×）" : $"{speed:0.##}×",
-                Selected: Math.Abs(speed - current) < 0.01,
-                Action: (Action)(() => SetSpeed(speed))))
+        return speeds
+            .Select(speed => MenuEntry.Item(
+                speed == 1 ? "正常（1.0×）" : $"{speed:0.##}×",
+                Math.Abs(speed - current) < 0.01,
+                () => SetSpeed(speed)))
             .ToList();
-
-        OpenMenu(anchor ?? SpeedButton, choices);
     }
 
     // —— 音频输出 / HDR ——
@@ -4644,32 +4725,35 @@ public partial class PlayWindow : Window
         return label;
     }
 
-    private ContextMenu? OpenAudioOutputMenu(FrameworkElement? anchor = null)
+    private ContextMenu? OpenAudioOutputMenu(FrameworkElement? anchor = null) =>
+        OpenMenu(anchor ?? MoreButton, AudioOutputEntries());
+
+    private List<MenuEntry> AudioOutputEntries()
     {
-        var choices = new List<(string Label, bool Selected, Action Action)>();
+        var choices = new List<MenuEntry>();
 
         if (_audioDevices.Count == 0)
         {
-            choices.Add(("还没读到音频设备，稍后再试", false, NoOp));
+            choices.Add(MenuEntry.Item("还没读到音频设备，稍后再试", false, NoOp));
         }
 
         foreach (var device in _audioDevices)
         {
             var name = device.Name;
             var label = device.Description is { Length: > 0 } ? device.Description : name;
-            choices.Add((label, name == _audioDevice,
+            choices.Add(MenuEntry.Item(label, name == _audioDevice,
                 () => SetAudioDevice(name)));
         }
 
-        choices.Add(("-", false, NoOp));
-        choices.Add((_audioPassthrough ? "音频直通：开" : "音频直通：关", _audioPassthrough,
-            ToggleAudioPassthrough));
-        choices.Add((_hdrPassthrough ? "HDR 直通：开" : "HDR 直通：关", _hdrPassthrough,
-            ToggleHdrPassthrough));
-        choices.Add(($"HDR 亮度参考（{HdrPeakLabel()}）", _hdrPeakNits > 0,
-            () => OpenHdrPeakMenu()));
+        choices.Add(MenuEntry.Separator);
+        choices.Add(MenuEntry.Item(_audioPassthrough ? "音频直通：开" : "音频直通：关",
+            _audioPassthrough, ToggleAudioPassthrough));
+        choices.Add(MenuEntry.Item(_hdrPassthrough ? "HDR 直通：开" : "HDR 直通：关",
+            _hdrPassthrough, ToggleHdrPassthrough));
+        choices.Add(MenuEntry.Submenu($"HDR 亮度参考（{HdrPeakLabel()}）", _hdrPeakNits > 0,
+            HdrPeakEntries()));
 
-        return OpenMenu(anchor ?? MoreButton, choices);
+        return choices;
     }
 
     /// <summary>自检：打开「音频输出」菜单，截完再关。</summary>
@@ -4721,22 +4805,23 @@ public partial class PlayWindow : Window
 
     private string HdrPeakLabel() => _hdrPeakNits <= 0 ? "自动" : $"{_hdrPeakNits} nit";
 
-    /// <summary>HDR 亮度参考二级菜单（WPF 菜单模板没有子菜单，连开一层）。</summary>
-    private ContextMenu OpenHdrPeakMenu()
+    /// <summary>HDR 亮度参考：和上两级同一棵菜单树，不再单独开 ContextMenu。</summary>
+    private List<MenuEntry> HdrPeakEntries()
     {
-        var choices = new List<(string Label, bool Selected, Action Action)>
+        var choices = new List<MenuEntry>
         {
-            ("自动（跟随系统）", _hdrPeakNits <= 0, () => SetHdrPeakNits(0)),
-            ("-", false, NoOp),
+            MenuEntry.Item("自动（跟随系统）", _hdrPeakNits <= 0, () => SetHdrPeakNits(0)),
+            MenuEntry.Separator,
         };
 
         foreach (var nits in new[] { 60, 80, 100, 120, 150, 180, 200 })
         {
             var value = nits;
-            choices.Add(($"{value} nit", _hdrPeakNits == value, () => SetHdrPeakNits(value)));
+            choices.Add(MenuEntry.Item($"{value} nit", _hdrPeakNits == value,
+                () => SetHdrPeakNits(value)));
         }
 
-        return OpenMenu(MoreButton, choices);
+        return choices;
     }
 
     private void SetHdrPeakNits(int nits)
@@ -4822,83 +4907,91 @@ public partial class PlayWindow : Window
 
     private ContextMenu OpenMoreMenu()
     {
-        var choices = new List<(string Label, bool Selected, Action Action)>();
+        var choices = new List<MenuEntry>();
 
         var index = _playlist.FindIndex(episode => episode.Id == _itemId);
         if (index >= 0 && index + 1 < _playlist.Count)
         {
             var next = _playlist[index + 1];
             var nextLabel = _isLocalDisc ? "下一个标题" : "下一集";
-            choices.Add(($"{nextLabel}：{next.Badge}", false, () => _ = SwitchToAsync(next.Id)));
+            choices.Add(MenuEntry.Item($"{nextLabel}：{next.Badge}", false,
+                () => _ = SwitchToAsync(next.Id)));
         }
 
-        choices.Add(("-", false, NoOp));
-        choices.Add(($"画面比例（{_aspect.Label()}）", _aspect != PlayerAspect.Fit, () => OpenAspectMenu()));
-        choices.Add((
+        choices.Add(MenuEntry.Separator);
+        choices.Add(MenuEntry.Submenu($"画面比例（{_aspect.Label()}）", _aspect != PlayerAspect.Fit,
+            AspectEntries()));
+        choices.Add(MenuEntry.Submenu(
             SleepLabel() is { } sleep ? $"定时关闭（{sleep}）" : "定时关闭",
             _sleepDeadline is not null || _sleepAtEof,
-            () => OpenSleepMenu()));
+            SleepEntries()));
 
         // 弹幕开关平时在控制条上（字幕后面），只有窄窗收进「更多」时才列在这里。
         if (_compactChrome && _danmakuSettings.Enabled)
         {
-            choices.Add((DanmakuOn ? "弹幕：开" : "弹幕：关", DanmakuOn,
+            choices.Add(MenuEntry.Item(DanmakuOn ? "弹幕：开" : "弹幕：关", DanmakuOn,
                 ToggleDanmakuFromControl));
         }
 
-        choices.Add(("-", false, NoOp));
+        choices.Add(MenuEntry.Separator);
 
         if (_markers.IntroEnd is { } intro)
         {
-            choices.Add(($"清除片头标记（{Format(intro)}）", false, ClearIntro));
+            choices.Add(MenuEntry.Item($"清除片头标记（{Format(intro)}）", false, ClearIntro));
         }
         else
         {
-            choices.Add(("把当前位置设为片头结束", false, MarkIntroEnd));
+            choices.Add(MenuEntry.Item("把当前位置设为片头结束", false, MarkIntroEnd));
         }
 
         if (_markers.OutroStart is { } outro)
         {
-            choices.Add(($"清除片尾标记（{Format(outro)}）", false, ClearOutro));
+            choices.Add(MenuEntry.Item($"清除片尾标记（{Format(outro)}）", false, ClearOutro));
         }
         else
         {
-            choices.Add(("把当前位置设为片尾开始", false, MarkOutroStart));
+            choices.Add(MenuEntry.Item("把当前位置设为片尾开始", false, MarkOutroStart));
         }
 
         if (!_markers.IsEmpty)
         {
-            choices.Add(("清除本剧全部标记", false, ClearMarkers));
+            choices.Add(MenuEntry.Item("清除本剧全部标记", false, ClearMarkers));
         }
 
-        choices.Add(("搜索字幕…", false, () => _ = SearchSubtitlesAsync()));
-        choices.Add(("字幕样式…", false, ToggleSubtitleStyle));
+        choices.Add(MenuEntry.Item("搜索字幕…", false, () => _ = SearchSubtitlesAsync()));
+        choices.Add(MenuEntry.Item("字幕样式…", false, ToggleSubtitleStyle));
         if (_danmakuSettings.Enabled)
         {
-            choices.Add(("弹幕设置…", false, ToggleDanmakuPanel));
+            choices.Add(MenuEntry.Item("弹幕设置…", false, ToggleDanmakuPanel));
         }
-        choices.Add(($"音频输出（{AudioOutputLabel()}）", false, () => OpenAudioOutputMenu()));
 
-        // 窄窗口控制条只留传输 + 进度，这些工具都收到这里。
+        choices.Add(MenuEntry.Submenu($"音频输出（{AudioOutputLabel()}）", false,
+            AudioOutputEntries()));
+
+        // 窄窗口控制条只留传输 + 进度，这些工具都收到这里。都是同一棵菜单树里的
+        // 下一级，不再点一次就把「更多」换成一个新 ContextMenu。
         if (_compactChrome)
         {
-            choices.Add(("-", false, NoOp));
-            choices.Add((_muted ? "取消静音" : "静音", _muted, ToggleMute));
-            choices.Add(("音量 +10", false, () => ChangeVolume(10)));
-            choices.Add(("音量 −10", false, () => ChangeVolume(-10)));
-            choices.Add(("音轨…", false, () => OpenAudioMenu(MoreButton)));
-            choices.Add(("字幕…", false, () => OpenSubtitleMenu(MoreButton)));
-            choices.Add(("倍速…", false, () => OpenSpeedMenu(MoreButton)));
+            choices.Add(MenuEntry.Separator);
+            choices.Add(MenuEntry.Item(_muted ? "取消静音" : "静音", _muted, ToggleMute));
+            choices.Add(MenuEntry.Item("音量 +10", false, () => ChangeVolume(10)));
+            choices.Add(MenuEntry.Item("音量 −10", false, () => ChangeVolume(-10)));
+            choices.Add(_audioTracks.Count > 0
+                ? MenuEntry.Submenu("音轨", false, AudioEntries())
+                : MenuEntry.Item("音轨（还没读到音轨）", false, NoOp));
+            choices.Add(MenuEntry.Submenu("字幕", false, SubtitleEntries()));
+            choices.Add(MenuEntry.Submenu("倍速", false, SpeedEntries()));
         }
 
-        choices.Add(("-", false, NoOp));
-        choices.Add((_fullscreen ? "退出全屏" : "全屏", _fullscreen, ToggleFullscreen));
-        choices.Add((
+        choices.Add(MenuEntry.Separator);
+        choices.Add(MenuEntry.Item(_fullscreen ? "退出全屏" : "全屏", _fullscreen, ToggleFullscreen));
+        choices.Add(MenuEntry.Item(
             _hardwareDecode ? "硬解码：开（HW / GPU）" : "硬解码：关（软解）",
             _hardwareDecode,
             ToggleHardwareDecode));
-        choices.Add(("媒体信息", MediaInfoPanel.Visibility == Visibility.Visible, ToggleMediaInfo));
-        choices.Add(("打开日志目录", false, OpenLogFolder));
+        choices.Add(MenuEntry.Item("媒体信息", MediaInfoPanel.Visibility == Visibility.Visible,
+            ToggleMediaInfo));
+        choices.Add(MenuEntry.Item("打开日志目录", false, OpenLogFolder));
 
         return OpenMenu(MoreButton, choices);
     }
@@ -4907,25 +5000,25 @@ public partial class PlayWindow : Window
     {
     }
 
-    /// <summary>画面比例二级菜单：WPF 的菜单模板没有子菜单，改成连开一层。</summary>
-    private ContextMenu OpenAspectMenu()
+    /// <summary>画面比例选项（「更多」里是下一级菜单；自检也能单独开出来截图）。</summary>
+    private List<MenuEntry> AspectEntries()
     {
-        var choices = new List<(string Label, bool Selected, Action Action)>();
+        var choices = new List<MenuEntry>();
         foreach (var mode in Enum.GetValues<PlayerAspect>())
         {
             var value = mode;
-            choices.Add((value.Label(), _aspect == value, () => SetAspect(value)));
+            choices.Add(MenuEntry.Item(value.Label(), _aspect == value, () => SetAspect(value)));
         }
 
-        return OpenMenu(MoreButton, choices);
+        return choices;
     }
 
-    private ContextMenu OpenSleepMenu()
+    private List<MenuEntry> SleepEntries()
     {
-        var choices = new List<(string Label, bool Selected, Action Action)>
+        var choices = new List<MenuEntry>
         {
-            ("不定时", _sleepDeadline is null && !_sleepAtEof, CancelSleep),
-            ("-", false, NoOp),
+            MenuEntry.Item("不定时", _sleepDeadline is null && !_sleepAtEof, CancelSleep),
+            MenuEntry.Separator,
         };
 
         foreach (var minutes in new[] { 15, 30, 45, 60, 90 })
@@ -4933,14 +5026,18 @@ public partial class PlayWindow : Window
             var value = minutes;
             var selected = _sleepDeadline is { } deadline &&
                            Math.Abs((deadline - DateTime.Now).TotalMinutes - value) < 1;
-            choices.Add(($"{value} 分钟后", selected, () => SetSleep(value)));
+            choices.Add(MenuEntry.Item($"{value} 分钟后", selected, () => SetSleep(value)));
         }
 
-        choices.Add(("-", false, NoOp));
-        choices.Add(("本集结束后", _sleepAtEof, SetSleepEndOfEpisode));
+        choices.Add(MenuEntry.Separator);
+        choices.Add(MenuEntry.Item("本集结束后", _sleepAtEof, SetSleepEndOfEpisode));
 
-        return OpenMenu(MoreButton, choices);
+        return choices;
     }
+
+    private ContextMenu OpenAspectMenu() => OpenMenu(MoreButton, AspectEntries());
+
+    private ContextMenu OpenSleepMenu() => OpenMenu(MoreButton, SleepEntries());
 
     private void ToggleHardwareDecode()
     {
@@ -4952,18 +5049,19 @@ public partial class PlayWindow : Window
 
     private void ToggleMediaInfo()
     {
+        CloseOpenMenu();
         EpisodePanel.Visibility = Visibility.Collapsed;
         SubtitleStylePanel.Visibility = Visibility.Collapsed;
         DanmakuPanel.Visibility = Visibility.Collapsed;
-        MediaInfoPanel.Visibility = MediaInfoPanel.Visibility == Visibility.Visible
-            ? Visibility.Collapsed
-            : Visibility.Visible;
 
-        if (MediaInfoPanel.Visibility == Visibility.Visible)
+        var show = MediaInfoPanel.Visibility != Visibility.Visible;
+        if (show)
         {
+            UpdateMediaInfoPanelSize();
             UpdateMediaInfoText();
         }
 
+        MediaInfoPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         ShowChrome();
     }
 
@@ -4986,54 +5084,73 @@ public partial class PlayWindow : Window
         }
     }
 
-    private ContextMenu OpenMenu(
-        FrameworkElement anchor,
-        IEnumerable<(string Label, bool Selected, Action Action)> choices)
+    /// <summary>
+    /// 壳菜单的一项：普通项 / 分隔线 / 带下一级菜单的项。所有层级都挂在同一棵
+    /// MenuItem 树上（走模板里的 PART_Popup），不再用「再开一个 ContextMenu」
+    /// 画二级菜单——旧菜单要等这次点击处理完才关，同步开新的会同时冒出两个。
+    /// </summary>
+    private sealed record MenuEntry(
+        string Label,
+        bool Selected,
+        Action? Action,
+        List<MenuEntry>? Children)
     {
-        // 同一时间只留一个壳菜单，也方便盘内菜单期间统一收掉。
-        _openMenu?.IsOpen = false;
+        public static MenuEntry Separator { get; } = new("-", false, null, null);
 
+        public static MenuEntry Item(string label, bool selected, Action action) =>
+            new(label, selected, action, null);
+
+        public static MenuEntry Submenu(string label, bool selected, List<MenuEntry> children) =>
+            new(label, selected, null, children);
+    }
+
+    private ContextMenu OpenMenu(FrameworkElement anchor, IEnumerable<MenuEntry> entries)
+    {
         var menu = new ContextMenu
         {
-            Style = (Style)FindResource("DarkContextMenu"),
+            Style = (Style)FindResource("PlayContextMenu"),
             PlacementTarget = anchor,
             Placement = PlacementMode.Top,
         };
 
-        foreach (var choice in choices)
+        FillMenu(menu.Items, entries);
+        return ShowMenu(menu);
+    }
+
+    /// <summary>把一批菜单项填进菜单 / 子菜单，层级递归同一套。</summary>
+    private void FillMenu(ItemCollection items, IEnumerable<MenuEntry> entries)
+    {
+        foreach (var entry in entries)
         {
-            // 一个短横线当分隔线用，省得给菜单再抽一层类型。
-            if (choice.Label == "-")
+            if (ReferenceEquals(entry, MenuEntry.Separator))
             {
-                menu.Items.Add(new Separator
+                items.Add(new Separator
                 {
-                    Style = (Style)FindResource("DarkMenuSeparator"),
+                    Style = (Style)FindResource("PlayMenuSeparator"),
                 });
                 continue;
             }
 
-            var item = new MenuItem
+            var item = BuildMenuItem(entry.Label, entry.Selected, entry.Action);
+            if (entry.Children is { } children && children.Count > 0)
             {
-                Header = choice.Label,
-                Style = (Style)FindResource("DarkMenuItem"),
-            };
-
-            if (choice.Selected)
-            {
-                item.Icon = new TextBlock
-                {
-                    Text = "\uE73E",
-                    FontFamily = (FontFamily)FindResource("IconFont"),
-                    FontSize = 12,
-                    Foreground = (Brush)FindResource("AccentBrush"),
-                };
+                FillMenu(item.Items, children);
             }
 
-            var action = choice.Action;
-            item.Click += (_, _) => action();
-            menu.Items.Add(item);
+            items.Add(item);
         }
+    }
 
+    /// <summary>
+    /// 统一开壳菜单：同一时间只留一个。先把旧菜单收干净，等这一轮鼠标 / 菜单
+    /// 事件走完再开新的；菜单项里点出下一级时，旧 ContextMenu 要等 Click 处理完
+    /// 才真的关，同步开新的会两个一起显示。
+    /// </summary>
+    private ContextMenu ShowMenu(ContextMenu menu)
+    {
+        // 同一时间只留一层浮层：开菜单就把右侧面板收掉（反过来开面板也收菜单）。
+        CloseSidePanels();
+        CloseOpenMenu();
         _openMenu = menu;
         menu.Closed += (_, _) =>
         {
@@ -5042,12 +5159,40 @@ public partial class PlayWindow : Window
                 _openMenu = null;
             }
         };
-        menu.IsOpen = true;
+
+        _pendingMenuOpen = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (!ReferenceEquals(_openMenu, menu))
+            {
+                return;
+            }
+
+            _pendingMenuOpen = null;
+            menu.IsOpen = true;
+        }));
+
         return menu;
+    }
+
+    /// <summary>收起当前菜单，并取消还没开出来的下一个。</summary>
+    private void CloseOpenMenu()
+    {
+        _pendingMenuOpen?.Abort();
+        _pendingMenuOpen = null;
+
+        var menu = _openMenu;
+        _openMenu = null;
+        if (menu is { IsOpen: true })
+        {
+            menu.IsOpen = false;
+        }
     }
 
     /// <summary>当前打开的壳菜单（字幕 / 音轨 / 倍速…），没开就是 null。</summary>
     private ContextMenu? _openMenu;
+
+    /// <summary>排在这一轮输入事件之后才打开的菜单（见 <see cref="ShowMenu"/>）。</summary>
+    private DispatcherOperation? _pendingMenuOpen;
 
     private async void ShowToast(string message)
     {
@@ -6125,21 +6270,8 @@ public partial class PlayWindow : Window
         }
     }
 
-    /// <summary>面板跟字幕样式面板一样按窗口夹宽 / 限高，窄窗和矮窗口都不被切掉。</summary>
-    private void UpdateDanmakuPanelSize()
-    {
-        var width = ActualWidth > 0 ? ActualWidth : Width;
-        var height = ActualHeight > 0 ? ActualHeight : Height;
-
-        if (!double.IsFinite(width) || !double.IsFinite(height) || width <= 0 || height <= 0)
-        {
-            return;
-        }
-
-        DanmakuPanel.Width = Math.Clamp(width - 74 - 12, 280, 400);
-        var inset = height >= 640 ? 40 : 16;
-        DanmakuPanel.MaxHeight = Math.Clamp(height - inset * 2, 200, 580);
-    }
+    /// <summary>面板跟字幕样式面板一样夹宽 / 限高，窄窗和矮窗口都不被切掉，也不压控制条。</summary>
+    private void UpdateDanmakuPanelSize() => ApplySidePanelBounds(DanmakuPanel, 580, 400);
 
     /// <summary>关→开弹幕时自动弹出；同时只留一个右侧面板。</summary>
     private void ShowDanmakuPanel()
@@ -6149,6 +6281,7 @@ public partial class PlayWindow : Window
             return;
         }
 
+        CloseOpenMenu();
         EpisodePanel.Visibility = Visibility.Collapsed;
         MediaInfoPanel.Visibility = Visibility.Collapsed;
         SubtitleStylePanel.Visibility = Visibility.Collapsed;
@@ -6863,11 +6996,12 @@ public partial class PlayWindow : Window
             return;
         }
 
-        var choices = new List<(string Label, bool Selected, Action Action)>();
+        var choices = new List<MenuEntry>();
         foreach (var result in _subtitleResults.Take(20))
         {
             var value = result;
-            choices.Add((value.Detail, false, () => _ = DownloadSubtitleAsync(value)));
+            choices.Add(MenuEntry.Item(value.Detail, false,
+                () => _ = DownloadSubtitleAsync(value)));
         }
 
         OpenMenu(MoreButton, choices);
@@ -7027,6 +7161,7 @@ public partial class PlayWindow : Window
 
     private void OnEpisodesClick(object sender, RoutedEventArgs e)
     {
+        CloseOpenMenu();
         MediaInfoPanel.Visibility = Visibility.Collapsed;
         SubtitleStylePanel.Visibility = Visibility.Collapsed;
         DanmakuPanel.Visibility = Visibility.Collapsed;
@@ -7465,7 +7600,7 @@ public partial class PlayWindow : Window
             // 看不见的字幕按钮，菜单反而收不到这次点击。
             SetChromeHitTest(false);
             // 已经弹出来的壳菜单（字幕 / 音轨）也收掉，菜单期间点不掉它。
-            _openMenu?.IsOpen = false;
+            CloseOpenMenu();
             // 选集 / 媒体信息 / 字幕样式 / 弹幕面板会浮在菜单上，而且已经点不到，一起收掉。
             EpisodePanel.Visibility = Visibility.Collapsed;
             MediaInfoPanel.Visibility = Visibility.Collapsed;
@@ -7937,9 +8072,34 @@ public partial class PlayWindow : Window
 
     private void AnimateChrome(double target)
     {
-        var fade = new DoubleAnimation(target, TimeSpan.FromMilliseconds(180))
+        var next = target > 0.5 ? 1 : 0;
+
+        // 鼠标一动就叫 ShowChrome：目标没变时再起一次 180ms 淡入，缓动曲线会被
+        // 反复拉回起点，显示控件时看起来一顿一顿。只有真的 0 ↔ 1 才重建动画。
+        if (Math.Abs(_chromeTargetOpacity - next) < 0.001)
+        {
+            _chromeFadeSkips++;
+            return;
+        }
+
+        _chromeTargetOpacity = next;
+        _chromeFadeStarts++;
+
+        var settled = false;
+        var fade = new DoubleAnimation(next, TimeSpan.FromMilliseconds(180))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+        };
+        fade.Completed += (_, _) =>
+        {
+            // 4 个元素共用一条时间线，Completed 会各报一次；静态值只落一次。
+            if (settled)
+            {
+                return;
+            }
+
+            settled = true;
+            SettleChromeOpacity(next);
         };
 
         foreach (var element in ChromeElements)
@@ -7951,19 +8111,32 @@ public partial class PlayWindow : Window
         // AdornerLayer，不跟着 Chrome 的 Opacity 淡出；按钮的 ToolTip 又是独立
         // Popup，同样留在画面上。隐藏时把焦点停到 Root 上即可，不必关掉
         // FocusRing（Tab 导航还要用）。
-        if (target <= 0)
+        if (next <= 0)
         {
             ParkChromeFocus();
         }
 
         // 淡出后控件看不见，但 WPF 里 Opacity=0 照样接鼠标：不收命中测试
         // 就会出现「点画面底部反而弹出音轨 / 字幕菜单」。
-        SetChromeHitTest(target > 0);
+        SetChromeHitTest(next > 0);
 
         // 盘内菜单期间光标要一直看得见：用户是靠它指菜单按钮的。
-        Cursor = (target > 0 || !_ready || _discMenuKeyForward)
+        Cursor = (next > 0 || !_ready || _discMenuKeyForward)
             ? Cursors.Arrow
             : Cursors.None;
+    }
+
+    /// <summary>
+    /// 淡入 / 淡出走完后把透明度落成静态值：HoldEnd 的动画时钟一直挂在属性上，
+    /// 既压着后面的静态赋值，也让分层窗口多算一帧。
+    /// </summary>
+    private void SettleChromeOpacity(double value)
+    {
+        foreach (var element in ChromeElements)
+        {
+            element.BeginAnimation(OpacityProperty, null);
+            element.Opacity = value;
+        }
     }
 
     /// <summary>
@@ -8042,6 +8215,13 @@ public partial class PlayWindow : Window
     /// </summary>
     private void SetChromeHitTest(bool enabled)
     {
+        if (_chromeHitTest == enabled)
+        {
+            // 值没变就别翻一遍：鼠标移动会把这条路径叫得很勤。
+            return;
+        }
+
+        _chromeHitTest = enabled;
         foreach (var element in new FrameworkElement[]
                  {
                      Chrome, RightActions, TopInfo, TopStatus,
@@ -8057,6 +8237,10 @@ public partial class PlayWindow : Window
 
     private void SetChromeOpacity(double opacity)
     {
+        // 直接压透明度时把目标同步掉，免得后面 ShowChrome 看到「目标已经是 1」
+        // 就跳过淡入，停在 0 上一直不出现。
+        _chromeTargetOpacity = opacity <= 0 ? 0 : 1;
+
         foreach (var element in ChromeElements)
         {
             // 淡入 / 淡出的动画会 HoldEnd，直接改 Opacity 会被动画压住。
@@ -8088,21 +8272,103 @@ public partial class PlayWindow : Window
     {
         _hideTimer.Stop();
 
-        // 鼠标停在控制条上、正在拖动、或者面板开着，就别隐藏。
-        if (_drag != DragKind.None || _pressInTopBar || _clickSlider is not null ||
-            Chrome.IsMouseOver || TopBar.IsMouseOver || RightActions.IsMouseOver ||
-            _seeking || _volumeDragging ||
-            EpisodePanel.Visibility == Visibility.Visible ||
-            MediaInfoPanel.Visibility == Visibility.Visible ||
-            SubtitleStylePanel.Visibility == Visibility.Visible ||
-            DanmakuPanel.Visibility == Visibility.Visible)
+        // 鼠标还停在控制条 / 顶栏 / 右侧按钮 / 右侧面板 / 壳的菜单上，或者正在拖：
+        // 都算「还在操作」，计时器重置，什么都不收。
+        if (ChromeInteractionActive)
         {
             ResetHideTimer();
             return;
         }
 
+        // 真空闲了：壳的菜单和右侧面板跟控制条一起收。面板内容多，不参与淡出，
+        // 直接收掉；控制条照常淡出。
+        CloseOpenMenu();
+        CloseSidePanels();
+
         _chromeVisible = false;
         AnimateChrome(0);
+    }
+
+    /// <summary>
+    /// 这几种状态下控制条不收：正在拖动 / 点滑条 / 鼠标停在壳上任一处 / 菜单开着。
+    /// </summary>
+    private bool ChromeInteractionActive =>
+        _drag != DragKind.None || _pressInTopBar || _clickSlider is not null ||
+        _seeking || _volumeDragging ||
+        Chrome.IsMouseOver || TopBar.IsMouseOver || RightActions.IsMouseOver ||
+        SidePanelHovered() || MenuHovered();
+
+    /// <summary>鼠标是否停在某个开着的右侧面板上（面板开着但鼠标在画面上不算）。</summary>
+    private bool SidePanelHovered() =>
+        (EpisodePanel.Visibility == Visibility.Visible && EpisodePanel.IsMouseOver) ||
+        (MediaInfoPanel.Visibility == Visibility.Visible && MediaInfoPanel.IsMouseOver) ||
+        (SubtitleStylePanel.Visibility == Visibility.Visible && SubtitleStylePanel.IsMouseOver) ||
+        (DanmakuPanel.Visibility == Visibility.Visible && DanmakuPanel.IsMouseOver);
+
+    /// <summary>
+    /// 鼠标是否停在壳的某个菜单上（含二级子菜单）。菜单是独立 Popup，而且开着时
+    /// 持有鼠标捕获：Mouse.DirectlyOver / IsMouseOver 在 Popup 之外都会失真，
+    /// 所以直接拿屏幕坐标比菜单位置。
+    /// </summary>
+    private bool MenuHovered()
+    {
+        if (_openMenu is not { IsOpen: true } menu)
+        {
+            return false;
+        }
+
+        if (CursorOverElement(menu))
+        {
+            return true;
+        }
+
+        // 二级子菜单展开着：那也是独立 Popup，指针多半在上面，按「在操作」算。
+        return AnySubmenuOpen(menu.Items);
+    }
+
+    private static bool AnySubmenuOpen(ItemCollection items)
+    {
+        foreach (var item in items.OfType<MenuItem>())
+        {
+            if (item.IsSubmenuOpen || AnySubmenuOpen(item.Items))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>鼠标（物理像素）是否落在元素在屏幕上的矩形里。</summary>
+    private static bool CursorOverElement(FrameworkElement element)
+    {
+        if (!GetCursorPos(out var cursor) ||
+            element.ActualWidth <= 0 || element.ActualHeight <= 0)
+        {
+            return false;
+        }
+
+        // 菜单是独立 Popup：PointToScreen 会把窗口偏移多算一次，直接用窗口矩形。
+        if (element is ContextMenu &&
+            PresentationSource.FromVisual(element) is HwndSource source &&
+            GetWindowRect(source.Handle, out var rect))
+        {
+            return cursor.X >= rect.Left && cursor.X <= rect.Right &&
+                   cursor.Y >= rect.Top && cursor.Y <= rect.Bottom;
+        }
+
+        var topLeft = element.PointToScreen(new Point(0, 0));
+        return cursor.X >= topLeft.X && cursor.X <= topLeft.X + element.ActualWidth &&
+               cursor.Y >= topLeft.Y && cursor.Y <= topLeft.Y + element.ActualHeight;
+    }
+
+    /// <summary>收起右侧四个面板（空闲时跟着控制条一起收）。</summary>
+    private void CloseSidePanels()
+    {
+        EpisodePanel.Visibility = Visibility.Collapsed;
+        MediaInfoPanel.Visibility = Visibility.Collapsed;
+        SubtitleStylePanel.Visibility = Visibility.Collapsed;
+        DanmakuPanel.Visibility = Visibility.Collapsed;
     }
 
     private void ShowError(string message)
@@ -8214,6 +8480,7 @@ public partial class PlayWindow : Window
     public void ShowChromeForShot()
     {
         _ready = true;
+        _chromeVisible = true;
         AnimateChrome(1);
         ResetHideTimer();
     }
@@ -8321,12 +8588,14 @@ public partial class PlayWindow : Window
     {
         var before = new Rect(Left, Top, ActualWidth, ActualHeight);
 
-        // 1) 点画面正中：应当暂停
+        // 1) 1 秒内双击画面正中：应当暂停（单击只收菜单，不切暂停）
         MoveCursor(ActualWidth / 2, ActualHeight / 2);
         await Task.Delay(200);
         Click();
+        await Task.Delay(120);
+        Click();
         await Task.Delay(400);
-        Trace.Write($"input test click paused={_paused}");
+        Trace.Write($"input test double-click paused={_paused}");
 
         // 2) 按住顶栏往右下拖 120x60
         var bar = ToScreen(ActualWidth / 2, 28);
@@ -8466,7 +8735,7 @@ public partial class PlayWindow : Window
     {
         BringToFrontForShot();
         await Task.Delay(200);
-        await Task.Delay(4500); // 控制条 3 秒后自动隐藏
+        await Task.Delay(6500); // 控制条 5 秒后自动隐藏
         Trace.Write($"key-hide before focus={Keyboard.FocusedElement?.GetType().Name ?? "null"} " +
                     $"active={IsActive} chrome={_chromeVisible}");
         var before = _position;
@@ -8509,7 +8778,7 @@ public partial class PlayWindow : Window
             await Task.Delay(150);
         }
 
-        // Tab 过程花了不到 3 秒，但别赌计时器：重新亮一次控制条，拿一个完整的隐藏周期。
+        // Tab 过程花了不到 5 秒，但别赌计时器：重新亮一次控制条，拿一个完整的隐藏周期。
         ShowChrome();
         await Task.Delay(300);
         var nextTip = NextButton.ToolTip as ToolTip;
@@ -8526,7 +8795,7 @@ public partial class PlayWindow : Window
         UiCapture.Save(this, Path.Combine(dir, "before-hide.png"));
         UiCapture.SaveScreen(this, Path.Combine(dir, "before-hide-screen.png"));
 
-        await Task.Delay(4200); // 控制条 3 秒后自动隐藏
+        await Task.Delay(6500); // 控制条 5 秒后自动隐藏
         Trace.Write($"focus-hide after nextKb={NextButton.IsKeyboardFocused} " +
                     $"focus={FocusName()} chrome={_chromeVisible} tipOpen={nextTip?.IsOpen}");
         UiCapture.Save(this, Path.Combine(dir, "after-hide.png"));
@@ -8633,6 +8902,9 @@ public partial class PlayWindow : Window
     private static extern bool SetCursorPos(int x, int y);
 
     [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+
+    [DllImport("user32.dll")]
     private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, int extra);
 
     /// <summary>
@@ -8732,16 +9004,109 @@ public partial class PlayWindow : Window
         ApplyBounds(bounds);
         _windowedBounds = bounds;
         SyncSurface();
-        UpdateEpisodePanelSize();
+        UpdateSidePanelSizes();
     }
 
     /// <summary>截图巡检用：当前播放源的标题。</summary>
     public string CurrentTitle => _current.Title;
 
-    /// <summary>截图巡检用：选集面板的可见性和尺寸。</summary>
-    public string DescribeEpisodesPanel() =>
-        $"{EpisodePanel.Visibility} {EpisodePanel.ActualWidth:0}x{EpisodePanel.ActualHeight:0} " +
-        $"rows={EpisodeList.Items.Count}";
+    /// <summary>截图巡检用：选集面板的可见性、尺寸，以及有没有压到底部控制条。</summary>
+    public string DescribeEpisodesPanel()
+    {
+        var top = EpisodePanel.TranslatePoint(new Point(0, 0), this).Y;
+        var bottom = top + EpisodePanel.ActualHeight;
+        return $"{EpisodePanel.Visibility} {EpisodePanel.ActualWidth:0}x{EpisodePanel.ActualHeight:0} " +
+               $"top={top:0} bottom={bottom:0} chromeTop={ChromeTop:0} " +
+               $"overlap={bottom > ChromeTop} rows={EpisodeList.Items.Count}";
+    }
+
+    /// <summary>截图巡检用：控制条 / 面板 / 菜单 / 淡入计数的当前状态。</summary>
+    public string DescribeChromeForShot()
+    {
+        var top = SubtitleStylePanel.TranslatePoint(new Point(0, 0), this).Y;
+        var bottom = top + SubtitleStylePanel.ActualHeight;
+        var menuOpen = _openMenu is { IsOpen: true };
+        var cursor = GetCursorPos(out var p) ? $"{p.X},{p.Y}" : "?";
+        return $"visible={_chromeVisible} target={_chromeTargetOpacity:0} " +
+               $"opacity={Chrome.Opacity:0.00} fadeStart={_chromeFadeStarts} " +
+               $"fadeSkip={_chromeFadeSkips} " +
+               $"episodes={EpisodePanel.Visibility} media={MediaInfoPanel.Visibility} " +
+               $"subtitle={SubtitleStylePanel.Visibility} danmaku={DanmakuPanel.Visibility} " +
+               $"menuOpen={menuOpen} panelTop={top:0} panelBottom={bottom:0} " +
+               $"chromeTop={ChromeTop:0} cursor={cursor} " +
+               $"chromeOver={Chrome.IsMouseOver} topOver={TopBar.IsMouseOver} " +
+               $"rightOver={RightActions.IsMouseOver} panelOver={SidePanelHovered()} " +
+               $"menuOver={MenuHovered()}";
+    }
+
+    /// <summary>截图巡检用：把真实鼠标挪到窗口外，模拟「人不在操作」。</summary>
+    public void ParkCursorAwayForShot() => SetCursorPos(5, 5);
+
+    /// <summary>
+    /// 截图巡检用：在画面上部偏左的空白处点一下 / 连着点两下（两下间隔 120ms，
+    /// 在 1 秒窗口内）。走真实 SendInput，和手点同一条 MouseUp 路径。
+    /// </summary>
+    public async Task ClickSurfaceBlankForShotAsync(int clicks)
+    {
+        MoveCursor(ActualWidth * 0.25, ActualHeight * 0.25);
+        await Task.Delay(200);
+        for (var i = 0; i < clicks; i++)
+        {
+            Click();
+            await Task.Delay(120);
+        }
+    }
+
+    /// <summary>截图巡检用：把真实鼠标停到控制条中间（悬停加深 + 不许隐藏）。</summary>
+    public void HoverChromeForShot() => HoverCenterForShot(ChromeGlass);
+
+    /// <summary>截图巡检用：把真实鼠标停到一级字幕样式面板中间。</summary>
+    public void HoverSubtitleStylePanelForShot() => HoverCenterForShot(SubtitleStylePanel);
+
+    /// <summary>截图巡检用：把真实鼠标停到当前打开的壳菜单中间（含二级子菜单由用户自己看）。</summary>
+    public void HoverOpenMenuForShot()
+    {
+        if (_openMenu is { IsOpen: true } menu)
+        {
+            HoverCenterForShot(menu);
+        }
+    }
+
+    /// <summary>
+    /// 截图巡检用：再次叫一次 ShowChrome，模拟鼠标连动若干次，验证淡入被去重。
+    /// 返回淡入 / 跳过计数，正常应是 start 不涨、skip 每次 +1。
+    /// </summary>
+    public string RepeatShowChromeForShot(int times)
+    {
+        for (var i = 0; i < times; i++)
+        {
+            ShowChrome();
+        }
+
+        return DescribeChromeForShot();
+    }
+
+    private void HoverCenterForShot(FrameworkElement element)
+    {
+        if (!element.IsVisible || element.ActualWidth <= 0 || element.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        // ContextMenu 在独立 Popup 里，PointToScreen 会把窗口偏移算两次，光标会
+        // 落到菜单下面；直接拿 Popup 的窗口矩形（物理像素）。
+        if (element is ContextMenu &&
+            PresentationSource.FromVisual(element) is HwndSource source &&
+            GetWindowRect(source.Handle, out var rect))
+        {
+            SetCursorPos((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2);
+            return;
+        }
+
+        var p = element.PointToScreen(
+            new Point(element.ActualWidth / 2, element.ActualHeight / 2));
+        SetCursorPos((int)Math.Round(p.X), (int)Math.Round(p.Y));
+    }
 
     /// <summary>截图巡检用：像点选集面板那样切到第 index 集（0 起）。</summary>
     public void PickEpisodeForShot(int index)
@@ -8751,6 +9116,33 @@ public partial class PlayWindow : Window
             _ = SwitchToAsync(_playlist[index].Id);
         }
     }
+
+    /// <summary>
+    /// 截图巡检用：展开「更多」里按标题前缀找到的下一级菜单（画面比例 / 定时关闭 /
+    /// 音频输出…）。这些层级现在都挂在同一个菜单树上，不该再开出第二个 ContextMenu。
+    /// </summary>
+    public string ExpandMoreSubmenuForShot(string headerPrefix)
+    {
+        if (_openMenu is not { IsOpen: true } menu)
+        {
+            return "menu=closed";
+        }
+
+        var item = menu.Items.OfType<MenuItem>().FirstOrDefault(item =>
+            item.Items.Count > 0 &&
+            (item.Header as string)?.StartsWith(headerPrefix, StringComparison.Ordinal) == true);
+        if (item is null)
+        {
+            return $"submenu={headerPrefix} missing";
+        }
+
+        item.IsSubmenuOpen = true;
+        return $"submenu={headerPrefix} items={item.Items.Count} " +
+               $"open={item.IsSubmenuOpen} root={ReferenceEquals(_openMenu, menu)}";
+    }
+
+    /// <summary>截图巡检用：把开着的菜单（含展开的下一级）一起收掉。</summary>
+    public void CloseMenusForShot() => CloseOpenMenu();
 
     /// <summary>截图巡检用：打开音频菜单（菜单是独立窗口，需要单独截）。</summary>
     public ContextMenu? OpenAudioMenuForShot() => OpenAudioMenu();
@@ -8770,8 +9162,13 @@ public partial class PlayWindow : Window
             return menu;
         }
 
-        secondary.IsSubmenuOpen = true;
-        Trace.Write($"secondarymenu request items={secondary.Items.Count}");
+        // 菜单本身也是排在这一轮输入之后才开的（见 ShowMenu），子菜单要等它开了
+        // 再展开，否则父菜单一开就把 IsSubmenuOpen 复位掉。
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            secondary.IsSubmenuOpen = true;
+            Trace.Write($"secondarymenu request items={secondary.Items.Count}");
+        }));
         return menu;
     }
 

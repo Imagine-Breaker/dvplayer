@@ -252,7 +252,9 @@ DvPlayer.exe --screenshot D:\dvplayer\tmp\ui
 | `--records-general-fav` | 配合 `--screenshot <目录> records`：停在「通用」，临时收藏第一条记录后截图，验证收藏数据晚到时不会盖到继续观看上（截 `records-general-fav.png`，最后自动取消） |
 | `--play-opening-shot <png>` | 配合 `--play` / `--play-record`：窗口刚弹出、视频还没出画时截一张，确认打开阶段是不透明黑底 + 片名 +「正在打开…」，没有控制条、也不透出桌面 |
 | `--play-end` | 配合 `--play-shot`：跳到片尾前 4 秒，20 秒后截 `play-next.png`，验证播完自动接下一集 |
-| `--play-input` | 配合 `--play-shot`：用真实鼠标事件验证点画面暂停 / 拖顶栏移动 / 拖右边缘改大小，结果写进 `player.log`，最后截 `desktop-input.png` |
+| `--play-input` | 配合 `--play-shot`：用真实鼠标事件验证 1 秒内双击画面暂停 / 拖顶栏移动 / 拖右边缘改大小，结果写进 `player.log`，最后截 `desktop-input.png` |
+| `--play-file <路径> --chrome-shot <dir>` | 本地样片验控制条外观与自动收起：`chrome-idle.png` / `chrome-hover.png` / `chrome-panel.png` / `chrome-menu.png` / `chrome-submenu.png` / `chrome-closed.png`，日志 `chrome shot ...` 核对闲置 / 悬停胶囊色、面板底边不压控制条、鼠标停在面板或菜单上超过 5 秒不收、挪开 5 秒后面板 + 菜单 + 控制条一起收、单击空白只收菜单不暂停、1 秒内双击才暂停、重复 `ShowChrome` 不重复起重淡入，以及 `submenu ... root=True`（画面比例等下一级挂在同一个菜单树上，不另开第二个菜单）、`overlay-panel` / `click-panel`（开菜单收面板、开面板收菜单） |
+| `--play-bounds <宽>x<高>` | 配合 `--chrome-shot`：把播放窗摆成指定大小（如 `1092x614` / `420x760`），验矮窗 / 竖屏下右侧面板的限高 |
 | `--play-pick N` | 配合 `--play-shot` / `--play-series`：打开后像点右侧选集面板那样切到第 N 集（0 起），日志里 `mpv start ... start=0 resume=N` 说明切集是从头开始，`pick state ...` 给出切完的位置（应该是几秒，不是片尾） |
 | `--play-record N` | 配合 `--play-shot`：拿观看记录第 N 条（默认第一条）走「继续观看」的真实路径。窗口先出来再解析播放源，日志里 `play open shown ... ms=` 应在一百多毫秒、`play open resolved` 之后紧接着 `mpv start`；选集是后台补的，`playlist attached ... n=N` 说明侧栏补进来了（`--play-wait <秒>` 可以多等一会儿再截图）。最后截 `desktop-record.png` / `play-record.png` / `play-record-episodes.png`；再加 `--play-end` 会跳到片尾，验证续播的剧集也能自动接下一集 |
 | `--play-spam` | 配合 `--play-record`：同时触发两次续播，验证防重闸门只开一个窗口（日志 `play spam opened=1`，且只有一次 `playlist page=1`） |
