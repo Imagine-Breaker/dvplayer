@@ -7953,7 +7953,19 @@ public partial class PlayWindow : Window
         // FocusRing（Tab 导航还要用）。
         if (target <= 0)
         {
-            ParkChromeFocus();
+            // 只在播放窗是前台窗口时才动焦点。控制条每次显示都会重置 3 秒隐藏
+            // 计时器，用户点回主界面后计时器一到点就会走到这里；此时窗口已经不是
+            // 前台，再去动焦点就是「没开置顶也跳到最上层」的根因——
+            // `Keyboard.ClearFocus()` 是全局的，会把主界面 / 设置页输入框的焦点
+            // 一起清掉；旧版直接 `Focus()` 窗口更糟，WPF 的 Window 是焦点域，
+            // 会顺带激活窗口、提到最前。
+            //
+            // 在前台时停焦点是对的：清掉按钮上的焦点环和 ToolTip，又把键盘焦点
+            // 留在 Root 上，左右键 / 空格等快捷键照常生效。
+            if (IsActive)
+            {
+                ParkChromeFocus();
+            }
         }
 
         // 淡出后控件看不见，但 WPF 里 Opacity=0 照样接鼠标：不收命中测试
