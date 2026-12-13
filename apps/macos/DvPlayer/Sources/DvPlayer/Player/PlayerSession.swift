@@ -322,7 +322,8 @@ final class PlayerSession: ObservableObject {
     // —— 画面比例 / 定时关闭 / 片头片尾 ——
     @Published private(set) var aspect: PlayerAspect
     /// 当前视频的显示宽高比（0 = 还不知道）。
-    private(set) var videoAspect: Double = 0
+    /// 弹幕覆盖层要按它算内容矩形，publish 出来让界面跟着变。
+    @Published private(set) var videoAspect: Double = 0
     /// 实际输出的动态范围：DV profile（0 = 不是 DV）与传递函数。
     @Published private(set) var dvProfile: Int = 0
     /// P7 的增强层类型："fel" / "mel"；还没探到就是 nil（只标 DV P7）。
@@ -362,7 +363,7 @@ final class PlayerSession: ObservableObject {
     private var danmakuNoticeShown = false
     /// 这份弹幕是不是本地导入的（导入后改设置只重排，不重新联网覆盖）。
     private var danmakuImported = false
-    /// 本会话内按 episodeId 缓存最近解析的弹幕：改区域只重生成 ASS，不再联网。
+    /// 本会话内按 episodeId 缓存最近解析的弹幕：改区域只重排版，不再联网。
     /// 和 Windows 一样最多留 8 集，长剧连续切集不会一直堆内存。
     private static let danmakuCacheLimit = 8
     private var danmakuCommentsCache: [Int: [DanmakuComment]] = [:]
@@ -370,6 +371,10 @@ final class PlayerSession: ObservableObject {
     private var danmakuEpisodeId: Int?
     /// 区域调整的防抖任务。
     private var danmakuAreaTask: Task<Void, Never>?
+    /// 覆盖层排版结果：关弹幕 / 没加载时为 nil，播放页直接按它画。
+    @Published private(set) var danmakuPlan: DanmakuPlan?
+    /// 弹幕覆盖层的位置采样（位置 + 墙钟锚点）：覆盖层据此按显示帧率外推。
+    @Published private(set) var danmakuSample = DanmakuPositionSample()
 
     // —— Trakt 观看记录 ——
     /// 剧名对应的首播年份（详情页带下来），同名重拍版靠它区分。
@@ -533,6 +538,8 @@ final class PlayerSession: ObservableObject {
         engine.onPause = { [weak self] paused in
             guard let self else { return }
             self.paused = paused
+            // 弹幕锚点跟着暂停 / 恢复重采样：冻结在当前媒体时间，恢复时不回跳。
+            self.restampDanmakuSample(paused: paused)
             if paused {
                 self.traktPause()
             } else {
@@ -631,7 +638,9 @@ final class PlayerSession: ObservableObject {
             self?.cacheSpeed = bytesPerSecond
         }
         engine.onSpeed = { [weak self] speed in
-            self?.speed = speed
+            guard let self else { return }
+            self.speed = speed
+            self.restampDanmakuSample(speed: speed)
         }
         engine.onVolume = { [weak self] volume, muted in
             guard let self else { return }
@@ -747,6 +756,8 @@ final class PlayerSession: ObservableObject {
         danmakuImported = false
         danmakuEpisodeId = nil
         danmakuStatus = nil
+        danmakuPlan = nil
+        danmakuSample = DanmakuPositionSample()
         // 切到下一集 / 新开播放：本集开关恢复为开，实际显示仍看设置页总开关。
         danmakuItemEnabled = true
 
@@ -848,6 +859,8 @@ final class PlayerSession: ObservableObject {
         danmakuImported = false
         danmakuEpisodeId = nil
         danmakuStatus = nil
+        danmakuPlan = nil
+        danmakuSample = DanmakuPositionSample()
         // 切到下一集 / 新开播放：本集开关恢复为开，实际显示仍看设置页总开关。
         danmakuItemEnabled = true
 
@@ -1044,6 +1057,22 @@ final class PlayerSession: ObservableObject {
 
     // MARK: - mpv 回调
 
+    /// 重新采样弹幕锚点：暂停 / 恢复 / 倍速变化前，先把旧采样外推到当前的
+    /// 媒体时间折进新采样，覆盖层换状态时就不会前跳或顿一帧。
+    /// 旧采样处于暂停时不外推（暂停期间媒体时间没走）。
+    private func restampDanmakuSample(paused newPaused: Bool? = nil,
+                                      speed newSpeed: Double? = nil) {
+        let old = danmakuSample
+        let now = DanmakuClock.nowMs()
+        let carried = (!old.paused && old.stampedAtMs > 0)
+            ? DanmakuInterpolation.elapsedMs(anchorMs: old.stampedAtMs, frameMs: now,
+                                             speed: old.speed) / 1000.0
+            : 0.0
+        danmakuSample = DanmakuPositionSample(
+            position: old.position + carried, stampedAtMs: now,
+            paused: newPaused ?? old.paused, speed: newSpeed ?? old.speed)
+    }
+
     private func handlePosition(_ position: Double, _ duration: Double) {
         // 旧文件在路上的回调：见 ignoringStalePositions。
         if ignoringStalePositions { return }
@@ -1061,6 +1090,9 @@ final class PlayerSession: ObservableObject {
         guard !isScrubbing else { return }
         self.position = position
         seekPosition = position
+        // 弹幕覆盖层锚点：位置上报和打点落在同一步，覆盖层按它外推。
+        danmakuSample = DanmakuPositionSample.now(position: position, paused: paused,
+                                                  speed: speed)
         maybePrefetchNext()
 
         // Trakt：真正出画一会儿才开始算「在看」。
@@ -1701,19 +1733,11 @@ final class PlayerSession: ObservableObject {
     }
 
     /// 选辅字幕（双语）：0 = 关闭。
-    /// 弹幕和辅字幕共用 mpv 的 `secondary-sid` 槽，所以后开的赢——
-    /// 开辅字幕会关掉弹幕，开弹幕会关掉辅字幕，都在各自入口里提示。
+    /// 弹幕走 UI 覆盖层，不再占 mpv 字幕槽，两者互不影响。
     func selectSecondarySubtitle(_ trackId: Int64, remember: Bool = true) {
         // 和主字幕同一条轨没意义，同一句话会叠两层。
         if trackId != 0 && trackId == selectedSubtitleId {
             return
-        }
-
-        // 后开的赢：辅字幕要占 `secondary-sid`，弹幕先让位。
-        // 自动恢复只是借用槽位，不算用户关弹幕，只改本集开关。
-        if trackId != 0 && danmakuEnabled {
-            setDanmaku(enabled: false)
-            toast("弹幕已关闭：辅字幕要占用同一条字幕槽")
         }
 
         selectedSecondarySubtitleId = trackId
@@ -1917,6 +1941,8 @@ final class PlayerSession: ObservableObject {
     func setSpeed(_ speed: Double) {
         self.speed = speed
         mpv.setSpeed(speed)
+        // mpv 回报 speed 时会再采样一次；这里先采，倍速生效瞬间覆盖层就跟上。
+        restampDanmakuSample(speed: speed)
         toast("速度 " + (speed == speed.rounded() ? String(Int(speed)) : String(format: "%.2g", speed)) + "×")
     }
 
@@ -2316,30 +2342,20 @@ final class PlayerSession: ObservableObject {
         // 还没触发的区域重载别在开关后冒出来覆盖新状态。
         danmakuAreaTask?.cancel()
 
-        var yielded = false
         if enabled && danmakuSettings.enabled {
             NSLog("[Danmaku] enabled")
             if case .skipMissingBuiltInCredential = danmakuAccess() {
                 toast("这个构建没有内置弹幕凭据")
-            }
-            // 后开的赢：弹幕要占 `secondary-sid`，辅字幕先让位。
-            if selectedSecondarySubtitleId != 0 {
-                selectedSecondarySubtitleId = 0
-                mpv.selectSecondarySubtitle(0)
-                toast("辅字幕已关闭：弹幕要占用同一条字幕槽")
-                yielded = true
             }
             loadDanmakuIfNeeded(manual: true)
         } else {
             NSLog("[Danmaku] disabled")
             danmakuTask?.cancel()
             danmakuStatus = nil
-            // 关弹幕要把弹幕轨本身删掉；只清槽会让轨留在 mpv 里累积。
-            mpv.removeDanmakuTrack()
+            // 覆盖层是纯 UI：关掉就把排版撤了，mpv 那边没有要拆的轨。
+            danmakuPlan = nil
         }
-        if !yielded {
-            toast(danmakuEnabled ? "弹幕：开" : "弹幕：关")
-        }
+        toast(danmakuEnabled ? "弹幕：开" : "弹幕：关")
         showChrome()
     }
 
@@ -2362,7 +2378,7 @@ final class PlayerSession: ObservableObject {
             danmakuSearchResults = []
             danmakuSearchError = nil
             danmakuStatus = nil
-            mpv.removeDanmakuTrack()
+            danmakuPlan = nil
             if panel == .danmakuArea {
                 panel = .none
             }
@@ -2407,7 +2423,7 @@ final class PlayerSession: ObservableObject {
         AppState.shared.settings.save()
     }
 
-    /// 按「剧名 + 集号」去弹弹play 找弹幕，写成 ASS 交给 mpv 当第二字幕。
+    /// 按「剧名 + 集号」去弹弹play 找弹幕，排版后交给覆盖层画。
     /// 内置源没注入凭据（开发版）就安静跳过；自定义源照常请求。
     ///
     /// [manual] 为 false 时是「打开播放页自动加载」，受「短视频不自动加载」限制。
@@ -2451,13 +2467,13 @@ final class PlayerSession: ObservableObject {
 
                 let episodeId = result.episodeId
                 let comments = result.comments
-                // 排序 + 取样 + 拼接 + 同步写盘都在后台，别卡首帧。
-                let url = await Task.detached(priority: .userInitiated) {
-                    DanmakuAss.write(comments: comments, episodeId: episodeId, settings: settings)
+                // 排序 + 取样 + 排版都在后台，别卡首帧。
+                let plan = await Task.detached(priority: .userInitiated) {
+                    DanmakuAss.plan(comments, settings: settings)
                 }.value
                 try Task.checkCancellation()
 
-                guard let self, self.itemId == item, let url else { return }
+                guard let self, self.itemId == item else { return }
                 self.danmakuCommentsCache[episodeId] = comments
                 if self.danmakuCommentsCache.count > Self.danmakuCacheLimit,
                    let oldest = self.danmakuCommentsCache.keys.min() {
@@ -2465,7 +2481,7 @@ final class PlayerSession: ObservableObject {
                 }
                 self.danmakuEpisodeId = episodeId
                 self.danmakuImported = false
-                self.mpv.addSecondarySubtitle(url.path)
+                self.danmakuPlan = plan
                 self.danmakuStatus = "弹幕 \(comments.count)"
                 NSLog("[Danmaku] loaded \(comments.count) item=\(item) episodeId=\(episodeId) "
                     + "area=\(settings.areaPercent) source=\(settings.activeSourceName)")
@@ -2584,15 +2600,15 @@ final class PlayerSession: ObservableObject {
         }
     }
 
-    /// 把一份弹幕按当前设置写成 ASS 挂到第二字幕轨。
+    /// 把一份弹幕按当前设置排版，交给覆盖层渲染。
     private func applyDanmaku(_ comments: [DanmakuComment], episodeId: Int,
                               settings: DanmakuSettings) async {
         let item = itemId
-        let url = await Task.detached(priority: .userInitiated) {
-            DanmakuAss.write(comments: comments, episodeId: episodeId, settings: settings)
+        let plan = await Task.detached(priority: .userInitiated) {
+            DanmakuAss.plan(comments, settings: settings)
         }.value
-        guard !Task.isCancelled, itemId == item, let url else { return }
-        mpv.addSecondarySubtitle(url.path)
+        guard !Task.isCancelled, itemId == item else { return }
+        danmakuPlan = plan
     }
 
     /// 搜索记录：开了「保存搜索记录」才写，只更新设置，不动弹幕轨。
@@ -2617,8 +2633,8 @@ final class PlayerSession: ObservableObject {
         }
     }
 
-    /// 用内存里的弹幕按当前设置重新生成 ASS 再挂上；
-    /// `addSecondarySubtitle` 会先移除旧轨。
+    /// 用内存里的弹幕按当前设置重新排版；`danmakuPlan` 直接换掉，
+    /// 覆盖层下一帧就用新排版。
     private func reloadDanmaku() async {
         let settings = danmakuSettings
         guard danmakuEnabled,

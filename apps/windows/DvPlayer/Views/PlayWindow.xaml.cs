@@ -265,7 +265,10 @@ public partial class PlayWindow : Window
     private DateTime? _sleepDeadline;
     private bool _sleepAtEof;
     private double? _pendingIntroSkip;
-    private string? _danmakuFile;
+    /// <summary>覆盖层排版结果：关弹幕 / 没加载时为 null，播放页直接按它画。</summary>
+    private DanmakuPlan? _danmakuPlan;
+    /// <summary>弹幕覆盖层的位置采样（位置 + 墙钟锚点）。</summary>
+    private DanmakuPositionSample _danmakuSample = new(0, 0, false, 1);
     private int _danmakuCount;
     /// <summary>本集运行时开关：只影响这次播放，不写设置页总开关。</summary>
     private bool _danmakuEnabled = true;
@@ -356,9 +359,6 @@ public partial class PlayWindow : Window
     /// <summary>库页 / 继续观看直接起播时详情页没带年份 / id，这里补一次并记住。</summary>
     private readonly object _traktMetaLock = new();
     private Task<TraktMeta?>? _traktMetaTask;
-    private int _danmakuBoundTrack = -1;
-    private int _danmakuTrackId = -1;
-    private int _sidBeforeDanmaku;
     private CancellationTokenSource? _danmakuCts;
     private bool _danmakuNoticeShown;
 
@@ -2148,8 +2148,8 @@ public partial class PlayWindow : Window
         _launchAt = DateTime.UtcNow;
         _pendingIntroSkip = null;
         _danmakuCount = 0;
-        _danmakuBoundTrack = -1;
-        _danmakuTrackId = -1;
+        _danmakuPlan = null;
+        _danmakuSample = default;
         _danmakuEpisodeId = 0;
         _danmakuReloadTimer.Stop();
         _danmakuReloadCts?.Cancel();
@@ -2330,6 +2330,12 @@ public partial class PlayWindow : Window
             {
                 case "time-pos" when value.ValueKind == JsonValueKind.Number:
                     _position = value.GetDouble();
+                    // 弹幕覆盖层锚点：用新上报位置直接重锚（和 macOS handlePosition 同构）。
+                    // seek / 快进 / 进度条拖拽后上报值会跳，折进旧锚点的外推会让弹幕
+                    // 时间停在旧位置只按墙钟慢走，与视频永久错位。
+                    _danmakuSample = DanmakuPositionSample.Now(_position, _paused, _lastSpeed);
+                    DanmakuOverlay.Sample = _danmakuSample;
+                    DanmakuOverlay.Refresh();
                     // 首帧判定看播放位置有没有真的往前走：慢网络下 mpv 会先报续播点
                     // （或者 0），但一帧都还没出来，这时收黑底就会透出桌面。
                     if (!_ready && !OpeningHold && _position > _openingBase + 0.5)
@@ -2441,6 +2447,10 @@ public partial class PlayWindow : Window
 
                 case "pause" when value.ValueKind is JsonValueKind.True or JsonValueKind.False:
                     _paused = value.GetBoolean();
+                    // 弹幕锚点跟着暂停 / 恢复重采样：冻结在当前媒体时间，恢复时不回跳。
+                    _danmakuSample = _danmakuSample.Restamp(_paused, null);
+                    DanmakuOverlay.Sample = _danmakuSample;
+                    DanmakuOverlay.Refresh();
                     PlayPauseGlyph.Text = _paused ? "\uE768" : "\uE769";
                     TraktPauseOrResume(_paused);
                     RefreshSleepBlocker();
@@ -2476,6 +2486,10 @@ public partial class PlayWindow : Window
                 case "speed" when value.ValueKind == JsonValueKind.Number:
                     _lastSpeed = value.GetDouble();
                     _speed = _lastSpeed;
+                    // 倍速变化重采样：外推按新倍速走。
+                    _danmakuSample = _danmakuSample.Restamp(null, _lastSpeed);
+                    DanmakuOverlay.Sample = _danmakuSample;
+                    DanmakuOverlay.Refresh();
                     SpeedGlyph.Text = $"{_lastSpeed:0.##}×";
                     break;
 
@@ -2888,23 +2902,7 @@ public partial class PlayWindow : Window
             }
         }
 
-        // 弹幕 ASS 只走 secondary-sid，不进字幕菜单。
-        MpvTrack? danmaku = null;
-        if (_danmakuFile is not null)
-        {
-            danmaku = subtitles.FirstOrDefault(t => IsDanmakuFile(t.ExternalFilename));
-            if (danmaku is not null)
-            {
-                subtitles.Remove(danmaku);
-            }
-            else
-            {
-                // 旧弹幕轨已被 sub-remove（关弹幕 / 换区域）：记着的 id 成了幽灵，
-                // 清掉，别让后续绑定又命中它。
-                _danmakuTrackId = -1;
-            }
-        }
-
+        // 弹幕走 UI 覆盖层，不再挂 mpv 字幕轨：字幕菜单里不会出现弹幕。
         _subtitleTracks.AddRange(subtitles);
 
         // 主字幕以 `sid` 为准；`track-list` 的 `selected` 在双字幕时会把辅字幕也算进来。
@@ -2927,38 +2925,6 @@ public partial class PlayWindow : Window
             _loggedSubtitle = chosen.Id;
             Trace.Write($"subtitle selected id={chosen.Id} lang={chosen.Language} " +
                         $"title={chosen.Title}");
-        }
-
-        // 刚 sub-add 进来的弹幕：绑定成第二字幕，别抢主字幕。
-        // 辅字幕开着时让位——它先占了 secondary-sid（后开的赢）。
-        if (danmaku is not null)
-        {
-            _danmakuTrackId = danmaku.Id;
-            if (!DanmakuOn)
-            {
-                // 关弹幕早于 track-list 回报时，RemoveDanmakuTrack 还没拿到 id；
-                // 这里补删幽灵轨，别让它留在 mpv / 字幕菜单里。
-                _ipc?.Command("sub-remove", danmaku.Id);
-                _danmakuTrackId = -1;
-            }
-            else if (_secondarySubtitleId >= 0)
-            {
-                Trace.Write("danmaku skipped: secondary subtitle holds the slot");
-            }
-            else if (DanmakuOn && danmaku.Id != _danmakuBoundTrack)
-            {
-                _danmakuBoundTrack = danmaku.Id;
-                // 换集后 mpv 的选项还留着上一集的辅字幕样式（字号 / 位置 /
-                // override=scale），挂弹幕前先还原，否则弹幕会跟着变小。
-                ResetSecondarySubtitleStyle();
-                _ipc?.Command("set_property", "secondary-sid", danmaku.Id);
-                if (_sidBeforeDanmaku == 0)
-                {
-                    _ipc?.Command("set_property", "sid", "no");
-                }
-
-                Trace.Write($"danmaku bound secondary id={danmaku.Id} primary={_sidBeforeDanmaku}");
-            }
         }
 
         // 外挂轨的语言 / 标题是壳补的：记一行方便回归（菜单标签由同一份数据得出）。
@@ -3264,7 +3230,7 @@ public partial class PlayWindow : Window
             return;
         }
 
-        SelectSecondarySubtitle(match.Id, record: false, quiet: true);
+        SelectSecondarySubtitle(match.Id, record: false);
         Trace.Write($"secondary restored id={match.Id} lang={pref.Language ?? "-"} " +
                     $"title={pref.Title ?? "-"}");
     }
@@ -4153,13 +4119,6 @@ public partial class PlayWindow : Window
             _ipc?.Command("set_property", name, value);
         }
 
-        // 弹幕占着第二字幕槽时不要推 secondary：它被 ResetSecondarySubtitleStyle
-        // 还原成 1 / 100 才不会被缩小，等辅字幕重新选上时再按设置摆好。
-        if (DanmakuOn && _danmakuBoundTrack > 0)
-        {
-            return;
-        }
-
         foreach (var (name, value) in style.SecondaryOptions())
         {
             _ipc?.Command("set_property", name, value);
@@ -4464,12 +4423,10 @@ public partial class PlayWindow : Window
 
     /// <summary>
     /// 选辅字幕（双语）：<paramref name="id"/> &lt; 0 = 关闭。
-    /// 弹幕和辅字幕共用 mpv 的 `secondary-sid` 槽，后开的赢——
-    /// 开辅字幕会关掉弹幕，开弹幕会关掉辅字幕，都弹提示说明原因。
-    /// <paramref name="record"/> = false 用于主字幕让位 / 起播恢复：别把程序性动作记成用户关闭；
-    /// <paramref name="quiet"/> = true 用于起播恢复：别弹让位提示。
+    /// 弹幕走 UI 覆盖层，不再占 mpv 字幕槽：辅字幕和弹幕互不影响。
+    /// <paramref name="record"/> = false 用于主字幕让位 / 起播恢复：别把程序性动作记成用户关闭。
     /// </summary>
-    private void SelectSecondarySubtitle(int id, bool record = true, bool quiet = false)
+    private void SelectSecondarySubtitle(int id, bool record = true)
     {
         // 同一轨当辅字幕没意义（同一句话叠两层）。
         if (id >= 0 && id == _primarySubtitleId)
@@ -4485,17 +4442,8 @@ public partial class PlayWindow : Window
             }
 
             _secondarySubtitleId = -1;
-            // 弹幕开着的话，关辅字幕不该顺手把弹幕也关掉——重新挂回弹幕轨。
-            if (DanmakuOn && _danmakuBoundTrack > 0)
-            {
-                _ipc?.Command("set_property", "secondary-sid", _danmakuBoundTrack);
-                ResetSecondarySubtitleStyle();
-            }
-            else
-            {
-                _ipc?.Command("set_property", "secondary-sid", "no");
-                ResetSecondarySubtitleStyle();
-            }
+            _ipc?.Command("set_property", "secondary-sid", "no");
+            ResetSecondarySubtitleStyle();
             return;
         }
 
@@ -4510,17 +4458,7 @@ public partial class PlayWindow : Window
             }
         }
 
-        // 后开的赢：辅字幕要占 `secondary-sid`，弹幕先让位。
-        if (DanmakuOn)
-        {
-            // 自动恢复不算用户关弹幕，只改本集开关。
-            SetDanmaku(false);
-            if (!quiet)
-            {
-                ShowToast("弹幕已关闭：辅字幕要占用同一条字幕槽");
-            }
-        }
-
+        // 弹幕走 UI 覆盖层，不再占 `secondary-sid`：辅字幕和弹幕互不影响。
         _secondarySubtitleId = id;
         // 内嵌 ASS / PGS 只在 override 不是 no 时才吃 scale / pos；
         // SRT 转出来的 ASS 本来就强制覆盖，改这个不影响。
@@ -5059,7 +4997,7 @@ public partial class PlayWindow : Window
 
     // —— 画面比例 / 定时关闭 / 片头片尾 / 弹幕 / 在线字幕 ——
 
-    private bool DanmakuActive => DanmakuOn && _danmakuFile is not null;
+    private bool DanmakuActive => DanmakuOn && _danmakuPlan is not null;
 
     /// <summary>标记按剧记；电影没有剧名，就用条目 id（只对这部片生效）。</summary>
     private void ResetMarkerKey()
@@ -5092,6 +5030,9 @@ public partial class PlayWindow : Window
 
         _videoAspect = aspect;
         _fitApplied = false;
+        // 弹幕覆盖层按视频比例算内容矩形（黑边 / 裁切）。
+        DanmakuOverlay.VideoAspect = _videoAspect;
+        DanmakuOverlay.Refresh();
         FitWindowToVideo();
     }
 
@@ -5168,6 +5109,9 @@ public partial class PlayWindow : Window
         _ipc.Command("set_property", "panscan", panscan);
         // video-aspect-override 是逐文件的，换集后要重新套一次。
         _ipc.Command("set_property", "video-aspect-override", aspectOverride);
+        // 弹幕覆盖层按同一个比例算内容矩形。
+        DanmakuOverlay.Aspect = _aspect;
+        DanmakuOverlay.Refresh();
         Trace.Write($"aspect {_aspect.Key()} keep={keepAspect} panscan={panscan:0.00} " +
                     $"override={aspectOverride}");
     }
@@ -5449,46 +5393,21 @@ public partial class PlayWindow : Window
         return episode?.Absolute is > 0 ? episode.Absolute : null;
     }
 
-    private static bool IsDanmakuFile(string? filename) =>
-        filename is not null &&
-        filename.Contains("DVPlayer-danmaku", StringComparison.OrdinalIgnoreCase);
-
     /// <summary>
     /// 开关本集弹幕：只影响这次播放，不写设置页总开关。
-    /// 再次打开时优先用内存里的原弹幕重挂，不重新联网。
+    /// 再次打开时优先用内存里的原弹幕重排，不重新联网。
     /// </summary>
     private void SetDanmaku(bool enabled)
     {
         _danmakuEnabled = enabled;
 
-        // 让位时弹的是「辅字幕已关闭…」，别再被常规提示盖掉。
-        var yielded = false;
-
         if (DanmakuOn)
         {
             Trace.Write("danmaku enabled");
-            // 后开的赢：弹幕要占 `secondary-sid`，辅字幕先让位。
-            if (_secondarySubtitleId >= 0)
+            if (_danmakuEpisodeId > 0 &&
+                _danmakuCommentsCache.TryGetValue(_danmakuEpisodeId, out var cached))
             {
-                _secondarySubtitleId = -1;
-                // 真正把槽位让出来，否则弹幕轨挂上去之前辅字幕还显示着。
-                _ipc?.Command("set_property", "secondary-sid", "no");
-                ShowToast("辅字幕已关闭：弹幕要占用同一条字幕槽");
-                yielded = true;
-            }
-            // 弹幕 ASS 要占这个槽：辅字幕留下的字号 / 位置 / scale 覆盖要还原，
-            // 否则弹幕会一起被缩小。
-            ResetSecondarySubtitleStyle();
-            if (_danmakuTrackId > 0)
-            {
-                // 这一集之前已经加过弹幕轨，直接挂回第二字幕。
-                _danmakuBoundTrack = _danmakuTrackId;
-                _ipc?.Command("set_property", "secondary-sid", _danmakuTrackId);
-            }
-            else if (_danmakuEpisodeId > 0 &&
-                     _danmakuCommentsCache.TryGetValue(_danmakuEpisodeId, out var cached))
-            {
-                // 关掉时把轨移除了，再开用内存里的原弹幕按当前区域重生成，不再联网。
+                // 关掉时排版已撤，再开用内存里的原弹幕按当前设置重排，不再联网。
                 _ = ReloadDanmakuAsync(cached);
             }
             else
@@ -5502,23 +5421,12 @@ public partial class PlayWindow : Window
             _danmakuCts?.Cancel();
             _danmakuReloadCts?.Cancel();
             _danmakuReloadTimer.Stop();
-
-            // 开弹幕时辅字幕已经被关掉了（后开的赢），这里只需要清空槽位。
-            _ipc?.Command("set_property", "secondary-sid", "no");
-            // 顺手移除旧轨：同集不累积轨道，再开时从缓存按当前区域重新挂。
-            RemoveDanmakuTrack();
-
-            // 加弹幕时把主字幕可能的「未选」状态改过，关掉时按记下的值还原。
-            if (_sidBeforeDanmaku > 0)
-            {
-                _ipc?.Command("set_property", "sid", _sidBeforeDanmaku);
-            }
+            // 覆盖层是纯 UI：关掉就把排版撤了，mpv 那边没有要拆的轨。
+            _danmakuPlan = null;
+            DanmakuOverlay.Refresh();
         }
 
-        if (!yielded)
-        {
-            ShowToast(DanmakuOn ? "弹幕：开" : "弹幕：关");
-        }
+        ShowToast(DanmakuOn ? "弹幕：开" : "弹幕：关");
         UpdateChips();
         SyncDanmakuButton();
         RefreshDanmakuPanel();
@@ -5533,24 +5441,15 @@ public partial class PlayWindow : Window
             _danmakuCts?.Cancel();
             _danmakuReloadCts?.Cancel();
             _danmakuReloadTimer.Stop();
-            _ipc?.Command("set_property", "secondary-sid", "no");
-            RemoveDanmakuTrack();
+            _danmakuPlan = null;
+            DanmakuOverlay.Refresh();
             SetDanmakuStatus(null);
             DanmakuPanel.Visibility = Visibility.Collapsed;
-            if (_sidBeforeDanmaku > 0)
-            {
-                _ipc?.Command("set_property", "sid", _sidBeforeDanmaku);
-            }
         }
         else if (_danmakuEnabled)
         {
-            if (_danmakuTrackId > 0)
-            {
-                _danmakuBoundTrack = _danmakuTrackId;
-                _ipc?.Command("set_property", "secondary-sid", _danmakuTrackId);
-            }
-            else if (_danmakuEpisodeId > 0 &&
-                     _danmakuCommentsCache.TryGetValue(_danmakuEpisodeId, out var cached))
+            if (_danmakuEpisodeId > 0 &&
+                _danmakuCommentsCache.TryGetValue(_danmakuEpisodeId, out var cached))
             {
                 _ = ReloadDanmakuAsync(cached);
             }
@@ -5907,17 +5806,17 @@ public partial class PlayWindow : Window
                 _danmakuCommentsCache.Remove(_danmakuCommentsCache.Keys.First());
             }
 
-            // ASS 生成 + 写盘丢到线程池：上千条排序 / 分道 / 格式化不该卡 UI。
+            // 排版丢到线程池：上千条排序 / 分道不该卡 UI。
             var layout = _danmakuSettings;
-            var path = await Task.Run(
-                    () => DanmakuAss.Write(comments, episodeId, layout))
+            var plan = await Task.Run(
+                    () => DanmakuAss.Plan(comments, layout))
                 .ConfigureAwait(true);
             if (cts.IsCancellationRequested || _closed || _itemId != item)
             {
                 return;
             }
 
-            AttachDanmaku(path, comments.Count);
+            AttachDanmaku(plan, comments.Count);
 
             Trace.Write($"danmaku loaded {comments.Count} item={item} " +
                         $"episodeId={episodeId} area={layout.AreaPercent} " +
@@ -6040,47 +5939,24 @@ public partial class PlayWindow : Window
         return colon >= 0 ? id[(colon + 1)..] : id;
     }
 
-    /// <summary>首次挂弹幕：记下主字幕槽位，再让 track-list 回调去绑定 secondary-sid。</summary>
-    private void AttachDanmaku(string path, int count)
+    /// <summary>首次挂弹幕：把排版交给覆盖层，下一帧就画。</summary>
+    private void AttachDanmaku(DanmakuPlan plan, int count)
     {
-        _danmakuFile = path.Replace('\\', '/');
+        _danmakuPlan = plan;
         _danmakuCount = count;
-        _danmakuTrackId = -1;
-        _danmakuBoundTrack = -1;
-        _sidBeforeDanmaku = _primarySubtitleId > 0 ? _primarySubtitleId : 0;
-
-        // auto：别抢主字幕；加完 track-list 会推一次，ParseTracks 里挂 secondary-sid。
-        _ipc?.Command("sub-add", _danmakuFile, "auto");
+        DanmakuOverlay.Plan = plan;
+        DanmakuOverlay.Refresh();
+        Trace.Write($"danmaku attached events={plan.Events.Count}");
     }
 
-    /// <summary>移除当前弹幕轨，清掉记着的 id（关弹幕 / 换区域前都走这里）。</summary>
-    private void RemoveDanmakuTrack()
+    /// <summary>区域变了：覆盖层直接换排版。</summary>
+    private void SwapDanmakuTrack(DanmakuPlan plan)
     {
-        if (_danmakuTrackId > 0)
-        {
-            _ipc?.Command("sub-remove", _danmakuTrackId);
-        }
+        _danmakuPlan = plan;
+        DanmakuOverlay.Plan = plan;
+        DanmakuOverlay.Refresh();
 
-        _danmakuTrackId = -1;
-        _danmakuBoundTrack = -1;
-    }
-
-    /// <summary>区域变了：先移除旧轨再挂新轨，避免同集轨道累积 / 绑定到旧轨。</summary>
-    private void SwapDanmakuTrack(string path)
-    {
-        if (_ipc is null)
-        {
-            return;
-        }
-
-        // 让开槽位：移除轨时 mpv 会推 track-list，ParseTracks 不再重新绑旧轨。
-        _ipc.Command("set_property", "secondary-sid", "no");
-        RemoveDanmakuTrack();
-
-        _danmakuFile = path.Replace('\\', '/');
-        _ipc.Command("sub-add", _danmakuFile, "auto");
-
-        Trace.Write($"danmaku reloaded file={_danmakuFile}");
+        Trace.Write($"danmaku reloaded events={plan.Events.Count}");
         UpdateChips();
     }
 
@@ -6103,15 +5979,15 @@ public partial class PlayWindow : Window
         var layout = _danmakuSettings;
         try
         {
-            var path = await Task.Run(
-                () => DanmakuAss.Write(comments, episodeId, layout), cts.Token)
+            var plan = await Task.Run(
+                () => DanmakuAss.Plan(comments, layout), cts.Token)
                 .ConfigureAwait(true);
             if (cts.IsCancellationRequested || _closed || _itemId != item || !DanmakuOn)
             {
                 return;
             }
 
-            SwapDanmakuTrack(path);
+            SwapDanmakuTrack(plan);
         }
         catch (OperationCanceledException)
         {
@@ -6580,14 +6456,14 @@ public partial class PlayWindow : Window
             _danmakuImported = false;
             _danmakuCommentsCache[result.EpisodeId] = comments;
             var layout = _danmakuSettings;
-            var path = await Task.Run(
-                () => DanmakuAss.Write(comments, result.EpisodeId, layout)).ConfigureAwait(true);
+            var plan = await Task.Run(
+                () => DanmakuAss.Plan(comments, layout)).ConfigureAwait(true);
             if (cts.IsCancellationRequested || _closed)
             {
                 return;
             }
 
-            AttachDanmaku(path, comments.Count);
+            AttachDanmaku(plan, comments.Count);
             SyncDanmakuButton();
             SetDanmakuStatus($"弹幕 {comments.Count}");
             if (_danmakuSettings.SaveHistory)
@@ -6649,8 +6525,8 @@ public partial class PlayWindow : Window
             _danmakuImported = true;
             _danmakuCommentsCache[0] = comments;
             var layout = _danmakuSettings;
-            var path = await Task.Run(() => DanmakuAss.Write(comments, 0, layout));
-            AttachDanmaku(path, comments.Count);
+            var plan = await Task.Run(() => DanmakuAss.Plan(comments, layout));
+            AttachDanmaku(plan, comments.Count);
             SetDanmakuStatus($"导入 {comments.Count} 条");
             UpdateChips();
             RefreshDanmakuPanel();
@@ -6898,10 +6774,6 @@ public partial class PlayWindow : Window
             }
 
             _ipc?.Command("sub-add", path.Replace('\\', '/'), "select");
-            if (DanmakuActive && _danmakuTrackId > 0 && _secondarySubtitleId < 0)
-            {
-                _ipc?.Command("set_property", "secondary-sid", _danmakuTrackId);
-            }
 
             ShowToast($"字幕已加载：{result.LanguageLabel}");
             Trace.Write($"subtitles applied {result.LanguageLabel} {Path.GetFileName(path)}");
@@ -7170,13 +7042,12 @@ public partial class PlayWindow : Window
         _mediaInfoLoaded = false;
         _sinceReport = 0;
         _pendingIntroSkip = null;
-        _danmakuFile = null;
+        _danmakuPlan = null;
+        _danmakuSample = default;
         _danmakuCount = 0;
         // 切到下一集：本集开关恢复为开，实际显示仍看设置页总开关。
         _danmakuEnabled = true;
         SyncDanmakuButton();
-        _danmakuBoundTrack = -1;
-        _danmakuTrackId = -1;
         _danmakuEpisodeId = 0;
         // 上一集导入的本地弹幕只属于那一集：清掉导入标记和哨兵缓存条目（键 0），
         // 否则新集的自动加载短路（_danmakuImported && cache[_danmakuEpisodeId]）
@@ -7186,9 +7057,6 @@ public partial class PlayWindow : Window
         _danmakuCommentsCache.Remove(0);
         _danmakuReloadTimer.Stop();
         _danmakuReloadCts?.Cancel();
-        // 上一集弹幕记下的主字幕 id 对新集无效；否则自动恢复辅字幕让弹幕让位时，
-        // SetDanmaku(false) 会把旧 id 写回 sid，顶掉刚按偏好恢复的主字幕。
-        _sidBeforeDanmaku = 0;
         _secondarySubtitleId = -1;
         _primarySubtitleId = -1;
         _danmakuCts?.Cancel();
@@ -8851,7 +8719,7 @@ public partial class PlayWindow : Window
         }
 
         // 巡检只验界面与让位，不写进「按影片」偏好。
-        SelectSecondarySubtitle(candidate.Id, record: false, quiet: true);
+        SelectSecondarySubtitle(candidate.Id, record: false);
         UpdateChips();
         return $"bilingual primary={_primarySubtitleId} secondary={_secondarySubtitleId} " +
                $"tracks={_subtitleTracks.Count}";
@@ -8945,7 +8813,7 @@ public partial class PlayWindow : Window
     {
         var intro = _markers.IntroEnd is { } i ? ((int)i).ToString() : "-";
         var outro = _markers.OutroStart is { } o ? ((int)o).ToString() : "-";
-        var danmaku = DanmakuActive ? _danmakuFile! : "-";
+        var danmaku = DanmakuActive ? $"覆盖层 {_danmakuPlan!.Events.Count} 条" : "-";
         return $"aspect={_aspect.Key()} intro={intro} outro={outro} " +
                $"sleep={SleepLabel() ?? "-"} danmaku={danmaku} " +
                $"outroPrompt={SkipOutroButton.Visibility} pos={(int)_position} " +
@@ -9220,8 +9088,7 @@ public partial class PlayWindow : Window
         var fromJson = DanmakuParser.Parse(json);
         var comments = fromXml.Concat(fromJson).ToList();
         var ass = DanmakuAss.Build(comments, new DanmakuSettings { AreaPercent = 100 });
-        var path = DanmakuAss.Write(comments, 999999,
-            new DanmakuSettings { AreaPercent = 100 });
+        var plan = DanmakuAss.Plan(comments, new DanmakuSettings { AreaPercent = 100 });
 
         // 区域只管可用高度：25% 区域下字号仍是基准 50，不再被缩成 24。
         var area25 = DanmakuAss.Build(comments, new DanmakuSettings { AreaPercent = 25 });
@@ -9319,6 +9186,23 @@ public partial class PlayWindow : Window
                         displayAss.Contains("留下", StringComparison.Ordinal) &&
                         displayAss.Contains("0:00:05", StringComparison.Ordinal);
 
+        // 覆盖层排版与 ASS 调试输出必须同源：事件数一致。
+        var planOk = plan.Events.Count == ass.Split("Dialogue:").Length - 1 &&
+                     plan.Events.Count > 0 &&
+                     plan.Events.All(e => e.Size >= 20 && e.Size <= 100);
+
+        // 插值口径（与 macOS / Android 同测试）：夹零 / 封顶 / 倍速。
+        var interpOk = DanmakuInterpolation.ElapsedMs(1000, 999.5, 1) == 0 &&
+                       Math.Abs(DanmakuInterpolation.ElapsedMs(1000, 1200, 1) - 200) < 0.001 &&
+                       DanmakuInterpolation.ElapsedMs(1000, 6000, 1) == 400 &&
+                       Math.Abs(DanmakuInterpolation.ElapsedMs(1000, 1200, 2) - 400) < 0.001;
+
+        // 内容矩形：4:3 窗口放 16:9 视频，上下留黑边。
+        var letterRect = DanmakuRect.Content(1440, 1080, PlayerAspect.Fit, 16.0 / 9.0);
+        var rectOk = Math.Abs(letterRect.Width - 1440) < 0.001 &&
+                     Math.Abs(letterRect.Height - 810) < 1 &&
+                     Math.Abs(letterRect.OffsetY - 135) < 1;
+
         var valid = fromXml.Count == 3 &&
                     fromJson.Count == 3 &&
                     ass.Contains("Dialogue:", StringComparison.Ordinal) &&
@@ -9340,7 +9224,9 @@ public partial class PlayWindow : Window
                     seasonNameOnly is null &&
                     mixedPool?.EpisodeId == 180050057 &&
                     zheS2?.EpisodeId == 180050057 &&
-                    File.Exists(path);
+                    planOk &&
+                    interpOk &&
+                    rectOk;
 
         Trace.Write($"danmaku self-test xml={fromXml.Count} json={fromJson.Count} " +
                     $"valid={valid} slow={slowDuration:0.0}s fast={fastDuration:0.0}s " +
@@ -9350,7 +9236,7 @@ public partial class PlayWindow : Window
                     $"/abs:{zheS2?.EpisodeId}/mixed:{mixedPool?.EpisodeId}" +
                     $"/wrongSeason:{(s3WrongSeason is null ? "null" : s3WrongSeason.EpisodeId.ToString())}" +
                     $"/seasonOnly:{(seasonNameOnly is null ? "null" : seasonNameOnly.EpisodeId.ToString())}" +
-                    $" file={path}");
+                    $" plan={plan.Events.Count}");
     }
 
     /// <summary>
