@@ -285,7 +285,7 @@ DvPlayer.exe --screenshot D:\dvplayer\tmp\ui
 > ```
 >
 > 播放页现在是两个窗口：视频在 `PlayerSurfaceWindow`（黑窗），控制条是
-> `PlayWindow`（透明浮层，Owner 是视频窗）。`RenderTargetBitmap` 只截得到浮层，
+> `PlayWindow`（透明浮层，宿主窗口是视频窗）。`RenderTargetBitmap` 只截得到浮层，
 > 所以巡检会额外从桌面 BitBlt 几张：`desktop-open.png`（刚打开，控制条该在）、
 > `desktop-early.png`、`desktop.png`（主窗口拿回前台之后）、`desktop-input.png`。
 > 桌面抓图要求进程在 Session 2 里跑。

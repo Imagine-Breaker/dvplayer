@@ -65,12 +65,11 @@
   媒体信息（视频、每条音轨、每条字幕各一张卡，横向排开）、
   文件信息（放在媒体信息之后；电影 / 单集显示文件大小、添加日期和完整文件路径，
   剧集 / 季的「位置」是目录，大小 / 日期不显示；路径可选中复制）
-- 集卡交互（item 177，Owner 定稿）：**单击 = 选中**（强调色描边、集号变色；
+- 集卡交互：**单击 = 选中**（强调色描边、集号变色；
   媒体信息 / 顶部时长口径 / 音轨字幕偏好都跟着选中集走），**双击 = 播放该集**，
   单击不再起播。第一次点击立即生效，不等双击窗口；已选中的集在 0.45s
   （`doubleClickWindow`，略宽于系统双击间隔）内再点一次才起播，三连击只播一次。
-- 顶部「播放」按钮跟随选中集（2026-12-11 Owner 真机反馈，item 177 后续；
-  Windows / Android 早已如此，mac 此前是离群端）：文案集号、续播时间、点击
+- 顶部「播放」按钮跟随选中集（Windows / Android 早已如此，mac 此前是离群端）：文案集号、续播时间、点击
   目标都取选中集（`pillEpisode`），未选中 / 失效时兜底续播集 ?: 第 1 集（与
   `ensureSelectedEpisode` 同口径）。时间后缀是选中集**自己的**续播位置：取
   该集 bundle 时写进 `resumeCache`（和 Windows `_resumeCache` 同源），≥5 秒
@@ -644,7 +643,7 @@ mpv 自己的日志**总是**写在 `NSTemporaryDirectory()/dvplayer-mpv-<时间
   「看完不画进度条 / 不续播」同一阈值；duration 缺失时核心给 `progress = 0`，
   不算已看。详情页集卡角标（`DetailPage`）和播放窗选集
   （`PlayerEpisode.watched`，`init(item:)` 算好）用同一条；原盘标题没有这个
-  概念，不画。Android 详情页本轮不动（Owner 接受不一致）。回归：
+  概念，不画。Android 详情页暂不动（不一致可接受）。回归：
   `DVPLAYER_PLAY_RECORD=1 DVPLAYER_PLAY_UI=episodes,episode:5,wait:8
   DVPLAYER_PLAY_SHOT=…`（`runPlayerUI` 会 await 动作落地再截图），截图里已看的
   行带角标，日志有 `[PlayTest] episode pick` 和其后 `[Play] open / load …`
@@ -681,10 +680,7 @@ mpv 自己的日志**总是**写在 `NSTemporaryDirectory()/dvplayer-mpv-<时间
    假全屏的手感。
 3. **HDR 真屏验收**（需要 HDR 显示器）：这台机器是 SDR 屏，只能验 `video-params`
    与渲染链路，真正的 PQ 输出要在 HDR 显示器上看一次。
-4. ~~音频输出 / 直通 / HDR 开关~~ **已完成**（2026-11-21，与 Windows B13 对齐）：
-   「更多 → 音频输出」列设备、两个开关切 `audio-spdif` / `target-colorspace-hint`，
-   落 `settings.json`；真机听感与 HDR 真屏仍待设备（§5 第 3 项）。
-5. **签名、公证与自动更新**：`.app` 仍未签名 / 公证；更新只做到「查 GitHub
+4. **签名、公证与自动更新**：`.app` 仍未签名 / 公证；更新只做到「查 GitHub
    Releases + 打开下载页」，没有 Sparkle 那种静默下载安装。
 
 ## 6. 已完成项

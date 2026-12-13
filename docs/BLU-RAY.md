@@ -525,7 +525,7 @@ GPL 的 libdvdread / libdvdnav，`-Ddvdnav=enabled` 在非 GPL 构建里直接�
 ## 5.6 解开的蓝光目录（BDMV，两端）
 
 把原盘直接解开（`BDMV/`、`CERTIFICATE/` 放在一个目录里）也能当原盘播，
-不用先打回 ISO：
+不用先打包成 ISO：
 
 - **认盘**：目录里有 `BDMV/index.bdmv` 或 `BDMV/MovieObject.bdmv` 就是一张盘；
   目录自己叫 `BDMV` 时上跳到父目录（用户直接把 `BDMV` 加进源也一样）。

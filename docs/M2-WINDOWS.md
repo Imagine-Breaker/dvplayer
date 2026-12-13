@@ -194,7 +194,7 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   播放记录进度 `progress >= 0.995`（和历史「看完不画进度条 / 不续播」同一阈值；
   duration 缺失时核心给 `progress = 0`，不算已看）。`PlayEpisode.Watched` 由
   `Playlists`（续播）和详情页 `BuildPlaylist`（EpisodeTile.IsWatched）带进播放窗；
-  原盘标题没有这个概念，不画。Android 详情页本轮不动（Owner 接受不一致）。
+  原盘标题没有这个概念，不画。Android 详情页暂不动（不一致可接受）。
   回归：`--play-record <序号> --play-wait 12`，看 `play-record-episodes.png`
   里对应行的绿色「已看」角标。
 - **打开 / 切集遮罩**：`PlayWindow` 的 `OpeningCover` 一直是不透明黑，首帧判定看

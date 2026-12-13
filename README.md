@@ -12,8 +12,9 @@
 
 当前阶段：**M2 — 桌面端持续迭代**：macOS / Windows 已发布 0.1.9，浏览、播放、每日推荐、
 Trakt、更新检查都已可用，外观支持浅色 / 深色 / 主题色；本地源支持多目录与 BDMV
-目录原盘。剩 12.x 真机、Plex 适配器，以及需要 HDR 屏 / AVR 的目视与听感验收；Android / TV 进行中。底层能力见 [docs/M0.md](docs/M0.md)，
-进度与剩余工作见 [docs/PLAN.md](docs/PLAN.md) §4–§5、[docs/M1.md](docs/M1.md)。
+目录原盘。Android 手机端已出侧载版（0.1.7，见 [docs/M2-ANDROID.md](docs/M2-ANDROID.md)），
+TV 端进行中。剩 12.x 真机、Plex 适配器，以及需要 HDR 屏 / AVR 的目视与听感验收。
+底层能力核过的历史注记见 [docs/M0.md](docs/M0.md)，进度见 [docs/PLAN.md](docs/PLAN.md)。
 
 ## 能力现状
 

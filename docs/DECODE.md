@@ -160,11 +160,12 @@ sh scripts/windows/wssh.sh 'schtasks /run /tn decode-render'  # C：渲染吞吐
 scp -i ~/.ssh/dvplayer_win -r wucl@<测试机-ip>:D:/dvplayer/out/decode3 out/
 ```
 
-## 8. Android / TV（未验证）
+## 8. Android / TV（路由口径）
 
-> 2026-11-25。这一节是规划口径，不是实测结果；M2 的 A1 spike 与 A5 / A6 会逐格填。
 > Android 是双内核（mpv 默认 + Media3 第二，见
 > [ADR-0014](adr/0014-android-dual-engine.md)），所以每格分两条路径记。
+> 实测记录见 [M2-ANDROID.md](M2-ANDROID.md)：格式矩阵 §4、HDR 输出 §7.3、
+> DV §7.4、真机设备 §8。
 
 | 能力 | mpv 路径 | Media3 路径 | 默认 |
 | --- | --- | --- | --- |
@@ -182,6 +183,5 @@ scp -i ~/.ssh/dvplayer_win -r wucl@<测试机-ip>:D:/dvplayer/out/decode3 out/
 | ISO / BDMV | 原生 libbluray | 不支持 | mpv |
 | 4K60 渲染吞吐 | 待测（gpu-next + 整形） | 待测（tunneling） | 按 `DeviceProfile` |
 
-A1 spike 要在目标盒子上回答六件事：4K HDR10 的实际输出与掉帧、DV P8、DV P5 颜色、
-DTS-HD / TrueHD 直通、24p 帧率匹配、后台 / PiP 音频。结果回填到这一节和
-[M2-ANDROID.md](M2-ANDROID.md) 的能力表。
+待设备补验：DV 电视 / TV 盒子上的 P5 / P8 观感、tunneling、HDMI → AVR 直通、
+24p 帧率匹配、后台 / PiP 音频。
