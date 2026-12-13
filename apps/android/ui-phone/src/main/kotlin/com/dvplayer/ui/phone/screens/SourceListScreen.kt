@@ -78,7 +78,9 @@ import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.design.pressScale
 import com.dvplayer.data.DiscoverPrefs
 import com.dvplayer.data.DvRepository
+import com.dvplayer.data.LastPlayedStore
 import com.dvplayer.data.LibraryPrefs
+import com.dvplayer.data.aggregateLastPlayed
 import com.dvplayer.data.LibrarySort
 import com.dvplayer.data.LibraryView
 import com.dvplayer.data.SourceAddress
@@ -138,6 +140,9 @@ fun SourceListScreen(
     // 卡片副标题（当前线路别名）和库统计：先读缓存立即显示，再在后台刷新。
     val context = LocalContext.current
     val cacheDir = remember(context) { context.cacheDir.absolutePath }
+    // 「最后播放」磁盘快照：与库统计同一套 cache-first 思路（统计缓存在核心
+    // stats.rs，这里按源聚合的展示数据缓存在应用侧）。
+    val lastPlayedStore = remember(context) { LastPlayedStore.forContext(context) }
     val scope = rememberCoroutineScope()
     val discover = remember(context) { DiscoverPrefs(context) }
     val syncJson = remember { Json { encodeDefaults = true; explicitNulls = false } }
@@ -256,15 +261,33 @@ fun SourceListScreen(
         sourceCounts = sourceCounts + fresh.filterNotNull()
     }
 
-    // 「最后播放」按源聚合：records() 里该源最新一条的 lastPlayed（核心给的是秒）。
-    // 连接集合一变（首连 / 重连 / 从源首页退回本页）就重拉；没记录的源不放 key，
-    // 卡片整行不显示。核心没就绪时 records() 会抛，吞掉即可——本页不该因此崩。
-    LaunchedEffect(connectedKey) {
+    // 「最后播放」cache-first：首次组合先读磁盘快照立即显示，不等网络；
+    // 连接落定后（首连 / 重连结束 / 从源首页退回本页）再后台刷 records()
+    // 并回写快照。一轮建连 / 重连没结束不刷，避免逐条点亮的过程中反复拉；
+    // 连接状态进 key：轮末 connecting 翻转时这里会重跑，不会漏掉刷新。
+    // 刷新失败（records() 回空表）时合并没有副作用，旧值保留、卡片不清空。
+    LaunchedEffect(Unit) {
+        val snapshot = withContext(Dispatchers.IO) { lastPlayedStore.load() }
+        if (snapshot.isNotEmpty() && lastPlayedBySource.isEmpty()) {
+            lastPlayedBySource = snapshot
+        }
+    }
+    LaunchedEffect(connectedKey, repo.connecting, repo.reconnecting) {
+        if (repo.connecting || repo.reconnecting.isNotEmpty()) return@LaunchedEffect
+        if (repo.configs.isEmpty()) return@LaunchedEffect
         val records = runCatching { repo.records() }.getOrDefault(emptyList())
-        lastPlayedBySource = records
-            .mapNotNull { rec -> rec.lastPlayed?.takeIf { it > 0 }?.let { rec.sourceId to it } }
-            .groupBy { it.first }
-            .mapValues { (_, pairs) -> pairs.maxOf { it.second } * 1000 }
+        val fresh = aggregateLastPlayed(records)
+        val live = repo.configs.mapTo(mutableSetOf()) { it.id }
+        val merged = withContext(Dispatchers.IO) {
+            // 以磁盘快照为底而不是内存状态：内存那份可能还没读到快照。
+            // 这轮没回来的源（失败 / 未连接）不在 fresh 里，旧值照留；
+            // 已删除的源按存活配置剪掉。
+            val base = lastPlayedStore.load()
+            val result = (base + fresh).filterKeys { it in live }
+            lastPlayedStore.save(result)
+            result
+        }
+        lastPlayedBySource = merged
     }
 
     // 排序只在「连接状态 / 打开记录 / 配置」变了之后重算，滚动不重排。
