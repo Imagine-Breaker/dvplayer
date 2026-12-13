@@ -608,7 +608,7 @@
                        Margin="6,0,0,0" />
 
             <Grid x:Name="SeekHost" Grid.Column="4" Margin="8,0" Height="18"
-                  VerticalAlignment="Center">
+                  VerticalAlignment="Center" Background="Transparent">
               <!-- 未观看 / 已缓冲 / 已观看三层，颜色和宽度由 UpdateSeekBars 维护 -->
               <Border x:Name="SeekTrackBar" Height="4" CornerRadius="2"
                       Background="#3DFFFFFF" VerticalAlignment="Center"
@@ -625,6 +625,18 @@
                       IsMoveToPointEnabled="True" VerticalAlignment="Stretch"
                       Thumb.DragStarted="OnSeekDragStarted"
                       Thumb.DragCompleted="OnSeekDragCompleted" />
+
+              <!-- 悬停预览：光标处一条竖线 + 该位置的时间；位置由 UpdateSeekHover 算 -->
+              <Canvas x:Name="SeekHoverLayer" Visibility="Collapsed"
+                      IsHitTestVisible="False" ClipToBounds="False" Panel.ZIndex="2">
+                <Border x:Name="SeekHoverLine" Width="2" Height="18" CornerRadius="1"
+                        Background="#CCFFFFFF" />
+                <Border x:Name="SeekHoverPill" Padding="7,3" CornerRadius="5"
+                        Background="#E6000000" BorderBrush="#33FFFFFF" BorderThickness="1">
+                  <TextBlock x:Name="SeekHoverTime" FontSize="11.5"
+                             Foreground="#F2FFFFFF" />
+                </Border>
+              </Canvas>
             </Grid>
 
             <TextBlock x:Name="DurationText" Grid.Column="5" Text="00:00" FontSize="12.5"
