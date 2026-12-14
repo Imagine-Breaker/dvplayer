@@ -315,7 +315,8 @@ fun PlayerScreen(
     var brightness by remember {
         mutableFloatStateOf(
             runCatching {
-                // 播放页进来时窗口亮度已被拉到 1f（见 PlaybackActivity.onCreate），
+                // 播放页进来时 PlaybackActivity.onCreate 已设好窗口亮度
+                // （用户调整过的会话缓存值，或默认 1f，见 PlaybackBrightnessCache），
                 // 以它为准；没有覆盖时再读系统亮度。
                 val windowValue = activity?.window?.attributes?.screenBrightness ?: -1f
                 if (windowValue >= 0f) {
@@ -560,6 +561,9 @@ fun PlayerScreen(
                             brightness = (baseBrightness - totalY / size.height * 1.1f)
                                 .coerceIn(0.02f, 1f)
                             applyBrightness(brightness)
+                            // 会话缓存（进程级内存，不落盘）：本进程内再进播放页
+                            // 沿用这个调整值；退出播放页 / 换集都不清。
+                            PlaybackBrightnessCache.rememberUserAdjustment(brightness)
                             levelOsd = "亮度 ${(brightness * 100).roundToInt()}%"
                             levelOsdTick++
                         }

@@ -65,6 +65,7 @@ import com.dvplayer.ui.phone.cast.CastController
 import com.dvplayer.ui.phone.cast.CastSheet
 import com.dvplayer.ui.phone.cast.CastUiState
 import com.dvplayer.ui.phone.cast.CastingScreen
+import com.dvplayer.ui.phone.player.PlaybackBrightnessCache
 import com.dvplayer.ui.phone.player.PlayerDemo
 import com.dvplayer.ui.phone.player.PlayerErrorScreen
 import com.dvplayer.ui.phone.player.PlayerLoadingScreen
@@ -114,7 +115,7 @@ class PlaybackActivity : ComponentActivity() {
 
         /**
          * 窗口亮度覆盖：-1 = 跟随系统（BRIGHTNESS_OVERRIDE_NONE）。
-         * 播放时拉到 1f（100%），退出时还原成这个值。
+         * 起播时设为缓存的调整值或 1f（见 [PlaybackBrightnessCache]），退出时还原成这个值。
          */
         const val BrightnessFollowSystem = -1f
 
@@ -145,9 +146,12 @@ class PlaybackActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         // Compose 的播放页根节点是透明的，黑底由窗口提供，SurfaceView 才能透出来。
         window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
-        // 起播就把屏幕拉到最亮：暗场景 / HDR 在低亮度下观感发灰。
+        // 起播窗口亮度：用户本次进程内调整过就沿用调整值（[PlaybackBrightnessCache]，
+        // 进程级内存、不落盘），没调整过拉到最亮——暗场景 / HDR 在低亮度下观感发灰。
         // 用窗口级覆盖，不改系统设置；退出时还原成跟随系统（见 onDestroy）。
-        window.attributes = window.attributes.apply { screenBrightness = 1f }
+        val startBrightness = PlaybackBrightnessCache.startBrightness
+        window.attributes = window.attributes.apply { screenBrightness = startBrightness }
+        android.util.Log.d(TAG, "起播窗口亮度：$startBrightness")
 
         val mode = intent.getStringExtra("mode").orEmpty()
         val landscape = when (mode) {
@@ -288,7 +292,8 @@ class PlaybackActivity : ComponentActivity() {
         if (isFinishing) {
             PlaybackHolder.close()
         }
-        // 亮度还原成跟随系统，即进入播放页之前的亮度。
+        // 亮度还原成跟随系统，即进入播放页之前的亮度。会话亮度缓存不清：
+        // 本进程内再进播放页仍沿用用户调整过的值（见 PlaybackBrightnessCache）。
         runCatching {
             window.attributes = window.attributes.apply {
                 screenBrightness = BrightnessFollowSystem
