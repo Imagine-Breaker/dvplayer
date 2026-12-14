@@ -185,6 +185,17 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   给顶栏套了个框。`--play <id> --play-start 0 --play-shot <目录>` 看 `play.png`；
   置顶用 `--play <id> --play-pin --play-shot <目录>`，日志应有
   `pin test click1 … topmost=True surface=True`。
+  **图钉关着时，控制条自动隐藏不能把播放窗重新激活，也不能动别人的焦点**：
+  `AnimateChrome(0)` 只在播放窗是前台窗口（`IsActive`）时才 `ParkChromeFocus()`。
+  以前无条件收焦点：更早的版本直接 `Focus()` 窗口，WPF 的 `Window.Focus()`
+  会把窗口激活、提到最前；现在这条路是 `Keyboard.ClearFocus()` + 把焦点停到
+  `Root`，但 `Keyboard.ClearFocus()` 是**全局**的，会连着把主界面 / 设置页输入框
+  的焦点一起清掉。控制条每次显示又都会重置 3 秒隐藏计时器，于是用户点回主界面/
+  设置页后，计时器一到点就走到这里，播放窗抢回前台压在库窗口上——图钉开没开都
+  一样。只有 DvPlayer 自己的窗口会中招：别的程序在前台时会被系统前台锁挡住。
+  回归：图钉关 → 鼠标划过播放窗让控制条出现 → 3 秒内点主界面 → 等 5 秒，主界面
+  应一直是前台（`GetForegroundWindow` 不变），播放窗仍在主界面下面；再在主界面
+  输入框里打字，控制条隐藏时焦点不应丢。
 - **键盘快进**：← / → 各 10 秒，按住 Shift 是 30 秒（和 macOS 一致）。事件用
   `PreviewKeyDown` 挂在窗口上——以前用 `KeyDown`，点过进度条后焦点在 Slider 上，
   左右键会被滑块自己吃掉。回归：`--play <id> --play-keys --play-shot <目录>`，
