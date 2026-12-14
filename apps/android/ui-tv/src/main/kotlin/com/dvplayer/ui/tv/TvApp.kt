@@ -369,7 +369,7 @@ private fun TvNavDrawer(
                     // 应用图标和手机侧同一份（design 模块的 ic_launcher），
                     // 顶栏撤掉后品牌标住抽屉。
                     Image(
-                        painter = painterResource(R.drawable.ic_launcher),
+                        painter = painterResource(R.mipmap.ic_launcher),
                         contentDescription = null,
                         modifier = Modifier.size(26.dp),
                     )

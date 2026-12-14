@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主题图标层（Android 13+）：与 foreground 同形的深色 glyph 剪影，
+     由启动器按主题着色，不带橙底。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#1A1200"
+        android:pathData="M31,37 H61 Q68,37 68,44 V64 Q68,71 61,71 H31 Q24,71 24,64 V44 Q24,37 31,37 Z" />
+    <path
+        android:fillColor="#1A1200"
+        android:pathData="M72.5,54 L84,42.5 L84,65.5 Z" />
+</vector>

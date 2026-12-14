@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 深色摄像机 glyph：圆角矩形机身 + 右侧三角镜头，形状参照旧版 PNG
+     （机身 112×80 圆角 ~15、三角 28×57、整体画布居中）。108dp 画布内整体占
+     x 24–84 / y 37–71，落在 66dp 安全区内且视觉居中（中心 54,54）。
+     深色 #1A1200 为旧版 PNG glyph 采样色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#1A1200"
+        android:pathData="M31,37 H61 Q68,37 68,44 V64 Q68,71 61,71 H31 Q24,71 24,64 V44 Q24,37 31,37 Z" />
+    <path
+        android:fillColor="#1A1200"
+        android:pathData="M72.5,54 L84,42.5 L84,65.5 Z" />
+</vector>

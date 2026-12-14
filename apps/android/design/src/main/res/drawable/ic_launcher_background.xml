@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 满幅橙底：顶/底橙取自旧版 ic_launcher.png 中轴像素采样
+     （顶 #FEC045、底 #F6A204，中点 #FAB125 与线性插值一致），保持品牌一致。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:endColor="#F6A204"
+        android:startColor="#FEC045"
+        android:type="linear" />
+</shape>
