@@ -588,3 +588,61 @@ fun TvConfirmDialog(
         }
     }
 }
+
+/**
+ * 文本输入弹层：标题 + 草稿实时回显 + [TvKeyboard]，OK 逐键输入、
+ * 「完成」键保存（[onSave]），BACK 不保存直接收。
+ *
+ * 与源表单的键盘编辑态同一套惯例（不拉 IME、焦点自动落键盘首键）：
+ * 弹层宽度按键盘三行最宽（数字行 763dp）给到 800dp，键不被裁。
+ * [secret] 只影响回显（• 替代字符），不影响存储；[symbols] 开符号层
+ * （地址 / 代理 / Token 这类要 `. : /` 的字段用）。
+ */
+@Composable
+fun TvInputDialog(
+    title: String,
+    initial: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+    symbols: Boolean = false,
+    secret: Boolean = false,
+    confirmLabel: String = "完成",
+) {
+    val palette = DvTheme.palette
+    var draft by remember { mutableStateOf(initial) }
+    BackHandler(enabled = true) { onDismiss() }
+    DialogShell {
+        Column(Modifier.widthIn(max = 800.dp)) {
+            Text(title, color = palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(12.dp))
+            // 草稿回显：空串给占位保证输入框「在」，secret 显示 •。
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(palette.surfaceAlt, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = when {
+                        draft.isEmpty() -> "在这里输入…"
+                        secret -> "•".repeat(draft.length)
+                        else -> draft
+                    },
+                    color = if (draft.isEmpty()) palette.faint else palette.text,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            TvKeyboard(
+                onType = { draft += it },
+                onBackspace = { draft = draft.dropLast(1) },
+                onClear = { draft = "" },
+                onSearch = { onConfirm(draft) },
+                symbols = symbols,
+                confirmLabel = confirmLabel,
+            )
+        }
+    }
+}

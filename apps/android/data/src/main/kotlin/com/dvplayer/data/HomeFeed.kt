@@ -55,8 +55,15 @@ data class HomeHero(
  *
  * Hero 轮播走另一条管线（[heroes]）：照手机端「候选打散 + 详情补全」，
  * 不直接拿列表前几条。
+ *
+ * [activeSource] 是 TV 手动切源的当前源提供者（[TvSourcePrefs]）：非空时
+ * 只聚合该源（最近添加 / Hero / 继续观看都按它过滤）；返回 null 或 id 已
+ * 不在配置里（源被删）就保持跨源聚合。手机侧不构造 HomeFeed，零影响。
  */
-class HomeFeed(private val repo: DvRepository) {
+class HomeFeed(
+    private val repo: DvRepository,
+    private val activeSource: () -> String? = { null },
+) {
 
     var rows by mutableStateOf<List<HomeRow>>(emptyList())
         private set
@@ -75,7 +82,10 @@ class HomeFeed(private val repo: DvRepository) {
         try {
             val resume = loadResume()
             // 源顺序跟着 connections 的顺序，交错合并也按这个顺序。
+            // 当前源（TV 手动切源）非空时只留它；id 不在配置里（被删）退回全部。
+            val active = resolveActive()
             val sources = repo.connections.filterValues { it.ok }.keys.toList()
+                .let { all -> if (active != null) all.filter { it == active } else all }
             // bySource 被并发 launch 写、又被 publish 读：linkedMapOf 非线程安全，
             // 但交错合并依赖插入顺序，不能换 ConcurrentHashMap（会丢顺序）。当前调用方
             // 都在主线程（单线程调度器）下跑、没有真并发，这里用 synchronized 兜底，
@@ -100,9 +110,11 @@ class HomeFeed(private val repo: DvRepository) {
         }
     }
 
-    /** 没看过、或已经看到尾的不进续播行。 */
-    private suspend fun loadResume(): List<HomeCard> =
-        runCatchingNoCancellation { repo.records() }.getOrDefault(emptyList())
+    /** 没看过、或已经看到尾的不进续播行；当前源非空时只留该源的记录。 */
+    private suspend fun loadResume(): List<HomeCard> {
+        val active = resolveActive()
+        return runCatchingNoCancellation { repo.records() }.getOrDefault(emptyList())
+            .filter { active == null || it.sourceId == active }
             .filter {
                 it.positionSeconds > 0 &&
                     (it.durationSeconds == 0L || it.positionSeconds < it.durationSeconds * 0.97)
@@ -124,6 +136,11 @@ class HomeFeed(private val repo: DvRepository) {
                     remainingSeconds = (r.durationSeconds - r.positionSeconds).coerceAtLeast(0),
                 )
             }
+    }
+
+    /** 当前源 id；配置里已不存在（源被删）时退回 null = 全部源。 */
+    private fun resolveActive(): String? =
+        activeSource()?.takeIf { id -> repo.configs.any { it.id == id } }
 
     private fun recentCard(item: MediaItem) = HomeCard(
         itemId = item.id,
@@ -193,7 +210,10 @@ class HomeFeed(private val repo: DvRepository) {
             .distinctBy { it.id }
             .shuffled()
         if (pool.isEmpty()) {
-            // 没候选（断网 / 源离线 / 全没图）：保留旧状态，没有旧状态界面回退续播。
+            // 当前源显式指定（手动切源）且没带图候选：清空轮播——保留旧状态会把
+            // 上一个源的内容漏进当前源视图；界面回退续播卡 / 空态。
+            // 全部源聚合时没候选按取数失败处理：保留旧状态，没有旧状态界面回退续播。
+            if (resolveActive() != null) heroes = emptyList()
             return
         }
         // 基础卡先发布：首屏不等详情。

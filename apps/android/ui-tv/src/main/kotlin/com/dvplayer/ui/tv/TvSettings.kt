@@ -46,9 +46,11 @@ import com.dvplayer.core.DvCore
 import com.dvplayer.core.SourceConfig
 import com.dvplayer.data.ApkUpdater
 import com.dvplayer.data.AppearancePrefs
+import com.dvplayer.data.DiscoverPrefs
 import com.dvplayer.data.DvRepository
 import com.dvplayer.data.PlaybackPrefs
 import com.dvplayer.data.UpdateChecker
+import com.dvplayer.data.discover.DiscoverApi
 import com.dvplayer.data.sourceState
 import com.dvplayer.data.sourceSubtitle
 import com.dvplayer.design.DvAccentPreset
@@ -65,6 +67,9 @@ import kotlinx.coroutines.withContext
  *
  * - 媒体源：源列表 + 添加 / 编辑 / 重连 / 删除（与源列表页共用
  *   [TvSourceManager] 弹层组，表单在 [TvSourceFormDialog]）；
+ * - 发现：豆瓣 / TMDB 发现页的外部服务配置（TMDB Key / 代理、
+ *   MoviePilot 地址 / Token，同手机侧 DiscoverSettingsCard 的字段），
+ *   输入走 [TvKeyboard] 弹层（[TvInputDialog]）；
  * - 播放：默认内核（只读）、缓存时长、播放缓冲、HDR10+ 切 Media3、播完自动下一集；
  * - 外观：主题色（TV 恒深色，没有主题深浅；自定义色只给「恢复默认」，
  *   RGB 滑块编辑器是手机侧的）；
@@ -79,6 +84,7 @@ fun TvSettingsScreen(
     repo: DvRepository,
     playback: PlaybackPrefs,
     appearance: AppearancePrefs,
+    discoverPrefs: DiscoverPrefs,
 ) {
     val palette = DvTheme.palette
     val context = LocalContext.current
@@ -156,6 +162,8 @@ fun TvSettingsScreen(
     var picker by remember { mutableStateOf<TvPickerState?>(null) }
     // 源管理弹层组（类型 / 表单 / 动作 / 删除确认）与源列表页共用一套。
     val sourceManager = remember { TvSourceManager() }
+    // 「发现」组的输入弹层：当前在编辑哪个字段（null = 没开）。
+    var discoverField by remember { mutableStateOf<TvDiscoverField?>(null) }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -200,6 +208,58 @@ fun TvSettingsScreen(
                             Text("还没有源", color = palette.faint, fontSize = 13.sp)
                         }
                     }
+                }
+            }
+
+            // ---------------------------------------------------------- 发现
+            // 发现页（豆瓣 / TMDB）的外部服务配置，字段同手机侧
+            // DiscoverSettingsCard；TMDB Key 留空就只显示豆瓣。
+            item { TvGroupLabel("发现") }
+            item {
+                TvCardBox {
+                    TvSettingRow(
+                        DvGlyph.Star,
+                        "TMDB API Key",
+                        value = if (discoverPrefs.tmdbConfigured) "已填" else "未填",
+                        hint = "留空就只显示豆瓣热门",
+                        onClick = { discoverField = TvDiscoverField.TmdbKey },
+                    )
+                    TvSettingRow(
+                        DvGlyph.Link,
+                        "TMDB 代理",
+                        value = discoverPrefs.tmdbProxy.ifBlank { "直连" },
+                        hint = "只给 TMDB 用；国内网络连不上 TMDB 时填",
+                        onClick = { discoverField = TvDiscoverField.TmdbProxy },
+                    )
+                    TvSettingRow(
+                        DvGlyph.Play,
+                        "MoviePilot 地址",
+                        value = discoverPrefs.moviePilotUrl.ifBlank { "未填" },
+                        hint = "发现页「添加订阅」推给它",
+                        onClick = { discoverField = TvDiscoverField.PilotUrl },
+                    )
+                    TvSettingRow(
+                        DvGlyph.Check,
+                        "MoviePilot API Token",
+                        value = if (discoverPrefs.pilotConfigured) "已填" else "未填",
+                        hint = "订阅接口 apikey，与地址成对保存",
+                        onClick = { discoverField = TvDiscoverField.PilotToken },
+                    )
+                    TvSettingRow(
+                        DvGlyph.Refresh,
+                        "测试 MoviePilot",
+                        hint = "只读探活，验证地址和 Token",
+                        onClick = {
+                            scope.launch {
+                                val error = DiscoverApi.checkPilot(discoverPrefs)
+                                Toast.makeText(
+                                    context,
+                                    error ?: "连接正常",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                    )
                 }
             }
 
@@ -332,6 +392,27 @@ fun TvSettingsScreen(
     }
     // 源管理：类型弹层 / 添加编辑表单 / 动作菜单 / 删除确认。
     TvSourceManagerDialogs(sourceManager, scope)
+    // 「发现」组字段输入：键盘弹层（与源表单同一套惯例，不拉 IME）。
+    // 保存语义同手机侧：TMDB 两项一起存、MoviePilot 两项一起存。
+    discoverField?.let { field ->
+        TvInputDialog(
+            title = field.title,
+            initial = discoverInitial(field, discoverPrefs),
+            symbols = field.symbols,
+            secret = field.secret,
+            onConfirm = { draft ->
+                when (field) {
+                    TvDiscoverField.TmdbKey -> discoverPrefs.saveTmdb(draft, discoverPrefs.tmdbProxy)
+                    TvDiscoverField.TmdbProxy -> discoverPrefs.saveTmdb(discoverPrefs.tmdbApiKey, draft)
+                    TvDiscoverField.PilotUrl -> discoverPrefs.savePilot(draft, discoverPrefs.moviePilotToken)
+                    TvDiscoverField.PilotToken -> discoverPrefs.savePilot(discoverPrefs.moviePilotUrl, draft)
+                }
+                Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
+                discoverField = null
+            },
+            onDismiss = { discoverField = null },
+        )
+    }
     (updateDialog)?.let { release ->
         TvUpdateDialog(
             version = version,
@@ -650,4 +731,22 @@ private fun sizeLabel(bytes: Long): String = when {
     bytes >= 1024L * 1024 * 1024 -> "%.1f GB".format(bytes / (1024.0 * 1024 * 1024))
     bytes >= 1024L * 1024 -> "%.0f MB".format(bytes / (1024.0 * 1024))
     else -> "${bytes / 1024} KB"
+}
+
+// ------------------------------------------------------------------ 发现设置
+
+/** 「发现」组字段：标题、是否要符号层（地址 / 代理 / Token 要 `. : /`）、是否 secret。 */
+private enum class TvDiscoverField(val title: String, val symbols: Boolean, val secret: Boolean) {
+    TmdbKey("TMDB API Key", symbols = false, secret = false),
+    TmdbProxy("TMDB 代理", symbols = true, secret = false),
+    PilotUrl("MoviePilot 地址", symbols = true, secret = false),
+    PilotToken("MoviePilot API Token", symbols = true, secret = true),
+}
+
+/** 字段当前值：输入弹层的初始草稿（编辑一半退出重进不丢）。 */
+private fun discoverInitial(field: TvDiscoverField, prefs: DiscoverPrefs): String = when (field) {
+    TvDiscoverField.TmdbKey -> prefs.tmdbApiKey
+    TvDiscoverField.TmdbProxy -> prefs.tmdbProxy
+    TvDiscoverField.PilotUrl -> prefs.moviePilotUrl
+    TvDiscoverField.PilotToken -> prefs.moviePilotToken
 }

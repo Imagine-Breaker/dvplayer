@@ -41,12 +41,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import com.dvplayer.data.AppearancePrefs
-import com.dvplayer.data.DiscoverFeed
+import com.dvplayer.data.DiscoverPrefs
 import com.dvplayer.data.DvRepoHolder
 import com.dvplayer.data.DvRepository
 import com.dvplayer.data.HomeFeed
 import com.dvplayer.data.PlaybackPrefs
 import com.dvplayer.data.SearchPrefs
+import com.dvplayer.data.TvSourcePrefs
+import com.dvplayer.data.discover.DiscoverStore
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.R
 
@@ -70,20 +72,36 @@ fun TvApp(onOpenDetail: (String) -> Unit, onPlayItem: (String) -> Unit) {
     val context = LocalContext.current
     // 挂到 holder 上：播放页 Activity 共用同一个仓库（和手机侧 PhoneApp 同款）。
     val repo = remember { DvRepository(context).also { DvRepoHolder.repo = it } }
-    val feed = remember { HomeFeed(repo) }
-    val discoverFeed = remember { DiscoverFeed(repo) }
+    // 当前源（手动切源）：空 = 全部源聚合；源列表页切换后首页跟着重拉。
+    val sourcePrefs = remember { TvSourcePrefs(context) }
+    // 首页聚合 feed：当前源非空时只聚合它（手机侧不构造 HomeFeed，零影响）。
+    val feed = remember { HomeFeed(repo) { sourcePrefs.activeSourceId.ifBlank { null } } }
+    // 发现页的豆瓣 / TMDB：与手机侧 PhoneApp 同一套 prefs + store。
+    val discoverPrefs = remember { DiscoverPrefs(context) }
+    val discoverStore = remember { DiscoverStore(context, repo) }
     val appearance = remember { AppearancePrefs(context) }
     val playback = remember { PlaybackPrefs(context) }
     val searchPrefs = remember { SearchPrefs(context) }
     androidx.compose.runtime.LaunchedEffect(Unit) { repo.connect() }
     // 连接就绪后拉一次聚合 feed；行内是流式填充，不等最慢的源。
-    // 源被添加 / 删除后（sourcesRevision 变了）重拉一轮，首页不用等下次启动。
-    androidx.compose.runtime.LaunchedEffect(repo.ready, repo.sourcesRevision) {
+    // 源被添加 / 删除后（sourcesRevision 变了）重拉一轮，首页不用等下次启动；
+    // 手动切源（activeSourceId 变了）同样重拉，首页立刻换成新源的数据。
+    androidx.compose.runtime.LaunchedEffect(repo.ready, repo.sourcesRevision, sourcePrefs.activeSourceId) {
         if (repo.ready) feed.load()
     }
     DvTheme(darkTheme = true, accent = appearance.accentBase) {
         CompositionLocalProvider(LocalDvRepo provides repo) {
-            TvRoot(feed, discoverFeed, appearance, playback, searchPrefs, onOpenDetail, onPlayItem)
+            TvRoot(
+                feed,
+                sourcePrefs,
+                discoverPrefs,
+                discoverStore,
+                appearance,
+                playback,
+                searchPrefs,
+                onOpenDetail,
+                onPlayItem,
+            )
         }
     }
 }
@@ -91,7 +109,9 @@ fun TvApp(onOpenDetail: (String) -> Unit, onPlayItem: (String) -> Unit) {
 @Composable
 private fun TvRoot(
     feed: HomeFeed,
-    discoverFeed: DiscoverFeed,
+    sourcePrefs: TvSourcePrefs,
+    discoverPrefs: DiscoverPrefs,
+    discoverStore: DiscoverStore,
     appearance: AppearancePrefs,
     playback: PlaybackPrefs,
     searchPrefs: SearchPrefs,
@@ -126,12 +146,17 @@ private fun TvRoot(
                 .padding(horizontal = TvSafeEdge),
         ) {
             when {
-                sourcesOpen -> SourceListPage()
+                sourcesOpen -> SourceListPage(sourcePrefs)
                 tab == 0 -> HomeScreen(feed, onOpenDetail, onPlayItem)
-                tab == 1 -> TvWatchScreen(onPlayItem)
-                tab == 2 -> TvDiscoverScreen(discoverFeed, onOpenDetail)
+                tab == 1 -> TvWatchScreen(sourcePrefs, onPlayItem)
+                tab == 2 -> TvDiscoverScreen(discoverPrefs, discoverStore, onOpenDetail)
                 tab == 3 -> TvSearchScreen(searchPrefs, onOpenDetail)
-                tab == 4 -> TvSettingsScreen(repo = LocalDvRepo.current, playback = playback, appearance = appearance)
+                tab == 4 -> TvSettingsScreen(
+                    repo = LocalDvRepo.current,
+                    playback = playback,
+                    appearance = appearance,
+                    discoverPrefs = discoverPrefs,
+                )
             }
         }
     }
@@ -194,7 +219,8 @@ private fun TvTopBar(
             }
         }
         Spacer(Modifier.weight(1f))
-        // 源入口：聚合首页不埋掉按源浏览，一键直达源列表。
+        // 源入口：聚合首页不埋掉按源浏览，一键直达源列表；
+        // 列表页里「当前源」胶囊做手动切源（Owner 2026-12-14）。
         Box(
             Modifier
                 .clickable(onClick = onSources)

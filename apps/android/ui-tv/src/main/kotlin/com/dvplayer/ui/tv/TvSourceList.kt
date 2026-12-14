@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import com.dvplayer.core.SourceConfig
 import com.dvplayer.data.SourceState
+import com.dvplayer.data.TvSourcePrefs
 import com.dvplayer.data.friendlyError
 import com.dvplayer.data.sourceBrandColor
 import com.dvplayer.data.sourceMetrics
@@ -50,13 +51,23 @@ import com.dvplayer.design.DvTheme
  * （编辑 / 重连 / 删除），失败的卡片把原因写在卡上（同手机侧网格卡的
  * friendlyError 口径）。源增删改走 [TvSourceManager]：保存即落盘、当场测连，
  * 状态点 / 库指标 / 延迟由 repo 的快照状态直接刷出来。
+ *
+ * 手动切源（Owner 2026-12-14）：标题行右侧「当前源」胶囊打开切换弹层
+ * （全部源 + 各源），选中即落 [TvSourcePrefs]，首页 / 观看页跟着换成
+ * 新源的数据；当前源卡片带「当前」角标。源管理表单 / 浏览器口径不变。
  */
 @Composable
-fun SourceListPage() {
+fun SourceListPage(sourcePrefs: TvSourcePrefs) {
     val repo = LocalDvRepo.current
     val palette = DvTheme.palette
     val scope = rememberCoroutineScope()
     val manager = remember { TvSourceManager() }
+    var switching by remember { mutableStateOf(false) }
+
+    // 当前源显示名：偏好里的 id 已不在配置里（源被删）时按「全部源」显示，
+    // 与 HomeFeed / 观看页的兜底口径一致。
+    val activeId = sourcePrefs.activeSourceId.takeIf { id -> repo.configs.any { it.id == id } }
+    val activeLabel = repo.configs.firstOrNull { it.id == activeId }?.name ?: "全部源"
 
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.Bottom) {
@@ -68,6 +79,9 @@ fun SourceListPage() {
                 fontSize = 13.sp,
             )
             Spacer(Modifier.weight(1f))
+            // 手动切源入口：与「添加源」并排，OK 开切换弹层。
+            TvCurrentSourcePill(label = activeLabel, onClick = { switching = true })
+            Spacer(Modifier.width(8.dp))
             // 添加入口：标题行右侧，与手机侧工具条的「添加」同一语义。
             TvAddSourceButton(onClick = { manager.openAdd() })
         }
@@ -90,13 +104,70 @@ fun SourceListPage() {
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 items(repo.configs, key = { it.id }) { cfg ->
-                    TvSourceCard(cfg, onOpen = { manager.openActions(cfg) })
+                    TvSourceCard(
+                        cfg = cfg,
+                        isActive = cfg.id == activeId,
+                        onOpen = { manager.openActions(cfg) },
+                    )
                 }
             }
         }
     }
 
     TvSourceManagerDialogs(manager, scope)
+
+    // 切换弹层：第一项「全部源」恢复跨源聚合，其余按名称选源。
+    // 初始焦点落当前档（TvPickerDialog 自带）；选中即落盘并关弹层，
+    // TvApp 的 activeSourceId LaunchedEffect 立刻重拉首页。
+    if (switching) {
+        TvPickerDialog(
+            title = "切换源",
+            subtitle = "首页与观看页只显示当前源的内容；选「全部源」恢复跨源聚合。",
+            options = listOf("全部源") + repo.configs.map { it.name },
+            selected = if (activeId == null) 0 else repo.configs.indexOfFirst { it.id == activeId } + 1,
+            onPick = { index ->
+                if (index == 0) {
+                    sourcePrefs.setActive("")
+                } else {
+                    repo.configs.getOrNull(index - 1)?.let { sourcePrefs.setActive(it.id) }
+                }
+                switching = false
+            },
+            onDismiss = { switching = false },
+        )
+    }
+}
+
+/**
+ * 「当前源：X」胶囊：手动切源入口（玻璃胶囊 + 焦点环 2dp 主色，
+ * 与「添加源」按钮同一套语言）。
+ */
+@Composable
+private fun TvCurrentSourcePill(label: String, onClick: () -> Unit) {
+    val palette = DvTheme.palette
+    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        Modifier
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .background(if (focused) palette.glassPill else palette.glass, shape)
+            .tvFocusRing(focused, shape)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "当前源：$label",
+            color = if (focused) palette.text else palette.muted,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(5.dp))
+        DvGlyph(DvGlyph.ChevronDown, tint = if (focused) palette.text else palette.muted, sizeDp = 12)
+    }
 }
 
 /** 「＋ 添加源」按钮：玻璃胶囊 + 焦点环 2dp 主色。 */
@@ -126,8 +197,9 @@ private fun TvAddSourceButton(onClick: () -> Unit) {
     }
 }
 
+/** 源卡片。[isActive] = 当前源（手动切源），名称行右侧带「当前」角标。 */
 @Composable
-private fun TvSourceCard(cfg: SourceConfig, onOpen: () -> Unit) {
+private fun TvSourceCard(cfg: SourceConfig, isActive: Boolean, onOpen: () -> Unit) {
     val repo = LocalDvRepo.current
     val palette = DvTheme.palette
     var focused by remember { mutableStateOf(false) }
@@ -186,6 +258,21 @@ private fun TvSourceCard(cfg: SourceConfig, onOpen: () -> Unit) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (isActive) {
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier
+                        .background(palette.accent, RoundedCornerShape(5.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.5.dp),
+                ) {
+                    Text(
+                        "当前",
+                        color = palette.onAccent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
         Spacer(Modifier.height(10.dp))

@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import com.dvplayer.core.PlayRecord
+import com.dvplayer.data.TvSourcePrefs
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvSkeleton
 import com.dvplayer.design.DvTheme
@@ -53,13 +54,16 @@ import com.dvplayer.data.runCatchingNoCancellation
  * （有进度且未到 97%），观看历史列全部。收藏没上：TV 详情页还没有收藏
  * 入口（见交付说明的遗留缺口）。
  *
+ * 当前源（TV 手动切源，[TvSourcePrefs]）非空时只列该源的记录；id 不在
+ * 配置里（源被删）退回全部。页头标题块已按 Owner 要求去掉（2026-12-14），
+ * 子页签胶囊就是页面第一行。
+ *
  * 刷新时机同手机侧：进入页签拉一次（组合重启即拉），从播放页回来靠
  * ON_RESUME 再拉一次，剩余时间 / 进度才不会停在上一次的值。
  */
 @Composable
-fun TvWatchScreen(onPlayItem: (String) -> Unit) {
+fun TvWatchScreen(sourcePrefs: TvSourcePrefs, onPlayItem: (String) -> Unit) {
     val repo = LocalDvRepo.current
-    val palette = DvTheme.palette
     var records by remember { mutableStateOf<List<PlayRecord>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
@@ -84,26 +88,22 @@ fun TvWatchScreen(onPlayItem: (String) -> Unit) {
         loaded = true
     }
 
+    // 当前源（手动切源）非空时只列该源的记录；id 不在配置里（源被删）
+    // 退回全部。records 本身是 hub 级跨源的，过滤在客户端做、不用重拉。
+    val activeId = sourcePrefs.activeSourceId.takeIf { id -> repo.configs.any { it.id == id } }
+    val scoped = remember(records, activeId) {
+        if (activeId == null) records else records.filter { it.sourceId == activeId }
+    }
     // 继续观看：有进度且没看到尾的；观看历史：全部记录（核心已按最近排序）。
-    val continueRecords = remember(records) {
-        records.filter {
+    val continueRecords = remember(scoped) {
+        scoped.filter {
             it.positionSeconds > 0 &&
                 (it.durationSeconds == 0L || it.progress < 0.97)
         }
     }
-    val shown = if (showHistory) records else continueRecords
+    val shown = if (showHistory) scoped else continueRecords
 
     Column(Modifier.fillMaxSize()) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text("观看", color = palette.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = "接着没看完的看，或回看最近播过的",
-                color = palette.muted,
-                fontSize = 13.sp,
-            )
-        }
-        Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TvPill(
                 text = "继续观看",
@@ -114,7 +114,7 @@ fun TvWatchScreen(onPlayItem: (String) -> Unit) {
             TvPill(
                 text = "观看历史",
                 selected = showHistory,
-                badge = records.size,
+                badge = scoped.size,
                 onClick = { showHistory = true },
             )
         }
