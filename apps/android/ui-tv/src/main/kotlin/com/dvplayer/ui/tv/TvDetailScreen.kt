@@ -1,5 +1,6 @@
 package com.dvplayer.ui.tv
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,14 +29,17 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import com.dvplayer.core.MediaDetail
+import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvTheme
 import com.dvplayer.data.runCatchingNoCancellation
+import kotlinx.coroutines.launch
 
 /**
  * TV 详情页：整屏剧照铺底 + 左海报右文字 + 播放按钮。
@@ -49,20 +54,31 @@ import com.dvplayer.data.runCatchingNoCancellation
  * 其余媒体（最近添加卡片、Hero 轮播）都先落这里。取数照手机侧同一条
  * [com.dvplayer.data.DvRepository.detail] 管线；播放按钮把 playItemId
  * （剧集里是续播的那一集）交给播放页，续播点由播放页自己取。
+ *
+ * 收藏钮：播放钮右侧，心形两态（未收藏 / 已收藏），DPAD
+ * 可聚焦、焦点环同播放钮口径；初始焦点仍落播放钮。切换走
+ * [com.dvplayer.data.DvRepository.setFavorite]（与手机侧同一条管线），
+ * 乐观更新、失败回滚并提示。
  */
 @Composable
 fun TvDetailScreen(itemId: String, onPlay: (String) -> Unit) {
     val repo = LocalDvRepo.current
     val palette = DvTheme.palette
+    // 收藏切换要发仓库请求、失败要 Toast。
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var detail by remember(itemId) { mutableStateOf<MediaDetail?>(null) }
     var loading by remember(itemId) { mutableStateOf(true) }
     var failed by remember(itemId) { mutableStateOf(false) }
+    // 收藏态：初始值跟着详情里的 isFavorite 走（同手机侧）。
+    var favorite by remember(itemId) { mutableStateOf(false) }
     LaunchedEffect(itemId) {
         loading = true
         failed = false
         runCatchingNoCancellation { repo.detail(itemId) }
             .onSuccess {
                 detail = it
+                favorite = it.isFavorite == true
                 loading = false
             }
             .onFailure {
@@ -123,7 +139,24 @@ fun TvDetailScreen(itemId: String, onPlay: (String) -> Unit) {
                             widthPx = 480,
                         )
                         Spacer(Modifier.width(30.dp))
-                        DetailInfo(Modifier.weight(1f), d, onPlay = onPlay)
+                        DetailInfo(
+                            Modifier.weight(1f),
+                            d,
+                            favorite = favorite,
+                            onToggleFavorite = {
+                                // 乐观更新 + 失败回滚（与手机侧详情收藏钮同管线同口径）。
+                                val next = !favorite
+                                favorite = next
+                                scope.launch {
+                                    runCatchingNoCancellation { repo.setFavorite(d.id, next) }
+                                        .onFailure { err ->
+                                            favorite = !next
+                                            Toast.makeText(context, err.message ?: "收藏失败", Toast.LENGTH_SHORT).show()
+                                        }
+                                }
+                            },
+                            onPlay = onPlay,
+                        )
                     }
                 }
             }
@@ -148,7 +181,13 @@ private fun CenterHint(text: String, color: Color, hint: String? = null) {
 }
 
 @Composable
-private fun DetailInfo(modifier: Modifier, d: MediaDetail, onPlay: (String) -> Unit) {
+private fun DetailInfo(
+    modifier: Modifier,
+    d: MediaDetail,
+    favorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onPlay: (String) -> Unit,
+) {
     val palette = DvTheme.palette
     val playFocus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
@@ -220,21 +259,61 @@ private fun DetailInfo(modifier: Modifier, d: MediaDetail, onPlay: (String) -> U
             )
         }
         Spacer(Modifier.height(22.dp))
-        // 播放按钮走顶栏同款玻璃胶囊语言；焦点态 2dp 主色环 + 提亮填充。
-        Box(
-            Modifier
-                .focusRequester(playFocus)
-                .onFocusChanged { focused = it.isFocused }
-                .clickable(interactionSource = interactionSource, indication = null) {
-                    android.util.Log.i("DvTvPlayback", "detail onPlay=${d.playItemId ?: d.id}")
-                    onPlay(d.playItemId ?: d.id)
-                }
-                .background(if (focused) palette.glassPill else palette.glass, shape)
-                .tvFocusRing(focused, shape)
-                .padding(horizontal = 30.dp, vertical = 11.dp),
-        ) {
-            Text("播放", color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // 播放按钮走顶栏同款玻璃胶囊语言；焦点态 2dp 主色环 + 提亮填充。
+            // 初始焦点仍落播放钮（上面 playFocus 的约定不变）。
+            Box(
+                Modifier
+                    .focusRequester(playFocus)
+                    .onFocusChanged { focused = it.isFocused }
+                    .clickable(interactionSource = interactionSource, indication = null) {
+                        android.util.Log.i("DvTvPlayback", "detail onPlay=${d.playItemId ?: d.id}")
+                        onPlay(d.playItemId ?: d.id)
+                    }
+                    .background(if (focused) palette.glassPill else palette.glass, shape)
+                    .tvFocusRing(focused, shape)
+                    .padding(horizontal = 30.dp, vertical = 11.dp),
+            ) {
+                Text("播放", color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.width(12.dp))
+            // 收藏钮：播放钮右侧，DPAD 右移即达，不打乱原有焦点序。
+            TvFavoriteButton(favorite = favorite, onClick = onToggleFavorite)
         }
+    }
+}
+
+/**
+ * 收藏钮：心形两态 + 文字（与手机侧详情收藏钮同口径：未收藏「收藏」空心，
+ * 已收藏「已收藏」实心提主色）；玻璃胶囊底 + 焦点环 2dp 主色，同播放钮语言。
+ */
+@Composable
+private fun TvFavoriteButton(favorite: Boolean, onClick: () -> Unit) {
+    val palette = DvTheme.palette
+    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        Modifier
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .background(if (focused) palette.glassPill else palette.glass, shape)
+            .tvFocusRing(focused, shape)
+            .padding(horizontal = 18.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DvGlyph(
+            if (favorite) DvGlyph.HeartFilled else DvGlyph.Heart,
+            tint = if (favorite) palette.accent else palette.text,
+            sizeDp = 15,
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            if (favorite) "已收藏" else "收藏",
+            color = palette.text,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 

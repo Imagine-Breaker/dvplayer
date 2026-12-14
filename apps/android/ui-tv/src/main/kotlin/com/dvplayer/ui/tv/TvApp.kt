@@ -204,7 +204,7 @@ private fun TvRoot(
                     .padding(horizontal = TvSafeEdge, vertical = TvSafeEdge),
             ) {
                 when (tab) {
-                    1 -> TvWatchScreen(sourcePrefs, onPlayItem)
+                    1 -> TvWatchScreen(sourcePrefs, onPlayItem, onOpenDetail)
                     2 -> TvDiscoverScreen(discoverPrefs, discoverStore, onOpenDetail)
                     3 -> TvSearchScreen(searchPrefs, onOpenDetail)
                     else -> TvSettingsScreen(

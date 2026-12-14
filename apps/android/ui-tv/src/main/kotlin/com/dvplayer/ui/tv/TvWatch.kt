@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
+import com.dvplayer.core.MediaItem
 import com.dvplayer.core.PlayRecord
 import com.dvplayer.data.TvSourcePrefs
 import com.dvplayer.design.DvGlyph
@@ -44,28 +45,38 @@ import com.dvplayer.design.DvTheme
 import com.dvplayer.data.runCatchingNoCancellation
 
 /**
- * TV 观看页：继续观看 / 观看历史两个子页签，数据都走 hub 的
- * [com.dvplayer.data.DvRepository.records]（核心按 lastPlayed 排好的播放记录，
- * 跨源拼好，与手机侧 WatchScreen 同一条管线）。
+ * TV 观看页：继续观看 / 观看历史 / 收藏三个子页签。
  *
- * 与手机侧的差异：手机是「继续观看 + 收藏」，TV 这轮按任务口径做
- * 「继续观看 + 观看历史」——同一份记录的两个视图：继续观看只列没看完的
- * （有进度且未到 97%），观看历史列全部。收藏没上：TV 详情页还没有收藏
- * 入口（见交付说明的遗留缺口）。
+ * 继续观看 / 观看历史数据都走 hub 的 [com.dvplayer.data.DvRepository.records]
+ * （核心按 lastPlayed 排好的播放记录，跨源拼好，与手机侧 WatchScreen 同一
+ * 条管线）：继续观看只列没看完的（有进度且未到 97%），观看历史列全部。
+ * 收藏走 [com.dvplayer.data.DvRepository.favorites]（与手机
+ * 侧同一条管线，不另造数据层）：2:3 海报卡，OK 落详情页；空了给引导文案。
  *
- * 当前源（TV 手动切源，[TvSourcePrefs]）非空时只列该源的记录；id 不在
- * 配置里（源被删）退回全部。页头标题块已去掉（2026-12-14），
+ * 与手机侧的差异：手机是「继续观看 + 收藏」两档，TV 这轮是「继续观看 +
+ * 观看历史 + 收藏」三档——记录的两个视图不变，收藏档补齐手机同款管线。
+ *
+ * 当前源（TV 手动切源，[TvSourcePrefs]）非空时只列该源的记录 / 收藏；id
+ * 不在配置里（源被删）退回全部。页头标题块已去掉（2026-12-14），
  * 子页签胶囊就是页面第一行。
  *
- * 刷新时机同手机侧：进入页签拉一次（组合重启即拉），从播放页回来靠
- * ON_RESUME 再拉一次，剩余时间 / 进度才不会停在上一次的值。
+ * 刷新时机同手机侧：进入页签拉一次（组合重启即拉），从播放页 / 详情页
+ * 回来靠 ON_RESUME 再拉一次，剩余时间 / 进度 / 收藏列表才不会停在上一次的值。
  */
+/** 观看页三视图：继续观看 / 观看历史 / 收藏。 */
+private enum class WatchView { CONTINUE, HISTORY, FAVORITES }
+
 @Composable
-fun TvWatchScreen(sourcePrefs: TvSourcePrefs, onPlayItem: (String) -> Unit) {
+fun TvWatchScreen(
+    sourcePrefs: TvSourcePrefs,
+    onPlayItem: (String) -> Unit,
+    onOpenDetail: (String) -> Unit,
+) {
     val repo = LocalDvRepo.current
     var records by remember { mutableStateOf<List<PlayRecord>>(emptyList()) }
+    var favorites by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
-    var showHistory by remember { mutableStateOf(false) }
+    var view by remember { mutableStateOf(WatchView.CONTINUE) }
 
     // 播放页是另一个 Activity，播完回来本页不会重组：监听 ON_RESUME 重拉。
     // 官方读法是 LocalActivity（lint ContextCastToActivity：LocalContext 不应
@@ -88,47 +99,83 @@ fun TvWatchScreen(sourcePrefs: TvSourcePrefs, onPlayItem: (String) -> Unit) {
 
     androidx.compose.runtime.LaunchedEffect(resumeTick) {
         records = runCatchingNoCancellation { repo.records() }.getOrDefault(emptyList())
+        favorites = runCatchingNoCancellation { repo.favorites() }.getOrNull()?.items.orEmpty()
         loaded = true
     }
 
-    // 当前源（手动切源）非空时只列该源的记录；id 不在配置里（源被删）
-    // 退回全部。records 本身是 hub 级跨源的，过滤在客户端做、不用重拉。
+    // 当前源（手动切源）非空时只列该源的记录 / 收藏；id 不在配置里（源被删）
+    // 退回全部。records / favorites 本身是 hub 级跨源的，过滤在客户端做、不用重拉。
     val activeId = sourcePrefs.activeSourceId.takeIf { id -> repo.configs.any { it.id == id } }
     val scoped = remember(records, activeId) {
         if (activeId == null) records else records.filter { it.sourceId == activeId }
     }
-    // 继续观看：有进度且没看到尾的；观看历史：全部记录（核心已按最近排序）。
+    val scopedFavorites = remember(favorites, activeId) {
+        if (activeId == null) favorites else favorites.filter { it.sourceId == activeId }
+    }
+    // 继续观看：有进度且没看到尾的；观看历史：全部记录（核心已按最近排序）；
+    // 收藏：全部收藏条目（核心排序，与手机侧观看页收藏档同源）。
     val continueRecords = remember(scoped) {
         scoped.filter {
             it.positionSeconds > 0 &&
                 (it.durationSeconds == 0L || it.progress < 0.97)
         }
     }
-    val shown = if (showHistory) scoped else continueRecords
+    // 记录视图（继续观看 / 观看历史）的列表；收藏视图不走它——条目类型不同。
+    val shown = if (view == WatchView.HISTORY) scoped else continueRecords
 
     Column(Modifier.fillMaxSize()) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TvPill(
                 text = "继续观看",
-                selected = !showHistory,
+                selected = view == WatchView.CONTINUE,
                 badge = continueRecords.size,
-                onClick = { showHistory = false },
+                onClick = { view = WatchView.CONTINUE },
             )
             TvPill(
                 text = "观看历史",
-                selected = showHistory,
+                selected = view == WatchView.HISTORY,
                 badge = scoped.size,
-                onClick = { showHistory = true },
+                onClick = { view = WatchView.HISTORY },
+            )
+            TvPill(
+                text = "收藏",
+                selected = view == WatchView.FAVORITES,
+                badge = scopedFavorites.size,
+                onClick = { view = WatchView.FAVORITES },
             )
         }
         Spacer(Modifier.height(16.dp))
 
         when {
-            !loaded -> WatchSkeleton()
+            !loaded -> WatchSkeleton(poster = view == WatchView.FAVORITES)
+            // 收藏视图整档处理：空了给引导文案，文案与手机侧同款。
+            view == WatchView.FAVORITES -> if (scopedFavorites.isEmpty()) {
+                TvEmptyHint(
+                    glyph = DvGlyph.Heart,
+                    title = "还没有收藏",
+                    message = "详情页点「收藏」就会出现在这里。",
+                )
+            } else {
+                LazyVerticalGrid(
+                    // 收藏是 2:3 海报卡（TvPosterCard，搜索页同款）：比记录卡窄一档。
+                    columns = GridCells.Adaptive(minSize = 140.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(scopedFavorites, key = { it.id }) { item ->
+                        TvPosterCard(
+                            item = item,
+                            onClick = { onOpenDetail(item.id) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
             shown.isEmpty() -> TvEmptyHint(
                 glyph = DvGlyph.Watch,
-                title = if (showHistory) "还没有播放记录" else "没有继续观看的内容",
-                message = if (showHistory) {
+                title = if (view == WatchView.HISTORY) "还没有播放记录" else "没有继续观看的内容",
+                message = if (view == WatchView.HISTORY) {
                     "从详情页开始播放，看过的内容会出现在这里。"
                 } else {
                     "把片子追到一半，它会出现在这里。"
@@ -234,11 +281,11 @@ private fun TvRecordCard(record: PlayRecord, onPlay: () -> Unit) {
     }
 }
 
-/** 加载中的骨架：16:9 卡铺前两行，数据回来后直接换成真卡片。 */
+/** 加载中的骨架：版式跟当前视图一致（记录 16:9 卡 / 收藏 2:3 海报），数据回来后直接换成真卡片。 */
 @Composable
-private fun WatchSkeleton() {
+private fun WatchSkeleton(poster: Boolean = false) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 200.dp),
+        columns = GridCells.Adaptive(minSize = if (poster) 140.dp else 200.dp),
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -249,7 +296,7 @@ private fun WatchSkeleton() {
                 DvSkeleton(
                     Modifier
                         .fillMaxWidth()
-                        .aspectRatio(16f / 9f),
+                        .aspectRatio(if (poster) 2f / 3f else 16f / 9f),
                     corner = 10.dp,
                 )
                 DvSkeleton(

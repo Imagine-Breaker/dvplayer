@@ -378,6 +378,23 @@ private fun ReadyPlayback(
     val state by session.state.collectAsState()
     val error by session.error.collectAsState()
 
+    // 播放中保持常亮（UI-DESIGN §5 TV 行「保持常亮」）；暂停 / 播完就放开，
+    // 别让用户放着不动也耗电——与手机侧 PlaybackActivity 同语义（手机投屏时
+    // 也常亮，TV 无投屏）。TV 无锁概念，这里是挡盒子屏保 / 休眠打断播放。
+    // 换集时本组合随旧会话离场，DisposableEffect 摘旗，新会话按状态再挂。
+    val activityWindow = androidx.activity.compose.LocalActivity.current?.window
+    LaunchedEffect(state.paused, state.ended) {
+        if (activityWindow == null) return@LaunchedEffect
+        if (!state.paused && !state.ended) {
+            activityWindow.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            activityWindow.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+    DisposableEffect(activityWindow) {
+        onDispose { activityWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+
     // ---- 选集抽屉（B2-b）----
     // 季胶囊：标题空回退「第 N 季」。
     val seasons = remember(load.seasons) {

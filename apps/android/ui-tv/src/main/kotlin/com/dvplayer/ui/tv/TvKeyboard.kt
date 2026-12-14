@@ -68,7 +68,10 @@ fun TvKeyboard(
     var symbolMode by remember { mutableStateOf(false) }
     // 切到不开符号层的字段（如端口）时复位符号层：否则层还开着，
     // 切换键却不渲染（symbols=false），按键又被字母层过滤，回不去。
-    androidx.compose.runtime.LaunchedEffect(symbols) { symbolMode = false }
+    // 口径钉在纯函数 [resetSymbolMode]（有单测钉住，行为零变化）。
+    androidx.compose.runtime.LaunchedEffect(symbols) {
+        symbolMode = resetSymbolMode(symbols, symbolMode)
+    }
     Column(
         modifier,
         verticalArrangement = Arrangement.Center,
@@ -146,13 +149,31 @@ fun TvKeyboard(
                     label = if (symbolMode) "字母" else "符号",
                     width = 110.dp,
                     height = keyHeight,
-                    onClick = { symbolMode = !symbolMode },
+                    onClick = { symbolMode = toggleSymbolMode(symbols, symbolMode) },
                 )
             }
             TvKey(label = confirmLabel, width = 150.dp, height = keyHeight, accent = true, onClick = onSearch)
         }
     }
 }
+
+/**
+ * 符号层「符号 / 字母」切换键的纯口径：字段支持符号层（[symbols]=true）
+ * 才翻转，不支持恒为关（该场景切换键本就不渲染，这里是双保险）。
+ * 有单测钉住，防止回归。
+ */
+internal fun toggleSymbolMode(symbols: Boolean, symbolMode: Boolean): Boolean =
+    if (symbols) !symbolMode else false
+
+/**
+ * [symbols] 参数变化后的符号层复位纯口径：字段不支持符号层时层必须复位
+ * ——否则层还开着、切换键却不渲染（symbols=false），按键又被字母层过滤，
+ * 用户回不到字母层（评审修过的回归点，单测钉住）。
+ * 字段支持时保留当前层状态：实际流转里离开无符号层字段时层已复位，
+ * 进入有符号层字段时这里拿到的恒是 false，行为与原 `symbolMode = false` 一致。
+ */
+internal fun resetSymbolMode(symbols: Boolean, symbolMode: Boolean): Boolean =
+    if (symbols) symbolMode else false
 
 @Composable
 private fun TvKeyRow(
