@@ -410,3 +410,30 @@ fn counts_timeout_on_the_sections_request_propagates() {
         other => panic!("unexpected error: {other:?}"),
     }
 }
+
+#[test]
+fn detail_extracts_genres_from_tag_objects_and_plain_strings() {
+    let pms = Pms::start();
+    // Plex 的 Genre 通常是 {tag} 对象数组。
+    pms.set("/library/metadata/42", 200, json!({"MediaContainer":{"Metadata":[{
+        "ratingKey":"42", "title":"Test Movie", "type":"movie",
+        "Genre":[{"tag":"Drama"},{"tag":"Sci-Fi"}]
+    }]}}));
+    let detail = mapping::create(&pms.config()).detail("42").unwrap();
+    assert_eq!(detail.genres, vec!["Drama".to_string(), "Sci-Fi".to_string()]);
+
+    // 个别版本给字符串数组。
+    pms.set("/library/metadata/43", 200, json!({"MediaContainer":{"Metadata":[{
+        "ratingKey":"43", "title":"String Genres", "type":"movie",
+        "Genre":["Comedy"]
+    }]}}));
+    let detail = mapping::create(&pms.config()).detail("43").unwrap();
+    assert_eq!(detail.genres, vec!["Comedy".to_string()]);
+
+    // 没有 Genre 字段：留空，不造假。
+    pms.set("/library/metadata/44", 200, json!({"MediaContainer":{"Metadata":[{
+        "ratingKey":"44", "title":"No Genres", "type":"movie"
+    }]}}));
+    let detail = mapping::create(&pms.config()).detail("44").unwrap();
+    assert!(detail.genres.is_empty());
+}

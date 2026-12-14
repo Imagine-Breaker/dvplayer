@@ -3,7 +3,6 @@ package com.dvplayer.design
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,6 +25,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -34,6 +34,9 @@ import kotlin.math.roundToInt
  * 不用 Material 的 Slider——它自带 48dp 高、粗轨道和 Material 3 的「把手」形状，
  * 放在这套设置页里像另一个 App 的控件。这里按下即定位、横向拖动跟手，
  * 拖动时每帧回调，松手再回调一次 [onRelease]（调用方据此落盘）。
+ *
+ * 手势只接横向位移：竖划整段让给父级滚动（设置页里滑块成排，吞竖划会吞掉
+ * 整页滚动）；方向由超过 touch slop 的第一段位移决定，没移动就抬手算点按定位。
  */
 @Composable
 fun DvSlider(
@@ -57,15 +60,42 @@ fun DvSlider(
             .padding(horizontal = thumbSize / 2)
             .onSizeChanged { trackWidth = it.width }
             .pointerInput(trackWidth) {
-                val span = trackWidth.coerceAtLeast(1)
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    onProgress((down.position.x / span).coerceIn(0f, 1f))
-                    drag(down.id) { change ->
-                        change.consume()
-                        onProgress((change.position.x / span).coerceIn(0f, 1f))
+                    val slop = viewConfiguration.touchSlop
+                    var horizontal = false
+                    var yielded = false
+                    var moved = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        val dx = change.position.x - down.position.x
+                        val dy = change.position.y - down.position.y
+                        if (!horizontal) {
+                            if (abs(dy) > slop && abs(dy) >= abs(dx)) {
+                                // 竖划：整段让给父级滚动，这里不消费任何事件。
+                                yielded = true
+                                break
+                            }
+                            if (abs(dx) > slop && abs(dx) > abs(dy)) horizontal = true
+                        }
+                        if (horizontal) {
+                            moved = true
+                            change.consume()
+                            val span = trackWidth.coerceAtLeast(1)
+                            onProgress((change.position.x / span).coerceIn(0f, 1f))
+                        }
                     }
-                    onRelease()
+                    if (yielded) return@awaitEachGesture
+                    if (horizontal) {
+                        onRelease()
+                    } else if (!moved) {
+                        // 点按：抬手前没移动过，按按下位置直接定位。
+                        val span = trackWidth.coerceAtLeast(1)
+                        onProgress((down.position.x / span).coerceIn(0f, 1f))
+                        onRelease()
+                    }
                 }
             },
         contentAlignment = Alignment.CenterStart,

@@ -542,8 +542,49 @@ var tests = new (string Name, Action Run)[]
             .Contains("\\fs50"));
         Require(DanmakuAss.Build(comments,
             new DanmakuSettings { AreaPercent = 25, FontPercent = 150 }).Contains("\\fs75"));
-        Require(DanmakuAss.Fingerprint(settings) != DanmakuAss.Fingerprint(
-            settings.Clone(value => value.DelaySeconds = 0)));
+        // plan 是唯一排版来源：ASS 调试输出由它生成，事件数必须一致。
+        var plan = DanmakuAss.Plan(comments, settings);
+        Require(plan.Events.Count == ass.Split("Dialogue:").Length - 1);
+        Require(!plan.Events.Any(e => e.Mode == 5));
+        Require(plan.Events.Any(e => e.Text == "留下"));
+        Require(Math.Abs(plan.Opacity - 0.5) < 0.001 && plan.StrokeWidth == 4);
+        Require(plan.Font == DanmakuFont.Serif);
+        // 插值与内容矩形口径（与 macOS 同测试）。
+        Require(DanmakuInterpolation.ElapsedMs(1000, 999.5, 1) == 0);
+        Require(DanmakuInterpolation.ElapsedMs(1000, 6000, 1) == 400);
+        Require(Math.Abs(DanmakuInterpolation.ElapsedMs(1000, 1200, 2) - 400) < 0.001);
+        var letter = DanmakuRect.Content(1440, 1080, PlayerAspect.Fit, 16.0 / 9.0);
+        Require(Math.Abs(letter.Height - 810) < 1 && Math.Abs(letter.OffsetY - 135) < 1);
+    }),
+    ("danmaku sample re-anchors on seek", () =>
+    {
+        // 旧锚点：位置 10s、t=1000ms 打点、播放中。
+        var beforeSeek = new DanmakuPositionSample(10, 1000, false, 1);
+        // seek / 进度条拖拽到 60s：time-pos 上报必须用新上报位置直接重锚，
+        // 不能折进旧锚点的外推（否则弹幕时间停在 10s 附近只按墙钟慢走）。
+        var reanchored = DanmakuPositionSample.Now(60, false, 1, nowMs: 1100);
+        Require(reanchored.Position == 60 && reanchored.StampedAtMs == 1100);
+        // 重锚后 200ms 的帧：弹幕时间 = 60 + 0.2，跟到新位置。
+        var media = reanchored.Position
+            + DanmakuInterpolation.ElapsedMs(reanchored.StampedAtMs, 1300,
+                reanchored.Speed) / 1000.0;
+        Require(Math.Abs(media - 60.2) < 0.001);
+        // 对照：不重锚、继续从旧锚点外推（旧坏策略），同一帧弹幕时间还在 10.3。
+        var stale = beforeSeek.Position
+            + DanmakuInterpolation.ElapsedMs(beforeSeek.StampedAtMs, 1300,
+                beforeSeek.Speed) / 1000.0;
+        Require(Math.Abs(stale - 10.3) < 0.001);
+        // 上报间隔超过 400ms 封顶：重锚后 elapsed 从新锚点起算，延迟不累积。
+        var later = DanmakuPositionSample.Now(60.4, false, 1, nowMs: 2000);
+        Require(DanmakuInterpolation.ElapsedMs(later.StampedAtMs, 2050, later.Speed) == 50);
+        Require(Math.Abs(later.Position
+            + DanmakuInterpolation.ElapsedMs(later.StampedAtMs, 2050, later.Speed) / 1000.0
+            - 60.45) < 0.001);
+        // 暂停 / 倍速切换仍走 Restamp：旧采样暂停时不外推，折进去的就是 0。
+        var pausedOld = new DanmakuPositionSample(
+            10, DanmakuPositionSample.NowMs() - 5000, true, 1);
+        var resumed = pausedOld.Restamp(paused: false, speed: null);
+        Require(resumed.Position == 10 && !resumed.Paused);
     }),
     ("danmaku ass import parses modes colors and text", () =>
     {

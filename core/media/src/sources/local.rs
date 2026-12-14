@@ -1456,6 +1456,7 @@ impl MediaSource for LocalSource {
                 is_watched: self.is_finished(&film.rel).then_some(true),
                 tmdb_id: film.meta.tmdb_id.clone(),
                 imdb_id: film.meta.imdb_id.clone(),
+                genres: film.meta.genres.clone(),
             });
         }
 
@@ -1514,6 +1515,12 @@ impl MediaSource for LocalSource {
                 is_watched: self.is_finished(&episode.rel).then_some(true),
                 tmdb_id: episode.meta.tmdb_id.clone().or_else(|| show.meta.tmdb_id.clone()),
                 imdb_id: episode.meta.imdb_id.clone().or_else(|| show.meta.imdb_id.clone()),
+                // 单集 NFO 通常不写 genre，退回整剧的。
+                genres: if episode.meta.genres.is_empty() {
+                    show.meta.genres.clone()
+                } else {
+                    episode.meta.genres.clone()
+                },
             });
         }
 
@@ -1560,6 +1567,7 @@ impl MediaSource for LocalSource {
                 is_watched: all_watched.then_some(true),
                 tmdb_id: show.meta.tmdb_id.clone(),
                 imdb_id: show.meta.imdb_id.clone(),
+                genres: show.meta.genres.clone(),
             });
         }
 
@@ -1603,6 +1611,7 @@ impl MediaSource for LocalSource {
                 is_watched: (episodes > 0 && all_watched).then_some(true),
                 tmdb_id: show.meta.tmdb_id.clone(),
                 imdb_id: show.meta.imdb_id.clone(),
+                genres: show.meta.genres.clone(),
             });
         }
 
@@ -3100,6 +3109,29 @@ mod tests {
         let play = source.play_source(&episodes.items[1].id).unwrap();
         assert!(play.url.ends_with("S01E02.mkv"), "{}", play.url);
         assert!(!play.disc);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 单文件旁的 `<视频名>.nfo` 里的 `<genre>` 要进详情 genres。
+    #[test]
+    fn detail_reads_genres_from_sidecar_nfo() {
+        let root = temp_root("genres-nfo");
+        touch(&root.join("GenreTest.mkv"));
+        fs::write(
+            root.join("GenreTest.nfo"),
+            "<?xml version=\"1.0\"?>\n<movie><title>Genre Test</title>\
+             <genre>科幻</genre><genre>动作</genre></movie>\n",
+        )
+        .unwrap();
+
+        let source = make_source(&root);
+        let page = source
+            .items(LIBRARY_ID, 1, 60, &ListQuery::default())
+            .unwrap();
+        let movie = page.items.iter().find(|i| i.kind == MediaKind::Movie).unwrap();
+        let detail = source.detail(&movie.id).unwrap();
+        assert_eq!(detail.genres, vec!["科幻".to_string(), "动作".to_string()]);
 
         let _ = fs::remove_dir_all(&root);
     }

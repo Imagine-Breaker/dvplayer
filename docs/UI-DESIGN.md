@@ -622,8 +622,11 @@ DvPlayer.exe --window-test
   浅色×亮/红 crisp，浅色×金忙图对比偏弱但不难读，深色×暗/暖忙图 crisp。
 - **meta 行**（CapyPlayer 形态）：星评 · 年 · 时长 · 单个质量 badge（描线
   小片，分辨率 / 动态范围 / 音频类型取第一个非空）；技术 chip 排去掉——4k /
-  DTS 等技术信息底部媒体信息已有，不丢信息。本轮不做 genre 行（per-item
-  genres 数据不通 core、桌面库详情页不显示 genres）。
+  DTS 等技术信息底部媒体信息已有，不丢信息。
+- **genre 行**（meta 行下、简介上）：点分隔的风格名（`genreLabel` 映射中文，
+  没收录的原样显示）；per-item genres 由 core 各源提取（Emby / Jellyfin
+  `Genres`、Plex `Genre`、飞牛 `genres`、本地 NFO `<genre>`），源没给数据时
+  整行隐藏、不留空行 / 占位。三端（手机 / macOS / Windows）同款。
 - **整页氛围色**（平板双栏；手机背景改预糊场层、不再用 wash）：从详情图（backdrop 缺省海报）
   提一张主色——32×32 取样、均值提亮 1.28、发灰借最饱和取样点、饱和度 ×2、
   亮度封顶 0.60，与桌面 `AmbientTint.Sample` 同一策略，只混图里自己的颜色、

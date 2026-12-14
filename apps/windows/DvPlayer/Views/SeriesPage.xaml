@@ -98,6 +98,10 @@
 
             <StackPanel x:Name="TagBar" Orientation="Horizontal" Margin="0,11,0,0" />
 
+            <!-- genre 行：点分隔；源没给 genres 时整行收起（不留空）。 -->
+            <TextBlock x:Name="GenreText" FontSize="13.5" TextWrapping="Wrap"
+                       Margin="0,11,0,0" Visibility="Collapsed" />
+
             <TextBlock x:Name="OverviewText" FontSize="13.5" Foreground="{DynamicResource MutedBrush}"
                        TextWrapping="Wrap" Margin="0,14,0,0" LineHeight="22"
                        MaxHeight="88" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />

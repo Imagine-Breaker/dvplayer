@@ -39,7 +39,7 @@ fun DiscoverSettingsCard(prefs: DiscoverPrefs) {
     var url by remember { mutableStateOf(prefs.moviePilotUrl) }
     var token by remember { mutableStateOf(prefs.moviePilotToken) }
 
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
         Text("发现页的数据源", style = DvType.CardTitle, color = p.text)
         Text(
             "TMDB Key 留空就只显示豆瓣；代理只给 TMDB 用。",
@@ -48,10 +48,10 @@ fun DiscoverSettingsCard(prefs: DiscoverPrefs) {
             modifier = Modifier.padding(top = 3.dp),
         )
 
-        Field("TMDB API Key（v3）", key) { key = it }
-        Field("TMDB 代理（可留空）", proxy) { proxy = it }
-        Field("MoviePilot 地址", url) { url = it }
-        Field("MoviePilot API Token", token, isSecret = true) { token = it }
+        SettingsField("TMDB API Key（v3）", key) { key = it }
+        SettingsField("TMDB 代理（可留空）", proxy) { proxy = it }
+        SettingsField("MoviePilot 地址", url) { url = it }
+        SettingsField("MoviePilot API Token", token, isSecret = true) { token = it }
 
         Spacer(Modifier.height(4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -85,9 +85,11 @@ fun DiscoverSettingsCard(prefs: DiscoverPrefs) {
 /**
  * 和「添加媒体源」里的输入框保持同一套尺寸：标签 11sp、正文 12sp、9dp 圆角。
  * Material3 默认正文是 16sp，放在设置卡片里会明显比旁边的文字大一号。
+ *
+ * 设置页里所有输入框（发现、同步）共用这一份，别再各自套 Material 的。
  */
 @Composable
-private fun Field(
+internal fun SettingsField(
     label: String,
     value: String,
     isSecret: Boolean = false,

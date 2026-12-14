@@ -140,15 +140,48 @@ final class DanmakuEngineTests: XCTestCase {
         XCTAssertNil(results[2].year)
     }
 
-    func testFingerprintTracksDisplaySettings() {
-        let base = settings()
-        XCTAssertEqual(DanmakuAss.fingerprint(base), DanmakuAss.fingerprint(base))
-        var changed = base
-        changed.strokeWidth += 1
-        XCTAssertNotEqual(DanmakuAss.fingerprint(base), DanmakuAss.fingerprint(changed))
-        var delayed = base
-        delayed.delaySeconds = 5
-        XCTAssertNotEqual(DanmakuAss.fingerprint(base), DanmakuAss.fingerprint(delayed))
+    func testPlanMatchesAssOutput() {
+        // plan 是唯一排版来源：ASS 调试输出由它生成，事件数必须一致。
+        var value = settings()
+        value.showTop = false
+        value.blockKeywords = ["屏蔽"]
+        let comments = [
+            comment(1, mode: 5, text: "顶部"),
+            comment(1, mode: 1, text: "屏蔽词"),
+            comment(2, mode: 1, text: "留下"),
+            comment(2, mode: 4, text: "底部"),
+        ]
+        let plan = DanmakuAss.plan(comments, settings: value)
+        let ass = DanmakuAss.build(comments, settings: value)
+        let dialogueCount = ass.components(separatedBy: "Dialogue:").count - 1
+        XCTAssertEqual(plan.events.count, dialogueCount)
+        // 顶部被筛掉：plan 里不能出现 mode 5。
+        XCTAssertFalse(plan.events.contains { $0.mode == 5 })
+        XCTAssertTrue(plan.events.contains { $0.text == "留下" })
+        XCTAssertTrue(plan.events.contains { $0.text == "底部" })
+        // 滚动事件带估算宽度，固定事件不占宽度。
+        let scroll = plan.events.first { $0.mode == 1 }
+        let bottom = plan.events.first { $0.mode == 4 }
+        XCTAssertGreaterThan(scroll?.textWidth ?? 0, 0)
+        XCTAssertEqual(bottom?.textWidth ?? -1, 0)
+        // 不透明度 / 描边 / 字体跟着设置走。
+        XCTAssertEqual(plan.opacity, 1.0, accuracy: 0.001)
+        XCTAssertEqual(plan.font, .system)
+    }
+
+    func testPlanYAnchorsLanes() {
+        // 同一时刻两条滚动弹幕分两条轨道：y 差一个行距。
+        var value = settings()
+        value.lanes = 4
+        let plan = DanmakuAss.plan([
+            comment(1, mode: 1, text: "甲"),
+            comment(1, mode: 1, text: "乙"),
+        ], settings: value)
+        XCTAssertEqual(plan.events.count, 2)
+        let ys = plan.events.map(\.y).sorted()
+        XCTAssertEqual(ys[1] - ys[0], plan.lineHeight, accuracy: 0.001)
+        // 轨道顶边从 scrollInset 起：区域 100% 时 inset = 30。
+        XCTAssertEqual(ys[0], 30, accuracy: 0.001)
     }
 
     func testTypeFilterBeforeFixedToScroll() {

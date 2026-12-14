@@ -555,6 +555,7 @@ impl MediaSource for CloudSource {
             .then_some(true),
             tmdb_id: cached.and_then(|item| item.tmdb_id.clone()),
             imdb_id: cached.and_then(|item| item.imdb_id.clone()),
+            genres: cached.map(|item| item.genres.clone()).unwrap_or_default(),
         })
     }
 

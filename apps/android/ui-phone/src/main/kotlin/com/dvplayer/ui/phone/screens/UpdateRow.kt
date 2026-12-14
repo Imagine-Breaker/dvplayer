@@ -85,7 +85,7 @@ internal fun UpdateRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (clickable) Modifier.clickableNoRipple(onClick) else Modifier)
-            .padding(horizontal = 10.dp, vertical = 11.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

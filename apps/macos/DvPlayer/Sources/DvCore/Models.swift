@@ -362,6 +362,8 @@ public struct MediaDetail: Codable, Identifiable, Sendable {
     /// 外部库 id（Emby / Jellyfin 的 ProviderIds）：Trakt 精确匹配、详情页链接用。
     public let tmdbId: String?
     public let imdbId: String?
+    /// Per-item 风格标签：服务器给了就提取，源没有数据时缺省（nil / 空）。
+    public let genres: [String]?
 }
 
 /// 播放源随带的轨道表（外挂字幕带下载地址）。

@@ -526,6 +526,16 @@ struct DetailPage: View {
                     }
                 }
 
+                // genre 行：点分隔、随 meta 同一档墨色；源没给 genres 就整行不画
+                // （不留空行 / 占位）。名字按 genreLabel 映射中文，没收录的原样显示。
+                if !genreLine.isEmpty {
+                    Text(genreLine)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(heroMuted)
+                        .lineLimit(2)
+                        .frame(maxWidth: 780, alignment: .leading)
+                }
+
                 if let overview = detail?.overview, !overview.isEmpty {
                     Text(overview)
                         .font(.system(size: 13.5))
@@ -533,6 +543,7 @@ struct DetailPage: View {
                         .lineLimit(4)
                         .frame(maxWidth: 780, alignment: .leading)
                 }
+
 
                 actions
                     .padding(.top, 4)
@@ -1267,6 +1278,53 @@ struct DetailPage: View {
             parts.append("\(episodes) 集")
         }
         return parts
+    }
+
+    /// genre 行：点分隔、TMDB 英文名映射中文（`genreLabel`，与手机 / Windows 同一张表）；
+    /// 源没给 genres 就返回空串，header 里整行不画（不留空行 / 占位）。
+    private var genreLine: String {
+        guard let genres = detail?.genres, !genres.isEmpty else { return "" }
+        return genres.map(genreLabel).joined(separator: " · ")
+    }
+
+    /// TMDB 英文风格名 → 中文；没收录的原样显示。
+    private func genreLabel(_ title: String) -> String {
+        switch title {
+        case "Action": return "动作"
+        case "Adventure": return "冒险"
+        case "Animation": return "动画"
+        case "Comedy": return "喜剧"
+        case "Crime": return "犯罪"
+        case "Documentary": return "纪录"
+        case "Drama": return "剧情"
+        case "Family": return "家庭"
+        case "Fantasy": return "奇幻"
+        case "History": return "历史"
+        case "Horror": return "恐怖"
+        case "Music": return "音乐"
+        case "Mystery": return "悬疑"
+        case "Romance": return "爱情"
+        case "Science Fiction": return "科幻"
+        case "TV Movie": return "电视电影"
+        case "Thriller": return "惊悚"
+        case "War": return "战争"
+        case "War & Politics": return "战争与政治"
+        case "Western": return "西部"
+        case "Action & Adventure": return "动作冒险"
+        case "Sci-Fi & Fantasy": return "科幻奇幻"
+        case "Kids": return "儿童"
+        case "News": return "新闻"
+        case "Reality": return "真人秀"
+        case "Soap": return "肥皂剧"
+        case "Talk": return "脱口秀"
+        case "Sports": return "体育"
+        case "Finance": return "财经"
+        case "Education": return "教育"
+        case "Lifestyle": return "生活"
+        case "Local": return "本地"
+        case "Others": return "其他"
+        default: return title
+        }
     }
 
     private func seasonTitle(_ season: MediaItem) -> String {

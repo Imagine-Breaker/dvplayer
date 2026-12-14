@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.dvplayer.data.AppearancePrefs
 import com.dvplayer.data.DvRepoHolder
 import com.dvplayer.data.DvRepository
 import com.dvplayer.design.DvTheme
@@ -31,7 +32,8 @@ class TvDetailActivity : ComponentActivity() {
         setContent {
             val context = LocalContext.current
             val repo = DvRepoHolder.repo ?: DvRepository(context).also { DvRepoHolder.repo = it }
-            DvTheme(darkTheme = true) {
+            // 强调色跟着设置走（和 TvApp / 手机侧同款约定）。
+            DvTheme(darkTheme = true, accent = AppearancePrefs.accentOf(this)) {
                 CompositionLocalProvider(LocalDvRepo provides repo) {
                     TvDetailScreen(
                         itemId = itemId,

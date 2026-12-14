@@ -784,10 +784,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 session.setDanmaku(enabled: on)
                 NSLog("[PlayTest] danmaku=\(session.danmakuEnabled) status=\(session.danmakuStatus ?? "-")")
             case "danmakufile":
-                // 自检 / 调试：直接挂一份本地 ASS，不联网。
+                // 自检 / 调试：直接加载一份本地弹幕文件（不联网），走覆盖层渲染。
                 let path = parts.count > 1 ? parts[1] : ""
-                session.mpv.addSecondarySubtitle(path)
-                NSLog("[PlayTest] danmakufile=\(path)")
+                if !session.danmakuSettings.enabled {
+                    var dm = session.danmakuSettings
+                    dm.enabled = true
+                    session.updateDanmakuSettings(dm)
+                }
+                if let data = FileManager.default.contents(atPath: path) {
+                    session.importDanmaku(fileName: (path as NSString).lastPathComponent,
+                                          data: data)
+                    NSLog("[PlayTest] danmakufile=\(path)")
+                } else {
+                    NSLog("[PlayTest] danmakufile 读不到：\(path)")
+                }
             case "subsearch":
                 session.openSubtitleSearch()
                 NSLog("[PlayTest] subsearch panel=\(session.panel)")
@@ -857,7 +867,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 弹幕排版自检：断言与 Windows `TestDanmakuForShot` 对齐——同轨不重叠、
-    /// 密集段丢弃不硬叠、字号不随区域缩、恒速、缓存名带参数。
+    /// 密集段丢弃不硬叠、字号不随区域缩、恒速；另加覆盖层口径：plan 与 ASS
+    /// 同源、插值夹零 / 封顶 / 倍速、内容矩形黑边映射。
     /// 经 `DVPLAYER_PLAY_UI=danmakucheck` 跑；逐条 NSLog，失败条目进返回值。
     @MainActor
     static func runDanmakuSelfTest() -> [String] {
@@ -951,16 +962,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               styledAss.contains("&H7FFFFFFF") && styledAss.contains("Songti SC")
                   && styledAss.contains(",1,4,0,7,"))
 
-        if let url = DanmakuAss.write(comments: sample, episodeId: 999999,
-                                      settings: settings(area: 50)) {
-            check("缓存名带 -v3- 指纹", url.lastPathComponent.contains("-v3-"))
-            let other = DanmakuAss.write(comments: sample, episodeId: 999999,
-                                         settings: settings(area: 75))
-            check("设置变了缓存名也变",
-                  other != nil && other?.lastPathComponent != url.lastPathComponent)
-        } else {
-            check("ASS 写入成功", false)
-        }
+        // 覆盖层排版与 ASS 调试输出必须同源：事件数一致、内容一致。
+        let stressPlan = DanmakuAss.plan(stress, settings: settings(area: 100))
+        let stressAss = DanmakuAss.build(stress, settings: settings(area: 100))
+        let dialogueCount = stressAss.components(separatedBy: "Dialogue:").count - 1
+        check("plan 事件数 = ASS Dialogue 行数",
+              stressPlan.events.count == dialogueCount && dialogueCount > 0)
+        check("plan 保留模式 / 颜色 / 字号",
+              stressPlan.events.contains { $0.mode == 5 && $0.color == 255 }
+                  && stressPlan.events.contains { $0.mode == 4 }
+                  && stressPlan.events.allSatisfy { $0.size >= 20 && $0.size <= 100 })
+        check("plan 不透明度 / 描边 / 字体进结构",
+              abs(stressPlan.opacity - 1.0) < 0.001 && stressPlan.strokeWidth == 2
+                  && stressPlan.font == .system)
+
+        // 插值口径（与 Android danmakuElapsedMs 同测试）：夹零 / 封顶 / 倍速。
+        let anchor: Double = 1000
+        check("插值：帧比锚点旧夹 0",
+              DanmakuInterpolation.elapsedMs(anchorMs: anchor, frameMs: anchor - 0.5,
+                                             speed: 1) == 0)
+        check("插值：正常外推 200ms",
+              abs(DanmakuInterpolation.elapsedMs(anchorMs: anchor,
+                                                 frameMs: anchor + 200, speed: 1) - 200) < 0.001)
+        check("插值：锚点过期封顶 400ms",
+              DanmakuInterpolation.elapsedMs(anchorMs: anchor, frameMs: anchor + 5000,
+                                             speed: 1) == 400)
+        check("插值：倍速外推放大",
+              abs(DanmakuInterpolation.elapsedMs(anchorMs: anchor, frameMs: anchor + 200,
+                                                 speed: 2) - 400) < 0.001)
+
+        // 内容矩形：4:3 窗口放 16:9 视频，上下留黑边，弹幕只画在中间带。
+        let rect = danmakuContentRect(boxWidth: 1440, boxHeight: 1080,
+                                      aspect: .fit, videoAspect: 16.0 / 9.0)
+        check("内容矩形：fit 留黑边",
+              abs(rect.width - 1440) < 0.001 && abs(rect.height - 810) < 1
+                  && abs(rect.offsetY - 135) < 1)
+        let fillRect = danmakuContentRect(boxWidth: 1440, boxHeight: 1080,
+                                          aspect: .fill, videoAspect: 16.0 / 9.0)
+        check("内容矩形：fill 裁切铺满（内容矩形不小于窗口）",
+              fillRect.width >= 1440 - 0.001 && fillRect.height >= 1080 - 0.001)
         return failures
     }
 

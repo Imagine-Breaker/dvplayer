@@ -45,6 +45,7 @@ import com.dvplayer.core.MediaInfo
 import com.dvplayer.core.MediaItem
 import com.dvplayer.core.PlayRecord
 import com.dvplayer.core.PlaySource
+import com.dvplayer.data.AppearancePrefs
 import com.dvplayer.data.DvRepoHolder
 import com.dvplayer.data.DvRepository
 import com.dvplayer.data.PlaybackPrefs
@@ -104,7 +105,8 @@ class TvPlaybackActivity : ComponentActivity() {
 
         val itemId = intent.getStringExtra("item").orEmpty()
         setContent {
-            DvTheme(darkTheme = true) {
+            // 强调色跟着设置走（和 TvApp / 详情页同款约定）。
+            DvTheme(darkTheme = true, accent = AppearancePrefs.accentOf(this)) {
                 TvPlaybackRoute(
                     itemId = itemId,
                     ui = ui,

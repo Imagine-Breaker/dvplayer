@@ -122,6 +122,9 @@ pub struct FnOsSource {
     /// 两条并发进来时只让一条真的打服务器。
     play_cache: Mutex<PlayCache>,
     play_idle: Condvar,
+    /// `/tag/genres` 的 id→名字表缓存：item 详情的 genres 若给 TMDB genre id，
+    /// 映射成名字要用它；首次用到时拉一次，之后直接命中。
+    genre_names: Mutex<Option<HashMap<i64, String>>>,
 }
 
 #[derive(Default)]
@@ -156,6 +159,7 @@ impl FnOsSource {
             media_cache: Mutex::new(HashMap::new()),
             play_cache: Mutex::new(PlayCache::default()),
             play_idle: Condvar::new(),
+            genre_names: Mutex::new(None),
             http: super::authenticated_http_client(&proxy),
             proxy,
         }
@@ -323,6 +327,66 @@ impl FnOsSource {
                 })
             })
             .collect())
+    }
+
+    /// `/tag/genres` 的 id→名字表（TMDB 英文名），源内缓存；拉不到给空表。
+    fn genre_name_map(&self) -> HashMap<i64, String> {
+        {
+            let cached = self
+                .genre_names
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(map) = cached.as_ref() {
+                return map.clone();
+            }
+        }
+        #[derive(Deserialize)]
+        struct GenreDto {
+            id: i64,
+            value: String,
+        }
+        let all = match self
+            .send::<Option<Vec<GenreDto>>>(Method::GET, "/tag/genres", &BTreeMap::new(), None)
+        {
+            Ok(env) => env,
+            // 拉取失败不写源内缓存：瞬时网络故障不该让整个会话 id 都映射不
+            // 出名字，下次用到再试。
+            Err(_) => return HashMap::new(),
+        };
+        let Some(Some(list)) = all.data else {
+            return HashMap::new();
+        };
+        let map: HashMap<i64, String> = list
+            .into_iter()
+            .map(|g| (g.id, g.value))
+            .collect();
+        *self
+            .genre_names
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(map.clone());
+        map
+    }
+
+    /// item 详情的 genres 两种形态都认：字符串名字数组直接用；TMDB genre id
+    /// 数字数组按 `/tag/genres` 映射成名字。字段缺失或解析不出就是空——不造假数据。
+    fn detail_genres(&self, raw: Option<&serde_json::Value>) -> Vec<String> {
+        let Some(serde_json::Value::Array(items)) = raw else {
+            return Vec::new();
+        };
+        let mut names = Vec::new();
+        let mut ids = Vec::new();
+        for item in items {
+            if let Some(s) = item.as_str().filter(|s| !s.is_empty()) {
+                names.push(s.to_string());
+            } else if let Some(id) = item.as_i64() {
+                ids.push(id);
+            }
+        }
+        if !ids.is_empty() {
+            let map = self.genre_name_map();
+            names.extend(ids.iter().filter_map(|id| map.get(id)).cloned());
+        }
+        names
     }
 
     fn list_items(
@@ -819,6 +883,10 @@ impl FnOsSource {
             /// 前缀只表示 TMDB 的类型，数字才是 id（见 `tmdb_from_trim`）。
             #[serde(default)]
             trim_id: Option<String>,
+            /// genres：可能是名字数组，也可能是 TMDB genre id 数字数组，
+            /// 先拿原始 Value，交给 `detail_genres` 解析。
+            #[serde(default)]
+            genres: Option<serde_json::Value>,
         }
 
         let path = format!("/item/{}", item_id);
@@ -881,6 +949,7 @@ impl FnOsSource {
             is_watched: d.is_watched.map(|v| v > 0),
             tmdb_id: d.trim_id.as_deref().and_then(tmdb_from_trim),
             imdb_id: d.imdb_id.and_then(|s| empty_to_none(s.trim().to_string())),
+            genres: self.detail_genres(d.genres.as_ref()),
         })
     }
 
@@ -1953,6 +2022,25 @@ mod tests {
         cache.info = Some(serde_json::json!({ "ts": 10 }));
         cache.stream = Some(serde_json::json!({}));
         cache.at = Some(Instant::now());
+    }
+
+    /// item 详情的 genres：字符串名字数组直接用，空串丢弃；
+    /// 字段缺失或不是数组就是空——不造假数据。
+    #[test]
+    fn detail_genres_accepts_names_and_leaves_missing_empty() {
+        let source = source();
+        let raw = serde_json::json!(["Drama", "Sci-Fi"]);
+        assert_eq!(
+            source.detail_genres(Some(&raw)),
+            vec!["Drama".to_string(), "Sci-Fi".to_string()]
+        );
+        let raw = serde_json::json!(["Drama", ""]);
+        assert_eq!(source.detail_genres(Some(&raw)), vec!["Drama".to_string()]);
+        assert!(source.detail_genres(None).is_empty());
+        assert!(source
+            .detail_genres(Some(&serde_json::json!("Drama")))
+            .is_empty());
+        assert!(source.detail_genres(Some(&serde_json::json!([]))).is_empty());
     }
 
     /// 回写进度之后，`play_payload` 里那份「播放前的 ts」必须作废：

@@ -17,8 +17,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -36,9 +34,11 @@ import androidx.compose.ui.unit.sp
 import com.dvplayer.core.SubtitleColor
 import com.dvplayer.core.SubtitlePreset
 import com.dvplayer.core.SubtitleStyle
+import com.dvplayer.design.DvSlider
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.ui.phone.screens.CardBox
+import com.dvplayer.ui.phone.screens.DvToggle
 import com.dvplayer.ui.phone.screens.GroupTitle
 import com.dvplayer.ui.phone.screens.SettingsChip
 import com.dvplayer.ui.phone.screens.settingsClickable
@@ -240,7 +240,7 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
     ) {
         Text(label, color = p.text, style = DvType.Body, fontWeight = FontWeight.Medium)
         Spacer(Modifier.weight(1f))
-        androidx.compose.material3.Switch(checked = checked, onCheckedChange = onChange)
+        DvToggle(checked, onChange)
     }
 }
 
@@ -265,14 +265,10 @@ private fun StyleSlider(
             fontWeight = FontWeight.Medium,
             modifier = Modifier.width(72.dp),
         )
-        Slider(
-            value = value.toFloat(),
-            onValueChange = { onChange(it.toDouble()) },
-            valueRange = min.toFloat()..max.toFloat(),
-            colors = SliderDefaults.colors(
-                thumbColor = p.accentInk,
-                activeTrackColor = p.accent,
-            ),
+        DvSlider(
+            progress = ((value - min) / (max - min)).toFloat(),
+            onProgress = { onChange(min + it * (max - min)) },
+            tint = p.accent,
             modifier = Modifier.weight(1f),
         )
         Text(
@@ -317,7 +313,14 @@ private fun ColorRow(
                             .background(fill)
                             .border(
                                 width = if (hex == selected) 1.5.dp else 1.dp,
-                                color = if (hex == selected) p.text else Color.White.copy(alpha = 0.16f),
+                                // 未选描边走主题档：浅色下白描边会隐形。
+                                color = if (hex == selected) {
+                                    p.text
+                                } else if (p.isDark) {
+                                    Color.White.copy(alpha = 0.16f)
+                                } else {
+                                    Color.Black.copy(alpha = 0.12f)
+                                },
                                 shape = CircleShape,
                             ),
                         contentAlignment = Alignment.Center,

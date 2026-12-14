@@ -1109,6 +1109,8 @@ public sealed record MediaDetailDto(
     /// <summary>外部库 id（Emby / Jellyfin 的 ProviderIds）：Trakt 精确匹配、详情页链接用。</summary>
     string? TmdbId,
     string? ImdbId,
+    /// <summary>Per-item 风格标签：服务器给了就提取，源没有数据时为 null。</summary>
+    string[]? Genres,
     /// <summary>上一级条目 id：季 → 剧集。播放记录只带季 id 时靠它上溯整部剧。</summary>
     string? ParentId);
 

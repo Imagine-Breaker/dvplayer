@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
@@ -27,6 +28,148 @@ public sealed record DanmakuLayoutEvent(
 /// <summary>一次排版的结果：轨道数、显示 / 丢弃条数，以及每条弹幕的落点。</summary>
 public sealed record DanmakuLayoutStats(
     int Lanes, int Shown, int Dropped, IReadOnlyList<DanmakuLayoutEvent> Events);
+
+/// <summary>排版 Plan 里的一条弹幕：覆盖层与 ASS 调试输出共用的唯一来源。</summary>
+/// <param name="Mode">1 = 滚动（右往左），4 = 底部固定，5 = 顶部固定。</param>
+/// <param name="Color">RGB 整数（和 <see cref="DanmakuComment"/> 同口径）。</param>
+/// <param name="Y">轨道顶边（脚本像素，1920×1080 坐标）。</param>
+/// <param name="TextWidth">滚动弹幕的估算宽度（脚本像素）；固定弹幕为 0。</param>
+public sealed record DanmakuPlanEvent(
+    double Start, double End, int Mode, string Text, int Color, int Size, double Y,
+    double TextWidth);
+
+/// <summary>
+/// 一次排版的结果：播放页的 WPF 覆盖层按它直接画（显示帧率刷新 + 锚点插值），
+/// ASS 调试输出由它派生，两边不会分叉。
+/// </summary>
+public sealed record DanmakuPlan(
+    double UsableHeight, int LaneCount, double LineHeight,
+    IReadOnlyList<DanmakuPlanEvent> Events, double Opacity, int StrokeWidth,
+    DanmakuFont Font);
+
+/// <summary>
+/// 一次位置采样：播放位置（秒）+ 采样那一刻的墙钟（毫秒）。
+///
+/// 覆盖层用锚点外推出更细的时间：mpv 的位置上报只有几 Hz，直接按上报值画
+/// 会一跳一跳；锚点和位置必须同一次更新里落定（<c>PlayWindow</c> 在收到
+/// 上报 / 暂停 / 倍速变化时重新采样），否则会出现「新位置 + 旧锚点」的帧，
+/// 看着就是往前跳一帧再拽回来（卡顿加拖影）。口径与 macOS / Android 一致。
+///
+/// 放在这里（而不是 WPF 覆盖层文件里）是为了 CollageTests 能钉锚点策略：
+/// seek / 进度条拖拽后上报值会跳，必须用新上报位置重锚（<see cref="Now"/>），
+/// 不能折进旧锚点的外推；暂停 / 倍速切换才用 <see cref="Restamp"/>。
+/// </summary>
+public readonly record struct DanmakuPositionSample(
+    double Position, double StampedAtMs, bool Paused, double Speed)
+{
+    /// <summary>单调墙钟（毫秒）：不受系统时间调整影响。</summary>
+    public static double NowMs() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
+
+    /// <summary>
+    /// 重锚：位置上报到达时用新上报位置直接打点。<paramref name="nowMs"/>
+    /// 注入墙钟只给测试用；线上走 <see cref="NowMs"/>。
+    /// </summary>
+    public static DanmakuPositionSample Now(double position, bool paused, double speed,
+        double? nowMs = null)
+        => new(position, nowMs ?? NowMs(), paused, speed);
+
+    /// <summary>
+    /// 状态切换重采样：把旧锚点外推的媒体时间折进新采样。旧采样处于暂停时不外推
+    /// （暂停期间媒体时间没走），覆盖层换状态时就不会前跳或顿一帧。
+    /// 只给暂停 / 倍速切换用；位置上报到达时用 <see cref="Now"/> 重锚。
+    /// </summary>
+    public DanmakuPositionSample Restamp(bool? paused, double? speed)
+    {
+        var carried = !Paused && StampedAtMs > 0
+            ? DanmakuInterpolation.ElapsedMs(StampedAtMs, NowMs(), Speed) / 1000.0
+            : 0.0;
+        return new DanmakuPositionSample(
+            Position + carried, NowMs(), paused ?? Paused, speed ?? Speed);
+    }
+}
+
+/// <summary>视频内容矩形（不含黑边）：覆盖层只画在这块矩形里。</summary>
+public readonly record struct DanmakuContentRect(double Width, double Height, double OffsetX,
+    double OffsetY);
+
+/// <summary>
+/// 两次位置上报之间的插值（和 macOS / Android 同一套口径）。
+/// </summary>
+public static class DanmakuInterpolation
+{
+    /// <summary>
+    /// 插值时间（毫秒）。<paramref name="anchorMs"/> 是位置被采样那一刻的墙钟，
+    /// <paramref name="frameMs"/> 是当前墙钟：帧比锚点旧（刚换锚点的那一帧）夹 0，
+    /// 宁可停一帧也不往前跳；倍速播放时外推按倍速放大；<paramref name="capMs"/>
+    /// 封顶，防锚点过期（暂停恢复 / 回调断流）后外推飞走。
+    /// </summary>
+    public static double ElapsedMs(double anchorMs, double frameMs, double speed,
+        double capMs = 400)
+        => Math.Min(Math.Max(frameMs - anchorMs, 0), capMs) * Math.Clamp(speed, 0.1, 4);
+}
+
+/// <summary>
+/// mpv 按 <paramref name="aspect"/> 在整窗里画内容：fit / 强制比例留黑边，
+/// fill（panscan）放大裁切，stretch 拉伸铺满。返回弹幕应该使用的矩形和
+/// 相对窗口左上角的偏移，口径与 macOS / Android 一致。
+/// </summary>
+public static class DanmakuRect
+{
+    public static DanmakuContentRect Content(double boxWidth, double boxHeight,
+        PlayerAspect aspect, double videoAspect)
+    {
+        if (boxWidth <= 1 || boxHeight <= 1)
+        {
+            return new DanmakuContentRect(0, 0, 0, 0);
+        }
+
+        var a = aspect switch
+        {
+            PlayerAspect.Ratio16x9 => 16.0 / 9.0,
+            PlayerAspect.Ratio4x3 => 4.0 / 3.0,
+            _ => videoAspect > 0.1 ? videoAspect : 16.0 / 9.0,
+        };
+        var boxAspect = boxWidth / boxHeight;
+        var w = boxWidth;
+        var h = boxHeight;
+        switch (aspect)
+        {
+            case PlayerAspect.Stretch:
+                w = boxWidth;
+                h = boxHeight;
+                break;
+            case PlayerAspect.Fill:
+                // panscan 裁切填满：内容矩形是不裁切时的完整尺寸，可能超出窗口。
+                if (a > boxAspect)
+                {
+                    w = boxHeight * a;
+                    h = boxHeight;
+                }
+                else
+                {
+                    w = boxWidth;
+                    h = boxWidth / a;
+                }
+
+                break;
+            default:
+                if (a > boxAspect)
+                {
+                    w = boxWidth;
+                    h = boxWidth / a;
+                }
+                else
+                {
+                    w = boxHeight * a;
+                    h = boxHeight;
+                }
+
+                break;
+        }
+
+        return new DanmakuContentRect(w, h, (boxWidth - w) / 2, (boxHeight - h) / 2);
+    }
+}
 
 public sealed class DanmakuException : Exception
 {
@@ -1056,7 +1199,7 @@ public static class DanmakuImport
         .Trim();
 }
 
-/// <summary>弹幕 → ASS。滚动 / 顶部 / 底部三种，按行错开，避免同一秒叠在一起。</summary>
+/// <summary>弹幕 → 排版 Plan。滚动 / 顶部 / 底部三种，按行错开，避免同一秒叠在一起。</summary>
 public static class DanmakuAss
 {
     private const double Width = 1920;
@@ -1071,103 +1214,71 @@ public static class DanmakuAss
     /// <summary>同一条轨道上前后两条滚动弹幕之间至少留的像素空隙。</summary>
     private const double GapWidth = 72;
 
-    /// <summary>排版版本：算法变了就换缓存名，旧缓存不能再被读到。</summary>
-    private const int LayoutVersion = 3;
-
-    public static string CacheFolder
-    {
-        get
-        {
-            var dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "dvplayer", "cache", "danmaku");
-            Directory.CreateDirectory(dir);
-            return dir;
-        }
-    }
-
-    /// <summary>
-    /// 写进缓存目录，返回文件路径。缓存名带设置指纹：
-    /// 任意一项变了就是另一份 ASS，不会读到旧设置的文件。
-    /// </summary>
-    public static string Write(IReadOnlyList<DanmakuComment> comments, int episodeId,
+    /// <summary>排版：覆盖层与 ASS 调试输出共用的唯一来源。</summary>
+    public static DanmakuPlan Plan(IReadOnlyList<DanmakuComment> comments,
         DanmakuSettings settings)
-    {
-        var normalized = settings.Normalized();
-        var path = Path.Combine(CacheFolder,
-            $"DVPlayer-danmaku-{episodeId}-v{LayoutVersion}-{Fingerprint(normalized)}.ass");
-        var (ass, stats) = Layout(comments, normalized);
-        File.WriteAllText(path, ass, new UTF8Encoding(false));
-        CleanupOlderCaches(episodeId, path);
-        // 密集段落丢了几条、用了多少轨道，写进日志才能区分「丢了」和「还在叠」。
-        Trace.Write($"danmaku ass area={normalized.AreaPercent} font={normalized.FontPercent} "
-                    + $"speed={normalized.SpeedPercent} delay={normalized.DelaySeconds} "
-                    + $"lanes={stats.Lanes} shown={stats.Shown} dropped={stats.Dropped} "
-                    + $"file={Path.GetFileName(path)}");
-        return path;
-    }
-
-    /// <summary>同一集的旧参数文件删掉，别让缓存目录随调设置越积越多。</summary>
-    private static void CleanupOlderCaches(int episodeId, string current)
-    {
-        try
-        {
-            foreach (var file in Directory.EnumerateFiles(
-                         CacheFolder, $"DVPlayer-danmaku-{episodeId}-*.ass"))
-            {
-                if (!string.Equals(file, current, StringComparison.OrdinalIgnoreCase))
-                {
-                    File.Delete(file);
-                }
-            }
-
-            // 0.1.15 之前的名字，没有参数后缀。
-            var legacy = Path.Combine(CacheFolder, $"DVPlayer-danmaku-{episodeId}.ass");
-            if (File.Exists(legacy))
-            {
-                File.Delete(legacy);
-            }
-        }
-        catch (Exception)
-        {
-            // 旧文件被占用 / 没权限不影响本次播放。
-        }
-    }
+        => Layout(comments, settings.Normalized()).Plan;
 
     public static string Build(IReadOnlyList<DanmakuComment> comments, DanmakuSettings settings)
-        => Layout(comments, settings.Normalized()).Ass;
+    {
+        var normalized = settings.Normalized();
+        var (plan, _) = Layout(comments, normalized);
+        return AssFrom(plan, normalized);
+    }
 
     /// <summary>自检用：和 ASS 一起返回排版统计（轨道数、显示 / 丢弃条数、每条落点）。</summary>
     public static (string Ass, DanmakuLayoutStats Stats) BuildDetailed(
         IReadOnlyList<DanmakuComment> comments, DanmakuSettings settings)
-        => Layout(comments, settings.Normalized());
-
-    /// <summary>设置指纹：影响 ASS 的字段全算进去，改一项就换缓存名。</summary>
-    public static string Fingerprint(DanmakuSettings settings)
     {
-        var raw = string.Join("|",
-            settings.AreaPercent.ToString(CultureInfo.InvariantCulture),
-            settings.FontPercent.ToString(CultureInfo.InvariantCulture),
-            settings.SpeedPercent.ToString(CultureInfo.InvariantCulture),
-            settings.OpacityPercent.ToString(CultureInfo.InvariantCulture),
-            settings.StrokeWidth.ToString(CultureInfo.InvariantCulture),
-            settings.LineSpacingPercent.ToString(CultureInfo.InvariantCulture),
-            settings.DelaySeconds.ToString(CultureInfo.InvariantCulture),
-            settings.Lanes.ToString(CultureInfo.InvariantCulture),
-            settings.Font.ToString().ToLowerInvariant(),
-            settings.ShowFloating ? "1" : "0",
-            settings.ShowTop ? "1" : "0",
-            settings.ShowBottom ? "1" : "0",
-            settings.FixedToScroll ? "1" : "0",
-            string.Join("\u001F", settings.BlockKeywords));
-        var hash = 1469598103934665603UL;
-        foreach (var value in Encoding.UTF8.GetBytes(raw))
+        var normalized = settings.Normalized();
+        var (plan, stats) = Layout(comments, normalized);
+        return (AssFrom(plan, normalized), stats);
+    }
+
+    /// <summary>把排版写成 ASS（自检 / 调试用；App 本身不再走 mpv 字幕轨）。</summary>
+    private static string AssFrom(DanmakuPlan plan, DanmakuSettings s)
+    {
+        var fontName = UiFontName(s.Font);
+        var alpha = (100 - Math.Clamp(s.OpacityPercent, 20, 100)) * 255 / 100;
+        var sb = new StringBuilder();
+        sb.AppendLine("[Script Info]");
+        sb.AppendLine("ScriptType: v4.00+");
+        sb.AppendLine($"PlayResX: {(int)Width}");
+        sb.AppendLine($"PlayResY: {(int)Height}");
+        sb.AppendLine("WrapStyle: 2");
+        sb.AppendLine("ScaledBorderAndShadow: yes");
+        sb.AppendLine();
+        sb.AppendLine("[V4+ Styles]");
+        sb.AppendLine("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding");
+        sb.AppendLine($"Style: DM,{fontName},48,&H{alpha:X2}FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,{s.StrokeWidth},0,7,0,0,0,1");
+        sb.AppendLine();
+        sb.AppendLine("[Events]");
+        sb.AppendLine("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text");
+
+        // 字号 / 颜色的组合就那么几种，缓存整段 {\fs..\c..}，别让 1000 条各格式化一次。
+        var styleCache = new Dictionary<(int Size, int Color), string>();
+        foreach (var ev in plan.Events)
         {
-            hash ^= value;
-            hash *= 1099511628211UL;
+            var styleKey = (ev.Size, ev.Color);
+            if (!styleCache.TryGetValue(styleKey, out var style))
+            {
+                style = "{\\fs" + ev.Size.ToString(CultureInfo.InvariantCulture)
+                        + "\\c" + AssColor(ev.Color) + "}";
+                styleCache[styleKey] = style;
+            }
+
+            var position = ev.Mode switch
+            {
+                5 => "{\\an8\\pos(" + (int)(Width / 2) + "," + (int)ev.Y + ")}",
+                4 => "{\\an2\\pos(" + (int)(Width / 2) + ","
+                     + (int)(ev.Y + plan.LineHeight) + ")}",
+                _ => "{\\move(" + (int)Width + "," + (int)ev.Y + ","
+                     + (int)-ev.TextWidth + "," + (int)ev.Y + ")}",
+            };
+            AppendDialogue(sb, ev.Start, ev.End, position + ev.Text, style);
         }
 
-        return (hash & 0xFFFFFFFFUL).ToString("x8", CultureInfo.InvariantCulture);
+        return sb.ToString();
     }
 
     /// <summary>
@@ -1177,7 +1288,7 @@ public static class DanmakuAss
     /// 滚动弹幕按恒定像素速度移动，同一条轨道上前后两条不会追尾。
     /// 轨道占满时丢弃这一条，不再回落到第 0 轨硬叠。
     /// </summary>
-    private static (string Ass, DanmakuLayoutStats Stats) Layout(
+    private static (DanmakuPlan Plan, DanmakuLayoutStats Stats) Layout(
         IReadOnlyList<DanmakuComment> comments, DanmakuSettings settings)
     {
         var area = Math.Clamp(settings.AreaPercent, 10, 100);
@@ -1195,27 +1306,7 @@ public static class DanmakuAss
             (int)((usableHeight - scrollInset - lineHeight * 0.5) / lineHeight));
         var lanes = settings.Lanes > 0 ? Math.Min(autoLanes, settings.Lanes) : autoLanes;
 
-        var alpha = (100 - Math.Clamp(settings.OpacityPercent, 20, 100)) * 255 / 100;
-        var fontName = settings.Font == DanmakuFont.Serif ? "SimSun" : "Microsoft YaHei";
-
-        var sb = new StringBuilder();
-        sb.AppendLine("[Script Info]");
-        sb.AppendLine("ScriptType: v4.00+");
-        sb.AppendLine($"PlayResX: {(int)Width}");
-        sb.AppendLine($"PlayResY: {(int)Height}");
-        sb.AppendLine("WrapStyle: 2");
-        sb.AppendLine("ScaledBorderAndShadow: yes");
-        sb.AppendLine();
-        sb.AppendLine("[V4+ Styles]");
-        sb.AppendLine("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding");
-        sb.AppendLine($"Style: DM,{fontName},48,&H{alpha:X2}FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,{settings.StrokeWidth},0,7,0,0,0,1");
-        sb.AppendLine();
-        sb.AppendLine("[Events]");
-        sb.AppendLine("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text");
-
-        // 字号 / 颜色的组合就那么几种，缓存整段 {\fs..\c..}，别让 1000 条各格式化一次。
-        var styleCache = new Dictionary<(int Size, int Color), string>();
-        var items = new List<(double Start, int Mode, int Size, string Text, string Style)>();
+        var items = new List<(double Start, int Mode, int Size, int Color, string Text)>();
         foreach (var comment in Sample(comments))
         {
             if (!settings.ShowsMode(comment.Mode) || settings.Blocks(comment.Text))
@@ -1233,16 +1324,8 @@ public static class DanmakuAss
             // 只按用户的字号设置放大 / 缩小。
             var nominal = comment.Size > 0 ? Math.Clamp(comment.Size * 2, 28, 64) : 48;
             var size = (int)Math.Clamp(Math.Round(nominal * fontScale), 20, 100);
-            var styleKey = (size, comment.Color);
-            if (!styleCache.TryGetValue(styleKey, out var style))
-            {
-                style = "{\\fs" + size.ToString(CultureInfo.InvariantCulture)
-                        + "\\c" + AssColor(comment.Color) + "}";
-                styleCache[styleKey] = style;
-            }
-
             items.Add((Math.Max(0, comment.Time + settings.DelaySeconds),
-                settings.EffectiveMode(comment.Mode), size, text, style));
+                settings.EffectiveMode(comment.Mode), size, comment.Color, text));
         }
 
         // 固定弹幕优先：先给顶部 / 底部排 4 秒的轨道窗口，滚动弹幕再绕开。
@@ -1253,6 +1336,7 @@ public static class DanmakuAss
             fixedWindows[i] = new List<(double Start, double End)>();
         }
 
+        var planEvents = new List<DanmakuPlanEvent>();
         var events = new List<DanmakuLayoutEvent>();
         var shown = 0;
         var dropped = 0;
@@ -1288,10 +1372,8 @@ public static class DanmakuAss
 
             var end = item.Start + 4;
             var yTop = scrollInset + fixedLane * lineHeight;
-            var position = isTop
-                ? "{\\an8\\pos(" + (int)(Width / 2) + "," + (int)yTop + ")}"
-                : "{\\an2\\pos(" + (int)(Width / 2) + "," + (int)(yTop + lineHeight) + ")}";
-            AppendDialogue(sb, item.Start, end, position + item.Text, item.Style);
+            planEvents.Add(new DanmakuPlanEvent(item.Start, end, item.Mode, item.Text,
+                item.Color, item.Size, yTop, 0));
             events.Add(new DanmakuLayoutEvent(item.Start, end, fixedLane, 0, true, 0));
             fixedWindows[fixedLane].Add((item.Start, end));
             shown++;
@@ -1341,13 +1423,17 @@ public static class DanmakuAss
 
             var laneY = scrollInset + scrollLane * lineHeight;
             scrollFreeAt[scrollLane] = item.Start + releaseAfter;
-            var effect = "{\\move(" + (int)Width + "," + (int)laneY + "," + (int)-textWidth + "," + (int)laneY + ")}";
-            AppendDialogue(sb, item.Start, end, effect + item.Text, item.Style);
-            events.Add(new DanmakuLayoutEvent(item.Start, end, scrollLane, textWidth, false, velocity));
+            planEvents.Add(new DanmakuPlanEvent(item.Start, end, 1, item.Text,
+                item.Color, item.Size, laneY, textWidth));
+            events.Add(new DanmakuLayoutEvent(item.Start, end, scrollLane, textWidth, false,
+                velocity));
             shown++;
         }
 
-        return (sb.ToString(), new DanmakuLayoutStats(lanes, shown, dropped, events));
+        var plan = new DanmakuPlan(usableHeight, lanes, lineHeight, planEvents,
+            Math.Clamp(settings.OpacityPercent, 20, 100) / 100.0, settings.StrokeWidth,
+            settings.Font);
+        return (plan, new DanmakuLayoutStats(lanes, shown, dropped, events));
     }
 
     /// <summary>滚动弹幕的整段轨迹会不会撞上这条轨道上已经排好的固定弹幕。</summary>
@@ -1406,6 +1492,10 @@ public static class DanmakuAss
         var secs = total - Math.Floor(total) + (int)total % 60;
         return string.Create(CultureInfo.InvariantCulture, $"{hours}:{minutes:00}:{secs:00.00}");
     }
+
+    /// <summary>设置字体对应的界面字体名：ASS 调试输出与覆盖层共用，别分叉。</summary>
+    public static string UiFontName(DanmakuFont font)
+        => font == DanmakuFont.Serif ? "SimSun" : "Microsoft YaHei";
 
     /// <summary>ASS 颜色是 &amp;HAABBGGRR。</summary>
     private static string AssColor(int rgb)

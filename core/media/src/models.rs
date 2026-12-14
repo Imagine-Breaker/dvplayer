@@ -369,6 +369,10 @@ pub struct MediaDetail {
     pub tmdb_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub imdb_id: Option<String>,
+    /// Per-item 风格标签：服务器给了就提取（Emby/Jellyfin `Genres`、
+    /// Plex `Genre`、飞牛 `genres`、本地 NFO `<genre>`），源没有数据时为空。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub genres: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

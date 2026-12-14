@@ -78,7 +78,9 @@ import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.design.pressScale
 import com.dvplayer.data.DiscoverPrefs
 import com.dvplayer.data.DvRepository
+import com.dvplayer.data.LastPlayedStore
 import com.dvplayer.data.LibraryPrefs
+import com.dvplayer.data.aggregateLastPlayed
 import com.dvplayer.data.LibrarySort
 import com.dvplayer.data.LibraryView
 import com.dvplayer.data.SourceAddress
@@ -87,6 +89,7 @@ import com.dvplayer.data.friendlyError
 import com.dvplayer.data.sourceBrandColor
 import com.dvplayer.data.sourceSubtitle
 import com.dvplayer.data.sourceState
+import com.dvplayer.data.relativeTime
 import androidx.compose.runtime.rememberCoroutineScope
 import com.dvplayer.design.SourceIcon
 import com.dvplayer.ui.phone.ui.PrimaryButton
@@ -137,6 +140,9 @@ fun SourceListScreen(
     // 卡片副标题（当前线路别名）和库统计：先读缓存立即显示，再在后台刷新。
     val context = LocalContext.current
     val cacheDir = remember(context) { context.cacheDir.absolutePath }
+    // 「最后播放」磁盘快照：与库统计同一套 cache-first 思路（统计缓存在核心
+    // stats.rs，这里按源聚合的展示数据缓存在应用侧）。
+    val lastPlayedStore = remember(context) { LastPlayedStore.forContext(context) }
     val scope = rememberCoroutineScope()
     val discover = remember(context) { DiscoverPrefs(context) }
     val syncJson = remember { Json { encodeDefaults = true; explicitNulls = false } }
@@ -197,6 +203,8 @@ fun SourceListScreen(
 
     var lineNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var sourceCounts by remember { mutableStateOf<Map<String, SourceCounts>>(emptyMap()) }
+    /** sourceId → 该源最近一次播放的时间（epoch 毫秒）；没有记录就不放 key。 */
+    var lastPlayedBySource by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     val connectedKey = repo.connections.filterValues { it.ok }.keys.sorted().joinToString(",")
     // lineNames 也要进 key：只改别名时 id / kind / base / lines 都不变，
     // 不拼进去的话卡片会一直滞留旧别名。按 key 排序保证同一状态拼出同一个串。
@@ -251,6 +259,35 @@ fun SourceListScreen(
             }.awaitAll()
         }
         sourceCounts = sourceCounts + fresh.filterNotNull()
+    }
+
+    // 「最后播放」cache-first：首次组合先读磁盘快照立即显示，不等网络；
+    // 连接落定后（首连 / 重连结束 / 从源首页退回本页）再后台刷 records()
+    // 并回写快照。一轮建连 / 重连没结束不刷，避免逐条点亮的过程中反复拉；
+    // 连接状态进 key：轮末 connecting 翻转时这里会重跑，不会漏掉刷新。
+    // 刷新失败（records() 回空表）时合并没有副作用，旧值保留、卡片不清空。
+    LaunchedEffect(Unit) {
+        val snapshot = withContext(Dispatchers.IO) { lastPlayedStore.load() }
+        if (snapshot.isNotEmpty() && lastPlayedBySource.isEmpty()) {
+            lastPlayedBySource = snapshot
+        }
+    }
+    LaunchedEffect(connectedKey, repo.connecting, repo.reconnecting) {
+        if (repo.connecting || repo.reconnecting.isNotEmpty()) return@LaunchedEffect
+        if (repo.configs.isEmpty()) return@LaunchedEffect
+        val records = runCatching { repo.records() }.getOrDefault(emptyList())
+        val fresh = aggregateLastPlayed(records)
+        val live = repo.configs.mapTo(mutableSetOf()) { it.id }
+        val merged = withContext(Dispatchers.IO) {
+            // 以磁盘快照为底而不是内存状态：内存那份可能还没读到快照。
+            // 这轮没回来的源（失败 / 未连接）不在 fresh 里，旧值照留；
+            // 已删除的源按存活配置剪掉。
+            val base = lastPlayedStore.load()
+            val result = (base + fresh).filterKeys { it in live }
+            lastPlayedStore.save(result)
+            result
+        }
+        lastPlayedBySource = merged
     }
 
     // 排序只在「连接状态 / 打开记录 / 配置」变了之后重算，滚动不重排。
@@ -319,6 +356,7 @@ fun SourceListScreen(
                 repo = repo,
                 lineNames = lineNames,
                 sourceCounts = sourceCounts,
+                lastPlayedBySource = lastPlayedBySource,
                 onOpenSource = onOpenSource,
                 onReconnect = onReconnect,
                 onEditSource = onEditSource,
@@ -335,6 +373,7 @@ fun SourceListScreen(
                 repo = repo,
                 lineNames = lineNames,
                 sourceCounts = sourceCounts,
+                lastPlayedBySource = lastPlayedBySource,
                 onOpenSource = onOpenSource,
                 onReconnect = onReconnect,
                 onEditSource = onEditSource,
@@ -578,6 +617,7 @@ private fun LibraryGrid(
     repo: DvRepository,
     lineNames: Map<String, String>,
     sourceCounts: Map<String, SourceCounts>,
+    lastPlayedBySource: Map<String, Long>,
     onOpenSource: (String) -> Unit,
     onReconnect: (String) -> Unit,
     onEditSource: (SourceConfig) -> Unit,
@@ -622,6 +662,7 @@ private fun LibraryGrid(
                     busy = busyOf(repo, config.id, conn),
                     lineName = lineNames[config.id],
                     stats = sourceCounts[config.id],
+                    lastPlayed = lastPlayedBySource[config.id],
                     onClick = {
                         if (conn?.ok == true) onOpenSource(config.id) else onReconnect(config.id)
                     },
@@ -646,6 +687,7 @@ private fun LibraryList(
     repo: DvRepository,
     lineNames: Map<String, String>,
     sourceCounts: Map<String, SourceCounts>,
+    lastPlayedBySource: Map<String, Long>,
     onOpenSource: (String) -> Unit,
     onReconnect: (String) -> Unit,
     onEditSource: (SourceConfig) -> Unit,
@@ -678,6 +720,7 @@ private fun LibraryList(
                     busy = busyOf(repo, config.id, conn),
                     lineName = lineNames[config.id],
                     stats = sourceCounts[config.id],
+                    lastPlayed = lastPlayedBySource[config.id],
                     onClick = {
                         if (conn?.ok == true) onOpenSource(config.id) else onReconnect(config.id)
                     },
@@ -810,6 +853,7 @@ private fun SourceGridCard(
     busy: Boolean,
     lineName: String?,
     stats: SourceCounts?,
+    lastPlayed: Long? = null,
     onClick: () -> Unit,
     onReconnect: () -> Unit,
     onEdit: () -> Unit,
@@ -874,21 +918,47 @@ private fun SourceGridCard(
         Spacer(Modifier.height(8.dp))
 
         val subtitle = lineName ?: shortAddress(config.base)
-        if (hasLines) {
-            LineChip(
-                name = subtitle,
-                count = config.allLines.size,
-                fontSize = 9.5.sp,
-                onClick = onOpenLines,
-            )
-        } else {
+        val latency = conn?.latencyMs
+        // 延迟跟线路同一行：线路名占剩余宽度、可省略，延迟固定在右；没延迟就不画这段。
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (hasLines) {
+                LineChip(
+                    name = subtitle,
+                    count = config.allLines.size,
+                    fontSize = 9.5.sp,
+                    onClick = onOpenLines,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            } else {
+                Text(
+                    if (SourceAddress.supportsLines(config.kind)) subtitle
+                    else sourceSubtitle(config.kind, config.base, config.paths),
+                    fontSize = 9.5.sp,
+                    color = p.faint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
+            if (conn?.ok == true && latency != null) {
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    latencyLabel(latency),
+                    fontSize = 9.5.sp,
+                    color = p.muted,
+                    maxLines = 1,
+                )
+            }
+        }
+        // 「最后播放 X 前」：没记录整行不画，不留占位。
+        if (lastPlayed != null && lastPlayed > 0) {
             Text(
-                if (SourceAddress.supportsLines(config.kind)) subtitle
-                else sourceSubtitle(config.kind, config.base, config.paths),
+                "最后播放 ${relativeTime(lastPlayed)}",
                 fontSize = 9.5.sp,
                 color = p.faint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 3.dp),
             )
         }
 
@@ -917,6 +987,7 @@ private fun SourceListRow(
     busy: Boolean,
     lineName: String?,
     stats: SourceCounts?,
+    lastPlayed: Long? = null,
     onClick: () -> Unit,
     onReconnect: () -> Unit,
     onEdit: () -> Unit,
@@ -961,18 +1032,45 @@ private fun SourceListRow(
                 overflow = TextOverflow.Ellipsis,
             )
             val subtitle = lineName ?: shortAddress(config.base)
-            if (hasLines) {
-                LineChip(
-                    name = subtitle,
-                    count = config.allLines.size,
-                    fontSize = 10.sp,
-                    onClick = onOpenLines,
-                    modifier = Modifier.padding(top = 3.dp),
-                )
-            } else {
+            val latency = conn?.latencyMs
+            // 延迟跟线路同一行：线路名占剩余宽度、可省略，延迟固定在右；没延迟就不画这段。
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 3.dp),
+            ) {
+                if (hasLines) {
+                    LineChip(
+                        name = subtitle,
+                        count = config.allLines.size,
+                        fontSize = 10.sp,
+                        onClick = onOpenLines,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                } else {
+                    Text(
+                        if (SourceAddress.supportsLines(config.kind)) subtitle
+                        else sourceSubtitle(config.kind, config.base, config.paths),
+                        fontSize = 10.sp,
+                        color = p.faint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+                if (conn?.ok == true && latency != null) {
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        latencyLabel(latency),
+                        fontSize = 10.sp,
+                        color = p.muted,
+                        maxLines = 1,
+                    )
+                }
+            }
+            // 「最后播放 X 前」：没记录整行不画，不留占位。
+            if (lastPlayed != null && lastPlayed > 0) {
                 Text(
-                    if (SourceAddress.supportsLines(config.kind)) subtitle
-                    else sourceSubtitle(config.kind, config.base, config.paths),
+                    "最后播放 ${relativeTime(lastPlayed)}",
                     fontSize = 10.sp,
                     color = p.faint,
                     maxLines = 1,
@@ -1157,6 +1255,9 @@ private fun shortAddress(raw: String): String = raw.trim()
     .removePrefix("https://")
     .removePrefix("http://")
     .trimEnd('/')
+
+/** 延迟措辞与线路弹层一致：不足 1 ms 显示 <1 ms。 */
+private fun latencyLabel(ms: Long): String = if (ms < 1) "<1 ms" else "$ms ms"
 
 /** 卡片右上角的 ⋯：打开 / 重连 / 编辑 / 删除。 */
 @Composable
