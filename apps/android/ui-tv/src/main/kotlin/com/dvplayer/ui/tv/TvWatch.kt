@@ -1,6 +1,6 @@
 package com.dvplayer.ui.tv
 
-import android.app.Activity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,8 +68,12 @@ fun TvWatchScreen(sourcePrefs: TvSourcePrefs, onPlayItem: (String) -> Unit) {
     var showHistory by remember { mutableStateOf(false) }
 
     // 播放页是另一个 Activity，播完回来本页不会重组：监听 ON_RESUME 重拉。
+    // 官方读法是 LocalActivity（lint ContextCastToActivity：LocalContext 不应
+    // 强转 Activity）；LocalActivity 给的是框架 Activity 类型，没有 lifecycle
+    // API，这里宿主必为 ComponentActivity（TV 三个 Activity 都是），安全转型
+    // 取 LifecycleOwner。非 Activity 宿主（预览等）下为 null，observer 不挂。
     var resumeTick by remember { mutableIntStateOf(0) }
-    val activity = LocalContext.current as? androidx.activity.ComponentActivity
+    val activity = LocalActivity.current as? androidx.activity.ComponentActivity
     DisposableEffect(activity) {
         // addObserver 会按当前状态补发一次 ON_RESUME，那次不算「从播放器回来」。
         var firstResume = true

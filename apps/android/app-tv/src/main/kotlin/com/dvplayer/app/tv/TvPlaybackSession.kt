@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import com.dvplayer.core.MediaInfo
 import com.dvplayer.core.PlaySource
 import com.dvplayer.data.DvRepository
@@ -33,7 +35,12 @@ import com.dvplayer.data.runCatchingNoCancellation
  *
  * 只保留：创建内核、事件翻界面状态、轨道标签、续播写回与进度上报。
  * 弹幕 / 投屏 / PiP / 片头片尾标记都不在 TV 范围（见 docs/M2-ANDROID.md §10）。
+ *
+ * @OptIn：[Media3Player] 等 Media3 内核类是 @UnstableApi（lint
+ * UnsafeOptInUsageError），用 androidx.annotation.OptIn 显式 opt-in
+ * （同手机侧 PlayerTestActivity 的写法；kotlin.OptIn 这个检查不认）。
  */
+@OptIn(UnstableApi::class)
 class TvPlaybackSession(
     context: Context,
     private val repo: DvRepository,

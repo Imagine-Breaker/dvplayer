@@ -1,6 +1,7 @@
 package com.dvplayer.app.tv
 
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
@@ -12,30 +13,29 @@ import com.dvplayer.ui.tv.TvKeyHook
 
 class MainActivity : ComponentActivity() {
 
-    /**
-     * 菜单 / 设置键根拦截：遥控器菜单键按下应开应用侧边抽屉。
-     * Activity 层 dispatchKeyEvent 是应用侧最上游：Compose onPreviewKeyEvent
-     * 之前先过这里。MENU / SETTINGS 交给 [TvKeyHook] 开合抽屉并消费。
-     *
-     * 平台限制实测（2026-12-14，API 36 ATV 模拟器）：KEYCODE_SETTINGS(176)
-     * 在系统层被 com.android.tv.settings 抢走（ActivityTaskManager START
-     * act=android.settings.SETTINGS from uid 1000），键根本到不了本 Activity，
-     * 应用侧无法拦截；KEYCODE_MENU(82) 能到达，由此键开合抽屉。171 也能到达
-     * 但系统语义是帮助键，不挂抽屉。
-     */
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        val isNavKey =
-            event.keyCode == android.view.KeyEvent.KEYCODE_MENU ||
-                event.keyCode == android.view.KeyEvent.KEYCODE_SETTINGS
-        if (event.action == android.view.KeyEvent.ACTION_DOWN && isNavKey) {
-            TvKeyHook.onNavKey?.invoke()
-            return true
-        }
-        return super.dispatchKeyEvent(event)
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 菜单 / 设置键根拦截：遥控器菜单键按下应开应用侧边抽屉。包一层
+        // window.callback（见 [wrapWindowKeys]，平台键事件链经 Window.Callback
+        // 进 Activity）是应用侧最上游：Compose onPreviewKeyEvent 之前先过这里。
+        // MENU / SETTINGS 交给 [TvKeyHook] 开合抽屉并消费。
+        //
+        // 平台限制实测（2026-12-14，API 36 ATV 模拟器）：KEYCODE_SETTINGS(176)
+        // 在系统层被 com.android.tv.settings 抢走（ActivityTaskManager START
+        // act=android.settings.SETTINGS from uid 1000），键根本到不了本 Activity，
+        // 应用侧无法拦截；KEYCODE_MENU(82) 能到达，由此键开合抽屉。171 也能到达
+        // 但系统语义是帮助键，不挂抽屉。
+        wrapWindowKeys { event ->
+            val isNavKey =
+                event.keyCode == KeyEvent.KEYCODE_MENU ||
+                    event.keyCode == KeyEvent.KEYCODE_SETTINGS
+            if (event.action == KeyEvent.ACTION_DOWN && isNavKey) {
+                TvKeyHook.onNavKey?.invoke()
+                true
+            } else {
+                false
+            }
+        }
         // Emby / Jellyfin 认证头要带设备名和应用版本：建源之前注入。
         DvClientInfo.init(this, "Android")
         // TV 是全屏画布：隐藏系统栏并 edge-to-edge。真 TV 没有这两根条，

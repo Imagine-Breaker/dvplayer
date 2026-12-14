@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,7 +57,6 @@ import com.dvplayer.design.DvTheme
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 /**
  * TV 发现页：豆瓣 / TMDB 热门——与手机侧 DiscoverScreen 同一条数据层
@@ -118,7 +118,10 @@ fun TvDiscoverScreen(
                     Text("发现", color = palette.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     val updated = store.feed.fetchedAt.takeIf { it > 0 }?.let {
-                        SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(it))
+                        // 可观察的 locale 读法（lint NonObservableLocale）：跟
+                        // LocalLocale 走，用户改系统语言后重组即刷新。
+                        SimpleDateFormat("HH:mm:ss", LocalLocale.current.platformLocale)
+                            .format(Date(it))
                     }
                     Text(
                         text = if (updated != null) {

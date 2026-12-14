@@ -103,6 +103,14 @@ class TvPlaybackActivity : ComponentActivity() {
             }
         })
 
+        // TV 遥控器的物理键在这里统一路由：包一层 window.callback（见
+        // [wrapWindowKeys]，和旧 dispatchKeyEvent 覆写同一拦截位）。抽屉关着
+        // 时全部吃掉，开着时放给焦点系统。
+        // BACK 不在这里拦：放行进默认链，由上面的 OnBackPressedDispatcher 统一
+        // 处理（旧代码的 KEYCODE_BACK 分支也只是转发 super，语义不变；predictive
+        // back 下键事件本就不派发，走 dispatcher 才是正路）。
+        wrapWindowKeys(::handleTvKey)
+
         val itemId = intent.getStringExtra("item").orEmpty()
         setContent {
             // 强调色跟着设置走（和 TvApp / 详情页同款约定）。
@@ -136,14 +144,16 @@ class TvPlaybackActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /** TV 遥控器的物理键在这里统一路由：抽屉关着时全部吃掉，开着时放给焦点系统。 */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+    /**
+     * TV 遥控器的物理键路由（[wrapWindowKeys] 的拦截器）：返回 true = 该键被
+     * 消费、不进默认分发链；false = 放行进默认链（View 树 / Compose 焦点系统 /
+     * OnBackPressedDispatcher）。抽屉关着时全部吃掉，开着时放给焦点系统。
+     */
+    private fun handleTvKey(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN) return false
         ui.controlsTick++
         val session = sessionRef
         when (event.keyCode) {
-            KeyEvent.KEYCODE_BACK -> return super.dispatchKeyEvent(event)
-
             KeyEvent.KEYCODE_MENU -> {
                 ui.infoOpen = !ui.infoOpen
                 return true
@@ -152,14 +162,14 @@ class TvPlaybackActivity : ComponentActivity() {
             KeyEvent.KEYCODE_DPAD_CENTER -> {
                 // 焦点在控制条 / 面板里时 OK 是「激活胶囊 / 选轨」，交给 Compose 焦点系统。
                 if (ui.drawerOpen || ui.trackPanel != null || ui.barFocused || session == null) {
-                    return super.dispatchKeyEvent(event)
+                    return false
                 }
                 if (session.error.value != null) session.retry() else session.togglePause()
                 return true
             }
 
             KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (ui.drawerOpen || ui.trackPanel != null) return super.dispatchKeyEvent(event)
+                if (ui.drawerOpen || ui.trackPanel != null) return false
                 // 控制条里再按一次 ↓：开选集抽屉（B2-b）；没有选集就不开，别弹空壳。
                 // 第一下 ↓ 的 requestFocus 是异步的：连按两下时第二下可能还落在
                 // 「焦点请求中」，把 focusBarRequested 也当「已在条内」，
@@ -196,7 +206,7 @@ class TvPlaybackActivity : ComponentActivity() {
 
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (ui.drawerOpen || ui.trackPanel != null || ui.barFocused || session == null) {
-                    return super.dispatchKeyEvent(event)
+                    return false
                 }
                 val delta = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -10_000L else 10_000L
                 val target = (session.state.value.positionMs + delta).coerceAtLeast(0)
@@ -205,7 +215,7 @@ class TvPlaybackActivity : ComponentActivity() {
                 return true
             }
         }
-        return super.dispatchKeyEvent(event)
+        return false
     }
 
     private fun goFullscreen() {
