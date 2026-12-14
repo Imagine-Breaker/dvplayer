@@ -77,7 +77,10 @@ fun TvApp(onOpenDetail: (String) -> Unit, onPlayItem: (String) -> Unit) {
     val searchPrefs = remember { SearchPrefs(context) }
     androidx.compose.runtime.LaunchedEffect(Unit) { repo.connect() }
     // 连接就绪后拉一次聚合 feed；行内是流式填充，不等最慢的源。
-    androidx.compose.runtime.LaunchedEffect(repo.ready) { if (repo.ready) feed.load() }
+    // 源被添加 / 删除后（sourcesRevision 变了）重拉一轮，首页不用等下次启动。
+    androidx.compose.runtime.LaunchedEffect(repo.ready, repo.sourcesRevision) {
+        if (repo.ready) feed.load()
+    }
     DvTheme(darkTheme = true, accent = appearance.accentBase) {
         CompositionLocalProvider(LocalDvRepo provides repo) {
             TvRoot(feed, discoverFeed, appearance, playback, searchPrefs, onOpenDetail, onPlayItem)

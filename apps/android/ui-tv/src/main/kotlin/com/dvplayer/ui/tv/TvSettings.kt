@@ -34,8 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -65,7 +63,8 @@ import kotlinx.coroutines.withContext
 /**
  * TV 设置页：对齐手机侧 SettingsScreen 的内容口径，选 TV 适用子集——
  *
- * - 媒体源：源列表 + 重连 / 删除（添加 / 编辑表单 TV 没做，见交付说明）；
+ * - 媒体源：源列表 + 添加 / 编辑 / 重连 / 删除（与源列表页共用
+ *   [TvSourceManager] 弹层组，表单在 [TvSourceFormDialog]）；
  * - 播放：默认内核（只读）、缓存时长、播放缓冲、HDR10+ 切 Media3、播完自动下一集；
  * - 外观：主题色（TV 恒深色，没有主题深浅；自定义色只给「恢复默认」，
  *   RGB 滑块编辑器是手机侧的）；
@@ -155,7 +154,8 @@ fun TvSettingsScreen(
 
     // ------------------------------------------------------------ 弹层状态
     var picker by remember { mutableStateOf<TvPickerState?>(null) }
-    var deleteTarget by remember { mutableStateOf<SourceConfig?>(null) }
+    // 源管理弹层组（类型 / 表单 / 动作 / 删除确认）与源列表页共用一套。
+    val sourceManager = remember { TvSourceManager() }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -176,13 +176,19 @@ fun TvSettingsScreen(
             item { TvGroupLabel("媒体源") }
             item {
                 TvCardBox {
+                    // 添加入口：与源列表页的「＋ 添加源」同一弹层组。
+                    TvSettingRow(
+                        DvGlyph.Plus,
+                        "添加源",
+                        hint = "Emby / Jellyfin / 飞牛 / Plex / 本地目录",
+                        onClick = { sourceManager.openAdd() },
+                    )
                     val sources = remember(repo.configs) { repo.configs.sortedBy { it.name } }
                     sources.forEach { cfg ->
                         TvSourceRow(
                             repo = repo,
                             cfg = cfg,
-                            onDelete = { deleteTarget = cfg },
-                            onReconnect = { scope.launch { repo.reconnect(cfg.id) } },
+                            onManage = { sourceManager.openActions(cfg) },
                         )
                     }
                     if (sources.isEmpty()) {
@@ -324,19 +330,8 @@ fun TvSettingsScreen(
             onDismiss = { picker = null },
         )
     }
-    deleteTarget?.let { cfg ->
-        TvConfirmDialog(
-            title = "删除源「${cfg.name}」？",
-            message = "删除后需要重新添加这个源。",
-            confirmText = "删除",
-            onConfirm = {
-                repo.removeSource(cfg.id)
-                deleteTarget = null
-                scope.launch { repo.connect() }
-            },
-            onDismiss = { deleteTarget = null },
-        )
-    }
+    // 源管理：类型弹层 / 添加编辑表单 / 动作菜单 / 删除确认。
+    TvSourceManagerDialogs(sourceManager, scope)
     (updateDialog)?.let { release ->
         TvUpdateDialog(
             version = version,
@@ -466,13 +461,15 @@ private fun TvSettingRow(
     }
 }
 
-/** 源行：品牌图标 + 名称地址 + 状态点 + 动作（重连 / 删除，OK 触发）。 */
+/**
+ * 源行：品牌图标 + 名称地址 + 状态点；OK 打开动作菜单（编辑 / 重连 / 删除）。
+ * 行本身只报状态，动作都收进菜单，焦点序里一行只有一个目标。
+ */
 @Composable
 private fun TvSourceRow(
     repo: DvRepository,
     cfg: SourceConfig,
-    onDelete: () -> Unit,
-    onReconnect: () -> Unit,
+    onManage: () -> Unit,
 ) {
     val palette = DvTheme.palette
     var focused by remember { mutableStateOf(false) }
@@ -491,17 +488,11 @@ private fun TvSourceRow(
         com.dvplayer.data.SourceState.Failed -> "失败"
         com.dvplayer.data.SourceState.Idle -> "未连接"
     }
-    // 动作语义同手机侧 SourceRow：失败的源给「删除」，其余给「重连」。
-    val (actionLabel, actionColor, action) = when (state) {
-        com.dvplayer.data.SourceState.Failed -> Triple("删除", palette.danger, onDelete)
-        com.dvplayer.data.SourceState.Connecting -> Triple("…", palette.faint, {})
-        else -> Triple("重连", palette.muted, onReconnect)
-    }
     Row(
         Modifier
             .fillMaxWidth()
             .onFocusChanged { focused = it.isFocused }
-            .clickable(interactionSource = interactionSource, indication = null, onClick = action)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onManage)
             .tvFocusRing(focused, RoundedCornerShape(10.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -529,8 +520,6 @@ private fun TvSourceRow(
         Box(Modifier.size(6.dp).background(dot, RoundedCornerShape(99.dp)))
         Spacer(Modifier.width(5.dp))
         Text(statusLabel, color = palette.subtle, fontSize = 12.sp)
-        Spacer(Modifier.width(12.dp))
-        Text(actionLabel, color = actionColor, fontSize = 13.sp)
     }
 }
 
@@ -577,126 +566,8 @@ private fun TvSwatch(fill: Color, selected: Boolean, onClick: () -> Unit) {
 }
 
 // ------------------------------------------------------------------ 弹层
-
-/** 档位选择弹层：居中卡片 + 可聚焦选项列表，初始焦点落当前档。 */
-private class TvPickerState(
-    val title: String,
-    val subtitle: String?,
-    val options: List<String>,
-    val selected: Int,
-    val onPick: (Int) -> Unit,
-)
-
-@Composable
-private fun TvPickerDialog(
-    title: String,
-    subtitle: String?,
-    options: List<String>,
-    selected: Int,
-    onPick: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val palette = DvTheme.palette
-    BackHandler(enabled = true) { onDismiss() }
-    val selectedFocus = remember(selected) { FocusRequester() }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        runCatching { selectedFocus.requestFocus() }
-    }
-    DialogShell {
-        Column(Modifier.widthIn(max = 420.dp)) {
-            Text(title, color = palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            if (subtitle != null) {
-                Spacer(Modifier.height(6.dp))
-                Text(subtitle, color = palette.faint, fontSize = 12.sp)
-            }
-            Spacer(Modifier.height(14.dp))
-            options.forEachIndexed { index, option ->
-                TvPickerOption(
-                    text = option,
-                    selected = index == selected,
-                    focusRequester = if (index == selected) selectedFocus else null,
-                    onClick = { onPick(index) },
-                )
-            }
-            Spacer(Modifier.height(14.dp))
-            TvDialogButton(text = "取消", onClick = onDismiss)
-        }
-    }
-}
-
-@Composable
-private fun TvPickerOption(
-    text: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    focusRequester: FocusRequester? = null,
-) {
-    val palette = DvTheme.palette
-    var focused by remember { mutableStateOf(false) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(9.dp)
-    Row(
-        Modifier
-            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-            .fillMaxWidth()
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .background(if (focused) palette.glass else Color.Transparent, shape)
-            .tvFocusRing(focused, shape)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text,
-            color = if (selected) palette.accentInk else palette.text,
-            fontSize = 14.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            modifier = Modifier.weight(1f),
-        )
-        if (selected) {
-            DvGlyph(DvGlyph.Check, tint = palette.accentInk, sizeDp = 13)
-        }
-    }
-}
-
-/** 删除确认弹层：初始焦点落「取消」（破坏性操作不默认选中）。 */
-@Composable
-private fun TvConfirmDialog(
-    title: String,
-    message: String,
-    confirmText: String,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val palette = DvTheme.palette
-    BackHandler(enabled = true) { onDismiss() }
-    val cancelFocus = remember { FocusRequester() }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        runCatching { cancelFocus.requestFocus() }
-    }
-    DialogShell {
-        Column(Modifier.widthIn(max = 420.dp)) {
-            Text(title, color = palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            Text(message, color = palette.muted, fontSize = 13.sp)
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TvDialogButton(
-                    text = "取消",
-                    focusRequester = cancelFocus,
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
-                )
-                TvDialogButton(
-                    text = confirmText,
-                    onClick = onConfirm,
-                    color = palette.danger,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-    }
-}
+// 档位选择 / 删除确认 / 弹层外壳与按钮在 TvKit.kt（源管理共用同一套）；
+// 更新弹层是设置页专属，留在这里。
 
 /** 更新弹层：版本号 + 大小 + 说明摘要 + 下载并安装 / 关闭（同手机侧语义）。 */
 @Composable
@@ -774,58 +645,7 @@ private fun TvUpdateDialog(
     }
 }
 
-/** 弹层外壳：全屏压暗 + 居中卡片。BACK 由各弹层自己的 BackHandler 接。 */
-@Composable
-private fun DialogShell(content: @Composable () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.65f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .background(DvTheme.palette.surface, RoundedCornerShape(16.dp))
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-                .padding(20.dp),
-        ) {
-            content()
-        }
-    }
-}
-
-/** 弹层按钮：玻璃胶囊，焦点环 2dp 主色。 */
-@Composable
-private fun TvDialogButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    color: Color? = null,
-    focusRequester: FocusRequester? = null,
-) {
-    val palette = DvTheme.palette
-    var focused by remember { mutableStateOf(false) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(999.dp)
-    Box(
-        modifier
-            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .background(if (focused) palette.glassPill else palette.glass, shape)
-            .tvFocusRing(focused, shape)
-            .padding(horizontal = 18.dp, vertical = 9.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text,
-            color = color ?: palette.text,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-        )
-    }
-}
-
+/** 更新弹层用的体积文案。 */
 private fun sizeLabel(bytes: Long): String = when {
     bytes >= 1024L * 1024 * 1024 -> "%.1f GB".format(bytes / (1024.0 * 1024 * 1024))
     bytes >= 1024L * 1024 -> "%.0f MB".format(bytes / (1024.0 * 1024))

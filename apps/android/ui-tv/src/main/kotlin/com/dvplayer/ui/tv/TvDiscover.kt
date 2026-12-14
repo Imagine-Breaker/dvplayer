@@ -37,9 +37,10 @@ fun TvDiscoverScreen(feed: DiscoverFeed, onOpenDetail: (String) -> Unit) {
     val palette = DvTheme.palette
     val scope = rememberCoroutineScope()
 
-    // 进页签拉一次（repo.ready 后才拉，库列表来自连接结果）；之后靠手动刷新。
-    androidx.compose.runtime.LaunchedEffect(repo.ready) {
-        if (repo.ready && !feed.loadedOnce) feed.load()
+    // 进页签拉一轮；源被添加 / 删除后（sourcesRevision 变了）再补一轮，
+    // 修订号没变不重复拉（同「进页签只自动拉一次」的旧口径）。
+    androidx.compose.runtime.LaunchedEffect(repo.ready, repo.sourcesRevision) {
+        if (repo.ready) feed.loadIfRevisionChanged(repo.sourcesRevision)
     }
 
     Column(Modifier.fillMaxSize()) {

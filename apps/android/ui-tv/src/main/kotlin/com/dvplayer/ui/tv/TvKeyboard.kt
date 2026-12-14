@@ -40,6 +40,11 @@ import com.dvplayer.design.DvTheme
  *
  * 只出小写字母与数字：搜索词大小写不敏感（服务端归一），中文输入需要
  * IME / 拼音表，不在本轮范围（见交付说明的遗留缺口）。
+ *
+ * [symbols] 给地址 / 目录 / 凭据类输入加一层符号开关（功能行的「符号」键）：
+ * 打开后字母三行换成常用符号行（`. : / - _ @ # +`），再按回「字母」。
+ * 搜索页不传这个参数，键盘保持原样。[confirmLabel] 是主键文案
+ * （搜索页是「搜索」，表单里是「完成」）。
  */
 @Composable
 fun TvKeyboard(
@@ -48,6 +53,8 @@ fun TvKeyboard(
     onClear: () -> Unit,
     onSearch: () -> Unit,
     modifier: Modifier = Modifier,
+    symbols: Boolean = false,
+    confirmLabel: String = "搜索",
 ) {
     val keyWidth = 70.dp
     val keyHeight = 50.dp
@@ -57,6 +64,11 @@ fun TvKeyboard(
     androidx.compose.runtime.LaunchedEffect(Unit) {
         runCatching { firstKey.requestFocus() }
     }
+    // 符号层开关：只在 [symbols] 场景出现；关掉键盘后状态随组合销毁。
+    var symbolMode by remember { mutableStateOf(false) }
+    // 切到不开符号层的字段（如端口）时复位符号层：否则层还开着，
+    // 切换键却不渲染（symbols=false），按键又被字母层过滤，回不去。
+    androidx.compose.runtime.LaunchedEffect(symbols) { symbolMode = false }
     Column(
         modifier,
         verticalArrangement = Arrangement.Center,
@@ -71,44 +83,73 @@ fun TvKeyboard(
             onKey = onType,
         )
         Spacer(Modifier.height(gap))
-        TvKeyRow(
-            keys = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
-            width = keyWidth,
-            height = keyHeight,
-            gap = gap,
-            onKey = onType,
-        )
-        Spacer(Modifier.height(gap))
-        TvKeyRow(
-            keys = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
-            width = keyWidth,
-            height = keyHeight,
-            gap = gap,
-            onKey = onType,
-        )
-        Spacer(Modifier.height(gap))
-        // 最后一行字母 + 退格：退格加宽一档，遥控器上误触少。
-        Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+        if (symbolMode) {
+            // 符号行：地址 / 端口 / 目录 / 凭据要用的字符一次给齐。
             TvKeyRow(
-                keys = listOf("z", "x", "c", "v", "b", "n", "m"),
+                keys = listOf(".", ":", "/", "-", "_", "@", "#", "+"),
+                width = 88.dp,
+                height = keyHeight,
+                gap = gap,
+                onKey = onType,
+            )
+        } else {
+            TvKeyRow(
+                keys = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
                 width = keyWidth,
                 height = keyHeight,
                 gap = gap,
                 onKey = onType,
             )
-            Spacer(Modifier.width(gap))
-            TvKey(
-                label = "⌫",
-                width = keyWidth + 24.dp,
+            Spacer(Modifier.height(gap))
+            TvKeyRow(
+                keys = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
+                width = keyWidth,
                 height = keyHeight,
-                onClick = onBackspace,
+                gap = gap,
+                onKey = onType,
             )
         }
         Spacer(Modifier.height(gap))
+        if (symbolMode) {
+            // 符号模式：退格加宽一档好按，空格占满剩余宽度。
+            Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+                TvKey(label = "⌫", width = 280.dp, height = keyHeight, onClick = onBackspace)
+                TvKey(label = "空格", width = 460.dp, height = keyHeight, onClick = { onType(" ") })
+            }
+        } else {
+            // 最后一行字母 + 退格：退格加宽一档，遥控器上误触少。
+            Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+                TvKeyRow(
+                    keys = listOf("z", "x", "c", "v", "b", "n", "m"),
+                    width = keyWidth,
+                    height = keyHeight,
+                    gap = gap,
+                    onKey = onType,
+                )
+                Spacer(Modifier.width(gap))
+                TvKey(
+                    label = "⌫",
+                    width = keyWidth + 24.dp,
+                    height = keyHeight,
+                    onClick = onBackspace,
+                )
+            }
+            Spacer(Modifier.height(gap))
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
-            TvKey(label = "空格", width = 280.dp, height = keyHeight, onClick = { onType(" ") })
+            if (!symbolMode) {
+                TvKey(label = "空格", width = 280.dp, height = keyHeight, onClick = { onType(" ") })
+            }
             TvKey(label = "清空", width = 130.dp, height = keyHeight, onClick = onClear)
-            TvKey(label = "搜索", width = 150.dp, height = keyHeight, accent = true, onClick = onSearch)
+            if (symbols) {
+                TvKey(
+                    label = if (symbolMode) "字母" else "符号",
+                    width = 110.dp,
+                    height = keyHeight,
+                    onClick = { symbolMode = !symbolMode },
+                )
+            }
+            TvKey(label = confirmLabel, width = 150.dp, height = keyHeight, accent = true, onClick = onSearch)
         }
     }
 }

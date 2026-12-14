@@ -46,6 +46,22 @@ class DiscoverFeed(private val repo: DvRepository) {
     /** load 的世代号：每轮 +1，还在跑的旧一轮结果作废（同 [HomeFeed.heroes] 的做法）。 */
     private var generation = 0
 
+    /** 最近一轮加载时的 [DvRepository.sourcesRevision]，见 [loadIfRevisionChanged]。 */
+    private var revisionLoaded = -1
+
+    /**
+     * 源集合自上轮加载后变过（[DvRepository.sourcesRevision] 变了）才重拉一轮。
+     *
+     * 发现页默认只在首次进入拉一次、之后靠手动刷新；但添加 / 删除源之后库行
+     * 已经陈旧，回到页面要按新修订号补一轮。修订号没变返回 false，不发请求。
+     */
+    suspend fun loadIfRevisionChanged(revision: Int): Boolean {
+        if (revision == revisionLoaded) return false
+        revisionLoaded = revision
+        load()
+        return true
+    }
+
     suspend fun load() {
         val gen = ++generation
         loading = true

@@ -13,6 +13,15 @@ android {
         versionName = providers.gradleProperty("dvplayer.tv.versionName").getOrElse("0.1.0")
         versionCode = providers.gradleProperty("dvplayer.tv.versionCode").orNull?.toIntOrNull() ?: 100
     }
+
+    // 同 app-phone：libmpv.so 可能同时来自 player-mpv（CMake 打包）与
+    // core（jniLibs 拷贝），跑过 CMake 的工作区 mergeDebugNativeLibs 会撞
+    // 同路径重复；去重保留一份。
+    packaging {
+        jniLibs {
+            pickFirst("**/libmpv.so")
+        }
+    }
 }
 
 dependencies {

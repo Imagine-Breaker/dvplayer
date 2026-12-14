@@ -97,6 +97,15 @@ class DvRepository(context: Context) {
     /** 本地源「播放完成」的翻转去重计数，见 [notePlaybackFinished]。 */
     private val finishCounter = PlaybackFinishCounter()
 
+    /**
+     * 源配置集合的修订号：[addSource] / [removeSource] 各 +1。
+     *
+     * TV 首页 / 发现的聚合 feed 只在启动时拉一次，源加了删了之后靠这个
+     * 修订号决定要不要重拉（手机侧页面各自盯着 configs，用不上它）。
+     */
+    var sourcesRevision by mutableIntStateOf(0)
+        private set
+
     /** 第一次连接流程走完（无论成功失败）。 */
     var ready by mutableStateOf(false)
         private set
@@ -427,6 +436,7 @@ class DvRepository(context: Context) {
         if (coverOptions != null) libraryCollagePrefs.save(saved.id, coverOptions)
         invalidateLibraryCovers(saved.id)
         configs = store.load()
+        sourcesRevision++
     }
 
     /**
@@ -470,6 +480,7 @@ class DvRepository(context: Context) {
         // MediaHub 没有「移除源」的接口，旧句柄里被删的源还会在 libraries() 里复活；
         // 标记一下，下次 ensureHub 丢掉句柄重建（删完紧接着 connect()）。
         hubDirty = true
+        sourcesRevision++
     }
 
     fun libraryOf(sourceId: String): List<MediaLibrary> =

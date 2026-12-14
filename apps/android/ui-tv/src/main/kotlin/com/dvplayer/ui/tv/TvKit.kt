@@ -1,6 +1,7 @@
 package com.dvplayer.ui.tv
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +33,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -409,4 +411,180 @@ fun remainingLabel(seconds: Long): String = when {
     seconds < 60 -> "剩 1 分钟"
     seconds < 3600 -> "剩 ${seconds / 60} 分钟"
     else -> "剩 ${seconds / 3600} 小时 ${seconds % 3600 / 60} 分"
+}
+
+// ------------------------------------------------------------------ 弹层共用件
+// 源管理（TvSourceForm / TvSourceList）与设置页共用；设置页原有的弹层
+// 原样搬到这里，视觉与 BACK 语义不变。
+
+/** 弹层外壳：全屏压暗 + 居中卡片。BACK 由各弹层自己的 BackHandler 接。 */
+@Composable
+fun DialogShell(content: @Composable () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.65f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .background(DvTheme.palette.surface, RoundedCornerShape(16.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                .padding(20.dp),
+        ) {
+            content()
+        }
+    }
+}
+
+/** 弹层按钮：玻璃胶囊，焦点环 2dp 主色。 */
+@Composable
+fun TvDialogButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    color: Color? = null,
+    focusRequester: FocusRequester? = null,
+) {
+    val palette = DvTheme.palette
+    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier
+            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .background(if (focused) palette.glassPill else palette.glass, shape)
+            .tvFocusRing(focused, shape)
+            .padding(horizontal = 18.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            color = color ?: palette.text,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+/** 档位选择弹层：居中卡片 + 可聚焦选项列表，初始焦点落当前档。 */
+class TvPickerState(
+    val title: String,
+    val subtitle: String?,
+    val options: List<String>,
+    val selected: Int,
+    val onPick: (Int) -> Unit,
+)
+
+@Composable
+fun TvPickerDialog(
+    title: String,
+    subtitle: String?,
+    options: List<String>,
+    selected: Int,
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = DvTheme.palette
+    BackHandler(enabled = true) { onDismiss() }
+    val selectedFocus = remember(selected) { FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        runCatching { selectedFocus.requestFocus() }
+    }
+    DialogShell {
+        Column(Modifier.widthIn(max = 420.dp)) {
+            Text(title, color = palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            if (subtitle != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(subtitle, color = palette.faint, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(14.dp))
+            options.forEachIndexed { index, option ->
+                TvPickerOption(
+                    text = option,
+                    selected = index == selected,
+                    focusRequester = if (index == selected) selectedFocus else null,
+                    onClick = { onPick(index) },
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            TvDialogButton(text = "取消", onClick = onDismiss)
+        }
+    }
+}
+
+@Composable
+private fun TvPickerOption(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
+) {
+    val palette = DvTheme.palette
+    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(9.dp)
+    Row(
+        Modifier
+            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .background(if (focused) palette.glass else Color.Transparent, shape)
+            .tvFocusRing(focused, shape)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            color = if (selected) palette.accentInk else palette.text,
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            DvGlyph(DvGlyph.Check, tint = palette.accentInk, sizeDp = 13)
+        }
+    }
+}
+
+/** 删除确认弹层：初始焦点落「取消」（破坏性操作不默认选中）。 */
+@Composable
+fun TvConfirmDialog(
+    title: String,
+    message: String,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = DvTheme.palette
+    BackHandler(enabled = true) { onDismiss() }
+    val cancelFocus = remember { FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        runCatching { cancelFocus.requestFocus() }
+    }
+    DialogShell {
+        Column(Modifier.widthIn(max = 420.dp)) {
+            Text(title, color = palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Text(message, color = palette.muted, fontSize = 13.sp)
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TvDialogButton(
+                    text = "取消",
+                    focusRequester = cancelFocus,
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                )
+                TvDialogButton(
+                    text = confirmText,
+                    onClick = onConfirm,
+                    color = palette.danger,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
 }
