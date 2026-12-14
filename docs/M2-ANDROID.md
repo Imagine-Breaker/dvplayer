@@ -1893,8 +1893,27 @@ UPnP 错误、SSDP 头）、`DlnaClientTest`（SOAPAction、状态 / 进度、�
   尺寸编码异常（`18538067 01000000`，非标准 unknown-size 写法）。指向
   mpv/ffmpeg mediacodec 对该 MKV 的活锁，客户端暂无最小修复手段（软解兜底 /
   重试策略改动面大），留作已知问题；受影响片目表现为「正在起播…」永驻但 UI 全活。
-- **未落地**：搜索 / 观看 / 发现 / 设置屏；
-  本地源在 TV 沙箱读不到手机侧路径（源列表显示失败，待源管理 / 权限链路）。
+- **四屏落地（B1 补齐，2026-12-14）**：观看 / 发现 / 搜索 / 设置替换掉 B1 骨架页。
+  观看 = 「继续观看 / 观看历史」两个子胶囊，都走 hub `records()`（与手机
+  WatchScreen 同管线；手机是「继续观看 + 收藏」，TV 详情页没有收藏入口，这轮
+  按任务口径做「观看历史」，收藏留缺口）；从播放页回来靠 ON_RESUME 重拉。
+  发现 = `:data` 新增 `DiscoverFeed`：每个已连接源的每个库一行、交错流式填充
+  （同 HomeFeed「最近添加」模式），不是手机侧豆瓣 / TMDB 的 `DiscoverStore`；
+  重连后 hub 会把旧一代库也报回来（同标题两行），按（源, 标题）去重保留后一条。
+  搜索 = 屏幕键盘（`TvKeyboard`：数字 + QWERTY + 空格 / 清空 / 搜索，全 DPAD
+  不拉 IME）+ 300ms 防抖全源搜索 + 历史词落 `SearchPrefs`；中文输入不在本轮。
+  设置 = 手机设置页的 TV 子集：媒体源（重连 / 删除确认）、播放（默认内核只读、
+  缓存时长 / 播放缓冲档位弹层、HDR10+ / 自动下一集开关）、外观（主题色色块；
+  TV 恒深色没有深浅档、没有 RGB 编辑器）、关于（版本 / 核心 / 检查更新
+  `Target.Tv`）；字幕 / 弹幕 / 同步 / 发现设置不进子集。`AppearancePrefs.accentBase`
+  接进 TvApp / 详情页 / 播放页的 `DvTheme`，设置页改色全端即时生效。
+  BACK 语义：页内弹层（搜索键盘 / 设置弹层）先收，再「非首页 tab 回首页」。
+  模拟器验证（dv36，x86_64 包，截图 `tv36-b1-*.png`）：四屏 DPAD 全路径、
+  焦点环、弹层初始焦点、档位写入、换主题色再回蓝、BACK 两级语义；观看页的
+  记录视图用 run-as 种 `local-library-progress-<源id>.json` 验证——播放起播
+  stall（上条）未解，模拟器上真播落记录这条链路走不通；`:app-tv:lintDebug`
+  NewApi 0、新增文件零 lint 错误、单测全绿。本地源指手机侧路径在 TV 沙箱仍
+  读不到（本轮种源走应用沙箱内目录验证）。
 - **libmpv 硬解修复（2026-12-07）**：ffmpeg mediacodec wrapper 报
   `No Java virtual machine has been registered`——没人调 `av_jni_set_java_vm`。
   `player-mpv` native 加 `JNI_OnLoad` 注册 JavaVM（libmpv.so 本就导出该符号，

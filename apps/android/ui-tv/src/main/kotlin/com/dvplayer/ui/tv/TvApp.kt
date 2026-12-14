@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,9 +40,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
+import com.dvplayer.data.AppearancePrefs
+import com.dvplayer.data.DiscoverFeed
 import com.dvplayer.data.DvRepoHolder
 import com.dvplayer.data.DvRepository
 import com.dvplayer.data.HomeFeed
+import com.dvplayer.data.PlaybackPrefs
+import com.dvplayer.data.SearchPrefs
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.R
 
@@ -58,6 +61,9 @@ private val TvSafeEdge = 32.dp
  *
  * 仅深色：TV 暗环境观看，不跟手机的双档外观（见概念稿与 UI-DESIGN §5）。
  * 导航是常驻顶栏，DPAD 左右在 tab 间移动焦点，OK 切换；焦点环 2dp 主色、永不隐藏。
+ *
+ * 偏好实例与手机侧同源（[:data] 的 [SearchPrefs] / [PlaybackPrefs] /
+ * [AppearancePrefs]）：主题色喂给 [DvTheme]，设置页改了整棵界面立刻跟着换。
  */
 @Composable
 fun TvApp(onOpenDetail: (String) -> Unit, onPlayItem: (String) -> Unit) {
@@ -65,22 +71,37 @@ fun TvApp(onOpenDetail: (String) -> Unit, onPlayItem: (String) -> Unit) {
     // 挂到 holder 上：播放页 Activity 共用同一个仓库（和手机侧 PhoneApp 同款）。
     val repo = remember { DvRepository(context).also { DvRepoHolder.repo = it } }
     val feed = remember { HomeFeed(repo) }
+    val discoverFeed = remember { DiscoverFeed(repo) }
+    val appearance = remember { AppearancePrefs(context) }
+    val playback = remember { PlaybackPrefs(context) }
+    val searchPrefs = remember { SearchPrefs(context) }
     androidx.compose.runtime.LaunchedEffect(Unit) { repo.connect() }
     // 连接就绪后拉一次聚合 feed；行内是流式填充，不等最慢的源。
     androidx.compose.runtime.LaunchedEffect(repo.ready) { if (repo.ready) feed.load() }
-    DvTheme(darkTheme = true) {
+    DvTheme(darkTheme = true, accent = appearance.accentBase) {
         CompositionLocalProvider(LocalDvRepo provides repo) {
-            TvRoot(feed, onOpenDetail, onPlayItem)
+            TvRoot(feed, discoverFeed, appearance, playback, searchPrefs, onOpenDetail, onPlayItem)
         }
     }
 }
 
 @Composable
-private fun TvRoot(feed: HomeFeed, onOpenDetail: (String) -> Unit, onPlayItem: (String) -> Unit) {
+private fun TvRoot(
+    feed: HomeFeed,
+    discoverFeed: DiscoverFeed,
+    appearance: AppearancePrefs,
+    playback: PlaybackPrefs,
+    searchPrefs: SearchPrefs,
+    onOpenDetail: (String) -> Unit,
+    onPlayItem: (String) -> Unit,
+) {
     val palette = DvTheme.palette
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
-    // BACK：先收源列表，回到根页再退应用。
+    // BACK 语义（对齐手机侧 PhoneApp）：非首页的 tab 先回首页；源列表开着先收源列表。
+    // 两个 handler 用 enabled 互斥，谁开着谁生效；页内弹层（搜索键盘 / 设置弹层）
+    // 自己的 BackHandler 组合得更晚、先命中，BACK 永远先收弹层。
+    BackHandler(enabled = tab != 0 && !sourcesOpen) { tab = 0 }
     BackHandler(enabled = sourcesOpen) { sourcesOpen = false }
     Column(
         Modifier
@@ -104,7 +125,10 @@ private fun TvRoot(feed: HomeFeed, onOpenDetail: (String) -> Unit, onPlayItem: (
             when {
                 sourcesOpen -> SourceListPage()
                 tab == 0 -> HomeScreen(feed, onOpenDetail, onPlayItem)
-                else -> PlaceholderPage(TvTabs[tab])
+                tab == 1 -> TvWatchScreen(onPlayItem)
+                tab == 2 -> TvDiscoverScreen(discoverFeed, onOpenDetail)
+                tab == 3 -> TvSearchScreen(searchPrefs, onOpenDetail)
+                tab == 4 -> TvSettingsScreen(repo = LocalDvRepo.current, playback = playback, appearance = appearance)
             }
         }
     }
@@ -219,20 +243,5 @@ private fun TvTab(
             fontSize = 16.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         )
-    }
-}
-
-/** B1 骨架页：只放页名，内容按屏实装（概念稿 v3）。 */
-@Composable
-private fun PlaceholderPage(name: String) {
-    val palette = DvTheme.palette
-    Column(
-        Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(name, color = palette.text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(8.dp))
-        Text("B1 骨架 · 内容按屏实装", color = palette.muted, fontSize = 14.sp)
     }
 }
