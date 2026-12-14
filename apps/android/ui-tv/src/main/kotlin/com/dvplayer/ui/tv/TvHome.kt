@@ -1,197 +1,560 @@
 package com.dvplayer.ui.tv
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.Text
 import com.dvplayer.data.HomeFeed
 import com.dvplayer.data.HomeHero
+import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * TV 首页：Hero 轮播 + 跨源聚合行（继续观看 / 最近添加）。
  *
+ * Hero 占视口大部分高度、底部留一条露出带让行区首屏可见（纯 Hero 不行）；
+ * 导航走遥控器菜单键弹出的侧边抽屉（顶栏已撤），左上角一枚「当前源」胶囊。信息区构成
+ * 对齐手机首页 Hero（SourceHomeScreen）：大号标题（≤2 行）→ 英文原名（大写
+ * 小字）→ meta 一行 → 简介（≤2 行）→ 评分徽章 ★ + 类型 chips（≤3 个玻璃
+ * 小胶囊）；缺数据的行不渲染、不留空位。Hero 提供播放 / 详情两个入口钮；
+ * 行卡「继续观看」直接进播放（路由约定 docs/M2-ANDROID.md §10）。
+ *
  * Hero 取数来自 [HomeFeed.heroes]（照手机端管线：候选打散 + 详情补全），
- * 候选池为空回退续播卡；约 6s 一换 crossfade，指示器是「拉长胶囊 + 圆点」
- * （同手机约定）。Hero 进焦点序：聚焦时暂停轮播（桌面端悬停暂停同款
- * 约定，UI-DESIGN §6.4）。路由约定（docs/M2-ANDROID.md §10）：只有
- * 「继续观看」直接进播放，其余媒体先落详情页——含 Hero 与最近添加卡片；
- * Hero 候选池空回退续播卡时按续播走播放。
+ * 候选池为空回退续播卡；约 6s 一换 crossfade，聚焦暂停，safeIndex 兜底。
+ * 指示点居中（图下沿）。Hero 下方卡片行区域铺首页下部 wash——氛围取色
+ * 同手机「媒体首页下部 wash」（色源 = 当前帧展示图，随换帧联动）；
+ * 无 hero / 无图回退纯色，不留整屏空白。
  */
 @Composable
-fun HomeScreen(feed: HomeFeed, onOpenDetail: (String) -> Unit, onPlayItem: (String) -> Unit) {
+fun HomeScreen(
+    feed: HomeFeed,
+    onOpenDetail: (String) -> Unit,
+    onPlayItem: (String) -> Unit,
+    /** 没有源时的引导按钮入口：开源管理覆盖层（不留空白首页）。 */
+    onAddSource: () -> Unit,
+    /** 播放按钮焦点请求器：TvRoot 的初始焦点落它（信息区第一个可交互元素）。 */
+    heroPlayFocus: FocusRequester,
+) {
     val palette = DvTheme.palette
+    val repo = LocalDvRepo.current
+    // 滚动自持（顶栏撤掉后 TvRoot 不再有焦点桥，顶栏 DOWN/UP 桥连同
+    // 「焦点回 Hero 复位滚动」的特判一起退役）。
+    val scrollState = rememberScrollState()
     val slides = remember(feed.heroes, feed.rows) {
         val heroes = feed.heroes
         if (heroes.isNotEmpty()) {
             heroes
         } else {
             feed.rows.firstOrNull { it.key == "resume" }?.cards.orEmpty().take(4).map {
-                HomeHero(it.itemId, "继续观看", it.title, it.subtitle.orEmpty(), it.posterPath)
+                // 续播回退帧：meta 承载集信息（剧名 · S01E07），kicker「继续观看」
+                // 是 UI 唯一显示的小标签（常规帧的类型信息由 chips 承担）。
+                HomeHero(it.itemId, "继续观看", it.title, meta = it.subtitle.orEmpty(), image = it.posterPath)
             }
         }
     }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-    ) {
-        if (slides.isNotEmpty()) {
-            TvHero(slides) { hero ->
-                // 续播回退帧（kicker「继续观看」）按路由约定直接进播放。
-                if (hero.kicker == "继续观看") onPlayItem(hero.itemId) else onOpenDetail(hero.itemId)
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-        if (feed.loading && feed.rows.all { it.cards.isEmpty() }) {
-            Text(text = "正在连接媒体源…", color = palette.faint, fontSize = 13.sp)
-        }
-        feed.rows.forEach { row ->
-            // 路由约定：继续观看行直接进播放，其余行先落详情页。
-            TvCardRow(
-                title = row.title,
-                cards = row.cards,
-                emptyText = "暂无内容",
-                onOpenItem = { card ->
-                    if (row.key == "resume") onPlayItem(card.itemId) else onOpenDetail(card.itemId)
-                },
-            )
-            Spacer(Modifier.height(18.dp))
-        }
-    }
-}
-
-@Composable
-private fun TvHero(slides: List<HomeHero>, onOpen: (HomeHero) -> Unit) {
-    val palette = DvTheme.palette
-    var focused by remember { mutableStateOf(false) }
+    // 轮播状态放在这一层：下部 wash 要按当前帧的图取氛围色。
     // 不以 slides 为键：hero 会渐进替换（基础卡 → 补全卡），索引要留住，
     // 别每次数据更新都跳回第一屏；列表变短时 safeIndex 兜回有效位。
     var index by remember { mutableIntStateOf(0) }
+    var focused by remember { mutableStateOf(false) }
     val safeIndex = index.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
     LaunchedEffect(slides.size) {
         while (true) {
             delay(6000)
             // 聚焦暂停：焦点在时别把用户正在读的帧抽走（失焦后自动续播）。
-            if (!focused) index = (index + 1) % slides.size
+            // 空池守卫：协程提到 HomeScreen 层后空库也会跑（原来 TvHero 只在
+            // 非空时组合），% 0 会除零崩。
+            val count = slides.size
+            if (count > 0 && !focused) index = (index + 1) % count
         }
     }
-    val heroShape = RoundedCornerShape(16.dp)
-    val interactionSource = remember { MutableInteractionSource() }
-    Box(
+    // 下部 wash 色源 = 当前帧展示图（同手机「媒体首页下部 wash」机制）；
+    // 无 hero / 无图返回 null，回退页面纯色。
+    val ambient = rememberAmbientTint(repo, slides.getOrNull(safeIndex)?.image)
+    // 初始焦点：数据就绪后落播放按钮。TvRoot 的窗口焦点监听太早——那时 Hero
+    // 还没组合，requestFocus 静默失败，TV 焦点系统把初始环给了当时唯一可聚焦
+    // 的顶部胶囊（环干等胶囊）。这里在 Hero 组合出来后补要一次；
+    // 焦点请求可能被系统 bring-into-view 顺带滚动（首屏顶部被切），延迟复位
+    // 回顶。
+    val focusScope = rememberCoroutineScope()
+    LaunchedEffect(slides.isNotEmpty()) {
+        if (slides.isNotEmpty()) {
+            // 两层保险：TvRoot 的窗口焦点监听 + 这里的轮询。requestFocus 在窗口
+            // 焦点到达前会「成功但落空」（实测环时有时无），所以重试
+            // 条件用真实焦点态（轮播暂停用的 focused，按钮 onFocusChanged 喂）
+            // ——看到环真上了播放才停；最多 ~5s。成功后延迟复位滚动。
+            focusScope.launch {
+                var tries = 0
+                while (tries < 25 && !focused) {
+                    runCatching { heroPlayFocus.requestFocus() }
+                    tries++
+                    delay(200)
+                }
+                delay(150)
+                scrollState.scrollTo(0)
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        // 首屏不能是纯 Hero（ATV 惯例：行区在 Hero 下方可见）：Hero 仍是
+        // 主视觉但让出视口底部一条露出带（= 一行卡片行完整高度：行标题 + 海报 +
+        // 卡片标题 ≈ 210dp），继续观看 / 最近添加首屏就可见，往下滚再沉浸。
+        val rowPeek = 195.dp
+        val heroHeight = with(density) {
+            (constraints.maxHeight - rowPeek.toPx()).coerceAtLeast(0f).toDp()
+        }
+        // wash 颜色跟换帧过渡（同手机 homeAmbientWash 口径），整页不跳色。
+        val washTint by animateColorAsState(
+            targetValue = ambient ?: palette.background,
+            animationSpec = tween(600),
+            label = "tvHomeAmbientWash",
+        )
+        val heroFraction =
+            (with(density) { heroHeight.toPx() } / constraints.maxHeight.toFloat()).coerceIn(0f, 1f)
+        val viewportHeight = with(density) { constraints.maxHeight.toDp() }
+        val washTop = palette.background.mixedWith(washTint, tvAmbientWashAlpha(0.5f))
+        // 氛围玻璃 wash（手机「媒体首页下部 wash」同口径）：视口锚定、垫在滚动
+        // 内容底下；wash 层顶 = wash(0.5) 合成色、与 Hero 渐隐终点同值零缝；向视口
+        // 底加深（alpha 0.30→0.27→0.255，手机深色档）。无图时 tint = 底色、
+        // wash 恒底色。
+        val washBrush = Brush.verticalGradient(
+            0f to washTop,
+            heroFraction to washTop,
+            0.85f to palette.background.mixedWith(washTint, tvAmbientWashAlpha(0.85f)),
+            1f to palette.background.mixedWith(washTint, tvAmbientWashAlpha(1f)),
+        )
+        Box(Modifier.matchParentSize().background(washBrush))
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState),
+        ) {
+            if (slides.isNotEmpty()) {
+                TvHero(
+                    slides = slides,
+                    index = safeIndex,
+                    onControlsFocusChange = { focused = it },
+                    onPlay = { hero -> onPlayItem(hero.itemId) },
+                    onDetail = { hero -> onOpenDetail(hero.itemId) },
+                    fadeEnd = washTop,
+                    playFocus = heroPlayFocus,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(heroHeight),
+                )
+            }
+            if (slides.isEmpty() && repo.ready && repo.configs.isEmpty()) {
+                // 没有源：显示添加源引导（不留空白首页），
+                // 按钮打开源管理覆盖层；连上源后 feed 重拉、引导自动退场。
+                // 引导占满视口高度、内容居中。
+                TvHomeNoSourceGuide(height = viewportHeight, onAddSource = onAddSource)
+            }
+            if (slides.isEmpty() && !(repo.ready && repo.configs.isEmpty())) {
+                // 有源但无 Hero（空库 / 连接中）：让出左上角源胶囊的位置。
+                Spacer(Modifier.height(56.dp))
+            }
+            // 卡片行区域：背景由视口锚定的氛围 wash 层接管（见 washBrush，垫在
+            // 内容底下）；无图回退页面纯色，不留整屏空白。无源引导态不渲染行
+            // （引导已占满，空行是噪音）。
+            if (!(repo.ready && repo.configs.isEmpty())) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = TvSafeEdge, vertical = 14.dp),
+                ) {
+                if (feed.loading && feed.rows.all { it.cards.isEmpty() }) {
+                    Text(text = "正在连接媒体源…", color = palette.faint, fontSize = 13.sp)
+                }
+                feed.rows.forEach { row ->
+                    // 路由约定：继续观看行直接进播放，其余行先落详情页。
+                    TvCardRow(
+                        title = row.title,
+                        cards = row.cards,
+                        emptyText = "暂无内容",
+                        onOpenItem = { card ->
+                            if (row.key == "resume") onPlayItem(card.itemId) else onOpenDetail(card.itemId)
+                        },
+                    )
+                    Spacer(Modifier.height(18.dp))
+                }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 无源引导（用户没有源时不留空白首页）：图标 + 一句话 +
+ * 「添加源」玻璃胶囊按钮，OK 打开源管理覆盖层。语言与源列表页空态一致。
+ */
+@Composable
+private fun TvHomeNoSourceGuide(height: Dp, onAddSource: () -> Unit) {
+    val palette = DvTheme.palette
+    // 无源态初始焦点落「添加源」按钮（主操作）。
+    val addFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { addFocus.requestFocus() } }
+    Column(
         Modifier
             .fillMaxWidth()
-            .height(230.dp)
-            // OK 的落点由调用方路由（详情 / 播放）；clickable 同时把它
-            // 带进焦点序，焦点环 2dp 主色永不隐藏（UI-DESIGN §5）。
+            .height(height),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        DvGlyph(DvGlyph.Plus, tint = palette.faint, sizeDp = 34)
+        Spacer(Modifier.height(14.dp))
+        Text("还没有源", color = palette.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "先添加一个媒体源，首页才会展示内容。",
+            color = palette.muted,
+            fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(20.dp))
+        TvHomeAddSourceButton(focusRequester = addFocus, onClick = onAddSource)
+    }
+}
+
+/** 无源引导里的「＋ 添加源」按钮：玻璃胶囊 + 焦点环 2dp 主色（同全局口径）。 */
+@Composable
+private fun TvHomeAddSourceButton(
+    focusRequester: FocusRequester,
+    onClick: () -> Unit,
+) {
+    val palette = DvTheme.palette
+    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        Modifier
+            .focusRequester(focusRequester)
             .onFocusChanged { focused = it.isFocused }
-            .clickable(interactionSource = interactionSource, indication = null) {
-                onOpen(slides[safeIndex])
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .background(if (focused) palette.glassPill else palette.glass, shape)
+            .tvFocusRing(focused, shape)
+            .padding(horizontal = 18.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DvGlyph(DvGlyph.Plus, tint = if (focused) palette.text else palette.muted, sizeDp = 13)
+        Spacer(Modifier.width(7.dp))
+        Text("添加源", color = if (focused) palette.text else palette.muted, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun TvHero(
+    slides: List<HomeHero>,
+    index: Int,
+    onControlsFocusChange: (Boolean) -> Unit,
+    onPlay: (HomeHero) -> Unit,
+    onDetail: (HomeHero) -> Unit,
+    fadeEnd: Color,
+    playFocus: FocusRequester,
+    modifier: Modifier = Modifier,
+) {
+    val palette = DvTheme.palette
+    val hero = slides[index]
+    // 详情钮自持焦点请求器（点击搬环 + DPAD 落点共用）。
+    val detailFocus = remember { FocusRequester() }
+    // 外层 Box 只是视觉容器（图 + 压暗 + 指示点），不挂焦点：指针点 Hero 图 /
+    // 信息区空白处时把焦点环搬到播放按钮（实测点按钮 / 点空白
+    // 焦点不动，环干等顶部胶囊）。pointerInput 不引入可聚焦语义，DPAD 焦点
+    // 搜索不受影响。
+    Box(
+        modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                waitForUpOrCancellation() ?: return@awaitEachGesture
+                runCatching { playFocus.requestFocus() }
             }
-            .clip(heroShape)
-            .tvFocusRing(focused, heroShape),
+        },
     ) {
         AnimatedContent(
-            targetState = safeIndex,
+            targetState = index,
             label = "hero",
             transitionSpec = { fadeIn(tween(500)) togetherWith fadeOut(tween(500)) },
         ) { i ->
             TvImage(
                 path = slides[i].image,
                 modifier = Modifier.fillMaxSize(),
-                shape = heroShape,
-                widthPx = 960,
+                shape = RectangleShape,
+                widthPx = 1280,
             )
         }
-        // 底部压暗：亮剧照上白字也读得清（同手机播放控制层的渐变思路）。
+        // 底部渐隐：上半留清晰图色，下半沉到 wash(0.5) 合成色——与视口锚定的
+        // 氛围 wash 层顶同值零缝（image→wash 直连，同手机 hero 渐隐口径）；白字
+        // 可读性由标题暗影承担（同手机深档口径）。
         Box(
             Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))),
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.45f to Color.Transparent,
+                        1f to fadeEnd,
+                    ),
                 ),
         )
+        // 信息区（左下）：构成对齐手机首页 Hero；缺数据的行不渲染、不留空位。
+        // 信息块自身不聚焦、不可点击：焦点落点在下方的播放 / 详情按钮
+        // （整块可聚焦环位不对）；图区同样不挂焦点。
         Column(
             Modifier
                 .align(Alignment.BottomStart)
-                .padding(24.dp),
+                .padding(start = 48.dp, end = 48.dp, bottom = 44.dp)
+                .widthIn(max = 640.dp),
         ) {
-            Text(slides[safeIndex].kicker, color = palette.accentInk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
+            // 小标签只在续播回退帧显示（同手机「继续观看 · 第 N 集」的提示语义）；
+            // 常规帧 kicker 是类型标签，类型信息已由下方 chips 承担。
+            if (hero.kicker == "继续观看") {
+                Text(
+                    hero.kicker,
+                    color = palette.accentInk,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(6.dp))
+            }
             Text(
-                slides[safeIndex].title,
+                hero.title,
                 color = Color.White,
                 fontSize = 28.sp,
+                lineHeight = 32.sp,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                // 深档标题暗影（手机口径：黑 45% / blur 14）：hero 渐隐终点是
+                // wash 合成色而非近黑，白字靠这层暗影压住亮剧照。
+                style = TextStyle(
+                    shadow = Shadow(
+                        Color.Black.copy(alpha = 0.45f),
+                        blurRadius = with(LocalDensity.current) { 14.dp.toPx() },
+                    ),
+                ),
             )
-            if (slides[safeIndex].subtitle.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
+            // 原名归副档：大写小字 + 加宽字距（同手机）。比较前 trim：
+            // 服务端 originalTitle 常带尾空格，不 trim 会摆一行重复标题。
+            hero.originalTitle
+                ?.takeIf { it.isNotBlank() && it.trim() != hero.title.trim() }
+                ?.let { original ->
+                    Text(
+                        original.uppercase(),
+                        color = Color.White.copy(alpha = 0.66f),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            if (hero.meta.isNotBlank()) {
                 Text(
-                    slides[safeIndex].subtitle,
-                    color = Color.White.copy(alpha = 0.78f),
-                    fontSize = 12.5.sp,
+                    hero.meta,
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 5.dp),
+                )
+            }
+            hero.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                Text(
+                    overview,
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 5.dp),
+                )
+            }
+            if (hero.rating > 0 || hero.chips.isNotEmpty()) {
+                Row(
+                    Modifier.padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (hero.rating > 0) {
+                        // 评分徽章：星 + 数值胶囊（同手机 / 桌面）；星与数字同色。
+                        val badgeShape = RoundedCornerShape(percent = 50)
+                        Text(
+                            "★ %.1f".format(hero.rating),
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(badgeShape)
+                                .background(Color.White.copy(alpha = 0.13f))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), badgeShape)
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                        )
+                    }
+                    hero.chips.take(3).forEach { genre ->
+                        val chipShape = RoundedCornerShape(6.dp)
+                        Text(
+                            genre,
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            modifier = Modifier
+                                .clip(chipShape)
+                                .background(Color.White.copy(alpha = 0.13f))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), chipShape)
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+            // 动作行：播放 / 详情两钮——焦点落点。播放直进
+            // 播放、详情进详情页；续播回退帧与两钮语义一致，不再特殊路由。
+            Row(
+                Modifier.padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvHeroAction(
+                    text = "播放",
+                    filled = true,
+                    focusRequester = playFocus,
+                    onControlsFocusChange = onControlsFocusChange,
+                    onClick = { onPlay(hero) },
+                )
+                TvHeroAction(
+                    text = "详情",
+                    filled = false,
+                    focusRequester = detailFocus,
+                    onControlsFocusChange = onControlsFocusChange,
+                    onClick = { onDetail(hero) },
                 )
             }
         }
+        // 指示点：居中在图下沿（原右下角，默认方案移到居中，对齐 ATV / 手机端）。
         Row(
             Modifier
-                .align(Alignment.BottomEnd)
-                .padding(20.dp),
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             slides.forEachIndexed { i, _ ->
                 Box(
                     Modifier
-                        .size(width = if (i == safeIndex) 18.dp else 5.dp, height = 5.dp)
+                        .size(width = if (i == index) 18.dp else 5.dp, height = 5.dp)
                         .background(
-                            if (i == safeIndex) palette.accent else Color.White.copy(alpha = 0.35f),
+                            if (i == index) palette.accent else Color.White.copy(alpha = 0.35f),
                             RoundedCornerShape(99.dp),
                         ),
                 )
             }
         }
+    }
+}
+
+/**
+ * Hero 动作按钮：播放 = 白胶囊深字（同手机播放胶囊），详情 = 玻璃胶囊
+ * （低 alpha 白底 + 发丝描边，同信息区 chips 语言）；焦点环 2dp 主色画在内侧、
+ * 永不隐藏（UI-DESIGN §5）。按钮承载焦点与点击，信息块自身不聚焦。
+ */
+@Composable
+private fun TvHeroAction(
+    text: String,
+    filled: Boolean,
+    focusRequester: FocusRequester,
+    onControlsFocusChange: (Boolean) -> Unit,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pill = RoundedCornerShape(percent = 50)
+    Box(
+        Modifier
+            .focusRequester(focusRequester)
+            .onFocusChanged {
+                focused = it.isFocused
+                onControlsFocusChange(it.isFocused)
+            }
+            .clip(pill)
+            .background(if (filled) Color.White else Color.White.copy(alpha = 0.13f))
+            .then(
+                if (filled) {
+                    Modifier
+                } else {
+                    Modifier.border(1.dp, Color.White.copy(alpha = 0.16f), pill)
+                },
+            )
+            .tvFocusRing(focused, pill)
+            // 指针点击（鼠标 / 触屏）也要把焦点环搬到本钮：实测
+            // 点按钮焦点不动、环干等顶部胶囊。先 requestFocus 再执行动作。
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {
+                    focusRequester.requestFocus()
+                    onClick()
+                },
+            )
+            .padding(horizontal = 20.dp, vertical = 7.dp),
+    ) {
+        Text(
+            text,
+            color = if (filled) Color.Black.copy(alpha = 0.85f) else Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }

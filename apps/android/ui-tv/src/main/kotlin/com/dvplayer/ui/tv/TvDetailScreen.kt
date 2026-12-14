@@ -39,6 +39,12 @@ import com.dvplayer.data.runCatchingNoCancellation
 /**
  * TV 详情页：整屏剧照铺底 + 左海报右文字 + 播放按钮。
  *
+ * 信息区层级对齐手机详情页 hero 文案区：类型徽标 / 标题 / 英文
+ * 原名 / meta（含 ★ 评分）/ 类型行（点分隔）/ 简介 / 播放按钮；缺数据的行
+ * 不渲染。底部压暗的终点色吃氛围主色（取色同手机详情页氛围 wash 机制，
+ * 见 [rememberAmbientTint]），无图回退纯黑。播放按钮保留、数据一到焦点
+ * 默认落播放按钮的约定不变。
+ *
  * 路由约定（docs/M2-ANDROID.md §10）：首页只有「继续观看」行直接进播放，
  * 其余媒体（最近添加卡片、Hero 轮播）都先落这里。取数照手机侧同一条
  * [com.dvplayer.data.DvRepository.detail] 管线；播放按钮把 playItemId
@@ -78,6 +84,9 @@ fun TvDetailScreen(itemId: String, onPlay: (String) -> Unit) {
                 CenterHint("详情加载失败", palette.muted, hint = "按 BACK 返回")
             }
             else -> {
+                // 氛围取色（同手机详情页氛围 wash 机制，见 TvAmbient）：底部压暗
+                // 的终点色吃氛围主色，暗部带上影片主色；无图 / 取色失败回纯黑。
+                val ambient = rememberAmbientTint(repo, d.backdropPath ?: d.posterPath)
                 TvImage(
                     path = d.backdropPath ?: d.posterPath,
                     modifier = Modifier.fillMaxSize(),
@@ -90,7 +99,10 @@ fun TvDetailScreen(itemId: String, onPlay: (String) -> Unit) {
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f)),
+                                listOf(
+                                    Color.Transparent,
+                                    detailScrimEnd(ambient).copy(alpha = 0.82f),
+                                ),
                             ),
                         ),
                 )
@@ -177,6 +189,19 @@ private fun DetailInfo(modifier: Modifier, d: MediaDetail, onPlay: (String) -> U
             Spacer(Modifier.height(10.dp))
             Text(
                 meta,
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 13.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        // 类型行：点分隔（同手机详情 hero 文案区，meta 行下、简介上）；
+        // 源没给 genres 就整行不渲染，不留空位。
+        val genres = d.genres.filter { it.isNotBlank() }
+        if (genres.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                genres.joinToString(" · "),
                 color = Color.White.copy(alpha = 0.72f),
                 fontSize = 13.sp,
                 maxLines = 2,

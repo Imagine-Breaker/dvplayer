@@ -1,6 +1,7 @@
 package com.dvplayer.ui.tv
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -52,12 +55,12 @@ import com.dvplayer.design.DvTheme
  * friendlyError 口径）。源增删改走 [TvSourceManager]：保存即落盘、当场测连，
  * 状态点 / 库指标 / 延迟由 repo 的快照状态直接刷出来。
  *
- * 手动切源（Owner 2026-12-14）：标题行右侧「当前源」胶囊打开切换弹层
+ * 手动切源：标题行右侧「当前源」胶囊打开切换弹层
  * （全部源 + 各源），选中即落 [TvSourcePrefs]，首页 / 观看页跟着换成
  * 新源的数据；当前源卡片带「当前」角标。源管理表单 / 浏览器口径不变。
  */
 @Composable
-fun SourceListPage(sourcePrefs: TvSourcePrefs) {
+fun SourceListPage(sourcePrefs: TvSourcePrefs, firstItemFocus: FocusRequester? = null) {
     val repo = LocalDvRepo.current
     val palette = DvTheme.palette
     val scope = rememberCoroutineScope()
@@ -103,11 +106,12 @@ fun SourceListPage(sourcePrefs: TvSourcePrefs) {
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                items(repo.configs, key = { it.id }) { cfg ->
+                itemsIndexed(repo.configs, key = { _, cfg -> cfg.id }) { index, cfg ->
                     TvSourceCard(
                         cfg = cfg,
                         isActive = cfg.id == activeId,
                         onOpen = { manager.openActions(cfg) },
+                        focusRequester = if (index == 0) firstItemFocus else null,
                     )
                 }
             }
@@ -197,9 +201,16 @@ private fun TvAddSourceButton(onClick: () -> Unit) {
     }
 }
 
-/** 源卡片。[isActive] = 当前源（手动切源），名称行右侧带「当前」角标。 */
+/** 源卡片。[isActive] = 当前源（手动切源），名称行右侧带「当前」角标。
+ * 视觉对齐 app 玻璃语言（纯黑块太硬）：glass 底 +
+ * 发丝描边，当前源用主色发丝边；失败原因全文换行不截断；状态色跟态走。 */
 @Composable
-private fun TvSourceCard(cfg: SourceConfig, isActive: Boolean, onOpen: () -> Unit) {
+private fun TvSourceCard(
+    cfg: SourceConfig,
+    isActive: Boolean,
+    onOpen: () -> Unit,
+    focusRequester: FocusRequester? = null,
+) {
     val repo = LocalDvRepo.current
     val palette = DvTheme.palette
     var focused by remember { mutableStateOf(false) }
@@ -219,12 +230,26 @@ private fun TvSourceCard(cfg: SourceConfig, isActive: Boolean, onOpen: () -> Uni
         SourceState.Failed -> "失败"
         SourceState.Idle -> "未连接"
     }
+    // 状态文字跟态走：绿 / 黄 / 红 / 灰，一眼分辨。
+    val labelColor = when (state) {
+        SourceState.Connected -> palette.success
+        SourceState.Connecting -> palette.warning
+        SourceState.Failed -> palette.danger
+        SourceState.Idle -> palette.faint
+    }
+    val cardShape = RoundedCornerShape(14.dp)
     Column(
         Modifier
+            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
             .onFocusChanged { focused = it.isFocused }
             .clickable(interactionSource = interactionSource, indication = null, onClick = onOpen)
-            .tvFocusRing(focused, RoundedCornerShape(14.dp))
-            .background(palette.surface, RoundedCornerShape(14.dp))
+            .background(palette.glass, cardShape)
+            .border(
+                1.dp,
+                if (isActive) palette.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+                cardShape,
+            )
+            .tvFocusRing(focused, cardShape)
             .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -279,7 +304,7 @@ private fun TvSourceCard(cfg: SourceConfig, isActive: Boolean, onOpen: () -> Uni
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(6.dp).background(dot, RoundedCornerShape(99.dp)))
             Spacer(Modifier.width(5.dp))
-            Text(label, color = palette.subtle, fontSize = 12.sp)
+            Text(label, color = labelColor, fontSize = 12.sp)
             Spacer(Modifier.width(10.dp))
             metrics.shown.forEach { metric ->
                 Text(
@@ -292,13 +317,11 @@ private fun TvSourceCard(cfg: SourceConfig, isActive: Boolean, onOpen: () -> Uni
         }
         if (state == SourceState.Failed && !conn?.error.isNullOrBlank()) {
             // 失败原因直接写在卡上（本地源的「找不到这个路径」一眼可辨），
-            // 不等打开菜单才看到。
+            // 不等打开菜单才看到。全文换行不截断。
             Text(
                 friendlyError(conn?.error),
                 color = palette.danger,
                 fontSize = 11.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 6.dp),
             )
         }

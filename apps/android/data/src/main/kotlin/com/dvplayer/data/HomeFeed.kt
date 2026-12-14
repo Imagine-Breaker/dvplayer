@@ -31,17 +31,31 @@ data class HomeRow(
 )
 
 /**
- * Hero 轮播的一屏：图 + 标题 + 副标题。数据层拼好，UI 只管显示。
+ * Hero 轮播的一屏：图 + 信息区字段。数据层拼好，UI 只管显示。
  *
  * 取数照手机端 SourceHomeScreen 的管线（候选打散 + 详情补全），见 [HomeFeed.heroes]。
+ * 信息区构成对齐手机首页 Hero：标题 / 英文原名 / meta / 简介 /
+ * 评分徽章 / 类型 chips——缺数据的行 UI 不渲染、不留空位。手机侧不构造
+ * HomeFeed，字段扩展对手机零影响。
  */
 data class HomeHero(
     val itemId: String,
-    /** 标题上方的小标签：类型（电影 / 剧集 / 视频），续播回退时是「继续观看」。 */
+    /** 小标签：类型（电影 / 剧集 / 视频），续播回退时是「继续观看」。
+     *  UI 只在续播回退帧显示它（常规帧的类型信息由 chips 承担）。 */
     val kicker: String,
     val title: String,
-    /** 副标题一行：评分 · 年份 · 集数 · 分辨率等。 */
-    val subtitle: String,
+    /** 英文原名：详情补全后才有（列表项没有）；与标题相同则 UI 不显示。 */
+    val originalTitle: String? = null,
+    /** meta 一行：年份 · 类型 · 集数；评分不进这行（评分有独立 ★ 徽章，
+     *  同手机口径）。续播回退帧用它承载集信息（剧名 · S01E07）。 */
+    val meta: String = "",
+    /** 简介：UI 最多显示两行，空则不渲染。 */
+    val overview: String? = null,
+    /** 评分：0 = 无评分，不渲染 ★ 徽章。 */
+    val rating: Double = 0.0,
+    /** 类型 chips（core per-item genres 提取，Emby / Plex / 飞牛 / 本地 NFO）：
+     *  UI 取前 3 个，空则不渲染。 */
+    val chips: List<String> = emptyList(),
     /** 展示图：横版剧照优先，缺了回退竖版海报。 */
     val image: String?,
 )
@@ -267,7 +281,7 @@ class HomeFeed(
             if (backdrops() >= 8) break
         }
 
-        // 第二轮：第一页大多是目录（detail 拿不到横版图）时，照手机按电影 / 剧集
+        // 兜底轮：第一页大多是目录（detail 拿不到横版图）时，照手机按电影 / 剧集
         // 再查一批（打散），凑够 4 张横版图就停。
         if (backdrops() < 4) {
             outer@ for (sid in sources) {
@@ -298,59 +312,57 @@ class HomeFeed(
         )
         publish()
     }
+}
 
-    /** hero 补全的中间产物：backdrop / overview / rating 用于排序，不进 UI 状态。 */
-    private data class HeroEntry(
-        val hero: HomeHero,
-        val backdrop: String?,
-        val overview: String?,
-        val rating: Double,
-    )
+/** hero 补全的中间产物：backdrop / overview / rating 用于排序，不进 UI 状态。 */
+internal data class HeroEntry(
+    val hero: HomeHero,
+    val backdrop: String?,
+    val overview: String?,
+    val rating: Double,
+)
 
-    /**
-     * [MediaItem]（+ 可选详情）→ hero 卡。列表项常常没有横版图和技术参数，
-     * 详情回来之后补全；副标题在这里拼好，UI 只负责显示。字段口径同手机端 heroOf。
-     */
-    private fun heroOf(item: MediaItem, d: MediaDetail?): HeroEntry {
-        val rating = (d?.rating ?: item.rating) ?: 0.0
-        val year = (d?.releaseDate ?: item.releaseDate)?.take(4)?.takeIf { it.length == 4 }
-            ?: item.year?.toString()
-        val kind = kindLabel(d?.kind ?: item.kind)
-        val episodes = d?.episodeCount ?: item.episodeCount
-            ?: d?.localEpisodeCount ?: item.localEpisodeCount
-        val meta = listOfNotNull(
-            rating.takeIf { it > 0 }?.let { "%.1f 分".format(it) },
-            year,
-            kind.takeIf { it.isNotBlank() },
-            episodes?.takeIf { it > 0 }?.let { "$it 集" },
-        ).joinToString(" · ")
-        val chips = listOfNotNull(
-            (d?.resolution ?: item.resolution)?.takeIf { it.isNotBlank() },
-            d?.colorRange?.takeIf { it.isNotBlank() },
-            d?.audioType?.takeIf { it.isNotBlank() },
-        )
-        val subtitle = (listOf(meta) + chips).filter { it.isNotBlank() }.joinToString(" · ")
-        return HeroEntry(
-            hero = HomeHero(
-                itemId = item.id,
-                kicker = kind.takeIf { it.isNotBlank() } ?: "推荐",
-                title = item.title,
-                subtitle = subtitle,
-                image = d?.backdropPath ?: item.backdropPath
-                    ?: d?.posterPath ?: item.posterPath,
-            ),
-            backdrop = d?.backdropPath ?: item.backdropPath,
+/**
+ * [MediaItem]（+ 可选详情）→ hero 卡。列表项常常没有横版图，详情回来之后补全；
+ * 信息区字段（原名 / meta / 简介 / 评分 / chips）在这里拼好，UI 只负责显示。
+ * 字段口径同手机端 heroOf：评分不进 meta（独立 ★ 徽章）、chips = 类型 genres。
+ */
+internal fun heroOf(item: MediaItem, d: MediaDetail?): HeroEntry {
+    val rating = (d?.rating ?: item.rating) ?: 0.0
+    val year = (d?.releaseDate ?: item.releaseDate)?.take(4)?.takeIf { it.length == 4 }
+        ?: item.year?.toString()
+    val kind = kindLabel(d?.kind ?: item.kind)
+    val episodes = d?.episodeCount ?: item.episodeCount
+        ?: d?.localEpisodeCount ?: item.localEpisodeCount
+    val meta = listOfNotNull(
+        year,
+        kind.takeIf { it.isNotBlank() },
+        episodes?.takeIf { it > 0 }?.let { "$it 集" },
+    ).joinToString(" · ")
+    return HeroEntry(
+        hero = HomeHero(
+            itemId = item.id,
+            kicker = kind.takeIf { it.isNotBlank() } ?: "推荐",
+            title = item.title,
+            originalTitle = d?.originalTitle,
+            meta = meta,
             overview = d?.overview ?: item.overview,
             rating = rating,
-        )
-    }
+            chips = (d?.genres ?: emptyList()).filter { it.isNotBlank() },
+            image = d?.backdropPath ?: item.backdropPath
+                ?: d?.posterPath ?: item.posterPath,
+        ),
+        backdrop = d?.backdropPath ?: item.backdropPath,
+        overview = d?.overview ?: item.overview,
+        rating = rating,
+    )
+}
 
-    private fun kindLabel(kind: String): String = when (kind.lowercase()) {
-        "movie" -> "电影"
-        "tv", "series", "episode" -> "剧集"
-        "video" -> "视频"
-        else -> ""
-    }
+private fun kindLabel(kind: String): String = when (kind.lowercase()) {
+    "movie" -> "电影"
+    "tv", "series", "episode" -> "剧集"
+    "video" -> "视频"
+    else -> ""
 }
 
 /** 「剧名 · S01E07」；电影没有剧集标签，返回 null。 */

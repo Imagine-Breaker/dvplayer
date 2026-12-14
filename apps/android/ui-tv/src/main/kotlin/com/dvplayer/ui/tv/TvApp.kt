@@ -2,6 +2,12 @@ package com.dvplayer.ui.tv
 
 import android.view.ViewTreeObserver
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,8 +18,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,10 +41,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
@@ -49,20 +59,33 @@ import com.dvplayer.data.PlaybackPrefs
 import com.dvplayer.data.SearchPrefs
 import com.dvplayer.data.TvSourcePrefs
 import com.dvplayer.data.discover.DiscoverStore
+import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.R
 
-/** 顶栏 tab，镜像手机端五个页签（docs/M2-ANDROID.md §10）。 */
+/** 侧边抽屉的导航项，镜像手机端五个页签（docs/M2-ANDROID.md §10）。 */
 private val TvTabs = listOf("首页", "观看", "发现", "搜索", "设置")
 
+/**
+ * 遥控器菜单 / 设置键根拦截 hook：MainActivity.dispatchKeyEvent 在 Activity 层
+ * 调它开合抽屉（遥控器菜单 / 设置键应开应用侧边抽屉）。ui-tv 不依赖 app 模块，
+ * 方向反过来由 app 侧引用本对象。
+ */
+object TvKeyHook {
+    var onNavKey: (() -> Unit)? = null
+}
+
 /** 左右安全边：真机看 48dp 偏宽，收到 32dp（仍留 overscan 余量）。 */
-private val TvSafeEdge = 32.dp
+internal val TvSafeEdge = 32.dp
 
 /**
- * TV 端入口：顶部导航 + 五个页面。
+ * TV 端入口：侧边导航抽屉 + 五个页面（导航改遥控器菜单键弹出抽屉，无常驻顶栏）。
  *
- * 仅深色：TV 暗环境观看，不跟手机的双档外观（见概念稿与 UI-DESIGN §5）。
- * 导航是常驻顶栏，DPAD 左右在 tab 间移动焦点，OK 切换；焦点环 2dp 主色、永不隐藏。
+ * 顶栏（含 logo / 页签 / 源入口）撤掉：导航改为按遥控器的菜单 / 设置键从
+ * 侧边弹出抽屉；首页左上角一枚「当前源」胶囊，OK 打开源管理覆盖层（含
+ * 切源）；没有源时首页显示添加源引导，不留空白首页。仅深色：TV 暗环境
+ * 观看，不跟手机双档外观（见概念稿与 UI-DESIGN §5）。焦点环 2dp 主色、
+ * 永不隐藏。
  *
  * 偏好实例与手机侧同源（[:data] 的 [SearchPrefs] / [PlaybackPrefs] /
  * [AppearancePrefs]）：主题色喂给 [DvTheme]，设置页改了整棵界面立刻跟着换。
@@ -119,126 +142,281 @@ private fun TvRoot(
     onPlayItem: (String) -> Unit,
 ) {
     val palette = DvTheme.palette
+    val repo = LocalDvRepo.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
-    // BACK 语义（对齐手机侧 PhoneApp）：非首页的 tab 先回首页；源列表开着先收源列表。
-    // 两个 handler 用 enabled 互斥，谁开着谁生效；页内弹层（搜索键盘 / 设置弹层）
-    // 自己的 BackHandler 组合得更晚、先命中，BACK 永远先收弹层。
-    BackHandler(enabled = tab != 0 && !sourcesOpen) { tab = 0 }
-    BackHandler(enabled = sourcesOpen) { sourcesOpen = false }
-    Column(
+    // 首页左上角源胶囊的焦点请求器（胶囊仍可聚焦，UP 可回）。
+    val chipFocus = remember { FocusRequester() }
+    // 播放按钮焦点请求器：进首页初始焦点落它（信息区第一个可交互元素；
+    // 环不能干等顶部胶囊）。
+    val heroPlayFocus = remember { FocusRequester() }
+    // 源管理覆盖层首焦点请求器：开覆盖层焦点要进去，不能留在被压住的首页。
+    val overlayFocus = remember { FocusRequester() }
+    // 设置 / 菜单键根拦截 hook 挂接（Activity dispatchKeyEvent 用）。
+    DisposableEffect(Unit) {
+        TvKeyHook.onNavKey = { drawerOpen = !drawerOpen }
+        onDispose { TvKeyHook.onNavKey = null }
+    }
+    // 覆盖层弹出时焦点落首张源卡。
+    androidx.compose.runtime.LaunchedEffect(sourcesOpen) {
+        if (sourcesOpen) runCatching { overlayFocus.requestFocus() }
+    }
+    // BACK 语义（对齐手机侧 PhoneApp，叠一层抽屉优先级）：侧边抽屉开着先收抽屉；
+    // 源管理覆盖层开着先收它；非首页的 tab 再回首页。
+    // 用 enabled 互斥保证同一时刻只有一个 handler 生效；页内弹层（搜索键盘 /
+    // 设置弹层 / 源管理自带的切源弹层）自己的 BackHandler 组合得更晚、先命中，
+    // BACK 永远先收页内弹层。
+    BackHandler(enabled = drawerOpen) { drawerOpen = false }
+    BackHandler(enabled = !drawerOpen && sourcesOpen) { sourcesOpen = false }
+    BackHandler(enabled = !drawerOpen && !sourcesOpen && tab != 0) { tab = 0 }
+    // 遥控器菜单 / 设置键：开合侧边导航抽屉（顶栏撤掉后的唯一导航入口）。
+    Box(
         Modifier
             .fillMaxSize()
-            .background(palette.background),
+            .background(palette.background)
+            .onPreviewKeyEvent { event ->
+                val native = event.nativeKeyEvent
+                val isMenuOrSettings =
+                    native.keyCode == android.view.KeyEvent.KEYCODE_MENU ||
+                        native.keyCode == android.view.KeyEvent.KEYCODE_SETTINGS
+                if (native.action == android.view.KeyEvent.ACTION_DOWN && isMenuOrSettings) {
+                    drawerOpen = !drawerOpen
+                    true
+                } else {
+                    false
+                }
+            },
     ) {
-        TvTopBar(
+        if (tab == 0) {
+            // 首页：内容全屏铺满（Hero 从视口顶开始，没有顶栏让位）。
+            HomeScreen(
+                feed = feed,
+                onOpenDetail = onOpenDetail,
+                onPlayItem = onPlayItem,
+                onAddSource = { sourcesOpen = true },
+                heroPlayFocus = heroPlayFocus,
+            )
+        } else {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = TvSafeEdge, vertical = TvSafeEdge),
+            ) {
+                when (tab) {
+                    1 -> TvWatchScreen(sourcePrefs, onPlayItem)
+                    2 -> TvDiscoverScreen(discoverPrefs, discoverStore, onOpenDetail)
+                    3 -> TvSearchScreen(searchPrefs, onOpenDetail)
+                    else -> TvSettingsScreen(
+                        repo = repo,
+                        playback = playback,
+                        appearance = appearance,
+                        discoverPrefs = discoverPrefs,
+                    )
+                }
+            }
+        }
+        // 首页左上角「当前源」胶囊：OK 打开源管理覆盖层（含切源 / 添加源；
+        // 源显示在左上角可点切换，右侧源入口随顶栏撤掉）。
+        // 覆盖层开着时隐藏：否则胶囊与覆盖层「源」标题叠在一起。
+        if (tab == 0 && !sourcesOpen) {
+            val activeId = sourcePrefs.activeSourceId.takeIf { id -> repo.configs.any { it.id == id } }
+            TvHomeSourceChip(
+                modifier = Modifier.align(Alignment.TopStart),
+                label = repo.configs.firstOrNull { it.id == activeId }?.name ?: "全部源",
+                focusRequester = chipFocus,
+                onClick = { sourcesOpen = true },
+            )
+        }
+        // 侧边导航抽屉：菜单键弹出，含品牌标 + 五个页签 + 源管理入口。
+        TvNavDrawer(
+            open = drawerOpen,
             selected = tab,
             onSelect = { next ->
+                drawerOpen = false
                 tab = next
-                sourcesOpen = false
             },
-            onSources = { sourcesOpen = true },
-            sourceCount = LocalDvRepo.current.configs.size,
+            onManageSources = {
+                drawerOpen = false
+                sourcesOpen = true
+            },
+            onClose = { drawerOpen = false },
         )
-        Box(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = TvSafeEdge),
-        ) {
-            when {
-                sourcesOpen -> SourceListPage(sourcePrefs)
-                tab == 0 -> HomeScreen(feed, onOpenDetail, onPlayItem)
-                tab == 1 -> TvWatchScreen(sourcePrefs, onPlayItem)
-                tab == 2 -> TvDiscoverScreen(discoverPrefs, discoverStore, onOpenDetail)
-                tab == 3 -> TvSearchScreen(searchPrefs, onOpenDetail)
-                tab == 4 -> TvSettingsScreen(
-                    repo = LocalDvRepo.current,
-                    playback = playback,
-                    appearance = appearance,
-                    discoverPrefs = discoverPrefs,
-                )
+        // 源管理覆盖层：首页源胶囊与抽屉「源管理」共用入口——全屏压暗底 +
+        // 源列表页（自带切源弹层 / 添加源表单）。压暗 0.85：比 0.6 更实，
+        // 首页内容只留隐约轮廓，标题行不再与透出元素打架。
+        if (sourcesOpen) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.85f)),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = TvSafeEdge, vertical = 28.dp),
+                ) {
+                    SourceListPage(sourcePrefs, firstItemFocus = overlayFocus)
+                }
             }
         }
     }
-}
-
-@Composable
-private fun TvTopBar(
-    selected: Int,
-    onSelect: (Int) -> Unit,
-    onSources: () -> Unit,
-    sourceCount: Int,
-) {
-    val palette = DvTheme.palette
-    val firstTab = remember { FocusRequester() }
-    // 启动动画期间窗口还没拿到焦点，直接 requestFocus 会静默失败；
-    // 等窗口焦点真正到了再要初始焦点，且只要一次。
+    // 初始焦点落播放按钮（环不能干等顶部胶囊；播放是
+    // 信息区第一个可交互元素，ATV 惯例首焦点给主操作）。启动动画期间窗口
+    // 还没拿到焦点，直接 requestFocus 会静默失败；等窗口焦点真正到了再要，
+    // 且只要一次。
     val view = LocalView.current
-    androidx.compose.runtime.DisposableEffect(Unit) {
+    DisposableEffect(Unit) {
         var requested = false
         val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
-            if (hasFocus && !requested) {
+            if (hasFocus && !requested && tab == 0) {
                 requested = true
-                firstTab.requestFocus()
+                runCatching { heroPlayFocus.requestFocus() }
             }
         }
         view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
         onDispose { view.viewTreeObserver.removeOnWindowFocusChangeListener(listener) }
     }
+}
+
+/** 首页左上角源胶囊：玻璃底 + 发丝边 + 焦点环；OK 开切源弹层。 */
+@Composable
+private fun TvHomeSourceChip(
+    modifier: Modifier,
+    label: String,
+    focusRequester: FocusRequester,
+    onClick: () -> Unit,
+) {
+    val palette = DvTheme.palette
+    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(999.dp)
     Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = TvSafeEdge, vertical = 20.dp),
+        modifier
+            .padding(start = TvSafeEdge, top = 20.dp)
+            .focusRequester(focusRequester)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .background(palette.glass, shape)
+            .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
+            .tvFocusRing(focused, shape)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // 应用图标和手机侧同一份（design 模块的 ic_launcher），不再手画。
-            Image(
-                painter = painterResource(R.drawable.ic_launcher),
-                contentDescription = null,
-                modifier = Modifier.size(27.dp),
-            )
-            Spacer(Modifier.width(9.dp))
-            Text("DVPlayer", color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.width(18.dp))
-        Row(
-            Modifier
-                .background(palette.glass, RoundedCornerShape(999.dp))
-                .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(999.dp))
-                .padding(5.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            TvTabs.forEachIndexed { index, label ->
-                TvTab(
-                    label = label,
-                    selected = index == selected,
-                    onClick = { onSelect(index) },
-                    focusRequester = if (index == 0) firstTab else null,
-                )
-            }
-        }
-        Spacer(Modifier.weight(1f))
-        // 源入口：聚合首页不埋掉按源浏览，一键直达源列表；
-        // 列表页里「当前源」胶囊做手动切源（Owner 2026-12-14）。
-        Box(
-            Modifier
-                .clickable(onClick = onSources)
-                .background(palette.glass, RoundedCornerShape(999.dp))
-                .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(999.dp))
-                .padding(horizontal = 15.dp, vertical = 9.dp),
-        ) {
-            Text("源 $sourceCount", color = palette.subtle, fontSize = 14.sp)
-        }
+        Text(
+            label,
+            color = if (focused) palette.text else palette.subtle,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(6.dp))
+        DvGlyph(
+            DvGlyph.ChevronDown,
+            tint = if (focused) palette.text else palette.muted,
+            sizeDp = 12,
+        )
     }
 }
 
 /**
- * 单个 tab：选中态用玻璃填充块，焦点态加 2dp 主色环（永不隐藏）+ 提亮文字。
- * 焦点环画在内侧，不占布局空间，聚焦时整行不跳动。
+ * 侧边导航抽屉：菜单键弹出。品牌标 + 五个页签 + 源管理；选中态玻璃填充，
+ * 焦点态 2dp 主色环。抽屉打开时焦点落第一项，BACK / 点蒙层收起。
  */
 @Composable
-private fun TvTab(
+private fun TvNavDrawer(
+    open: Boolean,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    onManageSources: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val palette = DvTheme.palette
+    val firstItemFocus = remember { FocusRequester() }
+    AnimatedVisibility(
+        visible = open,
+        enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(tween(180)),
+        exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut(tween(140)),
+        label = "tvNavDrawer",
+    ) {
+        // 蒙层与抽屉是叠放关系（Box），不是并排（Row）：Row 里蒙层
+        // fillMaxSize 会吃光宽度，把抽屉列挤成 0 宽。
+        Box(Modifier.fillMaxSize()) {
+            // 蒙层：点一下收起（TV 上点击即 OK 语义的触屏等价）。
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClose,
+                    ),
+            )
+            Column(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .width(208.dp)
+                    .fillMaxHeight()
+                    // 半透明深色（非纯色）：透出背后内容一层氛围，
+                    // 比实色 surface 更贴近 TV 氛围感；0.78 太透，
+                    // 取 0.9：微透即可。
+                    .background(palette.surface.copy(alpha = 0.9f))
+                    .padding(horizontal = 12.dp, vertical = 20.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 应用图标和手机侧同一份（design 模块的 ic_launcher），
+                    // 顶栏撤掉后品牌标住抽屉。
+                    Image(
+                        painter = painterResource(R.drawable.ic_launcher),
+                        contentDescription = null,
+                        modifier = Modifier.size(26.dp),
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    Text("DVPlayer", color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(18.dp))
+                TvTabs.forEachIndexed { index, label ->
+                    TvDrawerItem(
+                        label = label,
+                        selected = index == selected,
+                        focusRequester = if (index == 0) firstItemFocus else null,
+                        onClick = { onSelect(index) },
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color.White.copy(alpha = 0.08f)),
+                )
+                Spacer(Modifier.height(12.dp))
+                TvDrawerItem(
+                    label = "源管理",
+                    selected = false,
+                    onClick = onManageSources,
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "菜单键开合抽屉",
+                    color = palette.faint,
+                    fontSize = 11.sp,
+                )
+            }
+        }
+    }
+    // 抽屉弹出时焦点落第一项：不抢焦点的话 DPAD 会留在原页面节点上。
+    androidx.compose.runtime.LaunchedEffect(open) {
+        if (open) runCatching { firstItemFocus.requestFocus() }
+    }
+}
+
+/** 抽屉单项：整行可聚焦可点击，选中 / 焦点态玻璃填充，焦点环 2dp 主色。 */
+@Composable
+private fun TvDrawerItem(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -247,12 +425,14 @@ private fun TvTab(
     val palette = DvTheme.palette
     var focused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(999.dp)
-    Box(
+    val shape = RoundedCornerShape(10.dp)
+    Row(
         Modifier
             .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
+            // 选中 / 焦点底色铺满整行（只包文字的胶囊
+            // 在宽抽屉里太碎，整行玻璃条才稳）。
+            .fillMaxWidth()
             .onFocusChanged { focused = it.isFocused }
-            // clickable 自带可聚焦：DPAD 移动焦点、OK 触发点击，不用另挂 focusable。
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .background(
                 when {
@@ -262,9 +442,9 @@ private fun TvTab(
                 },
                 shape,
             )
-            .then(if (focused) Modifier.border(2.dp, palette.accent, shape) else Modifier)
-            .padding(horizontal = 19.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
+            .tvFocusRing(focused, shape)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             label,
