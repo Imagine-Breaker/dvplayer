@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
@@ -366,13 +367,27 @@ private fun TvNavDrawer(
                     .padding(horizontal = 12.dp, vertical = 20.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // 应用图标和手机侧同一份（design 模块的 ic_launcher），
-                    // 顶栏撤掉后品牌标住抽屉。
-                    Image(
-                        painter = painterResource(R.mipmap.ic_launcher),
-                        contentDescription = null,
-                        modifier = Modifier.size(26.dp),
-                    )
+                    // 品牌标：不能 painterResource(mipmap/ic_launcher)——API 26+ 资源
+                    // 解析到 adaptive-icon XML，painterResource 只认 Vector / 位图，
+                    // 直接 IllegalArgumentException 崩抽屉（模拟器实测；存量 bug，
+                    // 与中文输入无关但挡住搜索页唯一导航）。照自适应图标两层在
+                    // Compose 里复刻：渐变橙底（同 ic_launcher_background 色值）
+                    // + 矢量摄像机前景。
+                    Box(
+                        Modifier
+                            .size(26.dp)
+                            .background(
+                                Brush.verticalGradient(listOf(Color(0xFFFEC045), Color(0xFFF6A204))),
+                                RoundedCornerShape(7.dp),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_launcher_foreground),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                     Spacer(Modifier.width(9.dp))
                     Text("DVPlayer", color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }

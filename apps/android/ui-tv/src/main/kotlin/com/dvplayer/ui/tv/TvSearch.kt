@@ -147,6 +147,7 @@ fun TvSearchScreen(search: SearchPrefs, onOpenDetail: (String) -> Unit) {
                     onBackspace = { query = query.dropLast(1) },
                     onClear = { query = "" },
                     onSearch = { inputOpen = false },
+                    chinese = true,
                 )
             }
         } else {

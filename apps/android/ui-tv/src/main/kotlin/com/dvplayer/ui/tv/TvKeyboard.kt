@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,13 +39,18 @@ import com.dvplayer.design.DvTheme
  * 每个键都是焦点目标：方向键移焦、OK 落键；焦点环 2dp 主色永不隐藏
  * （搜索键是主色填充，焦点环改用白色才看得见，是唯一例外）。
  *
- * 只出小写字母与数字：搜索词大小写不敏感（服务端归一），中文输入需要
- * IME / 拼音表，不在本轮范围（见交付说明的遗留缺口）。
+ * 只出小写字母与数字：搜索词大小写不敏感（服务端归一）。
  *
  * [symbols] 给地址 / 目录 / 凭据类输入加一层符号开关（功能行的「符号」键）：
  * 打开后字母三行换成常用符号行（`. : / - _ @ # +`），再按回「字母」。
- * 搜索页不传这个参数，键盘保持原样。[confirmLabel] 是主键文案
- * （搜索页是「搜索」，表单里是「完成」）。
+ * [confirmLabel] 是主键文案（搜索页是「搜索」，表单里是「完成」）。
+ *
+ * [chinese] 给名称类字段开屏上拼音候选层（功能行的「中」键切换，英/中两态）：
+ * 中文态下字母键敲进拼音缓冲，字母行下方浮出候选行——「拼音+页码」键 OK 翻页、
+ * 候选键左右移焦 OK 上屏；退格先删缓冲、清空连缓冲一起清；空格 / 数字 / 确认键
+ * 遇到未上屏的拼音先落第一个候选再走本键语义（拼音不能进目标文本，也不能丢）。
+ * 中文层与符号层互斥，字段不支持时切字段自动复位（口径见 [toggleChineseLayer] /
+ * [resetChineseMode]，纯函数有单测钉住）。候选来自内置词典 [PinyinIndex.BUILTIN]。
  */
 @Composable
 fun TvKeyboard(
@@ -54,6 +60,7 @@ fun TvKeyboard(
     onSearch: () -> Unit,
     modifier: Modifier = Modifier,
     symbols: Boolean = false,
+    chinese: Boolean = false,
     confirmLabel: String = "搜索",
 ) {
     val keyWidth = 70.dp
@@ -72,6 +79,82 @@ fun TvKeyboard(
     androidx.compose.runtime.LaunchedEffect(symbols) {
         symbolMode = resetSymbolMode(symbols, symbolMode)
     }
+    // 中文层开关与拼音缓冲：只在 [chinese] 场景出现；中文态的键路由见下。
+    var chineseMode by remember { mutableStateOf(false) }
+    var pinyin by remember { mutableStateOf("") }
+    var candidatePage by remember { mutableIntStateOf(0) }
+    // 切到不开中文层的字段时复位中文层与缓冲（同符号层复位的口径，见 [resetChineseMode]）。
+    androidx.compose.runtime.LaunchedEffect(chinese) {
+        chineseMode = resetChineseMode(chinese, chineseMode)
+        if (!chinese) {
+            pinyin = ""
+            candidatePage = 0
+        }
+    }
+    // 候选行消失（上屏 / 退格删空缓冲）时焦点兜底落「中」键：
+    // 候选键随之离开组合，不兜底焦点就悬空，方向键失灵。
+    val zhKey = remember { FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(chineseMode, pinyin.isEmpty()) {
+        if (chineseMode && pinyin.isEmpty()) runCatching { zhKey.requestFocus() }
+    }
+    // 当前缓冲的候选（拼音一变即重算；口径见 [pinyinCandidates]）。
+    val candidates = remember(pinyin) { pinyinCandidates(pinyin, PinyinIndex.BUILTIN) }
+    val candidateVisible = chineseMode && pinyin.isNotEmpty()
+    val pageCount = candidatePageCount(candidates.size)
+    val safePage = candidatePage.coerceIn(0, pageCount - 1)
+
+    // ------------------------------------------------------------ 键路由（中文层增量态）
+
+    /** 候选上屏：有候选落第一个，没有落拼音原文——输入不静默丢弃。 */
+    fun commitPending() {
+        if (pinyin.isEmpty()) return
+        onType(candidates.firstOrNull() ?: pinyin)
+        pinyin = ""
+        candidatePage = 0
+    }
+
+    /** 字母 / 数字 / 符号键：中文层下单字母进拼音缓冲，其余键直入目标文本。 */
+    fun typeKey(key: String) {
+        if (isPinyinLetter(chineseMode, key)) {
+            pinyin += key
+            candidatePage = 0
+        } else {
+            // 数字等键与未上屏的拼音冲突：先落第一个候选再输入本键（见 [pendingCommit]）。
+            if (pendingCommit(chineseMode, pinyin.isNotEmpty())) commitPending()
+            onType(key)
+        }
+    }
+
+    /** 退格：中文层先删拼音缓冲，缓冲空了才删目标文本（见 [backspaceHitsBuffer]）。 */
+    fun backspaceKey() {
+        if (backspaceHitsBuffer(chineseMode, pinyin.isNotEmpty())) {
+            pinyin = pinyin.dropLast(1)
+            candidatePage = 0
+        } else {
+            onBackspace()
+        }
+    }
+
+    /** 清空：中文层连缓冲一起清。 */
+    fun clearKey() {
+        if (chineseMode) {
+            pinyin = ""
+            candidatePage = 0
+        }
+        onClear()
+    }
+
+    /** 确认（搜索 / 完成）：未上屏的拼音先落第一个候选再走原语义。 */
+    fun confirmKey() {
+        if (pendingCommit(chineseMode, pinyin.isNotEmpty())) commitPending()
+        onSearch()
+    }
+
+    /** 空格：中文层有缓冲时落第一个候选，否则照旧输入空格。 */
+    fun spaceKey() {
+        if (pendingCommit(chineseMode, pinyin.isNotEmpty())) commitPending() else onType(" ")
+    }
+
     Column(
         modifier,
         verticalArrangement = Arrangement.Center,
@@ -83,7 +166,7 @@ fun TvKeyboard(
             height = keyHeight,
             gap = gap,
             firstFocusRequester = firstKey,
-            onKey = onType,
+            onKey = ::typeKey,
         )
         Spacer(Modifier.height(gap))
         if (symbolMode) {
@@ -93,7 +176,7 @@ fun TvKeyboard(
                 width = 88.dp,
                 height = keyHeight,
                 gap = gap,
-                onKey = onType,
+                onKey = ::typeKey,
             )
         } else {
             TvKeyRow(
@@ -101,7 +184,7 @@ fun TvKeyboard(
                 width = keyWidth,
                 height = keyHeight,
                 gap = gap,
-                onKey = onType,
+                onKey = ::typeKey,
             )
             Spacer(Modifier.height(gap))
             TvKeyRow(
@@ -109,15 +192,15 @@ fun TvKeyboard(
                 width = keyWidth,
                 height = keyHeight,
                 gap = gap,
-                onKey = onType,
+                onKey = ::typeKey,
             )
         }
         Spacer(Modifier.height(gap))
         if (symbolMode) {
             // 符号模式：退格加宽一档好按，空格占满剩余宽度。
             Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
-                TvKey(label = "⌫", width = 280.dp, height = keyHeight, onClick = onBackspace)
-                TvKey(label = "空格", width = 460.dp, height = keyHeight, onClick = { onType(" ") })
+                TvKey(label = "⌫", width = 280.dp, height = keyHeight, onClick = ::backspaceKey)
+                TvKey(label = "空格", width = 460.dp, height = keyHeight, onClick = ::spaceKey)
             }
         } else {
             // 最后一行字母 + 退格：退格加宽一档，遥控器上误触少。
@@ -127,32 +210,108 @@ fun TvKeyboard(
                     width = keyWidth,
                     height = keyHeight,
                     gap = gap,
-                    onKey = onType,
+                    onKey = ::typeKey,
                 )
                 Spacer(Modifier.width(gap))
                 TvKey(
                     label = "⌫",
                     width = keyWidth + 24.dp,
                     height = keyHeight,
-                    onClick = onBackspace,
+                    onClick = ::backspaceKey,
                 )
             }
             Spacer(Modifier.height(gap))
         }
+        if (candidateVisible) {
+            // 拼音候选行：拼音页码键翻页 + 候选键上屏（DPAD 全程可操作）。
+            TvCandidateRow(
+                pinyinText = pinyin,
+                items = candidatePage(candidates, safePage),
+                page = safePage,
+                pageCount = pageCount,
+                height = keyHeight,
+                gap = gap,
+                onCommit = { word ->
+                    onType(word)
+                    pinyin = ""
+                    candidatePage = 0
+                },
+                onPageNext = { candidatePage = (safePage + 1) % pageCount },
+            )
+            Spacer(Modifier.height(gap))
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
             if (!symbolMode) {
-                TvKey(label = "空格", width = 280.dp, height = keyHeight, onClick = { onType(" ") })
+                // 中文字段的功能行多了「中」键，空格收窄一档给位（英文字段原宽不动）。
+                TvKey(
+                    label = "空格",
+                    width = if (chinese) 240.dp else 280.dp,
+                    height = keyHeight,
+                    onClick = ::spaceKey,
+                )
             }
-            TvKey(label = "清空", width = 130.dp, height = keyHeight, onClick = onClear)
+            TvKey(label = "清空", width = 130.dp, height = keyHeight, onClick = ::clearKey)
+            if (chinese) {
+                TvKey(
+                    label = if (chineseMode) "英" else "中",
+                    width = 80.dp,
+                    height = keyHeight,
+                    focusRequester = zhKey,
+                    onClick = {
+                        val (nextChinese, nextSymbol) = toggleChineseLayer(chinese, chineseMode, symbolMode)
+                        chineseMode = nextChinese
+                        symbolMode = nextSymbol
+                        pinyin = ""
+                        candidatePage = 0
+                    },
+                )
+            }
             if (symbols) {
                 TvKey(
                     label = if (symbolMode) "字母" else "符号",
                     width = 110.dp,
                     height = keyHeight,
-                    onClick = { symbolMode = toggleSymbolMode(symbols, symbolMode) },
+                    onClick = {
+                        val nextSymbol = toggleSymbolLayer(symbols, symbolMode, chineseMode)
+                        // 中文层上按符号键：中文层同关（互斥），缓冲一并清。
+                        if (chineseMode) {
+                            chineseMode = false
+                            pinyin = ""
+                            candidatePage = 0
+                        }
+                        symbolMode = nextSymbol
+                    },
                 )
             }
-            TvKey(label = confirmLabel, width = 150.dp, height = keyHeight, accent = true, onClick = onSearch)
+            TvKey(label = confirmLabel, width = 150.dp, height = keyHeight, accent = true, onClick = ::confirmKey)
+        }
+    }
+}
+
+/**
+ * 拼音候选行：行首「拼音 + 页码」键（OK 翻下一页，单页时无操作），
+ * 后随本页候选键（OK 上屏）。键宽合计不超键盘最宽行（数字行 763dp）。
+ */
+@Composable
+private fun TvCandidateRow(
+    pinyinText: String,
+    items: List<String>,
+    page: Int,
+    pageCount: Int,
+    height: Dp,
+    gap: Dp,
+    onCommit: (String) -> Unit,
+    onPageNext: () -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+        TvKey(
+            label = if (pageCount > 1) "$pinyinText ${page + 1}/$pageCount" else pinyinText,
+            width = 100.dp,
+            height = height,
+            onClick = onPageNext,
+        )
+        items.forEach { word ->
+            TvKey(label = word, width = 72.dp, height = height, onClick = { onCommit(word) })
         }
     }
 }

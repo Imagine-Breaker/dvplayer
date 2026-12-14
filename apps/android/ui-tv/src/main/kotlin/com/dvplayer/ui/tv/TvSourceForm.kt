@@ -85,14 +85,16 @@ internal object TvSourceKinds {
         kind == "plex" || kind == "emby" || kind == "jellyfin"
 }
 
-/** 表单里一个可编辑字段：决定键盘符号层、掩码与提交时的过滤。 */
+/** 表单里一个可编辑字段：决定键盘符号层、中文层、掩码与提交时的过滤。 */
 internal enum class TvSourceField(
     val label: String,
     val secret: Boolean = false,
     /** 端口只要数字，不开符号层，少按一个键。 */
     val symbols: Boolean = true,
+    /** 中文字段开屏上拼音候选层：源名称要能输中文，地址 / 账号类保持英文键盘。 */
+    val chinese: Boolean = false,
 ) {
-    Name("名称"),
+    Name("名称", chinese = true),
     Dir("目录"),
     Host("服务器地址"),
     Port("端口", symbols = false),
@@ -838,6 +840,7 @@ fun TvSourceFormDialog(
                     onClear = { draft = "" },
                     onSearch = { commitField() },
                     symbols = field.symbols,
+                    chinese = field.chinese,
                     confirmLabel = "完成",
                 )
             }

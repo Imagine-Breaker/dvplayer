@@ -596,7 +596,8 @@ fun TvConfirmDialog(
  * 与源表单的键盘编辑态同一套惯例（不拉 IME、焦点自动落键盘首键）：
  * 弹层宽度按键盘三行最宽（数字行 763dp）给到 800dp，键不被裁。
  * [secret] 只影响回显（• 替代字符），不影响存储；[symbols] 开符号层
- * （地址 / 代理 / Token 这类要 `. : /` 的字段用）。
+ * （地址 / 代理 / Token 这类要 `. : /` 的字段用）；[chinese] 开屏上
+ * 拼音候选层（目前调用方都是 ASCII 字段，默认关）。
  */
 @Composable
 fun TvInputDialog(
@@ -605,6 +606,7 @@ fun TvInputDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
     symbols: Boolean = false,
+    chinese: Boolean = false,
     secret: Boolean = false,
     confirmLabel: String = "完成",
 ) {
@@ -641,6 +643,7 @@ fun TvInputDialog(
                 onClear = { draft = "" },
                 onSearch = { onConfirm(draft) },
                 symbols = symbols,
+                chinese = chinese,
                 confirmLabel = confirmLabel,
             )
         }
