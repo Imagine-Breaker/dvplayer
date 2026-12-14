@@ -392,7 +392,7 @@ private fun ThemeModePicker(current: AppearanceMode, onPick: (AppearanceMode) ->
 @Composable
 private fun AccentSwatches(appearance: AppearancePrefs) {
     val selectedPreset = appearance.preset ?: DvAccent.Default
-    // Owner 定夺排一行：8 个 44dp 触控盒 + 2dp 间距 = 366dp，443dp 屏卡内容
+    // 定夺排一行：8 个 44dp 触控盒 + 2dp 间距 = 366dp，443dp 屏卡内容
     // 宽 ~381dp 放得下（48dp 要 398dp 放不下，宽度与触控只能取其一）。
     FlowRow(
         modifier = Modifier.fillMaxWidth(),

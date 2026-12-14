@@ -337,7 +337,7 @@ fun ProgressLine(
 // ------------------------------------------------------------------ 已看判定
 
 /**
- * 「已看」的进度阈值（口径 b，Owner 12-11 拍板，macOS / Windows 详情页同一条）：
+ * 「已看」的进度阈值（口径 b，12-11 拍板，macOS / Windows 详情页同一条）：
  * 进度 ≥ 99.5% 算已看。时长缺失时 core 给 progress=0，不算已看。
  */
 internal const val WatchedProgressThreshold = 0.995

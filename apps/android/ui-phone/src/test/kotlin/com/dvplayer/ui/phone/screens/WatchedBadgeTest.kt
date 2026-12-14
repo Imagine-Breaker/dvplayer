@@ -10,7 +10,7 @@ import org.junit.Test
 /**
  * 「已看」角标与选集卡进度条的纯逻辑（item 283）。
  *
- * 口径 b（Owner 12-11 拍板，macOS / Windows 详情页同一条）：
+ * 口径 b（12-11 拍板，macOS / Windows 详情页同一条）：
  * `isWatched == true || progress >= 0.995` 出角标；进度条只在
  * `0.01 < progress < 0.995` 画——看完的不画满格条、改由角标表达。
  * 函数在 ui/Components.kt，详情页选集卡与库列表海报卡共用。

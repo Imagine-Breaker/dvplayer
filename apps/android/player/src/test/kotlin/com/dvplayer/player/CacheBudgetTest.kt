@@ -46,7 +46,7 @@ class CacheBudgetTest {
 
     @Test
     fun `small file with known size and duration is not pulled whole`() {
-        // Owner 场景：300 MB / 2 小时的小片，码率 ≈ 0.35 Mbps，
+        // 典型场景：300 MB / 2 小时的小片，码率 ≈ 0.35 Mbps，
         // 10 分钟预算 ≈ 25 MB，远小于整文件——不再一次性拉满。
         val size = 300L * mb
         val bps = CacheBudget.estimateBitRateBps(null, size, 2 * 3600 * 1000L)
