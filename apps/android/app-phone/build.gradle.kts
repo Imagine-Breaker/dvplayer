@@ -58,6 +58,14 @@ android {
         buildConfigField("String", "DANMAKU_APP_ID", "\"${escapeBuildConfig(danmakuId)}\"")
         buildConfigField("String", "DANMAKU_APP_SECRET", "\"${escapeBuildConfig(danmakuSecret)}\"")
     }
+
+    // libmpv.so 可能同时来自 player-mpv（CMake 打包）与 core（jniLibs 拷贝），
+    // 跑过 CMake 的工作区 mergeDebugNativeLibs 会撞同路径重复；去重保留一份。
+    packaging {
+        jniLibs {
+            pickFirst("**/libmpv.so")
+        }
+    }
 }
 
 dependencies {

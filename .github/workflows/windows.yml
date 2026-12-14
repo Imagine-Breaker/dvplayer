@@ -154,6 +154,7 @@ jobs:
             mingw-w64-x86_64-spirv-cross
             mingw-w64-x86_64-shaderc
             mingw-w64-x86_64-libdovi
+            mingw-w64-x86_64-lcms2
             mingw-w64-x86_64-freetype
             mingw-w64-x86_64-harfbuzz
             mingw-w64-x86_64-fribidi

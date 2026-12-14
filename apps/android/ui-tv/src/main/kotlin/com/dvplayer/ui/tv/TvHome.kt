@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,10 +41,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
-import com.dvplayer.data.HomeCard
 import com.dvplayer.data.HomeFeed
 import com.dvplayer.data.HomeHero
-import com.dvplayer.data.HomeRow
 import com.dvplayer.design.DvTheme
 import kotlinx.coroutines.delay
 
@@ -89,7 +85,15 @@ fun HomeScreen(feed: HomeFeed, onOpenDetail: (String) -> Unit, onPlayItem: (Stri
             Text(text = "正在连接媒体源…", color = palette.faint, fontSize = 13.sp)
         }
         feed.rows.forEach { row ->
-            TvCardRow(row, onOpenDetail, onPlayItem)
+            // 路由约定：继续观看行直接进播放，其余行先落详情页。
+            TvCardRow(
+                title = row.title,
+                cards = row.cards,
+                emptyText = "暂无内容",
+                onOpenItem = { card ->
+                    if (row.key == "resume") onPlayItem(card.itemId) else onOpenDetail(card.itemId)
+                },
+            )
             Spacer(Modifier.height(18.dp))
         }
     }
@@ -190,118 +194,4 @@ private fun TvHero(slides: List<HomeHero>, onOpen: (HomeHero) -> Unit) {
             }
         }
     }
-}
-
-@Composable
-private fun TvCardRow(
-    row: HomeRow,
-    onOpenDetail: (String) -> Unit,
-    onPlayItem: (String) -> Unit,
-) {
-    val palette = DvTheme.palette
-    Column {
-        Text(row.title, color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(10.dp))
-        if (row.cards.isEmpty()) {
-            Text(text = "暂无内容", color = palette.faint, fontSize = 13.sp)
-        } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(row.cards, key = { "${row.key}:${it.itemId}" }) { card ->
-                    // 路由约定：继续观看行直接进播放，其余行先落详情页。
-                    TvRowCard(
-                        card,
-                        resume = row.key == "resume",
-                        onOpenItem = if (row.key == "resume") onPlayItem else onOpenDetail,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TvRowCard(card: HomeCard, resume: Boolean, onOpenItem: (String) -> Unit) {
-    val palette = DvTheme.palette
-    var focused by remember { mutableStateOf(false) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val width = if (resume) 160.dp else 96.dp
-    val height = if (resume) 90.dp else 144.dp
-    val shape = RoundedCornerShape(if (resume) 10.dp else 12.dp)
-    Column(
-        Modifier
-            // 定宽：标题再长也在卡宽内省略，不把整行撑开。
-            .width(width)
-            .onFocusChanged { focused = it.isFocused }
-            // OK 的落点由调用方路由（续播行 → 播放页，其余 → 详情页）。
-            .clickable(interactionSource = interactionSource, indication = null) {
-                onOpenItem(card.itemId)
-            },
-    ) {
-        Box(Modifier.size(width, height).tvFocusRing(focused, shape)) {
-            TvImage(
-                path = card.posterPath,
-                modifier = Modifier.fillMaxSize(),
-                shape = shape,
-                widthPx = if (resume) 320 else 192,
-            )
-            SourceBadge(card.sourceId, Modifier.align(Alignment.TopStart).padding(6.dp))
-            if (resume && card.progress > 0.0) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(Color.Black.copy(alpha = 0.5f)),
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(card.progress.coerceIn(0.0, 1.0).toFloat())
-                            .fillMaxHeight()
-                            .background(palette.accent),
-                    )
-                }
-            }
-            // 剩余时间角标：压在进度条上方右下角，续播卡专属。
-            if (resume && card.remainingSeconds > 0) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 6.dp, bottom = 7.dp)
-                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        remainingLabel(card.remainingSeconds),
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            card.title,
-            color = palette.subtle,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (resume && !card.subtitle.isNullOrBlank()) {
-            Text(
-                card.subtitle.orEmpty(),
-                color = palette.faint,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-/** 剩余时间的短写法：不到 1 小时按分钟报，超过按「小时+分」。 */
-private fun remainingLabel(seconds: Long): String = when {
-    seconds < 60 -> "剩 1 分钟"
-    seconds < 3600 -> "剩 ${seconds / 60} 分钟"
-    else -> "剩 ${seconds / 3600} 小时 ${seconds % 3600 / 60} 分"
 }

@@ -113,6 +113,13 @@ struct PlayerView: View {
                 }
             }
 
+            // 弹幕覆盖层：画在视频（窗口最底层的 AppKit 视图）之上、控制条之下。
+            // 加载 / 错误阶段被后面的黑底盖住，那些阶段不出弹幕。
+            DanmakuOverlayView(plan: session.danmakuPlan,
+                               sample: session.danmakuSample,
+                               aspect: session.aspect,
+                               videoAspect: session.videoAspect)
+
             // 打开 / 切集 / 打开失败：浮层是透明的，视频还没出画时下面就是桌面。
             // 先铺一层不透明的黑，首帧到了再淡出（loading = false）；
             // 错误面板也压在黑底上，不能把桌面透出来。

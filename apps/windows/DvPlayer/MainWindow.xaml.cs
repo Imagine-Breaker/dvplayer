@@ -642,6 +642,20 @@ public partial class MainWindow : FluentWindow
             {
                 await RunPlayCheckAsync(null, fileCheckDir, filePlayer);
             }
+            else if (ArgumentAfter("--play-shot") is { Length: > 0 } fileShotDir)
+            {
+                // 本地文件也走播放页截图：验进度条悬停这类与片源无关的壳能力。
+                Directory.CreateDirectory(fileShotDir);
+                await Task.Delay(9000);
+                filePlayer.ShowChromeForShot();
+                filePlayer.SetShotBackground(true);
+                await Task.Delay(600);
+                UiCapture.Save(filePlayer, Path.Combine(fileShotDir, "play-file.png"));
+                await CaptureSeekHoverAsync(filePlayer, fileShotDir);
+                filePlayer.Close();
+                Close();
+                return;
+            }
             else if (ArgumentAfter("--chrome-shot") is { Length: > 0 } chromeDir)
             {
                 await CaptureChromeShotAsync(filePlayer, chromeDir);
@@ -902,6 +916,26 @@ public partial class MainWindow : FluentWindow
     }
 
     /// <summary>
+    /// --seek-hover &lt;0..1&gt;：真实鼠标停在进度条该比例处，截悬停时间预览。
+    /// 没传这个参数就什么也不做；播放页 / 本地文件截图共用。
+    /// </summary>
+    private async Task CaptureSeekHoverAsync(PlayWindow player, string dir)
+    {
+        if (!double.TryParse(ArgumentAfter("--seek-hover"), out var seekHoverAt))
+        {
+            return;
+        }
+
+        player.BringToFrontForShot();
+        await Task.Delay(400);
+        Trace.Write("seek hover " + await player.HoverSeekForShot(seekHoverAt));
+        UiCapture.Save(player, Path.Combine(dir, "play-seek-hover.png"));
+        UiCapture.SaveDesktop(Path.Combine(dir, "desktop-seek-hover.png"));
+        player.ClearSeekHoverForShot();
+        await Task.Delay(250);
+    }
+
+    /// <summary>
     /// 播放页截图：等 mpv 出画面后分别截控制条、选集面板、音频菜单和「更多」菜单。
     /// 菜单是独立窗口，得单独渲染。
     /// </summary>
@@ -1070,6 +1104,8 @@ public partial class MainWindow : FluentWindow
         UiCapture.SaveScreen(player, Path.Combine(dir, "play-screen.png"));
         player.SetShotBackground(true);
         UiCapture.Save(player, Path.Combine(dir, "play.png"));
+
+        await CaptureSeekHoverAsync(player, dir);
 
         // 播放器自己可能带着列表：剧集的选集，或原盘的标题（--play 直接点 ISO）。
         if (player.EpisodeCount > 0)

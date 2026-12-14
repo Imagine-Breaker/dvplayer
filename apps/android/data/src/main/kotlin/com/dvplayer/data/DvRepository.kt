@@ -25,6 +25,9 @@ import com.dvplayer.core.SourceConnection
 import com.dvplayer.core.config.SourceStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -183,8 +186,10 @@ class DvRepository(context: Context) {
     // ---------------------------------------------------------------- 连接
 
     suspend fun connect() {
+        val t0 = System.currentTimeMillis()
         val loaded = withContext(Dispatchers.IO) { store.load() }
         configs = loaded
+        val cfgAt = System.currentTimeMillis()
         if (loaded.isEmpty()) {
             ready = true
             return
@@ -203,12 +208,25 @@ class DvRepository(context: Context) {
                 if (it.dataDir.isBlank()) it.copy(dataDir = appContext.filesDir.absolutePath) else it
             }
             val results = withContext(Dispatchers.IO) {
-                val result = runCatching { h.addMany(padded) }
+                // 流式建连：每个源的结果一回来就写进 [connections]，卡片逐条
+                // 点亮、逐条显示延迟，不等最慢的源超时才一起更新。最终状态与
+                // addMany 一致：全部结束后剪掉不在本轮里的旧条目、补占位。
+                val result = runCatching {
+                    // 回调直接写 connections（SnapshotStateMap）：有意豁免核心 KDoc
+                    // 「回调里别直接改 UI 状态」的契约——SnapshotStateMap 有全局锁
+                    // 保护写入、快照态可跨线程写，要的正是回调线程逐条点亮的效果，
+                    // 不要改回转主线程。
+                    h.addManyStream(padded) { conn -> connections[conn.id] = conn }
+                }
                 val list = result.getOrElse { err ->
                     lastError = err.message ?: err.toString()
                     emptyList()
                 }
-                connections.clear()
+                val connAt = System.currentTimeMillis()
+                val live = padded.mapTo(HashSet()) { it.id }
+                val stale = connections.keys.filterNot { it in live }
+                stale.forEach { connections.remove(it) }
+                // 回调万一漏了某条（解码失败之类），这里按返回值兜底补齐。
                 list.forEach { connections[it.id] = it }
                 // 配置里有、核心没回的（配置解析失败之类）也要占位。
                 padded.filter { cfg -> list.none { it.id == cfg.id } }.forEach { cfg ->
@@ -221,7 +239,16 @@ class DvRepository(context: Context) {
                     )
                 }
                 libraries = runCatching { h.libraries() }.getOrDefault(emptyList())
+                val libAt = System.currentTimeMillis()
                 counts = loadCounts(h, libraries, connections)
+                val cntAt = System.currentTimeMillis()
+                // 启动链路审计口径：各阶段的墙钟耗时，排查「打开要等多久」用。
+                Log.d(
+                    "DvSource",
+                    "connect 耗时：配置 ${cfgAt - t0}ms · 建连 ${connAt - cfgAt}ms" +
+                        " · 库 ${libAt - connAt}ms · 统计 ${cntAt - libAt}ms" +
+                        " · 合计 ${cntAt - t0}ms",
+                )
                 list
             }
             // 多线路源自动换过线路：把真正连上的那条记下来，下次启动先试它。
@@ -346,18 +373,28 @@ class DvRepository(context: Context) {
         }
     }
 
-    private fun loadCounts(
+    /**
+     * 各库的条目数一次并行拉：核心对列表类请求限 2 路并发（再多一起打服务器
+     * 反而更慢，见核心 HubHandle 的 lists Gate），串行时 N 个库 = N 个来回，
+     * 并行后约 ceil(N/2) 个来回——弱网下 connect() 的尾段不再随库数线性变长。
+     * 某个库失败就不进 map（界面显示 —），与旧串行口径一致。
+     */
+    private suspend fun loadCounts(
         h: MediaHub,
         libs: List<MediaLibrary>,
         conns: Map<String, SourceConnection>,
-    ): Map<String, Long> {
-        val map = mutableMapOf<String, Long>()
-        for (lib in libs) {
-            if (conns[lib.sourceId]?.ok != true) continue
-            runCatching { h.items(lib.id, page = 1, pageSize = 1).total }
-                .onSuccess { map[lib.id] = it }
-        }
-        return map
+    ): Map<String, Long> = coroutineScope {
+        libs.filter { conns[it.sourceId]?.ok == true }
+            .map { lib ->
+                async(Dispatchers.IO) {
+                    runCatching { h.items(lib.id, page = 1, pageSize = 1).total }
+                        .getOrNull()
+                        ?.let { lib.id to it }
+                }
+            }
+            .awaitAll()
+            .filterNotNull()
+            .toMap()
     }
 
     private suspend fun ensureHub(): MediaHub? = hubLock.withLock {

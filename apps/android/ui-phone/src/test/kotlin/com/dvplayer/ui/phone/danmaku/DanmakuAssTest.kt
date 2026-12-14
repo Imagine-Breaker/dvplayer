@@ -3,6 +3,7 @@ package com.dvplayer.ui.phone.danmaku
 import com.dvplayer.core.DanmakuFont
 import com.dvplayer.core.DanmakuSettings
 import com.dvplayer.ui.phone.player.danmakuContentRect
+import com.dvplayer.ui.phone.player.danmakuElapsedMs
 import com.dvplayer.ui.phone.player.danmakuEventTop
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -276,5 +277,19 @@ class DanmakuAssTest {
             DanmakuSettings(areaPercent = 100),
         )
         assertEquals(0, ass.lines().count { it.startsWith("Dialogue:") })
+    }
+
+    @Test
+    fun `插值偏移夹零防前跳`() {
+        val anchor = 1_000_000_000L
+        // frame 比锚点旧（位置刚更新、帧时钟还没跟上）：夹 0，不许往前跳。
+        assertEquals(0L, danmakuElapsedMs(anchor, anchor - 500_000L, 1f))
+        // 正常插值：200ms。
+        assertEquals(200L, danmakuElapsedMs(anchor, anchor + 200_000_000L, 1f))
+        // 锚点过期后外推封顶，不飞走。
+        assertEquals(400L, danmakuElapsedMs(anchor, anchor + 5_000_000_000L, 1f))
+        // 倍速播放：外推按倍速放大，跟住真实时钟。
+        assertEquals(400L, danmakuElapsedMs(anchor, anchor + 200_000_000L, 2f))
+        assertEquals(100L, danmakuElapsedMs(anchor, anchor + 200_000_000L, 0.5f))
     }
 }

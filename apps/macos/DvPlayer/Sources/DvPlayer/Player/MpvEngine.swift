@@ -104,15 +104,6 @@ final class MpvEngine {
     private var audioId: Int64 = 0
     private var subtitleId: Int64 = 0
     private var pendingLoad: (url: String, headers: [String: String], start: Double, proxy: String?)?
-    /// 当前挂着的弹幕 ASS 路径：从字幕菜单里排除。
-    private var secondarySubtitlePath: String?
-    /// 弹幕 ASS 在 mpv `track-list` 里的 id（0 = 还没绑上）。
-    /// `sub-add` 不会自动清掉旧轨，反复开关 / 改区域要靠它把旧轨删掉。
-    private var danmakuTrackId: Int64 = 0
-    /// 每次加 / 删弹幕轨 +1：异步 `track-list` 回调回来时丢掉过期的那次绑定。
-    private var danmakuGeneration = 0
-    /// 辅字幕占着 `secondary-sid` 时的轨道 id（0 = 没占）。
-    private(set) var secondarySubtitleTrackId: Int64 = 0
 
     /// 字幕外观（设置页 / 播放页可调，跨文件保留）：
     /// 主字幕字号倍数、垂直位置（0–100，0 = 最上，100 = 默认底部），
@@ -219,8 +210,8 @@ final class MpvEngine {
             // 更愿意抬暗部/中间调）。SDR 内容不受影响（实测灰阶 125 不变）。
             "target-peak": String(Int(displayTarget.toneMapPeak)),
             "tone-mapping": "mobius",
-            // 弹幕 ASS 挂在第二字幕上：mpv 默认 strip 会把样式全剥掉
-            // （`\move` / `\fs` / `\c` 全部失效），所有弹幕都堆在顶部正中。
+            // 第二字幕的 ASS 样式覆盖不剥：双语 ASS 辅字幕的 \move / \fs
+            // 等指令要原样生效（弹幕已改走 UI 覆盖层，不再占这个槽）。
             "secondary-sub-ass-override": "no",
             // 字幕外观：字号用 `sub-scale`（ASS 也会跟着缩放），位置 100 = 默认。
             // 辅字幕字号 = 主字幕字号 × 比例，改主字号时辅字幕跟着变。
@@ -415,13 +406,6 @@ final class MpvEngine {
         subtitleTracks = []
         audioId = 0
         subtitleId = 0
-        // 换集 / 重开文件：mpv 自己会清掉 `secondary-sid`，本地记的辅字幕归属
-        // 也要清，否则弹幕绑定会以为槽位还被辅字幕占着，静默跳过不绑。
-        secondarySubtitleTrackId = 0
-        // 换集时把上一集挂上的弹幕轨也删掉：只清 secondary-sid 会累积轨道，
-        // 下一集 sub-add 后按路径找轨可能命中旧的那条。
-        removeDanmakuTrack()
-        resetSecondarySubtitleStyle()
         startOverride = start > 1 ? start : 0
         lastPositionEmit = 0
         firstFrameSent = false
@@ -634,7 +618,6 @@ final class MpvEngine {
     /// 主字幕和辅字幕不能是同一轨——那样同一句话会叠两层。
     func selectSecondarySubtitle(_ trackId: Int64) {
         guard trackId > 0 else {
-            secondarySubtitleTrackId = 0
             clearSecondarySubtitle()
             return
         }
@@ -644,7 +627,6 @@ final class MpvEngine {
             return
         }
 
-        secondarySubtitleTrackId = trackId
         // 内嵌 ASS / PGS 只在 override 不是 `no` 时才吃 scale / pos；
         // SRT 转出来的 ASS 本来就强制覆盖，改这个不影响。
         // 先摆好样式再挂轨，免得先按脚本原样闪一帧。
@@ -657,7 +639,7 @@ final class MpvEngine {
     }
 
     /// 更新整套字幕外观，立刻生效。只推属性、不挂轨：辅字幕没开时这些值
-    /// 等下次选轨再用；弹幕占着第二字幕槽时 override 是 `no`，不会被这里改坏。
+    /// 等下次选轨再用。
     func setSubtitleStyle(_ style: SubtitleStyle) {
         // 夹取范围跟设置页 / 播放页一致：手改配置里的超范围值也按同一个范围生效。
         let normalized = style.normalized()
@@ -742,84 +724,7 @@ final class MpvEngine {
         }
     }
 
-    /// 把 `secondary-sid` 槽的字号 / 位置 / 样式覆盖还原成 mpv 默认。
-    /// 弹幕 ASS 要占槽时用：辅字幕留下的 0.8 缩放和 scale 覆盖不能带过去。
-    func resetSecondarySubtitleStyle() {
-        client.command(["set_property", "secondary-sub-ass-override", "no"])
-        client.command(["set_property", "secondary-sub-scale", "1"])
-        client.command(["set_property", "secondary-sub-pos", "100"])
-        client.command(["set_property", "secondary-sub-visibility", "yes"])
-    }
-
-    /// 弹幕：`sub-add` 之后用 `secondary-sid` 让它和用户选的字幕同时显示。
-    /// `sub-add` 在 JSON IPC 里不返回轨道 id，所以加完再查一次 `track-list`，
-    /// 按 `external-filename` 找到刚加的那条。
-    func addSecondarySubtitle(_ path: String) {
-        // 先移除旧轨：sub-add 会累加轨道，按路径找轨时可能命中上一次的，
-        // 而且旧 ASS 还挂在 mpv 里白占内存（区域改一次就多一条）。
-        removeDanmakuTrack()
-        let primary = subtitleId
-        let generation = loadGeneration
-        let danmakuGen = danmakuGeneration
-        secondarySubtitlePath = path
-        client.command(["sub-add", path, "auto"])
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            guard let self, generation == self.loadGeneration,
-                  danmakuGen == self.danmakuGeneration else { return }
-            self.bindSecondarySubtitle(path: path, primary: primary, generation: danmakuGen)
-        }
-    }
-
-    private func bindSecondarySubtitle(path: String, primary: Int64, generation: Int) {
-        client.command(["get_property", "track-list"]) { [weak self] reply in
-            guard let self, case .success(let value) = reply,
-                  let list = value as? [[String: Any]] else { return }
-
-            let match = list.first { item in
-                guard (item["type"] as? String) == "sub" else { return false }
-                return (item["external-filename"] as? String) == path
-            }
-            guard let id = (match?["id"] as? NSNumber)?.int64Value, id > 0 else {
-                NSLog("[Danmaku] 没找到刚加的弹幕轨道 \(path)")
-                return
-            }
-
-            DispatchQueue.main.async {
-                guard generation == self.danmakuGeneration else { return }
-                // 辅字幕占着槽时让位（后开的赢）：弹幕不抢。
-                if self.secondarySubtitleTrackId > 0 {
-                    NSLog("[Danmaku] secondary subtitle holds the slot, skip id=\(id)")
-                    return
-                }
-                self.danmakuTrackId = id
-                // 弹幕是 ASS，字号 / 位置用 mpv 默认：辅字幕的 0.8 和 scale
-                // 覆盖不能带过来（换集后选项还留在 mpv 里）。
-                self.resetSecondarySubtitleStyle()
-                self.client.command(["set_property", "secondary-sid", String(id)])
-                // 加弹幕时如果没有主字幕，mpv 会把它选成主字幕：退回 secondary。
-                if primary == 0 {
-                    self.client.command(["set_property", "sid", "no"])
-                }
-                NSLog("[Danmaku] secondary sub id=\(id) primary=\(primary)")
-            }
-        }
-    }
-
-    /// 关掉弹幕 / 换集 / 改区域前调用：先让出 `secondary-sid`，
-    /// 再把之前 `sub-add` 的轨道从 mpv 里删掉，避免轨道累积和命中旧轨。
-    func removeDanmakuTrack() {
-        danmakuGeneration += 1
-        client.command(["set_property", "secondary-sid", "no"])
-        if danmakuTrackId > 0 {
-            client.command(["sub-remove", String(danmakuTrackId)])
-        }
-        danmakuTrackId = 0
-        secondarySubtitlePath = nil
-    }
-
-    /// 关辅字幕：只让出 secondary-sid，不碰弹幕轨。
-    /// 弹幕轨只在明确的「关弹幕 / 换集 / 改区域」时由 removeDanmakuTrack 删除。
+    /// 关辅字幕：让出 `secondary-sid`。弹幕走 UI 覆盖层，不占字幕槽。
     func clearSecondarySubtitle() {
         client.command(["set_property", "secondary-sid", "no"])
     }
@@ -1081,12 +986,6 @@ final class MpvEngine {
         for item in list {
             let type = item["type"] as? String ?? ""
             guard type == "audio" || type == "sub" else { continue }
-
-            // 弹幕 ASS 只走 secondary-sid，不进字幕菜单。
-            if let filename = item["external-filename"] as? String,
-               filename.contains("DVPlayer-danmaku") || filename == secondarySubtitlePath {
-                continue
-            }
 
             let filename = item["external-filename"] as? String
             let sidecar = filename.flatMap { name in

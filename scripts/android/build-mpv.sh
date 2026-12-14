@@ -11,6 +11,7 @@
 #       fribidi 1.0.18 / harfbuzz 15.2.0 / libunibreak 8.0.1 / fontconfig 2.18.4 /
 #       libxml2 2.15.4 / libbluray 1.5.0 / libudfread 1.2.0 /
 #       libdovi 3.4.0（Dolby Vision RPU 解析，libplacebo 的 DOVI 依赖）/
+#       lcms2 2.20（LittleCMS，libplacebo 的 ICC 分支依赖，静态）/
 #       mbedTLS 3.6.4（FFmpeg 的 https / TLS 后端，静态）
 #
 # 用法：
@@ -133,6 +134,19 @@ ensure_tar libudfread libudfread-1.2.0.tar.xz \
     https://download.videolan.org/pub/videolan/libudfread/libudfread-1.2.0.tar.xz
 ensure_tar libbluray libbluray-1.5.0.tar.xz \
     https://download.videolan.org/pub/videolan/libbluray/1.5.0/libbluray-1.5.0.tar.xz
+
+# lcms2（LittleCMS 2）：libplacebo 的 ICC 分支。没有它 libplacebo 编出
+# PL_HAVE_LCMS 未定义，运行期任何 pl_icc_update 调用都打一条 ERROR「libplacebo
+# compiled without LittleCMS 2 support!」——mpv 的 gpu-next 每次播放都会经
+# update_icc_opts 调一次（即使没配 ICC），应用侧的错误原因捕获就会把它当成
+# 播放失败的理由；视频内嵌的 ICC（MP4/MOV colr、HEIF、动图 WebP）也会被静默忽略。
+# 上游 tag 是 `lcms` + 版本号（2.20 → `lcms2.20`，拼成 `lcms2.2.20` 会 404），
+# 与桌面端 build-deps-macos.sh 同版。
+LCMS2_VER=${LCMS2_VER:-2.20}
+# URL 的 tag 跟着 $LCMS2_VER 拼：覆盖版本时拿对应源码包，不拿旧 tag 充数
+# （tarball 名 / .tarball 记录本来就带版本，会同步重下重解）。
+ensure_tar lcms2 "lcms2-$LCMS2_VER.tar.gz" \
+    "https://github.com/mm2/Little-CMS/archive/refs/tags/lcms${LCMS2_VER}.tar.gz"
 
 # 大件一律用干净 tarball。桌面端的 build/src/* 是 in-tree 配置过的，
 # autotools 会拒绝在「已经配置过的源码目录」外面再 configure
@@ -437,6 +451,49 @@ EOF
     mark_done libdovi
 }
 
+# lcms2 用 CMake 编（autotools 的 SUBDIRS 会连 utils/testbed 一起编，白慢一截；
+# CMake 能关干净，且和 macOS 端 build-deps-macos.sh 同一套构建方式）。
+# 只装静态库 + lcms2.pc 给 libplacebo 的 meson 找；工具 / 测试全关。
+build_lcms2() {
+    # is_done 必须带版本号：mark_done 写的是「API + 版本」，不带的话永远对不上，
+    # 每次跑都白重编一遍 lcms2。
+    if is_done lcms2 "$LCMS2_VER"; then
+        log "[$ARCH] lcms2 已构建"
+        return 0
+    fi
+    command -v cmake >/dev/null || die "找不到 cmake（lcms2 用 CMake 构建）"
+    [ -f "$SRC/lcms2/CMakeLists.txt" ] || die "缺少 lcms2 源码：$SRC/lcms2"
+    log "[$ARCH] 构建 lcms2 ${LCMS2_VER}（静态，给 libplacebo 的 ICC）"
+    local abi
+    case "$ARCH" in
+        arm64) abi=arm64-v8a ;;
+        armeabi-v7a) abi=armeabi-v7a ;;
+        x86_64) abi=x86_64 ;;
+        *) die "不支持的 arch：$ARCH" ;;
+    esac
+    rm -rf "$BUILD/lcms2"
+    cmake -S "$SRC/lcms2" -B "$BUILD/lcms2" \
+        -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+        -DANDROID_ABI="$abi" \
+        -DANDROID_PLATFORM="android-$API" \
+        -DCMAKE_C_COMPILER="$CC" \
+        -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+        -DCMAKE_INSTALL_LIBDIR=lib \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DLCMS2_BUILD_SHARED=OFF \
+        -DLCMS2_BUILD_STATIC=ON \
+        -DLCMS2_BUILD_TOOLS=OFF \
+        -DLCMS2_BUILD_TESTS=OFF
+    cmake --build "$BUILD/lcms2" -j"$JOBS"
+    cmake --install "$BUILD/lcms2"
+    [ -f "$PREFIX/lib/liblcms2.a" ] || die "[$ARCH] lcms2 没装出 liblcms2.a"
+    [ -f "$PREFIX/lib/pkgconfig/lcms2.pc" ] || die "[$ARCH] lcms2 没装出 lcms2.pc"
+    # 标记带版本：换了 LCMS2_VER 旧标记必须失效（ensure_tar 会重解源码，
+    # 但 is_done 不比对配方时会把旧 .a 当已完成）。
+    mark_done lcms2 "$LCMS2_VER"
+}
+
 # FFmpeg 的 https 需要 TLS 后端。NDK 不导出 OpenSSL / BoringSSL 的头和库，
 # 所以单独编一份静态 mbedTLS（FFmpeg 自带 `libavformat/tls_mbedtls.c`）。
 # 证书校验策略见 docs/M2-ANDROID.md：局域网 NAS 多为自签，播放器侧先不强制。
@@ -552,14 +609,23 @@ build_mpv() {
         -Dmanpage-build=disabled
         -Dbuild-date=false
         -Dtests=false
+        # mpv 自己的 lcms2 也开：和 macOS 端对齐。DVPlayer 走 gpu-next render
+        # API，ICC 实际由 libplacebo 做；mpv 自带的 lcms2 只服务老 gpu VO 的
+        # ICC 路径，开着对播放行为无影响（静态库反正已随 libplacebo 链进来，
+        # 体积增加很小）。必须显式写：lcms2 特征默认 auto，不写死的话 prefix
+        # 里有没有 lcms2.pc 会悄悄改变链接结果，配方就不确定了。
+        -Dlcms2=enabled
     )
     # 配方里带上 commit：换了 MPV_COMMIT 会重建（ensure_tar 同名包也会重解）。
-    # 还要带 ffmpeg 产物 stamp：libmpv 静态链 libavformat.a，ffmpeg 重建后
-    # mpv 不重链就会把旧 ffmpeg（可能平台/配置都不同）冻进 libmpv.so——
-    # x86_64 的 https 缺失就是这条漏的（mpv 标记在 API 21 格式后判完成跳过）。
+    # 还要带 ffmpeg / libplacebo 产物 stamp：libmpv 静态链 libavformat.a 和
+    # libplacebo，ffmpeg / libplacebo 重建后 mpv 不重链就会把旧产物冻进
+    # libmpv.so——x86_64 的 https 缺失就是 ffmpeg 这条漏的，libplacebo 从
+    # lcms=disabled 改 enabled 同理（不重链的话 lcms 白开）。
     local ff_stamp
     ff_stamp="$(cat "$PREFIX/.done/ffmpeg" 2>/dev/null) $(file_mtime "$PREFIX/lib/libavformat.a")"
-    local recipe="mpv $MPV_COMMIT $ff_stamp ${opts[*]}"
+    local lp_stamp
+    lp_stamp="$(cat "$PREFIX/.done/libplacebo" 2>/dev/null)"
+    local recipe="mpv $MPV_COMMIT $ff_stamp $lp_stamp ${opts[*]}"
     if is_done mpv "$recipe"; then
         log "[$ARCH] mpv 已构建"
         return 0
@@ -601,6 +667,11 @@ verify() {
     grep -q '^#define PL_HAVE_DOVI 1' "$PREFIX/include/libplacebo/config.h" ||
         die "[$ARCH] libplacebo 没开 DOVI（DV 映射会被编掉，P5 发紫）"
     printf '  libplacebo DOVI 已开启\n'
+    # lcms 同理：编掉了运行期每次播放都打 ERROR「compiled without LittleCMS 2
+    # support!」，应用侧会把它当播放失败原因弹出来。
+    grep -q '^#define PL_HAVE_LCMS 1' "$PREFIX/include/libplacebo/config.h" ||
+        die "[$ARCH] libplacebo 没开 lcms2（ICC 分支被编掉，运行期刷 LittleCMS 报错）"
+    printf '  libplacebo lcms2 已开启\n'
     # FFmpeg 默认带 -g，静态链进来后 .so 有 29MB 调试信息；先剥掉再校验。
     "$STRIP" --strip-unneeded "$so"
     log "[$ARCH] 校验 $so"
@@ -664,10 +735,18 @@ for arch in $ARCHES; do
 
     build_libdovi
 
+    # lcms2 必须在 libplacebo 之前：libplacebo 的 meson 按 -Dlcms=enabled
+    # 硬依赖 lcms2.pc，缺了直接配置失败（不会静默降级）。
+    build_lcms2
+
     # DOVI 必须开：P5 是 IPTPQc2，关掉会直接渲染成绿紫（A5 实测踩过）。
+    # lcms 必须开：关了 libplacebo 的 ICC 分支整段编掉，运行期每次播放都会
+    # 打 ERROR「libplacebo compiled without LittleCMS 2 support!」（mpv 的
+    # gpu-next 经 update_icc_opts 必调 pl_icc_update 一次），应用侧会把它
+    # 当成播放失败原因弹出来；内嵌 ICC 的视频也拿不到正确色域。
     meson_dep libplacebo "$LIBPLACEBO_SRC" \
         -Dvulkan=disabled -Ddemos=false -Dtests=false -Dbench=false \
-        -Dfuzz=false -Dlcms=disabled -Ddovi=enabled -Dlibdovi=enabled
+        -Dfuzz=false -Dlcms=enabled -Ddovi=enabled -Dlibdovi=enabled
 
     build_mbedtls
     build_ffmpeg

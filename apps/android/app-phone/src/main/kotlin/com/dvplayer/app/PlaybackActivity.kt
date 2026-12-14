@@ -307,20 +307,19 @@ class PlaybackActivity : ComponentActivity() {
      *
      * 比例取内核报的视频比例：横屏片是宽窗口，竖屏短剧是窄窗口，
      * 系统给 PiP 的默认形状（近正方形）会把两种都裁掉。
+     *
+     * API 31+ 这里也必须手动调 enterPictureInPictureMode：系统只在
+     * 「PAUSING + autoEnter 启用」时才跳过客户端请求（Home 键 auto-enter 那条路），
+     * 按钮主动点击时 Activity 还是 RESUMED，不会被跳过。旧实现在 31+ 直接 return，
+     * 12+ 上点按钮就毫无反应（7ed1080 引入的回归）；auto-enter 只接管「按 Home 离开」。
      */
     private fun enterPip() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
         if (inPip) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // API 31+ 由 auto-enter 接管：这里不能再调 enterPictureInPictureMode，
-            // 系统会以 "Skip client enterPictureInPictureMode request while pausing,
-            // auto-enter-pip is enabled" 拒绝并返回 false。
-            syncAutoEnterPip()
-            return
-        }
-        // API 26–30：没有 auto-enter，必须在 onUserLeaveHint 里手动进。
-        val ok = runCatching { enterPictureInPictureMode(pipParams(auto = false)) }.getOrDefault(false)
+        // API 31+ 顺手刷一遍 auto-enter 注册：退出小窗后按 Home 还要能自动进。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) syncAutoEnterPip()
+        val ok = runCatching { enterPictureInPictureMode(pipParams(auto = playbackReady && !inPip)) }.getOrDefault(false)
         android.util.Log.i(TAG, "进入 PiP -> $ok（比例 ${"%.3f".format(videoAspect)}）")
     }
 
@@ -371,7 +370,10 @@ class PlaybackActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        // 按 Home 自动进 PiP（加载中 / 错误页不进，避免把小窗留成黑屏）。
+        // API 31+ 按 Home 由 auto-enter 接管（参数已在 syncAutoEnterPip 注册）；
+        // 这里再手动调只会在 PAUSING 态被系统跳过，白刷一条警告。
+        // 26–30 才手动进（加载中 / 错误页不进，避免把小窗留成黑屏）。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
         if (playbackReady) enterPip()
     }
 
