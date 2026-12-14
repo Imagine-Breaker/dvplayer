@@ -60,9 +60,12 @@ Windows 壳是 WPF（`apps/windows/DvPlayer`），视频交给官方 mpv 子进�
 - 卡片样式 `MediaCard` / `PanelCard` 换成玻璃面 + `CardRimBrush` 描边。面板**不加**
   `DropShadowEffect`——那会让整块子树的文字失去 ClearType、正文字发虚。
 - 导航选中：强调色淡底胶囊 + 左侧 3px 强调色竖条（「一处最响」）。
-- 播放窗控制条外面套圆角玻璃胶囊（`ChromeGlass`，`#B3101014` + 顶部高光边），
-  底层那条 230 高的黑渐变保留、负责在亮画面上压对比度；窄窗把边距设在胶囊上
-  （`ChromeGlass.Margin`），`ChromeStack` 只留固定内边距。
+- 播放窗浮层统一走一套「浅玻璃」（`PlayWindow.xaml` 里的 `PlayGlass*`）：控制条胶囊
+  `ChromeGlass` 闲置 `#80000000`（50%）、鼠标压上来 `#A6000000`，和右侧截图 / 选集圆钮同色；
+  控制条按键、侧面板、右键菜单（`PlayContextMenu` / `PlayMenuItem`）都用同一族透明底
+  （面板 / 菜单 `#A6000000`，按下 `#BF000000`），不再混用实色深底 / 白色 tint。
+  底层那条 230 高的黑渐变保留、负责在亮画面上压对比度；
+  窄窗把边距设在胶囊上（`ChromeGlass.Margin`），`ChromeStack` 只留固定内边距。
 - 自检：`--appearance dark|light` 起窗后读 DWM `SystemBackdropType` 应为 `2`（Mica），
   真机截图里侧栏能透出壁纸色即为生效。
 
@@ -108,9 +111,12 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
 
 ### 3.1 应用与更新
 
-- **菜单没有子菜单**：WPF 的 `DarkMenuItem` 模板没有 `Popup` / 箭头，所以
-  「更多」里的「画面比例」「定时关闭」是**连开一层菜单**（点完第一层再弹第二层），
-  不是 macOS 那种悬停子菜单。Trakt 的评分也是这种两层菜单（先点「评分」再选分数）。
+- **页面菜单没有子菜单**：WPF 的 `DarkMenuItem` 模板没有 `Popup` / 箭头，所以
+  主界面里 Trakt 的评分是**连开一层菜单**（先点「评分」再选分数）。
+  播放窗的 `PlayMenuItem` 模板带 `PART_Popup` / 箭头，「更多」里的画面比例、
+  定时关闭、音频输出（含 HDR 亮度参考）以及窄窗的音轨 / 字幕 / 倍速都是**真子菜单**。
+  所有层级共用 `MenuEntry` 树和同一个 `ShowMenu` 入口：同一时间只开一个冒层菜单，
+  旧菜单收干净之后才开新的，不会再出现两个菜单叠在一起。
 - **Trakt 的 token 放在配置文件里**：macOS 单独存 `trakt.json`（0600），Windows
   放进 `settings.json` 的 `traktAccessToken` / `traktRefreshToken` / `traktExpiresAt`，
   和其它凭据一样在存盘时走 DPAPI 密封。设置页的「Trakt」分段用设备码登录，
@@ -222,10 +228,10 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   **播放中**卡住（mpv `paused-for-cache`，停超过 400ms）则在画面中间浮一个
   「正在缓冲…」小胶囊，画面、控制条都不盖掉。回归：`--play <id> --play-cover-shot
   <目录>`（配合 `DVPLAYER_OPENING_HOLD=1` 假装首帧不来，截 1.5 / 12 / 31 秒三张）。
-- **最大化 = 真正全屏**：出画后点右上角最大化（或双击画面）进的是全屏，不是
+- **最大化 = 真正全屏**：出画后点右上角最大化进的是全屏，不是
   「铺满工作区」：窗口改成整块显示器（含任务栏区域），浮层和视频层一起置顶，并用
   `ITaskbarList2.MarkFullscreenWindow` 通知系统；全屏里右上角的最小化 / 最大化 /
-  关闭收掉，退出用 Esc / F11 / 双击画面 / 底部全屏按钮。窗口在前台时任务栏让位
+  关闭收掉，退出用 Esc / F11 / 底部全屏按钮。窗口在前台时任务栏让位
   （`WindowFromPoint` 打在任务栏位置命中的是播放窗），退回窗口态后任务栏和右上角
   按钮都回来。打开阶段（黑底）最大化仍只铺满工作区；从那里再进全屏时，退出全屏
   会还原到最大化之前那次的大小（而不是停在铺满工作区、标记却写着「最大化」）。
@@ -235,6 +241,19 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   `fullscreen cover covered=True`、`exit fullscreen ... bounds=<窗口宽高>`、
   `windowed cover covered=False`；同目录的 `play-fullscreen.png` 没有窗口按钮，
   `play-windowed.png` 有。
+- **控制条 / 面板 / 菜单一起收**：5 秒没操作就淡出，鼠标停在控制条、顶栏、右侧
+  截图 / 选集、右侧任一开着的面板、或者壳的菜单（含二级子菜单）上都算「还在操作」，
+  计时器重置，不收起。真空闲时把开着的菜单和右侧四个面板一起收掉，再淡出控制条
+  （面板不做淡出，直接收）。**同一时间只留一层浮层**：开菜单会收掉右侧面板，开面板
+  也会收掉菜单，不会出现「弹幕设置面板 + 倍速菜单」这类双菜单。右侧面板的高度跟着窗口算，底边夹在控制条上沿
+  （`ChromeTop`）以上，矮窗口里占满可用高度，不压控制条。
+  单击画面空白 = 收菜单 / 面板，不切暂停；**1 秒内双击**才暂停 / 播放
+  （`SurfaceDoubleClickMs = 1000`，自己记时间戳，不用系统 500ms 的 `ClickCount`）。
+  双击不再切全屏，全屏走 F11 / 全屏按钮。回归：`--play-file ... --chrome-shot
+  <目录> --play-bounds 1092x614`，日志应有 `chrome shot click-single paused=False`、
+  `click-double paused=True`、`menu-hover ... menuOpen=True`、`menu-closed ...
+  visible=False`、`submenu ... open=True root=True`、`click-panel ... subtitle=Collapsed`，
+  以及 `panel ... panelBottom < chromeTop`。
 - **续播取较长的进度**：电影 / 视频在同一部片的其它源或 Trakt 上看得更多时，按
   百分比取较长的那条，用当前源片长换算；剧集按「同季同集号」到其它源找同一集
   （集号优先，未刮削目录按数组顺序取第 N 集），只认 1%–99.5%，另一源已看完的集
@@ -370,7 +389,7 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   `secondary-sid` 绑回去，两者同屏。
 - **窄窗口只留一行**：窗口宽 < 700（竖屏短剧）时，`UpdateChromeLayout` 把静音 /
   音量 / 音轨 / 字幕 / 倍速 / 全屏收起来，只留传输 + 进度 + 「更多」；这些工具
-  作为菜单项补进「更多」（音量 ±10、音轨… / 字幕… / 倍速… 连开一层）。
+  作为菜单项补进「更多」（音量 ±10，音轨 / 字幕 / 倍速 走同一棵菜单树的子菜单）。
   窄窗左右边距和两个时间标签同时收窄，进度条才留得下。
 - **音频输出 / HDR 直通**：「更多 → 音频输出」列出 mpv `audio-device-list` 的
   设备（当前项打勾），加「音频直通」「HDR 直通」两个开关：直通写

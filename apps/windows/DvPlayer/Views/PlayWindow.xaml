@@ -23,6 +23,137 @@
       <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="/DvPlayer;component/Themes/Palette.Dark.xaml" />
       </ResourceDictionary.MergedDictionaries>
+
+      <!--
+        播放窗的「浅玻璃」一套：底色跟右侧截图 / 选集圆钮一致（闲置 #80、
+        悬停 #A6、按下 #BF）。控制条胶囊、按键、侧面板、右键菜单全走这一套，
+        不再混用透明底 / 实色深底 / 白色 tint。
+        面板和菜单压着正文，用悬停档当底，比按键的闲置档多压一点字。
+      -->
+      <SolidColorBrush x:Key="PlayGlassBrush" Color="#80000000" />
+      <SolidColorBrush x:Key="PlayGlassHoverBrush" Color="#A6000000" />
+      <SolidColorBrush x:Key="PlayGlassActiveBrush" Color="#BF000000" />
+      <SolidColorBrush x:Key="PlayGlassPanelBrush" Color="#A6000000" />
+
+      <!-- 控制条 / 面板上的按钮：闲置浅玻璃、悬停加深，和圆钮同一套。 -->
+      <Style x:Key="PlayGlassButton" TargetType="Button"
+             BasedOn="{StaticResource PlayerButton}">
+        <Setter Property="Background" Value="{StaticResource PlayGlassBrush}" />
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="Button">
+              <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                      CornerRadius="19">
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                  <Setter TargetName="Bd" Property="Background"
+                          Value="{StaticResource PlayGlassHoverBrush}" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                  <Setter TargetName="Bd" Property="Background"
+                          Value="{StaticResource PlayGlassActiveBrush}" />
+                </Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
+
+      <!-- 播放窗右键菜单：和控制条同族的浅玻璃，不用页面的实色 SurfaceBrush。 -->
+      <Style x:Key="PlayContextMenu" TargetType="ContextMenu">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="ContextMenu">
+              <Border Background="{StaticResource PlayGlassPanelBrush}"
+                      BorderBrush="#33FFFFFF" BorderThickness="1"
+                      CornerRadius="10" Padding="5" MinWidth="184"
+                      SnapsToDevicePixels="True">
+                <StackPanel IsItemsHost="True"
+                            KeyboardNavigation.DirectionalNavigation="Cycle" />
+              </Border>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
+
+      <Style x:Key="PlayMenuItem" TargetType="MenuItem">
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Foreground" Value="#F2FFFFFF" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Height" Value="34" />
+        <Setter Property="Padding" Value="8,0,10,0" />
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="MenuItem">
+              <Grid>
+                <Border x:Name="Bd" Background="Transparent" CornerRadius="7"
+                        Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="24" />
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ContentPresenter ContentSource="Icon" VerticalAlignment="Center"
+                                      HorizontalAlignment="Center" />
+                    <ContentPresenter Grid.Column="1" ContentSource="Header"
+                                      RecognizesAccessKey="True" VerticalAlignment="Center"
+                                      Margin="6,0,0,0" />
+                    <TextBlock x:Name="SubmenuArrow" Grid.Column="2" Text="&#xE76C;"
+                               FontFamily="{StaticResource IconFont}" FontSize="10"
+                               Foreground="#99FFFFFF"
+                               VerticalAlignment="Center" Margin="8,0,0,0"
+                               Visibility="Collapsed" />
+                  </Grid>
+                </Border>
+                <Popup x:Name="PART_Popup" AllowsTransparency="True" Focusable="False"
+                       IsOpen="{TemplateBinding IsSubmenuOpen}" Placement="Right"
+                       HorizontalOffset="2" VerticalOffset="-6" PopupAnimation="Fade">
+                  <Border Background="{StaticResource PlayGlassPanelBrush}"
+                          BorderBrush="#33FFFFFF" BorderThickness="1"
+                          CornerRadius="10" Padding="5" MinWidth="184"
+                          SnapsToDevicePixels="True">
+                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+                  </Border>
+                </Popup>
+              </Grid>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsHighlighted" Value="True">
+                  <Setter TargetName="Bd" Property="Background"
+                          Value="{StaticResource PlayGlassActiveBrush}" />
+                </Trigger>
+                <Trigger Property="IsSubmenuOpen" Value="True">
+                  <Setter TargetName="Bd" Property="Background"
+                          Value="{StaticResource PlayGlassActiveBrush}" />
+                </Trigger>
+                <Trigger Property="Role" Value="SubmenuHeader">
+                  <Setter TargetName="SubmenuArrow" Property="Visibility" Value="Visible" />
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                  <Setter Property="Opacity" Value="0.45" />
+                </Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
+
+      <Style x:Key="PlayMenuSeparator" TargetType="Separator">
+        <Setter Property="Margin" Value="8,5" />
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="Separator">
+              <Border Height="1" Background="#33FFFFFF" />
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
     </ResourceDictionary>
   </Window.Resources>
 
@@ -181,7 +312,7 @@
       <!-- 选集面板（右侧中部弹出） -->
       <Border x:Name="EpisodePanel" HorizontalAlignment="Right" VerticalAlignment="Center"
               Width="380" MaxHeight="580" Margin="0,0,74,0" Visibility="Collapsed"
-              Background="{DynamicResource OnImagePanelBrush}" BorderBrush="#26FFFFFF" BorderThickness="1"
+              Background="{StaticResource PlayGlassPanelBrush}" BorderBrush="#33FFFFFF" BorderThickness="1"
               CornerRadius="14" Padding="8">
         <Grid>
           <Grid.RowDefinitions>
@@ -260,13 +391,13 @@
       <!-- 媒体信息（「更多」里打开） -->
       <Border x:Name="MediaInfoPanel" HorizontalAlignment="Right" VerticalAlignment="Center"
               Width="380" MaxHeight="520" Margin="0,0,74,0" Visibility="Collapsed"
-              Background="{DynamicResource OnImagePanelBrush}" BorderBrush="#26FFFFFF" BorderThickness="1"
+              Background="{StaticResource PlayGlassPanelBrush}" BorderBrush="#33FFFFFF" BorderThickness="1"
               CornerRadius="14" Padding="18,14">
         <StackPanel>
           <Grid Margin="0,0,0,10">
             <TextBlock Text="媒体信息" FontSize="14" FontWeight="SemiBold"
                        Foreground="{DynamicResource TextBrush}" />
-            <Button Click="OnCloseMediaInfoClick" Style="{StaticResource PlayerButton}"
+            <Button Click="OnCloseMediaInfoClick" Style="{StaticResource PlayGlassButton}"
                     Width="30" Height="30" HorizontalAlignment="Right" ToolTip="关闭">
               <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="13"
                          Foreground="#B3FFFFFF" />
@@ -282,7 +413,7 @@
       <!-- 字幕样式（字幕菜单 / 更多里打开）：边看边调，改完立刻生效 -->
       <Border x:Name="SubtitleStylePanel" HorizontalAlignment="Right" VerticalAlignment="Center"
               Width="380" MaxHeight="580" Margin="0,0,74,0" Visibility="Collapsed"
-              Background="{DynamicResource OnImagePanelBrush}" BorderBrush="#26FFFFFF" BorderThickness="1"
+              Background="{StaticResource PlayGlassPanelBrush}" BorderBrush="#33FFFFFF" BorderThickness="1"
               CornerRadius="14" Padding="18,14">
         <Grid>
           <Grid.RowDefinitions>
@@ -294,7 +425,7 @@
           <Grid Margin="0,0,0,8">
             <TextBlock Text="字幕样式" FontSize="14" FontWeight="SemiBold"
                        Foreground="{DynamicResource TextBrush}" />
-            <Button Click="OnCloseSubtitleStyleClick" Style="{StaticResource PlayerButton}"
+            <Button Click="OnCloseSubtitleStyleClick" Style="{StaticResource PlayGlassButton}"
                     Width="30" Height="30" HorizontalAlignment="Right" ToolTip="关闭">
               <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="13"
                          Foreground="#B3FFFFFF" />
@@ -384,7 +515,7 @@
       <!-- 弹幕设置：点控制条「弹」从关到开时自动弹出，边看边调，改完立刻生效 -->
       <Border x:Name="DanmakuPanel" HorizontalAlignment="Right" VerticalAlignment="Center"
               Width="380" MaxHeight="580" Margin="0,0,74,0" Visibility="Collapsed"
-              Background="{DynamicResource OnImagePanelBrush}" BorderBrush="#26FFFFFF" BorderThickness="1"
+              Background="{StaticResource PlayGlassPanelBrush}" BorderBrush="#33FFFFFF" BorderThickness="1"
               CornerRadius="14" Padding="18,14">
         <Grid>
           <Grid.RowDefinitions>
@@ -401,7 +532,7 @@
                           Style="{StaticResource Switch}"
                           Checked="OnDanmakuPanelSwitchChanged"
                           Unchecked="OnDanmakuPanelSwitchChanged" />
-            <Button Click="OnCloseDanmakuPanelClick" Style="{StaticResource PlayerButton}"
+            <Button Click="OnCloseDanmakuPanelClick" Style="{StaticResource PlayGlassButton}"
                     Width="30" Height="30" HorizontalAlignment="Right" ToolTip="关闭">
               <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="13"
                          Foreground="#B3FFFFFF" />
@@ -544,20 +675,33 @@
 
       <!-- 底部控制条 -->
       <Grid x:Name="Chrome" VerticalAlignment="Bottom" Opacity="1">
+        <!-- 底部渐变：只负责把画面往下压暗一点，别压成一块黑板——
+             控制条胶囊本身是浅底（#80 / 悬停 #A6），这里太重会把胶囊吃掉。 -->
         <Border Height="230" VerticalAlignment="Bottom" IsHitTestVisible="False">
           <Border.Background>
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
               <GradientStop Color="#00000000" Offset="0" />
-              <GradientStop Color="#80000000" Offset="0.55" />
-              <GradientStop Color="#E6000000" Offset="1" />
+              <GradientStop Color="#1F000000" Offset="0.55" />
+              <GradientStop Color="#4D000000" Offset="1" />
             </LinearGradientBrush>
           </Border.Background>
         </Border>
 
-        <!-- 控制条玻璃胶囊：半透明深底 + 顶部高光边，压在视频上既有层次，
+        <!-- 控制条玻璃胶囊：半透明浅玻璃 + 顶部高光边，压在视频上既有层次，
              又不会像一块死黑板。底层那条渐变保留，亮画面上靠它压住对比度。 -->
         <Border x:Name="ChromeGlass" Margin="24,0,24,18" VerticalAlignment="Bottom" CornerRadius="18"
-                Background="#B3101014" BorderThickness="1">
+                BorderThickness="1">
+          <!-- 底色跟右侧「截图 / 选集」圆钮同一套：闲置 #80 黑（50%），鼠标压上来加深到 #A6。 -->
+          <Border.Style>
+            <Style TargetType="Border">
+              <Setter Property="Background" Value="{StaticResource PlayGlassBrush}" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding IsMouseOver, ElementName=Chrome}" Value="True">
+                  <Setter Property="Background" Value="{StaticResource PlayGlassHoverBrush}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Border.Style>
           <Border.BorderBrush>
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
               <GradientStop Color="#38FFFFFF" Offset="0" />
@@ -589,19 +733,19 @@
               <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <Button x:Name="PrevButton" Style="{StaticResource PlayerButton}"
+            <Button x:Name="PrevButton" Style="{StaticResource PlayGlassButton}"
                     Click="OnPrevEpisodeClick" ToolTip="上一集（PageUp）" VerticalAlignment="Center">
               <TextBlock Text="&#xE892;" FontFamily="{StaticResource IconFont}" FontSize="17"
                          Foreground="#F2FFFFFF" />
             </Button>
 
-            <Button x:Name="PlayPauseButton" Grid.Column="1" Style="{StaticResource PlayerButton}"
+            <Button x:Name="PlayPauseButton" Grid.Column="1" Style="{StaticResource PlayGlassButton}"
                     Click="OnPlayPauseClick" ToolTip="播放 / 暂停（空格）" VerticalAlignment="Center">
               <TextBlock x:Name="PlayPauseGlyph" Text="&#xE769;" FontFamily="{StaticResource IconFont}"
                          FontSize="20" Foreground="#F2FFFFFF" />
             </Button>
 
-            <Button x:Name="NextButton" Grid.Column="2" Style="{StaticResource PlayerButton}"
+            <Button x:Name="NextButton" Grid.Column="2" Style="{StaticResource PlayGlassButton}"
                     Click="OnNextEpisodeClick" ToolTip="下一集（PageDown）" VerticalAlignment="Center">
               <TextBlock Text="&#xE893;" FontFamily="{StaticResource IconFont}" FontSize="17"
                          Foreground="#F2FFFFFF" />
@@ -647,7 +791,7 @@
                        Foreground="#B3FFFFFF" VerticalAlignment="Center" Width="66"
                        Margin="6,0,10,0" />
 
-            <Button x:Name="MuteButton" Grid.Column="6" Style="{StaticResource PlayerButton}"
+            <Button x:Name="MuteButton" Grid.Column="6" Style="{StaticResource PlayGlassButton}"
                     Click="OnMuteClick" ToolTip="静音（M）" VerticalAlignment="Center">
               <TextBlock x:Name="MuteGlyph" Text="&#xE767;" FontFamily="{StaticResource IconFont}"
                          FontSize="16" Foreground="#F2FFFFFF" />
@@ -661,13 +805,13 @@
                     Thumb.DragStarted="OnVolumeDragStarted"
                     Thumb.DragCompleted="OnVolumeDragCompleted" />
 
-            <Button x:Name="AudioButton" Grid.Column="8" Style="{StaticResource PlayerButton}"
+            <Button x:Name="AudioButton" Grid.Column="8" Style="{StaticResource PlayGlassButton}"
                     Click="OnAudioClick" ToolTip="音轨" VerticalAlignment="Center">
               <TextBlock Text="&#xE8D6;" FontFamily="{StaticResource IconFont}" FontSize="17"
                          Foreground="#F2FFFFFF" />
             </Button>
 
-            <Button x:Name="SubtitleButton" Grid.Column="9" Style="{StaticResource PlayerButton}"
+            <Button x:Name="SubtitleButton" Grid.Column="9" Style="{StaticResource PlayGlassButton}"
                     Click="OnSubtitleClick" ToolTip="字幕" VerticalAlignment="Center">
               <Viewbox Width="20" Height="18">
                 <Canvas Width="20" Height="18">
@@ -682,25 +826,25 @@
             </Button>
 
             <!-- 弹幕开关：放在字幕后面，点一下就切，不用翻「更多」。 -->
-            <Button x:Name="DanmakuButton" Grid.Column="10" Style="{StaticResource PlayerButton}"
+            <Button x:Name="DanmakuButton" Grid.Column="10" Style="{StaticResource PlayGlassButton}"
                     Click="OnDanmakuClick" ToolTip="弹幕" VerticalAlignment="Center">
               <TextBlock x:Name="DanmakuGlyph" Text="弹" FontSize="13.5" FontWeight="SemiBold"
                          Foreground="#F2FFFFFF" />
             </Button>
 
-            <Button x:Name="SpeedButton" Grid.Column="11" Style="{StaticResource PlayerButton}"
+            <Button x:Name="SpeedButton" Grid.Column="11" Style="{StaticResource PlayGlassButton}"
                     Click="OnSpeedClick" ToolTip="播放速度" VerticalAlignment="Center">
               <TextBlock x:Name="SpeedGlyph" Text="1.0×" FontSize="12.5" FontWeight="SemiBold"
                          Foreground="#F2FFFFFF" />
             </Button>
 
-            <Button x:Name="FullscreenButton" Grid.Column="12" Style="{StaticResource PlayerButton}"
+            <Button x:Name="FullscreenButton" Grid.Column="12" Style="{StaticResource PlayGlassButton}"
                     Click="OnFullscreenClick" ToolTip="全屏（F11 / 双击画面）" VerticalAlignment="Center">
               <TextBlock x:Name="FullscreenGlyph" Text="&#xE740;" FontFamily="{StaticResource IconFont}"
                          FontSize="16" Foreground="#F2FFFFFF" />
             </Button>
 
-            <Button x:Name="MoreButton" Grid.Column="13" Style="{StaticResource PlayerButton}"
+            <Button x:Name="MoreButton" Grid.Column="13" Style="{StaticResource PlayGlassButton}"
                     Click="OnMoreClick" ToolTip="更多" VerticalAlignment="Center">
               <TextBlock Text="&#xE712;" FontFamily="{StaticResource IconFont}" FontSize="17"
                          Foreground="#F2FFFFFF" />
