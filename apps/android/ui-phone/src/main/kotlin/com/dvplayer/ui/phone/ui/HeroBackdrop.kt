@@ -414,7 +414,9 @@ private fun ProgressiveFadeBackdrop(
  * ProgressiveBlur 的口径：band-free）；wash 一直延续到滚动内容底部。wash =
  * 整图取色压页面底色（[AmbientColor.kt] 主色 + [ambientWashAlpha]），颜色跟
  * 影片主色走、均匀干净微暗（例 Recep Ivedik 8 → 深红 wash、
- * 超级倒霉日 → 深绿 wash；不是糊图下沿拉伸）。
+ * 超级倒霉日 → 深绿 wash；不是糊图下沿拉伸）。wash alpha 按**绝对内容位置**
+ * （视口锚定，[WASH_VIEWPORT_SPAN]）走一档、以下平在底档色——不按内容高度
+ * 比例，位图与下方渐变层才是同一函数、接缝无缝。
  *
  * 再叠一层**保色相低 alpha scrim**（按视口像素锚定的多 stop：顶 0.12、文字带
  * 0.34、下半回落 0.18~0.16）：亮海报白字靠文字带那一段局域补暗压得住（口径同
@@ -494,7 +496,7 @@ fun PosterFieldBackdrop(
         }
         // 位图 **1:1 顶对齐** 画（不 FillBounds 拉伸），位图下沿之后由 wash
         // 渐变层接手（渐变拉伸无感、无拉伸瞬态）；clipToBounds 防内容比位图
-        // 矮时溢出。wash 延续色与位图内同一套 ambientWashColor 口径。
+        // 矮时溢出。
         Column(Modifier.fillMaxSize().clipToBounds()) {
             field?.let { ib ->
                 Image(
@@ -503,17 +505,24 @@ fun PosterFieldBackdrop(
                     contentScale = ContentScale.None,
                 )
             }
+            // 渐变层与位图内逐行取色**同一函数、同一坐标**：wash 色只取决于
+            // 绝对内容位置（视口锚定），渐变层顶（位图底沿）的颜色与位图底行
+            // 逐值相等——内容再长高也没有接缝。wash alpha 是分段
+            // 线性，取两端点 + 拐点（拐点落在渐变层内才需要）即精确还原。
             val hPx = field?.height ?: 0
-            val t0 = (hPx / contentHeight.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val chPx = contentHeight.toFloat().coerceAtLeast(1f)
+            val spanPx = (viewHeight * WASH_VIEWPORT_SPAN).toFloat().coerceAtLeast(1f)
             val base = if (p.isDark) p.background else fieldBaseDark
-            val wash = fun(t: Float): Color =
-                fieldAmbient?.let { ambientWashColor(base, it, true, t) } ?: base
+            fun washAt(yPx: Float): Color =
+                fieldAmbient?.let { ambientWashColor(base, it, true, yPx / spanPx) } ?: base
             val stops = ArrayList<Pair<Float, Color>>()
-            stops.add(0f to wash(t0))
-            if (fieldAmbient != null && t0 < 0.5f) {
-                stops.add((0.5f - t0) / (1f - t0) to wash(0.5f))
+            stops.add(0f to washAt((hPx - 1f).coerceAtLeast(0f)))
+            val kneePx = spanPx * 0.5f
+            if (fieldAmbient != null && hPx < kneePx && kneePx < chPx) {
+                val rest = (chPx - hPx).coerceAtLeast(0.001f)
+                stops.add(((kneePx - hPx) / rest).coerceIn(0f, 1f) to washAt(kneePx))
             }
-            stops.add(1f to wash(1f))
+            stops.add(1f to washAt((chPx - 1f).coerceAtLeast(0f)))
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -555,7 +564,8 @@ fun PosterFieldBackdrop(
  * [fitH] 行以内是清晰图；[rampStart]→[rampEnd]（视口比例定位）smoothstep 把
  * 清晰像素溶进均匀 wash；[rampStart] 以下到 [contentH] 是纯 wash。wash =
  * [AmbientColor.kt] 的整图主色（32×32 取样、均值提亮、发灰借最饱和点、饱和
- * ×2、亮度封顶 0.60）压页面底色、alpha 随内容位置走（[ambientWashAlpha]）——
+ * ×2、亮度封顶 0.60）压页面底色、alpha 随**绝对内容位置**走（视口锚定，
+ * [WASH_VIEWPORT_SPAN] + [ambientWashAlpha]）——
  * 颜色跟影片主色走、均匀干净微暗。口径例（Recep Ivedik 8
  * 红衬衫海报 → 深红 wash H8-9 S0.56-0.68 V31-72；超级倒霉日 → 深绿 wash）：
  * 参考 wash 不是糊图下沿拉伸（超级倒霉日海报下沿是亮街景、wash 却深绿），是
@@ -590,10 +600,14 @@ private fun posterField(
     val rampEnd = (rampStart + rampRows).coerceAtMost(contentH)
     val fitPx = IntArray(w * topH)
     fit.getPixels(fitPx, 0, w, 0, 0, w, topH)
-    // 逐行 wash 色：ambient 主色压页面底色、alpha 随内容位置 t 走。
-    val ch = contentH.toFloat().coerceAtLeast(1f)
+    // 逐行 wash 色：ambient 主色压页面底色。位置按**绝对内容位置**（视口高度
+    // 锚定，见 [WASH_VIEWPORT_SPAN]）取样，不按内容高度比例——位图合成后内容
+    // 还会长高（资源 / 演职人员分栏异步到达），按比例取样会让位图底行与下方
+    // 渐变层起点色差出一条分割线；绝对锚定后两者是同一函数，永无缝。
+    // alpha 曲线自带 [0,1] 夹取：超过锚定高度平在底档色。
+    val spanPx = (viewH * WASH_VIEWPORT_SPAN).toFloat().coerceAtLeast(1f)
     val washPx = IntArray(contentH) { y ->
-        val c = ambient?.let { ambientWashColor(background, it, isDark, (y / ch).coerceIn(0f, 1f)) }
+        val c = ambient?.let { ambientWashColor(background, it, isDark, y / spanPx) }
             ?: background
         colorToArgb(c)
     }
@@ -624,6 +638,21 @@ private fun posterField(
     if (fit !== src) fit.recycle()
     return Bitmap.createBitmap(out, w, contentH, Bitmap.Config.ARGB_8888)
 }
+
+/**
+ *  wash alpha 一档走完所需的视口高度倍数：内容前这么多倍视口高度内
+ *  走完一档 wash alpha（深色 40% → 30% → 25.5%，见 [ambientWashAlpha]），以下
+ *  平在底档色。
+ *
+ *  旧口径按**内容高度比例**取样 wash：预合成位图按合成那一刻的内容高铺 wash，
+ *  可内容随后还在长高（选集 / 资源 / 演职人员分栏异步到达），位图底行已是
+ *  wash(1.0)、下方渐变层起点却是 wash(t0<1)——两段色差就是「资源 / 演职人员
+ *  之间那条横向分割线」。改按**绝对位置**（视口高度）锚定后，位图每一行的颜色
+ *  只取决于它自己的位置、与内容总高无关，下方渐变层用同一函数在同一位置接手，
+ *  接缝两侧颜色逐值相等，内容再怎么长高都无缝。wash 曲线尾段本来就近平
+ *  （30% → 25.5%），锚定后观感与旧口径差异极小。
+ */
+private const val WASH_VIEWPORT_SPAN = 2.0f
 
 /**
  * 手机场暗底色：与深色主题页面底色同值（真机采样 #05070C）。浅色主题下 wash

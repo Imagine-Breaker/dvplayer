@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -846,6 +847,34 @@ internal fun busyOf(repo: DvRepository, id: String, conn: SourceConnection?): Bo
 
 // ------------------------------------------------------------------ 卡片
 
+/**
+ * 源卡小字（线路行 / 延迟 / 错误 / 最后播放 / 计数）行高上限：
+ * 真机中文字形（Android 9 CJK fallback 字体、含字体内边距）自然行高 ~2.5em，
+ * 9.5sp 被撑到 ~24dp——宫格卡虚高，定高槽还会切掉半截字。
+ * 显式把行盒压到 18dp：字形墨迹 ~10dp 完整落在行盒内不裁字，两侧 ~3dp 溢出
+ * 恰落在 3–4dp 行距里不叠邻行；全卡同行盒、跨卡一致。
+ */
+private val MetaLineHeight = 18.sp
+
+/**
+ * 宫格卡 meta 行（最后播放 / 计数）槽高下限：15dp 只是下限，
+ * 行高取文本**自然行高**——真机实测中文字形走 CJK fallback 字体、行高比
+ * 9.5sp 名义值大，定死高度会把字切掉半截；自然行高不切字。
+ * 两槽同下限 + 均匀小间距：全卡同款式、自然行高一致，同名行跨卡同一 Y、
+ * 卡高全状态恒定；空行用同款式空文本留槽占位不塌。错误信息不占槽——
+ * inline 在线路行后面（连上了同一位置是延迟）。
+ */
+private val GridMetaSlotHeight = 15.dp
+
+/**
+ * 宫格源卡（高度统一）：名称行 + 副标题行固定，最后播放 / 计数
+ * 两行各占 [GridMetaSlotHeight] 固定槽——两行都是异步数据（records 快照、
+ * 库统计），按用「有数据才画」会让卡高与行位置随数据到达跳动。
+ * 现在空行也留槽：卡高恒定、同名行跨卡同一 Y（行没内容也要占位，
+ * 位置才统一）。计数行恒有字（缺失显示「—」，与「管理我的媒体」同口径）。
+ * 连接错误不占槽：inline 在线路行后面（连上了同一位置显示当前延迟），
+ * 错误态与正常态行结构一致、卡高不跳。
+ */
 @Composable
 private fun SourceGridCard(
     config: SourceConfig,
@@ -871,8 +900,9 @@ private fun SourceGridCard(
     val shape = RoundedCornerShape(20.dp)
     val interaction = remember { MutableInteractionSource() }
 
-    // 高度由内容决定：12dp 内衬 + 图标/名称行 + 副标题行 + 计数行，不再设固定高。
-    // 两列网格卡宽约 160–200dp，自然高度落在 ~96–112dp，横扁比例。
+    // 卡高全状态恒定：meta 两行各占 [GridMetaSlotHeight] 固定槽，
+    // 卡高由内容自然撑定、不另设死高（见函数注释）。
+    // 两列网格卡宽约 160–200dp，统一高度 ~125dp，仍是横扁比例。
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -937,9 +967,14 @@ private fun SourceGridCard(
                     color = p.faint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    lineHeight = MetaLineHeight,
                     modifier = Modifier.weight(1f, fill = false),
                 )
             }
+            // 线路后面跟状态后缀：连上了显示当前延迟；
+            // 失败时同一位置显示错误信息，不再单占一行。两段都按剩余宽度
+            // 均分（weight fill=false）：线路名可省略、错误末尾省略，
+            // 整行不换行。
             if (conn?.ok == true && latency != null) {
                 Spacer(Modifier.width(5.dp))
                 Text(
@@ -947,35 +982,53 @@ private fun SourceGridCard(
                     fontSize = 9.5.sp,
                     color = p.muted,
                     maxLines = 1,
+                    lineHeight = MetaLineHeight,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            } else if (state == SourceState.Failed) {
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    friendlyError(conn?.error).substringBefore('，'),
+                    fontSize = 9.5.sp,
+                    color = p.danger,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = MetaLineHeight,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
             }
         }
-        // 「最后播放 X 前」：没记录整行不画，不留占位。
-        if (lastPlayed != null && lastPlayed > 0) {
+        // 最后播放 / 计数两行各占槽（只设下限、行高自然）：空行也留槽占位，
+        // 同名行跨卡同一 Y（有 / 没最后播放、正常 / 出错态位置都统一），
+        // 卡高全状态恒定。
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp)
+                .heightIn(min = GridMetaSlotHeight),
+        ) {
+            // 「最后播放 X 前」：没记录画空文本占住自然行高（见槽注释）。
             Text(
-                "最后播放 ${relativeTime(lastPlayed)}",
+                if (lastPlayed != null && lastPlayed > 0) {
+                    "最后播放 ${relativeTime(lastPlayed)}"
+                } else {
+                    ""
+                },
                 fontSize = 9.5.sp,
                 color = p.faint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 3.dp),
+                lineHeight = MetaLineHeight,
             )
         }
-
-        Spacer(Modifier.height(6.dp))
-
-        CountsLine(stats, fontSize = 9.5.sp)
-        if (state == SourceState.Failed) {
-            // 网格卡只有 ~130dp 宽：完整错误一行放不下，取逗号前那半句，
-            // 后半句是操作提示，放列表 / 点一下重试里说。
-            Text(
-                friendlyError(conn?.error).substringBefore('，'),
-                fontSize = 9.5.sp,
-                color = p.danger,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 3.dp),
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 3.dp)
+                .heightIn(min = GridMetaSlotHeight),
+        ) {
+            // 库统计：没加载出来显示「—」（与「管理我的媒体」同口径）。
+            CountsLine(stats, fontSize = 9.5.sp, placeholder = "—")
         }
     }
 }
@@ -1057,6 +1110,8 @@ private fun SourceListRow(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                 }
+                // 线路后面跟状态后缀（与宫格卡同规则）：
+                // 连上了这个位置是当前延迟，失败时是错误文案；整行不换行。
                 if (conn?.ok == true && latency != null) {
                     Spacer(Modifier.width(5.dp))
                     Text(
@@ -1064,6 +1119,17 @@ private fun SourceListRow(
                         fontSize = 10.sp,
                         color = p.muted,
                         maxLines = 1,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                } else if (state == SourceState.Failed) {
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        "连接失败 · 点一下重试",
+                        fontSize = 10.sp,
+                        color = p.danger,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                 }
             }
@@ -1073,16 +1139,6 @@ private fun SourceListRow(
                     "最后播放 ${relativeTime(lastPlayed)}",
                     fontSize = 10.sp,
                     color = p.faint,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 3.dp),
-                )
-            }
-            if (state == SourceState.Failed) {
-                Text(
-                    "连接失败 · 点一下重试",
-                    fontSize = 10.sp,
-                    color = p.danger,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 3.dp),
@@ -1123,22 +1179,26 @@ private fun CardOnlineDot(connected: Boolean, modifier: Modifier = Modifier) {
     )
 }
 
-/** 「电影:5234  剧集:859」；没有统计时整行不画，不放 0 占位。 */
+/** 「电影:5234  剧集:859」；没有统计时默认整行不画，不放 0 占位。
+ *  [placeholder]：统计缺失时改显示它（宫格卡恒占一行、配定高卡
+ *  统一卡高）；null = 旧行为整行不画，列表卡沿用。 */
 @Composable
 private fun CountsLine(
     stats: SourceCounts?,
     fontSize: androidx.compose.ui.unit.TextUnit,
     alignEnd: Boolean = false,
+    placeholder: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val p = DvTheme.palette
-    val text = stats?.displayText ?: return
+    val text = stats?.displayText ?: placeholder ?: return
     Text(
         text,
         fontSize = fontSize,
         color = p.muted,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
+        lineHeight = MetaLineHeight,
         textAlign = if (alignEnd) androidx.compose.ui.text.style.TextAlign.End else null,
         modifier = modifier,
     )

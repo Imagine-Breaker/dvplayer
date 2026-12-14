@@ -10,7 +10,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -641,9 +640,16 @@ private fun DetailBody(
                                         // 播放器第二个参数用来列同一季的选集：传当前季 id，
                                         // 传整部剧 id 会让它永远取第一季（下一集 / 高亮都会坏）。
                                         onClick = { onPlay(playTarget, selectedSeasonId ?: effectiveId, false) },
+                                        // 手机定宽：按钮不再随「播放 / 集信息」
+                                        // 内容收缩，最宽态也撑得住、居中不跳；平板双栏保持
+                                        // 内容宽（本次只动手机端呈现）。
                                         modifier = Modifier
                                             .align(Alignment.CenterHorizontally)
-                                            .padding(top = 16.dp),
+                                            .padding(top = 16.dp)
+                                            .then(
+                                                if (twoColumn) Modifier
+                                                else Modifier.width(PlayPillWidth),
+                                            ),
                                     )
 
                                     // 其余操作合并成一行：每个都是圆形底 + 图标 + 小字，不再垫整条底色。
@@ -655,29 +661,20 @@ private fun DetailBody(
                                     val audioActive = audioChoice in audios.indices
                                     val subtitleActive = subtitleChoice in subtitles.indices
 
-                                    // 入口按钮带当前轨名（恢复旧版）：格式对齐
-                                    // 桌面详情页；媒体信息没回来退化回固定文案，不露空。
-                                    val audioLabel = mediaInfo?.audios?.getOrNull(audioChoice)?.let {
-                                        "音轨：" + TrackLabels.audioName(it.language, it.title, it.codec)
-                                    } ?: "音轨"
-                                    val subtitleLabel = when {
-                                        subtitleChoice == TrackPrefs.SUBTITLE_OFF -> "字幕：关"
-                                        else -> mediaInfo?.subtitles?.getOrNull(subtitleChoice)?.let {
-                                            "字幕：" + TrackLabels.subtitleLabel(it.language, it.title)
-                                        }
-                                    } ?: "字幕"
-
-                                    // 入口按钮带当前轨名：格式对齐桌面详情页
-                                    // （macOS DetailPage.audioLabel / Windows SeriesPage
-                                    // .UpdateTrackButtons）：「音轨：粤语」「字幕：中文」
-                                    // 「字幕：关」。名字用本端 TrackLabels 同一套规则
-                                    // （音轨 audioName、字幕 subtitleLabel，和弹层列表
-                                    // 里的名字同源）。媒体信息没回来 / 没有对应轨时退化
-                                    // 回固定文案，不露空。选完弹层 audioChoice /
-                                    // subtitleChoice 立即更新，这里跟着重组即时刷新。
+                                    // 轨道钮标签写死固定字：音轨钮（Audio 字形）取
+                                    // 词「音轨」、字幕钮（Subtitle 字形）取词「字幕」，
+                                    // 不再拼「字幕：中文 · 简体」这类动态轨名——长尾标签
+                                    // 是第四列比前三列宽的根因。当前选轨只体现在 active
+                                    // 态与选择弹层里，按钮不再带轨名。
+                                    // 等宽列：收藏 / 从头播放 /
+                                    // 标记已看 / 轨道钮四列同 [ActionColumnWidth] 等宽，
+                                    // 视觉整齐；四字标签「从头播放 / 标记已看」与固定二字
+                                    // 「字幕 / 音轨」在等宽列里都完整放下，整行不换行不截断。
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(ActionGap, Alignment.CenterHorizontally),
                                         verticalAlignment = Alignment.Top,
                                     ) {
                                         RoundAction(
@@ -722,21 +719,19 @@ private fun DetailBody(
                                         if (showAudio) {
                                             RoundAction(
                                                 glyph = DvGlyph.Audio,
-                                                label = audioLabel,
+                                                label = "音轨",
                                                 active = audioActive,
                                                 onClick = { pickingAudio = true },
                                                 modifier = Modifier,
-                                                width = TrackActionWidth,
                                             )
                                         }
                                         if (showSubtitle) {
                                             RoundAction(
                                                 glyph = DvGlyph.Subtitle,
-                                                label = subtitleLabel,
+                                                label = "字幕",
                                                 active = subtitleActive,
                                                 onClick = { pickingSubtitle = true },
                                                 modifier = Modifier,
-                                                width = TrackActionWidth,
                                             )
                                         }
                                     }
@@ -1077,10 +1072,19 @@ private fun DetailBody(
     }
 }
 
+/**
+ * 播放胶囊定宽（手机）：旧版「播放」按钮太短、随内容收缩忽宽忽窄。
+ * 定宽按最宽态取够——「播放」+ 集信息（S12 E200 · 1:23:45 级，约 190dp）都放得下，
+ * 取 240dp：443dp 屏上左右留白各 ~80dp 协调，360dp 小屏也撑不爆。胶囊内内容居中，
+ * 短内容（「播放 00:52」）不再把按钮拉窄。平板双栏不适用（本次只动手机）。
+ */
+private val PlayPillWidth = 240.dp
+
 /** 白底深字全圆角播放胶囊：不借 accent 色相，两行（播放 / 集号）。
  *
  *  播放键是页面上唯一的大白块——深色模糊底上它自己就是最亮的一层，
  *  不需要 accent 渐变再喊一遍；浅色主题下白胶囊配深字同样成立。
+ *  手机路径由调用方给 [PlayPillWidth] 定宽（内容居中），平板保持内容宽。
  */
 @Composable
 private fun PlayPill(
@@ -1124,18 +1128,35 @@ private fun PlayPill(
 }
 
 /**
- * 音轨 / 字幕按钮（带轨名，item 223）的列宽。
+ * 操作行尺寸：等宽列 + 轨道钮标签写死。
  *
- * 「音轨：国语音轨」这类 7 字名在 Micro（11.5sp）下约 82dp；操作行最坏
- * 情况四个按钮同排：62+62+82+82+10×3 = 318dp，360dp 屏扣掉左右 20dp
- * 边距（320dp）还放得下。再宽就得挤掉收藏 / 已看了。
+ * 旧版「给轨道钮让宽」的自适应列宽 + 动态轨名标签真机上四列宽窄不一——
+ * 第四列明显比前三列宽。现在全列等宽 [ActionColumnWidth]：圆钮
+ * [ActionCircleSize] 居中在列内、标签放列下；轨道钮标签固定「音轨」/「字幕」，最长标签
+ * 「从头播放 / 标记已看」（四字 ≈ 46dp @ Micro）在 56dp 列里也完整放下，
+ * 整行不换行不截断。4 钮态总宽 4×56+3×8 = 248dp，360dp 小屏（320dp 可用）
+ * 也富余。
  */
-private val TrackActionWidth = 82.dp
+private val ActionCircleSize = 44.dp
+internal val ActionColumnWidth = 56.dp
+private val ActionGap = 8.dp
+
+/**
+ * 操作行总宽（纯逻辑，便于单测）：[columnCount] 个等宽列 + 列间距。
+ */
+internal fun actionRowWidth(
+    columnCount: Int,
+    column: Dp = ActionColumnWidth,
+    gap: Dp = ActionGap,
+): Dp {
+    if (columnCount <= 0) return 0.dp
+    return column * columnCount + gap * (columnCount - 1)
+}
 
 /**
  * 圆形底 + 图标 + 小字（恢复旧版带标签）：半透深灰底
  *  + 白色图标，钮**下方带文字标签**；坐在恒暗背景场上，两主题可读。
- *  音轨 / 字幕要带当前轨名，用更宽的 [TrackActionWidth]。
+ *  列宽全列等宽 [ActionColumnWidth]，视觉整齐。
  */
 @Composable
 private fun RoundAction(
@@ -1144,7 +1165,7 @@ private fun RoundAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     active: Boolean = false,
-    width: Dp = 62.dp,
+    width: Dp = ActionColumnWidth,
 ) {
     val p = DvTheme.palette
     Column(
@@ -1153,7 +1174,7 @@ private fun RoundAction(
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(ActionCircleSize)
                 .clip(RoundedCornerShape(percent = 50))
                 .background(Color.White.copy(alpha = if (active) 0.30f else 0.16f))
                 .border(
@@ -1167,7 +1188,7 @@ private fun RoundAction(
             DvGlyph(
                 glyph = glyph,
                 tint = if (active) p.accent else DvOnImage.Icon,
-                sizeDp = 22,
+                sizeDp = 20,
                 strokeWidth = if (active) 0.085f else 0.07f,
             )
         }
@@ -1176,7 +1197,7 @@ private fun RoundAction(
             color = DvOnImage.Secondary,
             fontSize = DvType.Micro.fontSize,
             maxLines = 1,
-            // 带轨名的按钮名字可能超宽：省略号收尾，别硬切。
+            // 大字体档下标签可能超宽：省略号收尾，别硬切。
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
         )
