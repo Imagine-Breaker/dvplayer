@@ -514,6 +514,11 @@ public partial class PlayWindow : Window
             new MouseEventHandler(OnSliderLostCapture),
             handledEventsToo: true);
 
+        // 进度条悬停预览：只跟鼠标在 18px 轨道上的位置；点按 / 拖动仍走上面那套。
+        SeekHost.MouseMove += OnSeekHoverMove;
+        SeekHost.MouseLeave += OnSeekHoverLeave;
+        SeekHost.SizeChanged += OnSeekHoverSizeChanged;
+
         _ticker.Tick += OnTick;
         _hideTimer.Tick += OnHideTick;
         _volumeSaveTimer.Tick += OnVolumeSaveTick;
@@ -3284,6 +3289,7 @@ public partial class PlayWindow : Window
         {
             SeekPlayedBar.Width = 0;
             SeekBufferedBar.Width = 0;
+            HideSeekHover();
             return;
         }
 
@@ -3769,6 +3775,7 @@ public partial class PlayWindow : Window
     private void OnSeekDragStarted(object sender, RoutedEventArgs e)
     {
         _seeking = true;
+        HideSeekHover();
     }
 
     private void OnSeekDragCompleted(object sender, RoutedEventArgs e)
@@ -3779,6 +3786,7 @@ public partial class PlayWindow : Window
     private void CommitSeek()
     {
         _seeking = false;
+        HideSeekHover();
         _position = Seek.Value;
         UpdateSeekBars();
         if (_ipc is not null)
@@ -3821,6 +3829,7 @@ public partial class PlayWindow : Window
         if (ReferenceEquals(slider, Seek))
         {
             _seeking = true;
+            HideSeekHover();
         }
 
         slider.CaptureMouse();
@@ -3911,6 +3920,67 @@ public partial class PlayWindow : Window
         {
             // 音量便宜，按住拖也实时跟手
             _ipc.Command("set_property", "volume", (int)Math.Round(slider.Value));
+        }
+    }
+
+    // —— 进度条悬停预览：竖线标位置，上方浮出该点时间 ——
+
+    private void OnSeekHoverMove(object sender, MouseEventArgs e)
+    {
+        // 拖动时 PositionText 已经跟手，别再叠一个预览；控制条藏着 / 盘内菜单
+        // 也不该冒出来（几何上 SeekHost 还在，但用户看不见）。
+        if (_seeking || _clickSlider is not null || !_ready || !_chromeVisible ||
+            _discMenuKeyForward)
+        {
+            HideSeekHover();
+            return;
+        }
+
+        UpdateSeekHover(e.GetPosition(SeekHost).X);
+    }
+
+    private void OnSeekHoverLeave(object sender, MouseEventArgs e) => HideSeekHover();
+
+    private void OnSeekHoverSizeChanged(object sender, SizeChangedEventArgs e) =>
+        HideSeekHover();
+
+    /// <summary>
+    /// 把鼠标在轨道上的 x 换算成时间：竖线落在光标处，时间胶囊居中在竖线上方；
+    /// 贴左右边时胶囊夹在轨道内，不越出进度条。
+    /// </summary>
+    private void UpdateSeekHover(double x)
+    {
+        var width = SeekHost.ActualWidth;
+        var max = Seek.Maximum;
+        if (width <= 0 || max <= 0)
+        {
+            HideSeekHover();
+            return;
+        }
+
+        var ratio = Math.Clamp(x / width, 0, 1);
+        SeekHoverTime.Text = Format(ratio * max);
+
+        SeekHoverPill.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var pillWidth = SeekHoverPill.DesiredSize.Width;
+        var pillHeight = SeekHoverPill.DesiredSize.Height;
+        var center = width * ratio;
+
+        Canvas.SetLeft(SeekHoverPill,
+            Math.Clamp(center - pillWidth / 2, 0, Math.Max(0, width - pillWidth)));
+        Canvas.SetTop(SeekHoverPill, -pillHeight - 6);
+
+        Canvas.SetLeft(SeekHoverLine, Math.Round(center) - SeekHoverLine.Width / 2);
+        Canvas.SetTop(SeekHoverLine, 0);
+
+        SeekHoverLayer.Visibility = Visibility.Visible;
+    }
+
+    private void HideSeekHover()
+    {
+        if (SeekHoverLayer.Visibility != Visibility.Collapsed)
+        {
+            SeekHoverLayer.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -7821,6 +7891,9 @@ public partial class PlayWindow : Window
         // FocusRing（Tab 导航还要用）。
         if (target <= 0)
         {
+            // 悬停预览是状态清理、与前台无关：控制条隐藏就一并收起（非前台时用户
+            // 也看不见，无副作用）。
+            HideSeekHover();
             // 只在播放窗是前台窗口时才动焦点。控制条每次显示都会重置 3 秒隐藏
             // 计时器，用户点回主界面后计时器一到点就会走到这里；此时窗口已经不是
             // 前台，再去动焦点就是「没开置顶也跳到最上层」的根因——
@@ -7937,6 +8010,11 @@ public partial class PlayWindow : Window
 
     private void SetChromeOpacity(double opacity)
     {
+        if (opacity <= 0)
+        {
+            HideSeekHover();
+        }
+
         foreach (var element in ChromeElements)
         {
             // 淡入 / 淡出的动画会 HoldEnd，直接改 Opacity 会被动画压住。
@@ -8096,6 +8174,48 @@ public partial class PlayWindow : Window
         _ready = true;
         AnimateChrome(1);
         ResetHideTimer();
+    }
+
+    /// <summary>
+    /// 巡检用：真实鼠标停到进度条 ratio 处，等 WPF 收到 MouseMove 后返回预览状态。
+    /// 走 SetCursorPos 和手移动等价，验证的是事件链，不是直接改状态。
+    /// </summary>
+    public async Task<string> HoverSeekForShot(double ratio)
+    {
+        ratio = Math.Clamp(ratio, 0, 1);
+        ShowChromeForShot();
+        await Task.Delay(350);
+
+        var width = SeekHost.ActualWidth;
+        var target = PointToScreen(SeekHost.TranslatePoint(
+            new Point(width * ratio, SeekHost.ActualHeight / 2), this));
+        var away = PointToScreen(new Point(ActualWidth / 2, ActualHeight / 2));
+
+        // 先离开轨道再进入：光标本来就在轨道上时直接设到同一点可能没有新事件。
+        SetCursorPos((int)Math.Round(away.X), (int)Math.Round(away.Y));
+        await Task.Delay(120);
+        SetCursorPos((int)Math.Round(target.X), (int)Math.Round(target.Y));
+        await Task.Delay(250);
+        ShowChromeForShot();
+
+        var shown = SeekHoverLayer.Visibility == Visibility.Visible;
+        var local = new Point(width * ratio, SeekHost.ActualHeight / 2);
+        var hit = SeekHost.InputHitTest(local);
+        var state = $"visible={shown} text={SeekHoverTime.Text} " +
+                    $"ratio={ratio:0.###} width={width:0.#} " +
+                    $"lineX={Canvas.GetLeft(SeekHoverLine):0.#} " +
+                    $"over={SeekHost.IsMouseOver} screen={target.X:0},{target.Y:0} " +
+                    $"hit={hit?.GetType().Name ?? "null"}";
+        Trace.Write("seek hover " + state);
+        return state;
+    }
+
+    /// <summary>巡检用：光标移回画面中间，收起悬停预览，别影响后面的截图。</summary>
+    public void ClearSeekHoverForShot()
+    {
+        var center = PointToScreen(new Point(ActualWidth / 2, ActualHeight / 2));
+        SetCursorPos((int)center.X, (int)center.Y);
+        HideSeekHover();
     }
 
     /// <summary>巡检用：走一遍全屏切换（和全屏按钮 / F11 同一条路径）。</summary>

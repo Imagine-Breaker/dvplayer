@@ -430,7 +430,9 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   （未观看 `#3DFFFFFF` / 已缓冲 `#A6FFFFFF` / 已观看 `AccentBrush`），上面盖
   只画滑块的 `SeekBarHit` Slider；`UpdateSeekBars()` 按 `demuxer-cache-time`
   和当前进度算像素宽度。`demuxer-cache-time` 是绝对时间戳（实测缓存满时约等于
-  片长：96.7 vs 96）。
+  片长：96.7 vs 96）。鼠标停在轨道上时 `SeekHoverLayer` 在光标处画竖线、上方
+  浮出该位置的时间（`Format`，`mm:ss` / `h:mm:ss`）；移出、开始拖动、控制条
+  收起时消失，悬停本身不 seek。
 - **预加载下一集**：设置 → 播放 →「预加载下一集」，默认开。`time-pos` 按「距本集
   结束还剩多少秒」判断：设了片尾开始（`SkipMarker.OutroStart`）就按片尾起点算
   （到点就会跳过片尾接下一集），没设才按整片时长；剩余 ≤ 90 秒时
