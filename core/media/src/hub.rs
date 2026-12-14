@@ -42,6 +42,34 @@ const SEARCH_TTL: Duration = Duration::from_secs(2 * 60);
 /// 缓存条目上限：逛一晚上也不该一直涨。
 const CACHE_LIMIT: usize = 64;
 
+/// `libraries()` / `records()` 逐源收集的并发上限。
+///
+/// 取值理由：
+/// - 真实部署一般 1–4 个源，取 4 让常见配置下所有源同时开问，墙钟时间从
+///   「各源耗时之和」变成「最慢一个源」；
+/// - 源更多时分批问，避免一窝蜂打服务器：飞牛 `/item/list` 实测 4 路并发
+///   就会互相拖慢（见 ffi.rs 的 Gate 注释），库列表 / 播放记录虽然请求更轻，
+///   同样压到 4 是稳妥口径；
+/// - 每个 worker 是阻塞 I/O 线程，4 个线程的开销可忽略。
+const COLLECT_CONCURRENCY: usize = 4;
+
+/// 瞬时错误的自动重试次数：只重试一次。
+///
+/// 取值理由：真服务器实测的瞬时错误（并发登录限流、设备上限、连接抖动）
+/// 多为服务端短暂状态，一次重试就能等到窗口滑过；而源真的挂了 / 配置错了
+/// 是永久错误（见 [`is_transient`]），不在此列。只试一次也保证「坏源」
+/// 的报错延迟有上界，不会变成长时间挂起。
+const RETRY_LIMIT: usize = 1;
+
+/// 重试前的退避等待：500ms（任务给的区间 300–800ms 取中）。
+///
+/// 取值理由：实测的限流窗口（fnos 并发登录 `-8`、emby 设备上限 403）都是
+/// 秒级以内，500ms 足够等窗口滑过再试；而 collect 本身是并行的，最慢一源
+/// 多付「退避 + 一次重问」，500ms 是用户可感知的延迟下限。
+/// 退避发生在闸门槽位释放之后（见 [`MediaHub::collect_with`]），不占着
+/// 槽位干等，不挤占其它源。
+const RETRY_BACKOFF: Duration = Duration::from_millis(500);
+
 struct Entry {
     id: String,
     source: Box<dyn MediaSource>,
@@ -451,6 +479,8 @@ impl MediaHub {
     }
 
     /// 所有源的媒体库；某个源失败就跳过它，全失败才报错。
+    /// 逐源收集是并发的（带 [`COLLECT_CONCURRENCY`] 闸门），输出顺序与串行版一致；
+    /// 瞬时错误（限流 / 设备上限类）退避后自动重试一次（见 [`is_transient`]）。
     ///
     /// 标题保持服务器原名。两个源都叫「影视」时也不再拼「· 源名」：
     /// 名字来自核心、三端同时消费，拼进去会污染搜索与库内页标题，还会被
@@ -975,6 +1005,8 @@ impl MediaHub {
     }
 
     /// 合并所有源的播放记录，按最近播放倒序。
+    /// 逐源收集是并发的（带 [`COLLECT_CONCURRENCY`] 闸门）；打平时保持源顺序
+    /// （稳定排序，与串行版一致）。瞬时错误退避后自动重试一次（见 [`is_transient`]）。
     pub fn records(&self) -> Result<Vec<PlayRecord>> {
         let mut merged = self.collect(
             |entry| entry.source.records(),
@@ -1019,19 +1051,94 @@ impl MediaHub {
         Ok((entry, raw))
     }
 
-    /// 对每个源跑一次，把结果按 `map` 转成对外形状；跳过失败的源。
+    /// 对每个源**并发**跑一次，把结果按 `map` 转成对外形状；跳过失败的源。
+    ///
+    /// 语义与串行版一致：
+    /// - 输出按源顺序（`entries` 顺序）排列，源内条目保持源返回的顺序，
+    ///   与哪个源先连完无关；
+    /// - 单源失败只跳过它，全部失败才报错（报最后一个失败源的错，按源顺序）；
+    /// - worker 线程 panic 按该源失败处理（与 `search()` 同口径），不拖垮其它源。
+    ///
+    /// 并发受 [`COLLECT_CONCURRENCY`] 闸门限制：源多时分批问服务器。
+    /// 瞬时错误（限流 / 设备上限 / 连接抖动类，分类表见 [`is_transient`]）
+    /// 退避 [`RETRY_BACKOFF`] 后自动重试一次：成功照常回填，仍失败按最后
+    /// 一次的错误上报；退避期间不占闸门槽位。
     fn collect<T, U, F, M>(&self, fetch: F, map: M) -> Result<Vec<U>>
     where
-        F: Fn(&Entry) -> Result<Vec<T>>,
+        T: Send,
+        F: Fn(&Entry) -> Result<Vec<T>> + Sync,
         M: Fn(&Entry, T) -> U,
     {
+        // 闸门：同时问的源不超过 COLLECT_CONCURRENCY 个（std 没有稳定的
+        // Semaphore，复用 ffi 里 Mutex + Condvar 凑的计数闸门）。
+        let gate = crate::ffi::Gate::new(COLLECT_CONCURRENCY);
+        self.collect_with(&gate, fetch, map)
+    }
+
+    /// [`collect`] 的本体。闸门由调用方传入：单测用小闸门钉死
+    /// 「退避期间释放槽位」，正常路径传 [`COLLECT_CONCURRENCY`] 的。
+    fn collect_with<T, U, F, M>(
+        &self,
+        gate: &crate::ffi::Gate,
+        fetch: F,
+        map: M,
+    ) -> Result<Vec<U>>
+    where
+        T: Send,
+        F: Fn(&Entry) -> Result<Vec<T>> + Sync,
+        M: Fn(&Entry, T) -> U,
+    {
+        // 按源下标回填槽位：无论哪个源先返回，输出顺序都与串行版一致。
+        let mut slots: Vec<Option<Result<Vec<T>>>> =
+            (0..self.entries.len()).map(|_| None).collect();
+
+        // 收成引用再进线程闭包：闭包只借 fetch，不按值捕获泛型参数。
+        let fetch = &fetch;
+
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = self
+                .entries
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| {
+                    scope.spawn(move || {
+                        let mut attempt = 0;
+                        loop {
+                            // 每次尝试占一个闸门槽位；permit 在块尾 drop，
+                            // 所以退避等待发生在槽位释放之后，下一轮重新 enter。
+                            let result = {
+                                let _permit = gate.enter();
+                                fetch(entry)
+                            };
+                            if let Err(err) = &result {
+                                if is_transient(err) && attempt < RETRY_LIMIT {
+                                    attempt += 1;
+                                    std::thread::sleep(RETRY_BACKOFF);
+                                    continue;
+                                }
+                            }
+                            return (index, result);
+                        }
+                    })
+                })
+                .collect();
+
+            for handle in handles {
+                // panic 的源留空槽，下面按失败处理。panic 不受重试影响：
+                // 重试只看返回的 Err，unwind 直接跳过整个循环。
+                if let Ok((index, result)) = handle.join() {
+                    slots[index] = Some(result);
+                }
+            }
+        });
+
         let mut out = Vec::new();
         let mut last_error = None;
-
-        for entry in &self.entries {
-            match fetch(entry) {
-                Ok(list) => out.extend(list.into_iter().map(|item| map(entry, item))),
-                Err(err) => last_error = Some(err),
+        for (index, entry) in self.entries.iter().enumerate() {
+            match slots[index].take() {
+                Some(Ok(list)) => out.extend(list.into_iter().map(|item| map(entry, item))),
+                Some(Err(err)) => last_error = Some(err),
+                None => last_error = Some(MediaError::Other("源内部错误".into())),
             }
         }
 
@@ -1042,6 +1149,81 @@ impl MediaHub {
         }
 
         Ok(out)
+    }
+}
+
+/// 瞬时网络错误的文本标记：只在 reqwest 错误链的**最深层原因**里匹配。
+///
+/// `http_error()` 会把 reqwest 错误拍平成 `http error: a <- b <- c`，顶层带
+/// 完整 URL——URL 里恰好含 timeout 之类的词时会误判（同
+/// `sync::http::source_chain_is_tls` 注释里踩过的坑），所以只认最后一段。
+const TRANSIENT_NETWORK_MARKERS: [&str; 3] =
+    ["connection refused", "timed out", "connection reset"];
+
+/// 是不是值得重试一次的「瞬时错误」（配合 [`RETRY_LIMIT`] / [`RETRY_BACKOFF`]）。
+///
+/// 分类表（按真服务器实测见过的错误形态归纳；判错靠 code / 结构化字段，
+/// 只有 reqwest 拍平文本是退而求其次的字符串匹配）：
+///
+/// | 错误形态 | 分类 | 依据 |
+/// | --- | --- | --- |
+/// | `Api` 429 / 502 / 503 / 504 | 瞬时 | 标准限流 / 网关瞬时码 |
+/// | `Api` 403 且 msg 含 LOGIN_DEVICE_LIMIT 或「设备上限」 | 瞬时 | emby 实测：设备上限，旧会话过期即恢复 |
+/// | `Api` -8 | 瞬时 | fnos 实测：并发登录限流码（Too many request） |
+/// | `Provider { retryable: true }` | 瞬时 | 适配器显式标注可重试 |
+/// | `Http` 超时 / 连接类（TLS 证书链除外）/ 429 类状态 | 瞬时 | reqwest 结构化判断 |
+/// | `Other` 以 `http error: ` 开头且最深层原因含 connection refused / timed out / connection reset | 瞬时 | 拍平后的 reqwest 错误（见上） |
+/// | 其余 `Api`（401 / 404 / 500 / 0 解析错误 / 其它业务码） | 永久 | 认证、权限、不存在、解析错误，重试不会变好 |
+/// | `Provider { retryable: false }` / `Json` / 其它 `Other`（源类型不支持、路径找不到等） | 永久 | 配置 / 环境错误，需人工介入 |
+///
+/// 取舍说明：
+/// - 403 只认设备上限标记：其余 403 是认证 / 权限问题，重试纯浪费；
+/// - 500 不重试：可能是确定性服务端 bug，429/502/503/504 才是约定俗成的
+///   可重试类（常带 Retry-After）；
+/// - DNS 失败算永久：多半是地址配错；`Http` 分支的 `is_connect()` 会把它
+///   圈进瞬时，但当前所有源的 reqwest 错误都经 `http_error()` 拍平成
+///   `Other`，`Http` 分支实际到不了，属防御性保留。
+fn is_transient(err: &MediaError) -> bool {
+    match err {
+        MediaError::Provider {
+            retryable: true, ..
+        } => true,
+        MediaError::Provider {
+            retryable: false,
+            ..
+        } => false,
+        MediaError::Api { code, msg } => {
+            matches!(code, 429 | 502 | 503 | 504)
+                || *code == -8
+                || (*code == 403
+                    && (msg.contains("LOGIN_DEVICE_LIMIT") || msg.contains("设备上限")))
+        }
+        MediaError::Http(error) => {
+            if error.is_timeout() {
+                return true;
+            }
+            if error
+                .status()
+                .is_some_and(|status| matches!(status.as_u16(), 429 | 502 | 503 | 504))
+            {
+                return true;
+            }
+            // 连接类（connection refused 等）可重试；TLS 证书链是配置错误，
+            // 与 sync::http 的 classify 同一排除口径。
+            error.is_connect() && !crate::sync::http::source_chain_is_tls(error)
+        }
+        MediaError::Other(msg) => {
+            let Some(rest) = msg.strip_prefix("http error: ") else {
+                return false;
+            };
+            // 只认最深层原因（最后一个 " <- " 之后），避开 URL 关键词误伤。
+            let deepest = rest.rsplit_once(" <- ").map_or(rest, |(_, tail)| tail);
+            let lower = deepest.to_ascii_lowercase();
+            TRANSIENT_NETWORK_MARKERS
+                .iter()
+                .any(|marker| lower.contains(*marker))
+        }
+        MediaError::Json(_) => false,
     }
 }
 
@@ -2454,6 +2636,793 @@ mod tests {
         // 继续观看卡只剩占位（2026-12-09 Windows 实测）。
         assert_eq!(records[0].backdrop_path.as_deref(), Some("b:/b.webp"));
         assert_eq!(records[1].backdrop_path.as_deref(), Some("a:/b.webp"));
+    }
+
+    // —— libraries() / records() 并行收集：顺序、失败容忍、闸门 ——
+
+    /// 并发观察：当前在飞数与历史峰值。
+    #[derive(Default)]
+    struct LiveCounters {
+        live: std::sync::atomic::AtomicUsize,
+        peak: std::sync::atomic::AtomicUsize,
+    }
+
+    impl LiveCounters {
+        fn enter(&self) {
+            let now = self.live.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            self.peak
+                .fetch_max(now, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        fn leave(&self) {
+            self.live.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// 并行收集用假源：可配延迟 / 失败 / 返回条数；多个源可共用一组并发计数
+    /// 观察闸门。`libraries()` 与 `records()` 都走同一条收集路径，计数对两者生效。
+    /// 重试相关：`script` 按次弹错（重试测试）、`calls` 记总调用次数（断言
+    /// 重试次数）、`on_enter` 在取数入口回调（闸门测试记进入时刻与占用）。
+    struct CollectStub {
+        tag: &'static str,
+        libs: usize,
+        recs: usize,
+        delay: Duration,
+        fail_msg: Option<&'static str>,
+        last_played: Option<i64>,
+        counters: std::sync::Arc<LiveCounters>,
+        /// 脚本化错误：每次调用按顺序弹出一个返回（弹完恢复正常）。
+        /// 重试语义用它钉「瞬时错重试后成功 / 仍失败报最后的错」。
+        script: Mutex<std::collections::VecDeque<MediaError>>,
+        /// 总调用次数（libraries / records 共用），断言重试次数用。
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        /// 取数入口回调（此时闸门槽位在手）：记录进入时刻 / 闸门占用。
+        on_enter: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    }
+
+    impl CollectStub {
+        fn new(tag: &'static str) -> Self {
+            Self {
+                tag,
+                libs: 1,
+                recs: 0,
+                delay: Duration::ZERO,
+                fail_msg: None,
+                last_played: None,
+                counters: std::sync::Arc::new(LiveCounters::default()),
+                script: Mutex::new(std::collections::VecDeque::new()),
+                calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                on_enter: None,
+            }
+        }
+
+        fn libs(mut self, n: usize) -> Self {
+            self.libs = n;
+            self
+        }
+
+        fn recs(mut self, n: usize) -> Self {
+            self.recs = n;
+            self
+        }
+
+        fn delay(mut self, d: Duration) -> Self {
+            self.delay = d;
+            self
+        }
+
+        fn failing(mut self, msg: &'static str) -> Self {
+            self.fail_msg = Some(msg);
+            self
+        }
+
+        fn last_played(mut self, ts: Option<i64>) -> Self {
+            self.last_played = ts;
+            self
+        }
+
+        fn counters(mut self, c: std::sync::Arc<LiveCounters>) -> Self {
+            self.counters = c;
+            self
+        }
+
+        /// 脚本化错误：第 1 次调用弹 `errors[0]`、第 2 次弹 `errors[1]`……
+        /// 弹完恢复正常返回。重试测试用它排「瞬时错 N 次」的剧本。
+        fn scripted(mut self, errors: Vec<MediaError>) -> Self {
+            self.script = Mutex::new(errors.into());
+            self
+        }
+
+        /// 共享的调用计数器：测试侧留一份 Arc，跑完断言总调用次数。
+        fn calls(mut self, c: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
+            self.calls = c;
+            self
+        }
+
+        /// 取数入口回调（闸门槽位在手时被调）：记进入时刻 / 闸门占用。
+        fn on_enter(mut self, f: impl Fn() + Send + Sync + 'static) -> Self {
+            self.on_enter = Some(std::sync::Arc::new(f));
+            self
+        }
+
+        /// 取数入口的统一动作：on_enter 回调 → 并发计数 → 延迟 → 弹脚本错。
+        /// 有脚本错就返回它，否则走 fail_msg / 正常返回。
+        fn begin(&self) -> Option<MediaError> {
+            if let Some(on_enter) = &self.on_enter {
+                on_enter();
+            }
+            self.counters.enter();
+            std::thread::sleep(self.delay);
+            self.counters.leave();
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.script
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .pop_front()
+        }
+    }
+
+    impl MediaSource for CollectStub {
+        fn kind(&self) -> &'static str {
+            "local"
+        }
+
+        fn name(&self) -> &str {
+            self.tag
+        }
+
+        fn login(&mut self) -> Result<()> {
+            Ok(())
+        }
+
+        fn libraries(&self) -> Result<Vec<MediaLibrary>> {
+            if let Some(err) = self.begin() {
+                return Err(err);
+            }
+            match self.fail_msg {
+                Some(msg) => Err(MediaError::Other(msg.into())),
+                None => Ok((0..self.libs)
+                    .map(|i| MediaLibrary {
+                        id: format!("lib-{}-{i}", self.tag),
+                        title: format!("{}-库", self.tag),
+                        source_id: self.tag.to_string(),
+                        poster_path: None,
+                        category: "Movie".into(),
+                    })
+                    .collect()),
+            }
+        }
+
+        fn records(&self) -> Result<Vec<PlayRecord>> {
+            if let Some(err) = self.begin() {
+                return Err(err);
+            }
+            match self.fail_msg {
+                Some(msg) => Err(MediaError::Other(msg.into())),
+                None => Ok((0..self.recs)
+                    .map(|i| PlayRecord {
+                        item_id: format!("r{i}"),
+                        title: format!("{}-r{i}", self.tag),
+                        source_id: self.tag.to_string(),
+                        series_title: None,
+                        parent_id: None,
+                        series_id: None,
+                        season_number: None,
+                        episode_number: None,
+                        poster_path: None,
+                        backdrop_path: None,
+                        position_seconds: 0,
+                        duration_seconds: 100,
+                        last_played: self.last_played,
+                    })
+                    .collect()),
+            }
+        }
+
+        fn items(
+            &self,
+            _library_id: &str,
+            page: i32,
+            page_size: i32,
+            _query: &ListQuery,
+        ) -> Result<Paged<MediaItem>> {
+            Ok(Paged::empty(page, page_size))
+        }
+
+        fn children(
+            &self,
+            _parent_id: &str,
+            page: i32,
+            page_size: i32,
+            _query: &ListQuery,
+        ) -> Result<Paged<MediaItem>> {
+            Ok(Paged::empty(page, page_size))
+        }
+
+        fn search(&self, _query: &str) -> Result<Vec<MediaItem>> {
+            Ok(Vec::new())
+        }
+
+        fn detail(&self, _item_id: &str) -> Result<MediaDetail> {
+            Err(MediaError::Other("stub".into()))
+        }
+
+        fn report_progress(&self, _item_id: &str, _position: i64, _duration: i64) -> Result<()> {
+            Ok(())
+        }
+
+        fn play_source(&self, _item_id: &str) -> Result<PlaySource> {
+            Err(MediaError::Other("stub".into()))
+        }
+
+        fn image_source(&self, _path: &str) -> Result<ImageSource> {
+            Err(MediaError::Other("stub".into()))
+        }
+    }
+
+    #[test]
+    fn collect_keeps_entry_order_not_completion_order() {
+        // 第一个源最慢：若按「谁先完成谁先出」排序，a 会跑到最后。
+        let mut hub = MediaHub::new();
+        hub.add_source(
+            "a",
+            Box::new(
+                CollectStub::new("a")
+                    .libs(2)
+                    .delay(Duration::from_millis(150)),
+            ),
+        )
+        .unwrap();
+        hub.add_source("b", Box::new(CollectStub::new("b").libs(2)))
+            .unwrap();
+        hub.add_source(
+            "c",
+            Box::new(
+                CollectStub::new("c")
+                    .libs(2)
+                    .delay(Duration::from_millis(50)),
+            ),
+        )
+        .unwrap();
+
+        let libs = hub.libraries().unwrap();
+        let ids: Vec<&str> = libs.iter().map(|lib| lib.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "a:lib-a-0",
+                "a:lib-a-1",
+                "b:lib-b-0",
+                "b:lib-b-1",
+                "c:lib-c-0",
+                "c:lib-c-1"
+            ]
+        );
+    }
+
+    #[test]
+    fn collect_caps_concurrency_and_runs_faster_than_serial() {
+        // 8 源 × 150ms：串行基线 1.2s；闸门 4 分两批，约 300ms。
+        const TAGS: [&str; 8] = ["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7"];
+        let counters = std::sync::Arc::new(LiveCounters::default());
+        let mut hub = MediaHub::new();
+        for tag in TAGS {
+            hub.add_source(
+                tag,
+                Box::new(
+                    CollectStub::new(tag)
+                        .delay(Duration::from_millis(150))
+                        .counters(counters.clone()),
+                ),
+            )
+            .unwrap();
+        }
+
+        let started = Instant::now();
+        let libs = hub.libraries().unwrap();
+        let elapsed = started.elapsed();
+
+        assert_eq!(libs.len(), TAGS.len());
+        let peak = counters.peak.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(peak >= 2, "源没有真正并行，峰值并发 {peak}");
+        assert!(
+            peak <= COLLECT_CONCURRENCY,
+            "闸门失效，峰值并发 {peak} 超过 {}",
+            COLLECT_CONCURRENCY
+        );
+        // 串行基线 8 × 150ms = 1.2s；留足余量防误报。
+        assert!(
+            elapsed < Duration::from_millis(900),
+            "并行没有生效，耗时 {:?}",
+            elapsed
+        );
+    }
+
+    #[test]
+    fn collect_skips_failed_sources_and_errors_only_when_all_fail() {
+        let mut hub = MediaHub::new();
+        hub.add_source("a", Box::new(CollectStub::new("a")))
+            .unwrap();
+        hub.add_source("bad", Box::new(CollectStub::new("bad").failing("接口 503")))
+            .unwrap();
+        hub.add_source("c", Box::new(CollectStub::new("c")))
+            .unwrap();
+
+        // 单源失败不拖垮整体：其余两个源的库照常回来，且保持源顺序。
+        let libs = hub.libraries().unwrap();
+        assert_eq!(libs.len(), 2);
+        assert_eq!(libs[0].id, "a:lib-a-0");
+        assert_eq!(libs[1].id, "c:lib-c-0");
+
+        // 全失败才报错，报的是最后一个失败源的错（按源顺序，与串行版一致）。
+        let mut all_bad = MediaHub::new();
+        all_bad
+            .add_source("x", Box::new(CollectStub::new("x").failing("boom-x")))
+            .unwrap();
+        all_bad
+            .add_source("y", Box::new(CollectStub::new("y").failing("boom-y")))
+            .unwrap();
+        let err = all_bad.libraries().unwrap_err().to_string();
+        assert!(err.contains("boom-y"), "{err}");
+    }
+
+    /// 前后对比：串行基线（按源顺序逐个问，等价旧 collect 的取数路径）vs
+    /// 现在的并行 collect。3 源各模拟 800ms 网络延迟：串行 ≈ 2.4s，
+    /// 并行 ≈ 0.8s（最慢单源封顶）。
+    #[test]
+    fn collect_speedup_vs_serial_baseline() {
+        const TAGS: [&str; 3] = ["n-a", "n-b", "n-c"];
+        let mut stubs = Vec::new();
+        for tag in TAGS {
+            stubs.push(CollectStub::new(tag).delay(Duration::from_millis(800)));
+        }
+
+        // 串行基线：旧 collect 的口径——逐源顺序问。
+        let started = Instant::now();
+        let mut serial = 0;
+        for stub in &stubs {
+            serial += MediaSource::libraries(stub).unwrap().len();
+        }
+        let serial_elapsed = started.elapsed();
+
+        let mut hub = MediaHub::new();
+        for (tag, stub) in TAGS.iter().zip(stubs) {
+            hub.add_source(tag, Box::new(stub)).unwrap();
+        }
+        let started = Instant::now();
+        let libs = hub.libraries().unwrap();
+        let parallel_elapsed = started.elapsed();
+
+        assert_eq!(libs.len(), serial);
+        println!(
+            "串行基线 {:.0}ms → 并行 {:.0}ms（3 源 × 800ms 延迟）",
+            serial_elapsed.as_millis(),
+            parallel_elapsed.as_millis()
+        );
+        // 并行应显著快于串行（下限是最慢单源）；留余量防误报。
+        assert!(
+            parallel_elapsed < serial_elapsed / 2,
+            "并行没有显著快于串行：serial {serial_elapsed:?} vs parallel {parallel_elapsed:?}"
+        );
+    }
+
+    /// `libraries()` 直接 panic 的假源：钉死「worker panic 按该源失败处理」。
+    /// 评审 Low 备案：防未来重构把 panic 静默改成穿透（串行旧口径）或拖垮整体。
+    struct PanickingStub {
+        /// 调用次数：panic 不该被重试（重试只看返回的 Err，unwind 跳过循环）。
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl PanickingStub {
+        fn new() -> Self {
+            Self {
+                calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            }
+        }
+    }
+
+    impl MediaSource for PanickingStub {
+        fn kind(&self) -> &'static str {
+            "local"
+        }
+        fn name(&self) -> &str {
+            "panicking-stub"
+        }
+        fn login(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn libraries(&self) -> Result<Vec<MediaLibrary>> {
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            panic!("stub panic")
+        }
+        fn items(
+            &self,
+            _library_id: &str,
+            page: i32,
+            page_size: i32,
+            _query: &ListQuery,
+        ) -> Result<Paged<MediaItem>> {
+            Ok(Paged::empty(page, page_size))
+        }
+        fn children(
+            &self,
+            _parent_id: &str,
+            page: i32,
+            page_size: i32,
+            _query: &ListQuery,
+        ) -> Result<Paged<MediaItem>> {
+            Ok(Paged::empty(page, page_size))
+        }
+        fn search(&self, _query: &str) -> Result<Vec<MediaItem>> {
+            Ok(Vec::new())
+        }
+        fn detail(&self, _item_id: &str) -> Result<MediaDetail> {
+            Err(MediaError::Other("stub".into()))
+        }
+        fn records(&self) -> Result<Vec<PlayRecord>> {
+            Ok(Vec::new())
+        }
+        fn report_progress(&self, _item_id: &str, _position: i64, _duration: i64) -> Result<()> {
+            Ok(())
+        }
+        fn play_source(&self, _item_id: &str) -> Result<PlaySource> {
+            Err(MediaError::Other("stub".into()))
+        }
+        fn image_source(&self, _path: &str) -> Result<ImageSource> {
+            Err(MediaError::Other("stub".into()))
+        }
+    }
+
+    #[test]
+    fn collect_treats_panicking_source_as_failure() {
+        let mixed_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut hub = MediaHub::new();
+        hub.add_source("a", Box::new(CollectStub::new("a")))
+            .unwrap();
+        hub.add_source(
+            "bad",
+            Box::new(PanickingStub {
+                calls: mixed_calls.clone(),
+            }),
+        )
+        .unwrap();
+        hub.add_source("c", Box::new(CollectStub::new("c")))
+            .unwrap();
+
+        // panic 的源不拖垮整体：其余两源照常回来、顺序不变。
+        let libs = hub.libraries().unwrap();
+        assert_eq!(libs.len(), 2);
+        assert_eq!(libs[0].id, "a:lib-a-0");
+        assert_eq!(libs[1].id, "c:lib-c-0");
+        // panic 语义不受重试影响：panic 的源只被调一次（重试只认返回的 Err）。
+        assert_eq!(
+            mixed_calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "panic 的源不该被重试"
+        );
+
+        // 唯一源 panic：按该源失败报错（「源内部错误」），panic 不穿透到调用方。
+        // 口径与 search() 的 join Err 分支一致；实证过 scoped thread 的 join
+        // Err 被消费后 scope 不再二次 panic，这里才能正常拿到返回值。
+        let only_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut only = MediaHub::new();
+        only.add_source(
+            "bad",
+            Box::new(PanickingStub {
+                calls: only_calls.clone(),
+            }),
+        )
+        .unwrap();
+        let err = only.libraries().unwrap_err().to_string();
+        assert!(err.contains("源内部错误"), "{err}");
+        assert_eq!(
+            only_calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "panic 的源不该被重试"
+        );
+    }
+
+    // —— 瞬时错误退避重试：成功回填 / 报最后的错 / 永久不重试 / 退避不占闸门 ——
+
+    /// 瞬时错误重试一次后成功：按成功回填，顺序不变，只多调一次。
+    #[test]
+    fn collect_retries_transient_error_once_and_backfills_success() {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut hub = MediaHub::new();
+        hub.add_source(
+            "x",
+            Box::new(
+                // 真服务器实测形态：emby 403 设备上限。
+                CollectStub::new("x")
+                    .scripted(vec![MediaError::Api {
+                        code: 403,
+                        msg: "LOGIN_DEVICE_LIMIT".into(),
+                    }])
+                    .calls(calls.clone()),
+            ),
+        )
+        .unwrap();
+        hub.add_source("y", Box::new(CollectStub::new("y")))
+            .unwrap();
+
+        let libs = hub.libraries().unwrap();
+        // 重试成功 → 成功回填：x 的库在、顺序保持（x 前 y 后）。
+        assert_eq!(libs.len(), 2);
+        assert_eq!(libs[0].id, "x:lib-x-0");
+        assert_eq!(libs[1].id, "y:lib-y-0");
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "瞬时错误应恰好重试一次"
+        );
+    }
+
+    /// 重试后仍失败：按失败上报，错误文案取最后一次。
+    #[test]
+    fn collect_reports_last_error_when_retry_also_fails() {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut hub = MediaHub::new();
+        hub.add_source(
+            "x",
+            Box::new(
+                // 两次都回瞬时错（fnos -8 限流）：第 2 次后不再重试。
+                CollectStub::new("x")
+                    .scripted(vec![
+                        MediaError::Api {
+                            code: -8,
+                            msg: "Too many request".into(),
+                        },
+                        MediaError::Api {
+                            code: -8,
+                            msg: "Too many request（第二次）".into(),
+                        },
+                    ])
+                    .calls(calls.clone()),
+            ),
+        )
+        .unwrap();
+
+        let err = hub.libraries().unwrap_err().to_string();
+        // 报的是第二次的文案（第一次的「Too many request」不带「第二次」）。
+        assert!(err.contains("第二次"), "应报最后一次错误：{err}");
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "只重试一次，共调用两次"
+        );
+    }
+
+    /// 永久错误不重试：认证 / 权限 / 不存在 / 配置类，调用次数必须是一次。
+    #[test]
+    fn collect_does_not_retry_permanent_errors() {
+        // Api 401 认证错误。
+        let api_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut api_hub = MediaHub::new();
+        api_hub.add_source(
+            "x",
+            Box::new(
+                CollectStub::new("x")
+                    .scripted(vec![MediaError::Api {
+                        code: 401,
+                        msg: "invalid credentials".into(),
+                    }])
+                    .calls(api_calls.clone()),
+            ),
+        )
+        .unwrap();
+        assert!(api_hub.libraries().is_err());
+        assert_eq!(
+            api_calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "401 是永久错误，不该重试"
+        );
+
+        // 源类型不支持（真服务器实测文案）。
+        let kind_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut kind_hub = MediaHub::new();
+        kind_hub.add_source(
+            "x",
+            Box::new(
+                CollectStub::new("x")
+                    .failing("不支持的源类型：smb")
+                    .calls(kind_calls.clone()),
+            ),
+        )
+        .unwrap();
+        assert!(kind_hub.libraries().is_err());
+        assert_eq!(
+            kind_calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "源类型不支持不该重试"
+        );
+
+        // 适配器显式标注不可重试。
+        let prov_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut prov_hub = MediaHub::new();
+        prov_hub.add_source(
+            "x",
+            Box::new(
+                CollectStub::new("x")
+                    .scripted(vec![MediaError::Provider {
+                        code: "AUTH_FAILED",
+                        message: "auth failed",
+                        retryable: false,
+                    }])
+                    .calls(prov_calls.clone()),
+            ),
+        )
+        .unwrap();
+        assert!(prov_hub.libraries().is_err());
+        assert_eq!(
+            prov_calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "retryable=false 不该重试"
+        );
+    }
+
+    /// 退避等待期间释放闸门槽位：闸门上限 1 时，退避中的源不占槽，
+    /// 排队源能在退避窗口内进入（峰值不超过上限）。
+    #[test]
+    fn collect_releases_gate_during_backoff() {
+        let counters = std::sync::Arc::new(LiveCounters::default());
+        let gate = std::sync::Arc::new(crate::ffi::Gate::new(1));
+        let x_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+        // p 进入取数时记录时刻与当时闸门占用（on_enter 要求 'static，Arc 捕获）。
+        let entered: std::sync::Arc<Mutex<Option<(Instant, usize)>>> =
+            std::sync::Arc::new(Mutex::new(None));
+        let entered_probe = {
+            let entered = std::sync::Arc::clone(&entered);
+            let gate = std::sync::Arc::clone(&gate);
+            move || {
+                let now = Instant::now();
+                let active = gate.active();
+                *entered
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((now, active));
+            }
+        };
+
+        let mut hub = MediaHub::new();
+        hub.add_source(
+            "x",
+            Box::new(
+                // 第一次回瞬时错（429），退避后重试成功。
+                CollectStub::new("x")
+                    .scripted(vec![MediaError::Api {
+                        code: 429,
+                        msg: "too many requests".into(),
+                    }])
+                    .calls(x_calls.clone())
+                    .counters(counters.clone()),
+            ),
+        )
+        .unwrap();
+        hub.add_source(
+            "p",
+            Box::new(
+                CollectStub::new("p")
+                    .delay(Duration::from_millis(80))
+                    .counters(counters.clone())
+                    .on_enter(entered_probe),
+            ),
+        )
+        .unwrap();
+
+        let started = Instant::now();
+        let libs = hub
+            .collect_with(&gate, |entry| entry.source.libraries(), |_, library| library)
+            .unwrap();
+
+        // x 重试成功 + p：两源都回来。
+        assert_eq!(libs.len(), 2);
+        assert_eq!(x_calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        // 关键断言：p 在 x 的退避窗口内就进了闸门。若实现退避时不释放槽位，
+        // p 只能等 x 重试完（≥ RETRY_BACKOFF）才有槽，下面的时间断言会红。
+        let (p_enter, p_active) = entered
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("p 应该已进入取数");
+        assert_eq!(p_active, 1, "p 进入时闸门里只有 p：x 退避期间不占槽");
+        assert!(
+            p_enter.duration_since(started) < RETRY_BACKOFF,
+            "闸门退避期间没释放：p 等了 {:?} 才进入",
+            p_enter.duration_since(started)
+        );
+        // 峰值不超上限：x / p 从未同时取数。
+        assert_eq!(
+            counters.peak.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "闸门上限 1 被突破"
+        );
+    }
+
+    /// 瞬时 / 永久错误的分类表（口径见 [`is_transient`] 的文档表）。
+    ///
+    /// `Http` 变体在测试里构造不出来（reqwest::Error 无公开构造器），且当前
+    /// 所有源的 reqwest 错误都经 `http_error()` 拍平成 `Other`，故表测覆盖
+    /// 可构造的变体；`Http` 分支靠真服务器观察 + 代码走查。
+    #[test]
+    fn transient_error_classification_table() {
+        let api = |code: i64, msg: &str| MediaError::Api {
+            code,
+            msg: msg.into(),
+        };
+
+        // —— 瞬时：限流 / 设备上限 / 连接抖动 ——
+        assert!(is_transient(&api(429, "too many requests")));
+        assert!(is_transient(&api(502, "bad gateway")));
+        assert!(is_transient(&api(503, "service unavailable")));
+        assert!(is_transient(&api(504, "gateway timeout")));
+        // emby 实测：403 设备上限（服务端原文是 LOGIN_DEVICE_LIMIT，
+        // 中文文案按「设备上限」标记匹配）。
+        assert!(is_transient(&api(403, "LOGIN_DEVICE_LIMIT")));
+        assert!(is_transient(&api(403, "登录设备已达设备上限，请稍后重试")));
+        // fnos 实测：-8 并发登录限流。
+        assert!(is_transient(&api(-8, "Too many request")));
+        // 适配器显式可重试。
+        assert!(is_transient(&MediaError::Provider {
+            code: "RATE_LIMITED",
+            message: "limited",
+            retryable: true,
+        }));
+        // 拍平的 reqwest 文本：拒连 / 超时 / 连接重置。
+        assert!(is_transient(&MediaError::Other(
+            "http error: error sending request for url (http://127.0.0.1:9/x) <- client error (Connect) <- tcp connect error <- Connection refused (os error 61)".into()
+        )));
+        assert!(is_transient(&MediaError::Other(
+            "http error: error sending request for url (http://a/x) <- client error (Request) <- operation timed out".into()
+        )));
+        assert!(is_transient(&MediaError::Other(
+            "http error: error sending request for url (http://a/x) <- client error (Connect) <- Connection reset by peer (os error 54)".into()
+        )));
+
+        // —— 永久：认证 / 权限 / 不存在 / 解析 / 配置 ——
+        assert!(!is_transient(&api(401, "invalid credentials")));
+        // 403 不带设备上限标记 = 认证 / 权限问题。
+        assert!(!is_transient(&api(403, "no permission")));
+        assert!(!is_transient(&api(404, "not found")));
+        assert!(!is_transient(&api(500, "internal error")));
+        // 解析错误（code 0）。
+        assert!(!is_transient(&api(0, "返回无法解析")));
+        assert!(!is_transient(&MediaError::Provider {
+            code: "AUTH_FAILED",
+            message: "auth failed",
+            retryable: false,
+        }));
+        assert!(!is_transient(&MediaError::Other("不支持的源类型：smb".into())));
+        assert!(!is_transient(&MediaError::Other("文件不存在：/Volumes/x".into())));
+        assert!(!is_transient(&MediaError::Json(
+            serde_json::from_str::<u8>("not json").unwrap_err()
+        )));
+        // URL 里带 "timeout" 但最深层原因是 DNS 失败：永久（只认最深层，
+        // 避开 URL 关键词误伤，同 sync::http 的教训）。
+        assert!(!is_transient(&MediaError::Other(
+            "http error: error sending request for url (http://timeout.example.com/x) <- client error (Connect) <- dns error <- failed to lookup address information".into()
+        )));
+    }
+
+    #[test]
+    fn records_ties_keep_source_order() {
+        // 三个源 last_played 相同：合并后保持源顺序（稳定排序，与串行版一致）。
+        let mut hub = MediaHub::new();
+        for tag in ["t-a", "t-b", "t-c"] {
+            hub.add_source(
+                tag,
+                Box::new(CollectStub::new(tag).recs(1).last_played(Some(100))),
+            )
+            .unwrap();
+        }
+
+        let records = hub.records().unwrap();
+        let ids: Vec<&str> = records
+            .iter()
+            .map(|record| record.item_id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["t-a:r0", "t-b:r0", "t-c:r0"]);
     }
 
     #[test]

@@ -476,14 +476,15 @@ impl HubHandle {
 ///
 /// 放开并发不等于无限并发：飞牛的 `/item/list` 实测 4 个一起打时单请求从
 /// 0.8s 涨到 2.0s，列表请求反而更慢。所以列表类和其它查询分开限流。
-struct Gate {
+/// hub 的逐源收集（`COLLECT_CONCURRENCY`）也用这个闸门。
+pub(crate) struct Gate {
     limit: usize,
     active: std::sync::Mutex<usize>,
     idle: std::sync::Condvar,
 }
 
 impl Gate {
-    const fn new(limit: usize) -> Self {
+    pub(crate) const fn new(limit: usize) -> Self {
         Self {
             limit,
             active: std::sync::Mutex::new(0),
@@ -491,7 +492,7 @@ impl Gate {
         }
     }
 
-    fn enter(&self) -> GateGuard<'_> {
+    pub(crate) fn enter(&self) -> GateGuard<'_> {
         let mut active = self
             .active
             .lock()
@@ -505,9 +506,18 @@ impl Gate {
         *active += 1;
         GateGuard(self)
     }
+
+    /// 当前占用的槽位数。hub 的重试单测用它断言「退避期间不占槽」。
+    #[cfg(test)]
+    pub(crate) fn active(&self) -> usize {
+        *self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
-struct GateGuard<'a>(&'a Gate);
+pub(crate) struct GateGuard<'a>(&'a Gate);
 
 impl Drop for GateGuard<'_> {
     fn drop(&mut self) {
