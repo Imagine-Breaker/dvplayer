@@ -1917,6 +1917,18 @@ UPnP 错误、SSDP 头）、`DlnaClientTest`（SOAPAction、状态 / 进度、�
     观察项（范围外未动）：fnos 源条目标已看后资源胶囊进度仍「未看」
     （按钮已「已观看」），疑 core fnos detail is_watched 与 item_sources
     进度口径不同步，手机资源卡同口径，另案跟进。
+- **已看态同步修复（2026-12-15）**：上面观察项的成因不在 core——
+  `item_sources` 对 `is_watched` 已兜底成看完、`set_watched` 也失效了
+  详情 / 搜索缓存；是详情页的资源列表只在进页取一次，标记成功后不重取，
+  源卡停在旧进度。三端统一：`setWatched` 成功后重取 `itemSources`、失败
+  留旧列表——手机 / TV 在标记协程 `onSuccess` 里重取，手机进度文案抽成
+  纯函数 `sourceProgressLabel` 并由 `SourceProgressLabelTest` 钉两端同口径；
+  macOS `DetailPage.toggleWatched` 成功后重取并刷跨源集进度，不复用
+  `loadSources` 的 `?? []` 空列表兜底（失败不能把分栏清空）；桌面壳无搜索
+  层缓存，搜索失效走 core 一条路径。验证：手机 / TV 两向真机重取；mac
+  真跑 fnos 源《革命之路》标记已看→源卡「未看」→「看过 100%」同页刷新、
+  反向标记回退（截图 watched-409/ 与 mac-409- 前缀）；`cargo test
+  --workspace` 580 例、`:data` / `:ui-phone` / `:ui-tv` 单测、mac 构建全绿。
 - **TV 详情页三块（2026-12-15）**：标记已看 / 播放源行 / 演职人员行三块
     增强，语义对齐手机详情页、TV 只做遥控器形态（`TvDetailScreen.kt` 重写，
     新增 `TvPersonWorks.kt` 作品覆盖层）。① 动作行播放 → 收藏 → 标记已看

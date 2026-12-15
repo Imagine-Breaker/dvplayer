@@ -708,10 +708,20 @@ private fun DetailBody(
                                                 val next = !watched
                                                 watched = next
                                                 scope.launch {
-                                                    runCatchingNoCancellation { repo.setWatched(effectiveId, next) }.onFailure { err ->
-                                                        watched = !next
-                                                        Toast.makeText(context, err.message ?: "操作失败", Toast.LENGTH_SHORT).show()
-                                                    }
+                                                    runCatchingNoCancellation { repo.setWatched(effectiveId, next) }
+                                                        .onSuccess {
+                                                            // 标记已看后源卡口径要跟上（item 409）：
+                                                            // core 的 item_sources 按 is_watched 兜底成
+                                                            // 看完，但本页 sources 是进页时的快照，不
+                                                            // 重取源卡会停在旧进度，和动作行钮打架。
+                                                            // 失败就留旧列表。
+                                                            sources = runCatching { repo.itemSources(itemId) }
+                                                                .getOrDefault(sources)
+                                                        }
+                                                        .onFailure { err ->
+                                                            watched = !next
+                                                            Toast.makeText(context, err.message ?: "操作失败", Toast.LENGTH_SHORT).show()
+                                                        }
                                                 }
                                             },
                                             modifier = Modifier,
@@ -1540,17 +1550,17 @@ private fun SourceCard(
                 Spacer(Modifier.width(10.dp))
             }
             Text(
-                if (source.progress > 0.01) {
-                    "看过 ${(source.progress * 100).toInt()}%"
-                } else {
-                    "未看"
-                },
+                sourceProgressLabel(source.progress),
                 fontSize = DvType.Micro.fontSize,
                 color = DvOnImage.Tertiary,
             )
         }
     }
 }
+
+/** 源进度文字（纯逻辑）：与 TV 端 sourceProgressLabel 同口径——看过给百分比、否则未看。 */
+internal fun sourceProgressLabel(progress: Double): String =
+    if (progress > 0.01) "看过 ${(progress * 100).toInt()}%" else "未看"
 
 @Composable
 private fun SourceTag(text: String, fill: Color, ink: Color) {

@@ -1827,6 +1827,9 @@ mod tests {
         is_watched: Option<bool>,
         /// 播放源回报的续播点（秒）。飞牛标已看后会清零。
         play_position: u64,
+        /// `set_watched` 写回后的已看态：真源标记后服务端状态就翻了，
+        /// 重读 detail 要跟着变（item 409 的写读同口径链路靠它钉住）。
+        marked_watched: std::sync::atomic::AtomicBool,
         /// 缓存用例要数「到底问了几次服务器」。
         detail_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         search_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -1841,6 +1844,7 @@ mod tests {
                 fail_search: false,
                 is_watched: None,
                 play_position: 30,
+                marked_watched: Default::default(),
                 detail_calls: Default::default(),
                 search_calls: Default::default(),
                 info_calls: Default::default(),
@@ -1854,6 +1858,7 @@ mod tests {
                 fail_search: false,
                 is_watched: None,
                 play_position: 30,
+                marked_watched: Default::default(),
                 detail_calls: Default::default(),
                 search_calls: Default::default(),
                 info_calls: Default::default(),
@@ -1868,6 +1873,7 @@ mod tests {
                 fail_search: false,
                 is_watched: Some(true),
                 play_position: 0,
+                marked_watched: Default::default(),
                 detail_calls: Default::default(),
                 search_calls: Default::default(),
                 info_calls: Default::default(),
@@ -1881,6 +1887,7 @@ mod tests {
                 fail_search: true,
                 is_watched: None,
                 play_position: 30,
+                marked_watched: Default::default(),
                 detail_calls: Default::default(),
                 search_calls: Default::default(),
                 info_calls: Default::default(),
@@ -1906,6 +1913,7 @@ mod tests {
             fail_search,
             is_watched: None,
             play_position: 30,
+            marked_watched: Default::default(),
             detail_calls: detail_calls.clone(),
             search_calls: search_calls.clone(),
             info_calls: Default::default(),
@@ -2008,7 +2016,14 @@ mod tests {
                 single_child_id: None,
                 parent_id: None,
                 is_favorite: None,
-                is_watched: self.is_watched,
+                is_watched: if self
+                    .marked_watched
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    Some(true)
+                } else {
+                    self.is_watched
+                },
                 tmdb_id: None,
                 imdb_id: None,
                 genres: Vec::new(),
@@ -2045,7 +2060,9 @@ mod tests {
             Ok(())
         }
 
-        fn set_watched(&self, _item_id: &str, _watched: bool) -> Result<()> {
+        fn set_watched(&self, _item_id: &str, watched: bool) -> Result<()> {
+            self.marked_watched
+                .store(watched, std::sync::atomic::Ordering::SeqCst);
             Ok(())
         }
 
@@ -2387,6 +2404,66 @@ mod tests {
         assert!((own.progress - 1.0).abs() < 1e-9, "{}", own.progress);
     }
 
+    /// 标记已看的写读同口径（item 409）：`set_watched` 写回后 hub 失效详情 /
+    /// 搜索缓存，重读「资源」行必须按 is_watched 兜底成看完——飞牛标已看会把
+    /// 续播点 ts 清零，只看播放进度会把这一行算成「未看」，和动作行按钮打架。
+    #[test]
+    fn marking_watched_then_sources_report_full_progress() {
+        let mock = Mock {
+            tag: "a",
+            hits: vec![hit("a", "1", "黑", crate::models::MediaKind::Movie, Some(2023), 0.0)],
+            fail_search: false,
+            is_watched: None,
+            play_position: 0,
+            marked_watched: Default::default(),
+            detail_calls: Default::default(),
+            search_calls: Default::default(),
+            info_calls: Default::default(),
+        };
+        let mut hub = MediaHub::new();
+        hub.add_source("a", Box::new(mock)).unwrap();
+
+        // 标之前：没进度也没标记，源行是「未看」。
+        let rows = hub.item_sources("a:1").unwrap();
+        assert!(rows[0].progress.abs() < 1e-9, "{}", rows[0].progress);
+
+        hub.set_watched("a:1", true).unwrap();
+
+        // 标之后：ts 仍是 0（飞牛清零），源行按 is_watched 兜底成看完。
+        let rows = hub.item_sources("a:1").unwrap();
+        assert!((rows[0].progress - 1.0).abs() < 1e-9, "{}", rows[0].progress);
+    }
+
+    /// 多源时只动被标的那个源：其它源的行保持搜索给的进度，不被已看态污染。
+    #[test]
+    fn marking_watched_on_one_source_leaves_other_rows_as_is() {
+        let mut hub = MediaHub::new();
+        hub.add_source(
+            "a",
+            Mock::with_hits(
+                "a",
+                vec![hit("a", "1", "黑", crate::models::MediaKind::Movie, Some(2023), 0.0)],
+            ),
+        )
+        .unwrap();
+        hub.add_source(
+            "b",
+            Mock::with_hits(
+                "b",
+                vec![hit("b", "1", "黑", crate::models::MediaKind::Movie, Some(2023), 0.5)],
+            ),
+        )
+        .unwrap();
+
+        hub.set_watched("a:1", true).unwrap();
+
+        let rows = hub.item_sources("a:1").unwrap();
+        let own = rows.iter().find(|row| row.source_id == "a").unwrap();
+        let other = rows.iter().find(|row| row.source_id == "b").unwrap();
+        assert!((own.progress - 1.0).abs() < 1e-9, "{}", own.progress);
+        assert!((other.progress - 0.5).abs() < 1e-9, "{}", other.progress);
+    }
+
     #[test]
     fn item_sources_skips_a_single_episode() {
         let hub = hub_with(
@@ -2483,6 +2560,7 @@ mod tests {
             fail_search: false,
             is_watched: None,
             play_position: 30,
+            marked_watched: Default::default(),
             detail_calls: Default::default(),
             search_calls: Default::default(),
             info_calls: info_calls.clone(),

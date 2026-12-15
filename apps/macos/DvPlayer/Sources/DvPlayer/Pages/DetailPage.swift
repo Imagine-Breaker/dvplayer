@@ -1495,6 +1495,18 @@ struct DetailPage: View {
                 self.detail = try? await core.detail(effectiveId)
                 DetailCache.shared.drop(effectiveId)
                 await state.refreshRecords()
+                // 标记已看后源卡口径要跟上（item 409，与 Android 两端 onSuccess
+                // 重取同口径）：core 的 itemSources 按 is_watched 兜底成看完，
+                // 但本页 sources 是进页时的快照，不重取资源卡会停在旧进度、
+                // 和动作行按钮打架。失败留旧列表——loadSources 的 `?? []`
+                // 失败时会把分栏清空，不能直接复用。
+                let version = loadVersion
+                let sourcesTarget = effectiveId
+                if let loaded = try? await core.itemSources(sourcesTarget),
+                   version == loadVersion, sourcesTarget == effectiveId {
+                    sources = loaded
+                    await loadCrossSourceEpisodeProgress(version: version)
+                }
                 state.showToast(target ? "已标记为看过" : "已标记为未看")
             } catch {
                 state.showToast("操作失败：\(error.localizedDescription)")
