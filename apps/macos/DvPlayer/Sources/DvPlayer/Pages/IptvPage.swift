@@ -361,7 +361,10 @@ struct IptvPage: View {
                     .padding(.vertical, 22)
                     .frame(maxWidth: .infinity)
             } else {
-                VStack(spacing: 0) {
+                // 频道行懒加载：5000 个频道全量实体化是一万个 NSView，窗口缩放
+                // 会触发全树重布局（实测同步几秒到几十秒）。LazyVStack 只摆可见
+                // 行，行数与频道数解耦；行高 / 分隔线与全量版逐像素一致。
+                LazyVStack(spacing: 0) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, channel in
                         channelRow(sub, channel)
                         if index < rows.count - 1 {
