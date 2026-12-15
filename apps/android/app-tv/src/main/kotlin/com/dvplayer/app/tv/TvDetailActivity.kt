@@ -22,7 +22,9 @@ import com.dvplayer.ui.tv.TvDetailScreen
  *
  * 进入方式：`--es item <itemId>`（和播放页同一个 extra 约定）。
  * 仓库复用 [DvRepoHolder]（和 TvApp / 播放页同一个实例，连接状态不重连）。
- * BACK 直接 finish 回首页；播放从详情页起，回退栈仍是 首页 → 详情 → 播放。
+ * BACK 直接 finish 回上一页；播放从详情页起，回退栈仍是 首页 → 详情 → 播放。
+ * 演职人员作品列表里打开某部作品也是起一个本页（同一个 extra 约定），
+ * 回退栈逐层叠加、BACK 逐层退出。
  */
 class TvDetailActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,6 +43,12 @@ class TvDetailActivity : ComponentActivity() {
                             startActivity(
                                 Intent(this, TvPlaybackActivity::class.java)
                                     .putExtra("item", playId),
+                            )
+                        },
+                        onOpenDetail = { openId ->
+                            startActivity(
+                                Intent(this, TvDetailActivity::class.java)
+                                    .putExtra("item", openId),
                             )
                         },
                     )

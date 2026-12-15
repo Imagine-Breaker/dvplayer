@@ -1893,6 +1893,48 @@ UPnP 错误、SSDP 头）、`DlnaClientTest`（SOAPAction、状态 / 进度、�
   尺寸编码异常（`18538067 01000000`，非标准 unknown-size 写法）。指向
   mpv/ffmpeg mediacodec 对该 MKV 的活锁，客户端暂无最小修复手段（软解兜底 /
   重试策略改动面大），留作已知问题；受影响片目表现为「正在起播…」永驻但 UI 全活。
+- **TV 详情页源卡形态再修（2026-12-15）**：验收看图两条再修。① 源胶囊
+    改长方形圆角卡（999dp 全圆 → 10dp，照设置页行 / 玻璃胶囊矩形语言），
+    两行布局：上行源名 + 当前 / 推荐标、下行分辨率 chip + 进度，行内两端
+    摆放（卡定宽 208dp + weight 拉开，名左 / 标右、分辨率左 / 进度右）；
+    字段集与 FlowRow 换行 / 焦点序不动，`TvSourcePill` 更名 `TvSourceCard`。
+    ② 演职人员行 LazyRow 加 contentPadding：LazyRow 裁视口外绘制，边缘卡
+    焦点放大后探出视口被切角，给放大留溢出位。验证（tv4k，截图 tv-404/
+    24-28）：两源左右摆放 + 单源聚焦无裁切 + 人物卡左缘放大完整；单测
+    4 例 / lint 0 error / 装机 md5 一致；种子（本地源同题条目凑两源）已清。
+- **TV 详情页验收复核追修（2026-12-15）**：验收看图追加三条 + 上轮
+    「播放源没显示全」一并处置。① 源行 LazyRow→FlowRow 换行（源多尾部裁切
+    一眼看不全），焦点序即阅读顺序、跨行 DPAD 自然；② 数据面：取源 effect
+    原按 itemId 只取一次，而 connect 流式异步、core 跨源搜索跳过未连接的源，
+    建连期间进详情回空 / 部分且定格——改为先确保建连、snapshotFlow 等
+    connections 对 configs 全部落定再取（10s 超时兜底），仍空退避重试两轮；
+    ③ 动作行 / 源胶囊玻璃在清晰剧照上过透（实机截图复核），垫一层页面底色
+    压暗底，玻璃 / 焦点环 / 放大语言保留；④ 源胶囊内容对齐手机 SourceCard：
+    源名 + 分辨率 chip + 进度（看过 x% / 未看，`sourceProgressLabel` 单测钉）
+    + 当前 / 推荐标（推荐 = 列表首位且非当前，同手机规则）。验证（tv4k，
+    截图 tv-404/12-18）：7 源两行全可见 + 跨行焦点、清晰剧照上玻璃底可读、
+    胶囊字段对齐；单测 4 例 / `:ui-tv:lintDebug` 0 error / 装机 md5 一致。
+    观察项（范围外未动）：fnos 源条目标已看后资源胶囊进度仍「未看」
+    （按钮已「已观看」），疑 core fnos detail is_watched 与 item_sources
+    进度口径不同步，手机资源卡同口径，另案跟进。
+- **TV 详情页三块（2026-12-15）**：标记已看 / 播放源行 / 演职人员行三块
+    增强，语义对齐手机详情页、TV 只做遥控器形态（`TvDetailScreen.kt` 重写，
+    新增 `TvPersonWorks.kt` 作品覆盖层）。① 动作行播放 → 收藏 → 标记已看
+    三枚玻璃胶囊；标记已看乐观更新 + 失败回滚 + Toast（`repo.setWatched`，
+    同手机侧动作行口径）。② 播放源行 = 手机「资源」分栏同数据源
+    （`repo.itemSources`）：每源一枚可聚焦胶囊（源名 + 分辨率 + 「当前」标），
+    ←→ 换源、OK 用选中源起播，焦点环即选中指示；单源仍一行、单集 / 单季回空
+    不渲染；独立异步取不挡首屏。③ 演职人员行 `repo.people`（角色缺省取 job），
+    OK 取 `repo.personWorks`（桌面端 DetailPage 作品浮层同接口，`DvRepository`
+    补包装）进整屏覆盖层：空则 Toast 不进页；海报网格同搜索页语言、初始焦点
+    落首卡，OK 作品叠一层 `TvDetailActivity`、BACK 逐层退出（覆盖层开着时
+    BACK 先收覆盖层）。布局：hero 区维持旧版居中观感，新区块插其下、整列可滚。
+    验证（tv4k API 36 x86_64，截图 `tv-404/*.png`）：纯 keyevent 走通详情 →
+    源行左右两态 → 标记已看前后两态 → 重进详情「已观看」持久化 → 演职人员
+    （飞牛源《革命之路》萨姆·门德斯）跳作品列表再进作品详情；两源同题条目
+    （本地源 NFO 种子）核「2 个来源」与「当前」标。`:ui-tv:testDebugUnitTest`
+    （新增 `TvDetailTest` 钉标记已看文字 / 角色缺省口径）/ `:app-tv:assembleDebug`
+    / 双模块 `lintDebug` 全绿，装机 md5 一致。
 - **TV 交互四项（2026-12-15）**：① 遥控器设置键进应用内设置页——
    新文件 `TvKeys.kt` 纯函数路由（`tvNavKeyFor`：MENU→抽屉、175/176→设置页），
    MainActivity 的 window.callback 包装层单点消费（Compose 侧不再重复消费）；

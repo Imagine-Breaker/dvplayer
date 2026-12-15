@@ -530,6 +530,18 @@ class DvRepository(context: Context) {
             .getOrDefault(emptyList())
     }
 
+    /**
+     * 某个演职人员参与过的作品（详情页演职人员跳转的落点，core `hub_person_works`）。
+     * 与 [people] 同一条 hub 管线：person id 由 [people] 加过源前缀，直接回传即可
+     * 路由；hub 没加载或源不支持时回空列表，调用方不渲染作品列表。
+     */
+    suspend fun personWorks(personId: String): List<MediaItem> = withContext(Dispatchers.IO) {
+        val h = ensureHub() ?: return@withContext emptyList()
+        runCatching { h.personWorks(personId) }
+            .onFailure { Log.w("DvRepo", "personWorks($personId) 失败：${it.message}") }
+            .getOrDefault(emptyList())
+    }
+
     suspend fun mediaInfo(itemId: String): MediaInfo? = withContext(Dispatchers.IO) {
         val h = ensureHub() ?: return@withContext null
         runCatching { h.mediaInfo(itemId) }.getOrNull()

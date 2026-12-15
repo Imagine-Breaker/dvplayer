@@ -1,19 +1,32 @@
 package com.dvplayer.ui.tv
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -29,20 +43,31 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
+import com.dvplayer.core.ItemSource
 import com.dvplayer.core.MediaDetail
+import com.dvplayer.core.MediaItem
+import com.dvplayer.core.Person
 import com.dvplayer.design.DvGlyph
+import com.dvplayer.design.DvPalette
 import com.dvplayer.design.DvTheme
 import com.dvplayer.data.runCatchingNoCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * TV 详情页：整屏剧照铺底 + 左海报右文字 + 播放按钮。
+ * TV 详情页：整屏剧照铺底 + 左海报右文字 + 播放按钮，海报下方按数据追加
+ * 播放源行与演职人员行。
  *
  * 信息区层级对齐手机详情页 hero 文案区：类型徽标 / 标题 / 英文
  * 原名 / meta（含 ★ 评分）/ 类型行（点分隔）/ 简介 / 播放按钮；缺数据的行
@@ -55,16 +80,33 @@ import kotlinx.coroutines.launch
  * [com.dvplayer.data.DvRepository.detail] 管线；播放按钮把 playItemId
  * （剧集里是续播的那一集）交给播放页，续播点由播放页自己取。
  *
- * 收藏钮：播放钮右侧，心形两态（未收藏 / 已收藏），DPAD
- * 可聚焦、焦点环同播放钮口径；初始焦点仍落播放钮。切换走
- * [com.dvplayer.data.DvRepository.setFavorite]（与手机侧同一条管线），
- * 乐观更新、失败回滚并提示。
+ * 动作行三钮（手机详情页同语义）：播放 / 收藏 / 标记已看。收藏与标记已看
+ * 都是玻璃胶囊两态——收藏走 [com.dvplayer.data.DvRepository.setFavorite]，
+ * 标记已看走 [com.dvplayer.data.DvRepository.setWatched]（同一数据层，
+ * 服务端与本地记录都落核心）；均乐观更新、失败回滚并提示。已看态以强调色
+ * 图标 + 文字 + 更亮底区分未看态。
+ *
+ * 播放源行（手机详情页「资源」分栏同数据源 [com.dvplayer.data.DvRepository.itemSources]）：
+ * 列出同一部片在各源的条目，单源也显示一行、单集 / 单季核心回空不渲染；
+ * 每个源一枚可聚焦源卡，←→ 在源间移焦换源、OK 用该源条目起播，焦点环即
+ * 当前选中指示，打开条目所属源另带「当前」标。
+ *
+ * 演职人员行（手机详情页同数据源 [com.dvplayer.data.DvRepository.people]）：
+ * 头像 + 名字 + 角色横排，OK 取该演职人员的作品列表
+ * （[com.dvplayer.data.DvRepository.personWorks]）进 [TvPersonWorksOverlay]；
+ * 作品为空提示不进页。作品列表里 OK 某部作品交 [onOpenDetail] 开它的详情。
+ * 弹层开着时 BACK 先收弹层，再按详情页默认行为退出。
  */
 @Composable
-fun TvDetailScreen(itemId: String, onPlay: (String) -> Unit) {
+fun TvDetailScreen(
+    itemId: String,
+    onPlay: (String) -> Unit,
+    /** 演职人员作品列表选中某部作品的落点：打开该作品的详情。 */
+    onOpenDetail: (String) -> Unit,
+) {
     val repo = LocalDvRepo.current
     val palette = DvTheme.palette
-    // 收藏切换要发仓库请求、失败要 Toast。
+    // 收藏 / 标记已看切换要发仓库请求、失败要 Toast；演职人员作品异步取。
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var detail by remember(itemId) { mutableStateOf<MediaDetail?>(null) }
@@ -72,6 +114,17 @@ fun TvDetailScreen(itemId: String, onPlay: (String) -> Unit) {
     var failed by remember(itemId) { mutableStateOf(false) }
     // 收藏态：初始值跟着详情里的 isFavorite 走（同手机侧）。
     var favorite by remember(itemId) { mutableStateOf(false) }
+    // 已看态：初始值跟着详情里的 isWatched 走（同手机侧标记已看钮）。
+    var watched by remember(itemId) { mutableStateOf(false) }
+    // 播放源：手机详情页「资源」分栏同一条 itemSources 链路；不挡首屏，
+    // 空（单集 / 单季 / hub 未加载）就不渲染该行。
+    var sources by remember(itemId) { mutableStateOf<List<ItemSource>>(emptyList()) }
+    // 演职人员：源不支持时回空表，不渲染该行（同手机侧）。
+    var people by remember(itemId) { mutableStateOf<List<Person>>(emptyList()) }
+    // 演职人员作品弹层：选中的人 + 取回的作品；worksLoading 防重复进入。
+    var worksPerson by remember { mutableStateOf<Person?>(null) }
+    var works by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var worksLoading by remember { mutableStateOf(false) }
     LaunchedEffect(itemId) {
         loading = true
         failed = false
@@ -79,6 +132,7 @@ fun TvDetailScreen(itemId: String, onPlay: (String) -> Unit) {
             .onSuccess {
                 detail = it
                 favorite = it.isFavorite == true
+                watched = it.isWatched == true
                 loading = false
             }
             .onFailure {
@@ -86,12 +140,65 @@ fun TvDetailScreen(itemId: String, onPlay: (String) -> Unit) {
                 loading = false
             }
     }
-    Box(
+    // 播放源独立异步取，但不能「取一次就完」：建连是流式异步的，core 的
+    // 跨源搜索会跳过还没连上的源，取得太早会回空（hub 没建好）或部分
+    // （缺源），一次取到就定格。先确保建连、等连接结果全部落定再取；
+    // 仍空再退避重试两轮（瞬态失败）。等落定设超时兜底，不吊死在坏源上。
+    LaunchedEffect(itemId) {
+        if (!repo.ready && !repo.connecting) repo.connect()
+        withTimeoutOrNull(10_000) {
+            snapshotFlow {
+                !repo.connecting && repo.connections.keys.containsAll(repo.configs.map { it.id })
+            }.filter { it }.first()
+        }
+        var list = runCatching { repo.itemSources(itemId) }.getOrDefault(emptyList())
+        var retry = 0
+        while (list.isEmpty() && retry < 2) {
+            delay(500)
+            retry++
+            list = runCatching { repo.itemSources(itemId) }.getOrDefault(emptyList())
+        }
+        sources = list
+    }
+    // 演职人员跟详情走（详情 id 才是路由键），独立异步取。
+    val detailId = detail?.id
+    LaunchedEffect(detailId) {
+        people = if (detailId == null) {
+            emptyList()
+        } else {
+            repo.people(detailId)
+        }
+    }
+    // 作品弹层开着时 BACK 先收弹层（逐层退出），关着时不拦截、走默认退出。
+    BackHandler(enabled = worksPerson != null) { worksPerson = null }
+
+    fun openPersonWorks(person: Person) {
+        if (worksLoading) return
+        worksLoading = true
+        scope.launch {
+            val items = runCatchingNoCancellation { repo.personWorks(person.id) }
+                .getOrDefault(emptyList())
+            worksLoading = false
+            if (items.isEmpty()) {
+                // 源没给这个人的作品数据：提示不进页（桌面端作品浮层同口径）。
+                Toast.makeText(context, "没有找到 ${person.name} 的作品", Toast.LENGTH_SHORT).show()
+            } else {
+                works = items
+                worksPerson = person
+            }
+        }
+    }
+
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(palette.background),
     ) {
         val d = detail
+        // 首屏 hero 区下限：视口高减上下 padding（30dp ×2）。写法同 TvHome
+        // （constraints 像素值经 density 转 dp），首屏观感与旧版整屏居中一致。
+        val density = LocalDensity.current
+        val heroMinHeight = with(density) { constraints.maxHeight.toDp() - 60.dp }
         when {
             d == null && loading -> {
                 CenterHint("正在连接媒体源…", palette.muted)
@@ -122,44 +229,91 @@ fun TvDetailScreen(itemId: String, onPlay: (String) -> Unit) {
                             ),
                         ),
                 )
-                Box(
+                // 内容可滚动：首屏 hero 占满一屏高（与旧版居中观感一致），
+                // 播放源 / 演职人员行插在 hero 之下，内容超高时随焦点滚入。
+                Column(
                     Modifier
                         .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 44.dp, vertical = 30.dp),
-                    contentAlignment = Alignment.Center,
                 ) {
-                    Row {
-                        // 左海报：竖版完整露出（桌面端横幅同款约定，不裁切）。
-                        TvImage(
-                            path = d.posterPath ?: d.backdropPath,
-                            modifier = Modifier
-                                .width(168.dp)
-                                .height(252.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            widthPx = 480,
-                        )
-                        Spacer(Modifier.width(30.dp))
-                        DetailInfo(
-                            Modifier.weight(1f),
-                            d,
-                            favorite = favorite,
-                            onToggleFavorite = {
-                                // 乐观更新 + 失败回滚（与手机侧详情收藏钮同管线同口径）。
-                                val next = !favorite
-                                favorite = next
-                                scope.launch {
-                                    runCatchingNoCancellation { repo.setFavorite(d.id, next) }
-                                        .onFailure { err ->
-                                            favorite = !next
-                                            Toast.makeText(context, err.message ?: "收藏失败", Toast.LENGTH_SHORT).show()
-                                        }
-                                }
-                            },
-                            onPlay = onPlay,
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = heroMinHeight),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row {
+                            // 左海报：竖版完整露出（桌面端横幅同款约定，不裁切）。
+                            TvImage(
+                                path = d.posterPath ?: d.backdropPath,
+                                modifier = Modifier
+                                    .width(168.dp)
+                                    .height(252.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                widthPx = 480,
+                            )
+                            Spacer(Modifier.width(30.dp))
+                            DetailInfo(
+                                Modifier.weight(1f),
+                                d,
+                                favorite = favorite,
+                                onToggleFavorite = {
+                                    // 乐观更新 + 失败回滚（与手机侧详情收藏钮同管线同口径）。
+                                    val next = !favorite
+                                    favorite = next
+                                    scope.launch {
+                                        runCatchingNoCancellation { repo.setFavorite(d.id, next) }
+                                            .onFailure { err ->
+                                                favorite = !next
+                                                Toast.makeText(context, err.message ?: "收藏失败", Toast.LENGTH_SHORT).show()
+                                            }
+                                    }
+                                },
+                                watched = watched,
+                                onToggleWatched = {
+                                    // 乐观更新 + 失败回滚（与手机侧标记已看钮同管线同口径）。
+                                    val next = !watched
+                                    watched = next
+                                    scope.launch {
+                                        runCatchingNoCancellation { repo.setWatched(d.id, next) }
+                                            .onFailure { err ->
+                                                watched = !next
+                                                Toast.makeText(context, err.message ?: "操作失败", Toast.LENGTH_SHORT).show()
+                                            }
+                                    }
+                                },
+                                onPlay = onPlay,
+                            )
+                        }
+                    }
+                    if (sources.isNotEmpty()) {
+                        Spacer(Modifier.height(16.dp))
+                        TvSourceStrip(
+                            sources = sources,
+                            currentItemId = itemId,
+                            onPlaySource = { onPlay(it.itemId) },
                         )
                     }
+                    if (people.isNotEmpty()) {
+                        Spacer(Modifier.height(16.dp))
+                        TvCastStrip(people = people, onOpenPerson = ::openPersonWorks)
+                    }
+                    Spacer(Modifier.height(16.dp))
                 }
             }
+        }
+        // 演职人员作品弹层：整屏覆盖，BACK 收（上面 BackHandler）。
+        worksPerson?.let { person ->
+            TvPersonWorksOverlay(
+                person = person,
+                works = works,
+                onClose = { worksPerson = null },
+                onOpenItem = { id ->
+                    worksPerson = null
+                    onOpenDetail(id)
+                },
+            )
         }
     }
 }
@@ -186,6 +340,8 @@ private fun DetailInfo(
     d: MediaDetail,
     favorite: Boolean,
     onToggleFavorite: () -> Unit,
+    watched: Boolean,
+    onToggleWatched: () -> Unit,
     onPlay: (String) -> Unit,
 ) {
     val palette = DvTheme.palette
@@ -270,7 +426,7 @@ private fun DetailInfo(
                         android.util.Log.i("DvTvPlayback", "detail onPlay=${d.playItemId ?: d.id}")
                         onPlay(d.playItemId ?: d.id)
                     }
-                    .background(if (focused) palette.glassPill else palette.glass, shape)
+                    .tvGlassOverImage(palette, shape, if (focused) palette.glassPill else palette.glass)
                     .tvFocusRing(focused, shape)
                     .padding(horizontal = 30.dp, vertical = 11.dp),
             ) {
@@ -279,6 +435,9 @@ private fun DetailInfo(
             Spacer(Modifier.width(12.dp))
             // 收藏钮：播放钮右侧，DPAD 右移即达，不打乱原有焦点序。
             TvFavoriteButton(favorite = favorite, onClick = onToggleFavorite)
+            Spacer(Modifier.width(12.dp))
+            // 标记已看钮：收藏钮右侧（手机侧动作行同语义：标记 / 清除标记切换）。
+            TvWatchedButton(watched = watched, onClick = onToggleWatched)
         }
     }
 }
@@ -297,7 +456,7 @@ private fun TvFavoriteButton(favorite: Boolean, onClick: () -> Unit) {
         Modifier
             .onFocusChanged { focused = it.isFocused }
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .background(if (focused) palette.glassPill else palette.glass, shape)
+            .tvGlassOverImage(palette, shape, if (focused) palette.glassPill else palette.glass)
             .tvFocusRing(focused, shape)
             .padding(horizontal = 18.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -316,6 +475,290 @@ private fun TvFavoriteButton(favorite: Boolean, onClick: () -> Unit) {
         )
     }
 }
+
+/**
+ * 标记已看钮：勾圆两态 + 文字（手机侧详情动作行同口径：未看「标记已看」，
+ * 已看「已观看」）；已看态强调色图标 + 文字 + 更亮玻璃底，未看态常规色，
+ * 两态一眼可分。焦点环 2dp 主色，同播放 / 收藏钮语言。
+ */
+@Composable
+private fun TvWatchedButton(watched: Boolean, onClick: () -> Unit) {
+    val palette = DvTheme.palette
+    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        Modifier
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .tvGlassOverImage(palette, shape, if (watched) palette.glassPill else palette.glass)
+            .tvFocusRing(focused, shape)
+            .padding(horizontal = 18.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DvGlyph(
+            DvGlyph.CheckCircle,
+            tint = if (watched) palette.accent else palette.text,
+            sizeDp = 15,
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            detailWatchedLabel(watched),
+            color = if (watched) palette.accent else palette.text,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+/** 标记已看钮文字（纯逻辑）：与手机侧动作行同口径。 */
+internal fun detailWatchedLabel(watched: Boolean): String =
+    if (watched) "已观看" else "标记已看"
+
+/**
+ * 播放源行：标题 + 源卡排。数据同手机详情页「资源」分栏
+ * （itemSources：同一部片在各源的条目；单源一行、单集 / 单季回空不渲染）。
+ * 源卡用 FlowRow 换行排：源多时折到下一行，一枚不落地全可见（横排 LazyRow
+ * 源多时尾部裁切、一眼看不全，已废）。卡逐枚可聚焦，焦点序即阅读顺序
+ * （左→右、上→下），DPAD 方向键跨行移焦自然；OK 用该源条目起播；焦点环是
+ * 当前选中指示，打开条目所属源另带「当前」标。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TvSourceStrip(
+    sources: List<ItemSource>,
+    currentItemId: String,
+    onPlaySource: (ItemSource) -> Unit,
+) {
+    val palette = DvTheme.palette
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "播放源",
+                color = palette.text,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "${sources.size} 个来源",
+                color = palette.faint,
+                fontSize = 12.sp,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            sources.forEachIndexed { index, src ->
+                TvSourceCard(
+                    source = src,
+                    current = src.itemId == currentItemId,
+                    // 推荐标同手机侧规则：列表首位且非当前（core 排序已把
+                    // 看过 / 高分辨率的排前，首位即最优选）。
+                    best = index == 0,
+                    onClick = { onPlaySource(src) },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 源卡：长方形圆角（全圆胶囊改矩形，圆角收敛 10dp，照设置页行 / 玻璃胶囊的
+ * 矩形语言），两行布局对齐手机侧 SourceCard——上行源名 + 当前 / 推荐标
+ * （名左、标右），下行分辨率 chip + 进度（看过 x% / 未看）（分辨率左、进度右）；
+ * 字段集不变、不自己发明字段（推荐 = 列表首位且非当前，同手机侧规则）。
+ * 玻璃底见 [tvGlassOverImage]（剧照上提底色），焦点环 2dp 主色，当前源即使
+ * 未聚焦也带「当前」标与略亮底。焦点放大用 [tvFocusScale]；FlowRow 换行与
+ * 焦点序在外层 [TvSourceStrip]，这里不动。
+ */
+@Composable
+private fun TvSourceCard(
+    source: ItemSource,
+    current: Boolean,
+    best: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = DvTheme.palette
+    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(10.dp)
+    val active = focused || current
+    Column(
+        Modifier
+            .tvFocusScale(focused)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .tvGlassOverImage(palette, shape, if (active) palette.glassPill else palette.glass)
+            .tvFocusRing(focused, shape)
+            // 定宽：行内两端摆放（名左 / 标右、分辨率左 / 进度右）要有确定
+            // 宽度才拉得开，窄内容不随字缩。
+            .width(208.dp)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                source.sourceName,
+                color = if (active) palette.text else palette.subtle,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (current || best) {
+                Spacer(Modifier.width(10.dp))
+                // 当前 / 推荐标：同手机 SourceTag 形态（小圆角填充 + 文字），名右。
+                Text(
+                    if (current) "当前" else "推荐",
+                    color = if (current) palette.accentInk else palette.muted,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(
+                            if (current) palette.accentSoft else Color.White.copy(alpha = 0.12f),
+                        )
+                        .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                )
+            }
+        }
+        Row(
+            Modifier.padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val res = source.resolution?.takeIf { it.isNotBlank() }
+            if (res != null) {
+                // 分辨率 chip：同手机 SourceCard 形态（小圆角 + 淡白底），靠左。
+                Text(
+                    res,
+                    color = palette.subtle,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                sourceProgressLabel(source.progress),
+                color = palette.faint,
+                fontSize = 11.sp,
+            )
+        }
+    }
+}
+
+/**
+ * 剧照上的玻璃底：玻璃下再垫一层页面底色压暗。手机详情页低 alpha 玻璃
+ * 读得住是因为场恒暗；TV 详情首屏是清晰剧照，纯玻璃会透成隐形、文字发虚。
+ * 底色保可读，玻璃层 / 焦点环 / 放大语言保留。
+ */
+private fun Modifier.tvGlassOverImage(
+    palette: DvPalette,
+    shape: RoundedCornerShape,
+    fill: Color,
+): Modifier = this
+    .background(palette.background.copy(alpha = 0.82f), shape)
+    .background(fill, shape)
+
+/** 源进度文字（纯逻辑）：同手机侧 SourceCard 口径——看过给百分比、否则未看。 */
+internal fun sourceProgressLabel(progress: Double): String =
+    if (progress > 0.01) "看过 ${(progress * 100).toInt()}%" else "未看"
+
+/**
+ * 演职人员行：标题 + 头像卡横排。数据同手机详情页「演职人员」分栏
+ * （repo.people：源不支持时回空表不渲染）。卡片 OK 取该人的作品列表
+ * 进 [TvPersonWorksOverlay]。
+ */
+@Composable
+private fun TvCastStrip(
+    people: List<Person>,
+    onOpenPerson: (Person) -> Unit,
+) {
+    val palette = DvTheme.palette
+    Column {
+        Text(
+            "演职人员",
+            color = palette.text,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(10.dp))
+        // contentPadding 给焦点放大留溢出位：LazyRow 会裁掉视口外的绘制，
+        // 边缘卡放大后左右 / 上下探出视口会被切角。
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+        ) {
+            // 同一人可能同时在演员 / 导演各来一条，只用 id 当 key 会撞，
+            // 带序号（手机侧演职人员行同口径）。
+            itemsIndexed(people, key = { index, person -> "$index-${person.id}" }) { _, person ->
+                TvCastCard(person = person, onClick = { onOpenPerson(person) })
+            }
+        }
+    }
+}
+
+/**
+ * 演职人员卡：竖版头像（2:3）+ 名字 + 角色（手机侧 CastCard 同数据口径，
+ * 角色缺省取 role 再取 job）；无头像露卡片底色。焦点放大用
+ * [tvFocusScale] + 焦点环 2dp 主色（同首页行卡语言）。
+ */
+@Composable
+private fun TvCastCard(person: Person, onClick: () -> Unit) {
+    val palette = DvTheme.palette
+    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(10.dp)
+    Column(
+        Modifier
+            .width(88.dp)
+            .tvFocusScale(focused)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .tvFocusRing(focused, shape),
+        ) {
+            TvImage(
+                path = person.imagePath,
+                modifier = Modifier.fillMaxSize(),
+                shape = shape,
+                widthPx = 176,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            person.name,
+            color = palette.subtle,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val role = personRoleLabel(person)
+        if (role != null) {
+            Spacer(Modifier.height(1.dp))
+            Text(
+                role,
+                color = palette.faint,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** 演职人员卡角色文字（纯逻辑）：role 缺省取 job（手机侧 CastCard 同口径）。 */
+internal fun personRoleLabel(person: Person): String? =
+    person.role?.takeIf { it.isNotBlank() } ?: person.job?.takeIf { it.isNotBlank() }
 
 /** 元信息一行：评分 · 年份 · 时长 · 分辨率 · HDR · 季集 · 状态，缺哪项跳哪项。 */
 private fun detailMeta(d: MediaDetail): String = listOfNotNull(
