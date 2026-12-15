@@ -59,12 +59,6 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// 首页当前聚焦横幅的图：导航栏玻璃「透出 Hero」用的同源镜像层读它。
-    @Published var railArtwork: String?
-
-    /// 首页 Hero 提取出的氛围主色（v3 §6.9）：外壳整页渐变底读它。
-    @Published var heroTint: AmbientTint.Colors?
-
     /// 首页刷新按钮的计数：+1 让首页重排行（换随机盐）并重拉。
     @Published var homeRefreshSerial = 0
 
@@ -938,4 +932,19 @@ final class AppState: ObservableObject {
             await MainActor.run { self?.toast = nil }
         }
     }
+}
+
+/// 首页 Hero 轮播的高频状态：从 `AppState` 拆出来的窄观察者。
+///
+/// 轮播每 8 秒换帧要重写这两个字段。放在 `AppState` 里时，它的全部
+/// 观察者（首页所有卡片等）都会跟着重估一遍；拆出来之后只有显式订阅
+/// 它的视图（侧栏镜像层、整页渐变底、首页内容底色）响应换帧。
+/// 由 `ShellView` 持有并注入，生命周期与外壳一致。
+@MainActor
+final class HeroAmbientState: ObservableObject {
+    /// 首页当前聚焦横幅的图：导航栏玻璃「透出 Hero」用的同源镜像层读它。
+    @Published var railArtwork: String?
+
+    /// 首页 Hero 提取出的氛围主色（v3 §6.9）：外壳整页渐变底 + 首页内容底色读它。
+    @Published var heroTint: AmbientTint.Colors?
 }

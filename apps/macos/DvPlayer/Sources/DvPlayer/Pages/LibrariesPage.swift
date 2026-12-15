@@ -85,8 +85,36 @@ private struct ScrollFade<Content: View>: View {
     }
 }
 
+/// 盖住横幅的那层底：页面底色 + 整页氛围渐变（和 ShellView 同一份），
+/// 滚上来时像一张压上去的卡，同时不丢 v3 的「颜色跟着画面走」。
+/// 独立子视图、自己观察 heroAmbient：轮播换帧只重估这一薄层，
+/// 不把整页和全部卡片拖着一起重估。
+private struct ContentBackdrop: View {
+    @EnvironmentObject private var heroAmbient: HeroAmbientState
+
+    var body: some View {
+        ZStack {
+            Theme.bg
+            AmbientTint.pageGradient(heroAmbient.heroTint)
+                .animation(.easeInOut(duration: 0.6), value: heroAmbient.heroTint)
+        }
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18,
+                                          style: .continuous))
+        .ignoresSafeArea(edges: .bottom)
+    }
+}
+
 struct LibrariesPage: View {
     @EnvironmentObject private var state: AppState
+    /// Hero 轮播氛围状态（ShellView 构造注入）：换帧时写入。
+    /// 持普通引用、不注册观察：页面 body 不读它，轮播换帧就不会把本页
+    /// 和全部卡片拖着一起重估；内容底色由独立子视图 ContentBackdrop 观察。
+    let heroAmbient: HeroAmbientState
+
+    /// heroAmbient 是普通引用（不注册观察），写 heroTint 时手搓 Binding。
+    private var heroTintBinding: Binding<AmbientTint.Colors?> {
+        Binding(get: { heroAmbient.heroTint }, set: { heroAmbient.heroTint = $0 })
+    }
 
     @State private var sections: [LibrarySection] = []
     /// 「我的媒体」的库卡清单。自检 `DVPLAYER_MY_MEDIA=1` 直接打开。
@@ -278,16 +306,16 @@ struct LibrariesPage: View {
         // 截图巡检：`DVPLAYER_HERO_NEXT=N` 自动点 N 次「下一张」，验证翻页连续。
         .task { await debugStepHero() }
         .onAppear {
-            state.railArtwork = currentArt
-            AmbientTint.apply(currentArt, to: $state.heroTint)
+            heroAmbient.railArtwork = currentArt
+            AmbientTint.apply(currentArt, to: heroTintBinding)
         }
         .onChange(of: currentArt) { art in
-            state.railArtwork = art
-            AmbientTint.apply(art, to: $state.heroTint)
+            heroAmbient.railArtwork = art
+            AmbientTint.apply(art, to: heroTintBinding)
         }
         .onDisappear {
-            state.railArtwork = nil
-            AmbientTint.apply(nil, to: $state.heroTint)
+            heroAmbient.railArtwork = nil
+            AmbientTint.apply(nil, to: heroTintBinding)
         }
     }
 
@@ -342,7 +370,7 @@ struct LibrariesPage: View {
                     .padding(.bottom, 48)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     // 盖住横幅的那一层：页面底色（和 ShellView 的一致）。
-                    .background(contentBackdrop)
+                    .background(ContentBackdrop())
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -446,19 +474,6 @@ struct LibrariesPage: View {
     /// 横幅高度 ≈ 视口 58%，夹在 360–560（参考图：hero 占窗口高度一半以上）。
     private func heroHeight(_ viewport: CGFloat) -> CGFloat {
         min(560, max(360, viewport * 0.58))
-    }
-
-    /// 盖住横幅的那层底：页面底色 + 整页氛围渐变（和 ShellView 同一份），
-    /// 滚上来时像一张压上去的卡，同时不丢 v3 的「颜色跟着画面走」。
-    private var contentBackdrop: some View {
-        ZStack {
-            Theme.bg
-            AmbientTint.pageGradient(state.heroTint)
-                .animation(.easeInOut(duration: 0.6), value: state.heroTint)
-        }
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18,
-                                          style: .continuous))
-        .ignoresSafeArea(edges: .bottom)
     }
 
     /// 源已连上、核心就绪，但这一轮的库列表还没读回来（`refresh()` 尚未结束）。

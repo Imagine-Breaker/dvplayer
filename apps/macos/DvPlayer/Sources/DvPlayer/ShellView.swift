@@ -8,18 +8,21 @@ import DvCore
 /// 布局：内容（首页聚焦横幅、详情页大图）铺满整个窗口一直延伸到最左边；
 /// 导航收起时左上角只剩一颗玻璃胶囊（窗口按钮 + ☰），悬停 400ms 预览展开、
 /// ⌘B / ☰ 常驻展开——展开是**推挤**：正文左缘被 224px 面板推开（navSpring）。
-/// 导航栏「透出 Hero」靠首页写进 `AppState.railArtwork` 的同源镜像层 +
+/// 导航栏「透出 Hero」靠首页写进 `HeroAmbientState.railArtwork` 的同源镜像层 +
 /// 窗口内模糊（`VisualEffectBackdrop`），颜色跟着画面走。
 struct ShellView: View {
     @EnvironmentObject private var state: AppState
+    /// Hero 轮播的高频状态（侧栏镜像图 / 氛围主色）：拆出 AppState 的窄观察者，
+    /// 换帧只惊动订阅它的几个视图，不再波及全部卡片。
+    @StateObject private var heroAmbient = HeroAmbientState()
 
     var body: some View {
         ZStack(alignment: .leading) {
             ZStack(alignment: .bottom) {
                 Theme.bg
                 // v3 整页氛围底：Hero 提取的主色从上往下渐隐，切帧时缓慢过渡。
-                AmbientTint.pageGradient(state.heroTint)
-                    .animation(.easeInOut(duration: 0.6), value: state.heroTint)
+                AmbientTint.pageGradient(heroAmbient.heroTint)
+                    .animation(.easeInOut(duration: 0.6), value: heroAmbient.heroTint)
                     .allowsHitTesting(false)
                 VStack(spacing: 0) {
                     // 顶栏是浮层：正文先让出它的高度（详情页没有顶栏，满高）。
@@ -49,6 +52,9 @@ struct ShellView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
+        // Hero 氛围状态注入：侧栏 RailView 与各页面（LibrariesPage 的内容底色 /
+        // 轮播写入）都从环境取同一个实例；ShellView 自身 body 直接读持有的实例。
+        .environmentObject(heroAmbient)
         .background(Theme.bg)
         .ignoresSafeArea(.container, edges: .top)
         // 导航展开 / 收起时，正文左缘、顶栏都走同一条 spring 推挤（§6.10）。
@@ -138,7 +144,7 @@ struct ShellView: View {
     private var pageContent: some View {
         switch state.page {
         case .home:
-            LibrariesPage()
+            LibrariesPage(heroAmbient: heroAmbient)
         case .sources:
             SourcesPage()
         case .daily:
@@ -164,6 +170,8 @@ struct ShellView: View {
 /// 正文左缘跟着 Theme.navSpring 被推开。
 private struct RailView: View {
     @EnvironmentObject private var state: AppState
+    /// Hero 轮播氛围状态（ShellView 注入）：侧栏镜像图读 `railArtwork`。
+    @EnvironmentObject private var heroAmbient: HeroAmbientState
 
     private var open: Bool { state.railOpen }
 
@@ -256,7 +264,7 @@ private struct RailView: View {
             // background 闭包默认不裁剪，溢出段会把**没模糊的原图**直接盖在
             // 正文上——区块标题左半被压暗，看着像一层的半透明双影。
             ZStack {
-                if let art = state.railArtwork {
+                if let art = heroAmbient.railArtwork {
                     PosterImage(path: art, title: "")
                         .frame(width: Theme.railExpandedWidth + 120)
                         .offset(x: -40)
@@ -280,7 +288,7 @@ private struct RailView: View {
                 .fill(Theme.glassStroke)
                 .frame(width: 1)
         }
-        .animation(.easeInOut(duration: 0.6), value: state.railArtwork)
+        .animation(.easeInOut(duration: 0.6), value: heroAmbient.railArtwork)
     }
 
     /// 收起态左上角：一颗玻璃胶囊 = 三个窗口按钮 + ☰。收起不是留一条
@@ -724,9 +732,20 @@ private struct TopBar: View {
 }
 
 /// 顶栏全局搜索：敲字即切到搜索页；词存 `AppState.searchText`，两端口径一致。
+///
+/// 输入先进本地缓冲，停敲 200ms 防抖后才写 `AppState`：逐键直写全局状态
+/// 会让它的全部观察者（首页所有卡片等）跟着重估。搜索页自己还有一层
+/// 300ms 搜索防抖（不动），两层叠加后出结果约 500ms。
 private struct GlobalSearchField: View {
     @EnvironmentObject private var state: AppState
     @FocusState private var focused: Bool
+
+    /// 输入缓冲：打字只改这里，不碰 AppState。
+    @State private var text = ""
+    /// 防抖任务：每次敲字取消上一条，停敲 200ms 才写回 AppState。
+    @State private var commitTask: Task<Void, Never>?
+    /// 首次出现是否已用 `state.searchText` 初始化过（切页回来保留词，只认一次）。
+    @State private var initialized = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -734,15 +753,24 @@ private struct GlobalSearchField: View {
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.faint)
 
-            TextField("搜索片名、剧名或关键词", text: $state.searchText)
+            TextField("搜索片名、剧名或关键词", text: $text)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused($focused)
                 .frame(width: 200)
-                .onSubmit { state.page = .search }
+                .onSubmit {
+                    // 回车不等防抖：先把词写进 AppState 再切页。
+                    flush()
+                    state.page = .search
+                }
 
-            if !state.searchText.isEmpty {
+            // 显隐读缓冲：清除即时响应，不等防抖写回。
+            if !text.isEmpty {
                 Button {
+                    // 清除：缓冲与 AppState 同清，在途防抖作废。
+                    commitTask?.cancel()
+                    commitTask = nil
+                    text = ""
                     state.searchText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -757,10 +785,48 @@ private struct GlobalSearchField: View {
         .background(Theme.glassPanel, in: Capsule())
         .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
         // 一边打字一边落到搜索页：别让人敲完还得点一下。
-        .onChange(of: state.searchText) { text in
-            if !text.trimmingCharacters(in: .whitespaces).isEmpty, state.page != .search {
+        // 仍监听 `state.searchText`：防抖写回后照常触发，只是晚一个防抖周期。
+        .onChange(of: state.searchText) { committed in
+            if !committed.trimmingCharacters(in: .whitespaces).isEmpty, state.page != .search {
                 state.page = .search
             }
+        }
+        // 搜索页（最近搜索等）直接改词时把缓冲同步回来；
+        // 自己防抖写回的值与缓冲相同，不会在这里绕回。
+        .onChange(of: state.searchText) { newValue in
+            if newValue != text {
+                text = newValue
+            }
+        }
+        // 输入缓冲防抖：停敲 200ms 才写 AppState（口径同搜索页的搜索防抖）。
+        .onChange(of: text) { newValue in
+            commitTask?.cancel()
+            commitTask = Task {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard !Task.isCancelled else { return }
+                if state.searchText != newValue {
+                    state.searchText = newValue
+                }
+            }
+        }
+        .onAppear {
+            // 首次出现接上当前词：会话内切页续搜保留；之后不再覆盖缓冲。
+            guard !initialized else { return }
+            initialized = true
+            text = state.searchText
+        }
+        .onDisappear {
+            // 切页 / 开详情时把没等到防抖的最后一段输入也写进去。
+            flush()
+        }
+    }
+
+    /// 取消防抖，把当前缓冲立即写进 AppState。
+    private func flush() {
+        commitTask?.cancel()
+        commitTask = nil
+        if state.searchText != text {
+            state.searchText = text
         }
     }
 }
