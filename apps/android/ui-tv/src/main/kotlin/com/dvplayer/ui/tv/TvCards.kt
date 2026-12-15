@@ -56,7 +56,7 @@ fun TvPosterCard(
     var focused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(10.dp)
-    Column(modifier) {
+    Column(modifier.tvFocusScale(focused)) {
         Box(
             Modifier
                 .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
@@ -137,6 +137,8 @@ fun TvRowCard(card: HomeCard, onOpenItem: (HomeCard) -> Unit) {
             // 定宽：标题再长也在卡宽内省略，不把整行撑开。
             .width(width)
             .onFocusChanged { focused = it.isFocused }
+            // 焦点态放大 + 动画（放大为主、环保留）：只改绘制不占布局。
+            .tvFocusScale(focused)
             // OK 的落点由调用方路由（续播行 → 播放页，其余 → 详情页）。
             .clickable(interactionSource = interactionSource, indication = null) {
                 onOpenItem(card)

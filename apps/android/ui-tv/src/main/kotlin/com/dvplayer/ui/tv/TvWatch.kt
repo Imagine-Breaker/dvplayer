@@ -207,7 +207,7 @@ private fun TvRecordCard(record: PlayRecord, onPlay: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(10.dp)
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().tvFocusScale(focused)) {
         Box(
             Modifier
                 .fillMaxWidth()

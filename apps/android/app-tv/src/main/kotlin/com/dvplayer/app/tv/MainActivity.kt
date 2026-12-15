@@ -10,30 +10,36 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.dvplayer.core.DvClientInfo
 import com.dvplayer.ui.tv.TvApp
 import com.dvplayer.ui.tv.TvKeyHook
+import com.dvplayer.ui.tv.TvNavKey
+import com.dvplayer.ui.tv.tvNavKeyFor
 
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 菜单 / 设置键根拦截：遥控器菜单键按下应开应用侧边抽屉。包一层
-        // window.callback（见 [wrapWindowKeys]，平台键事件链经 Window.Callback
-        // 进 Activity）是应用侧最上游：Compose onPreviewKeyEvent 之前先过这里。
-        // MENU / SETTINGS 交给 [TvKeyHook] 开合抽屉并消费。
+        // 菜单 / 设置键根拦截：菜单键开合应用侧边抽屉，设置键进应用内设置页
+        //（路由口径见 ui-tv 的 [tvNavKeyFor]）。包一层 window.callback（见
+        // [wrapWindowKeys]，平台键事件链经 Window.Callback 进 Activity）是应用侧
+        // 最上游：Compose onPreviewKeyEvent 之前先过这里；消费只发生在这层，
+        // Compose 侧不再重复消费同一键。
         //
-        // 平台限制实测（2026-12-14，API 36 ATV 模拟器）：KEYCODE_SETTINGS(176)
-        // 在系统层被 com.android.tv.settings 抢走（ActivityTaskManager START
-        // act=android.settings.SETTINGS from uid 1000），键根本到不了本 Activity，
-        // 应用侧无法拦截；KEYCODE_MENU(82) 能到达，由此键开合抽屉。171 也能到达
-        // 但系统语义是帮助键，不挂抽屉。
+        // 设置键码实测（2026-12-15，API 36 ATV 模拟器）：当前 compileSdk 的
+        // KEYCODE_SETTINGS 常量为 176，部分平台文档 / 遥控器固件按 175 上报，
+        // 两个码都拦；其中 176 在个别系统镜像上会被系统策略在派发前抢去拉起
+        // 系统设置（键到不了本 Activity，应用侧无从消费），175 则能到达本层。
+        // KEYCODE_MENU(82) 能到达，由此键开合抽屉。
         wrapWindowKeys { event ->
-            val isNavKey =
-                event.keyCode == KeyEvent.KEYCODE_MENU ||
-                    event.keyCode == KeyEvent.KEYCODE_SETTINGS
-            if (event.action == KeyEvent.ACTION_DOWN && isNavKey) {
-                TvKeyHook.onNavKey?.invoke()
-                true
-            } else {
-                false
+            if (event.action != KeyEvent.ACTION_DOWN) return@wrapWindowKeys false
+            when (tvNavKeyFor(event.keyCode)) {
+                TvNavKey.Drawer -> {
+                    TvKeyHook.onMenuKey?.invoke()
+                    true
+                }
+                TvNavKey.SettingsPage -> {
+                    TvKeyHook.onSettingsKey?.invoke()
+                    true
+                }
+                null -> false
             }
         }
         // Emby / Jellyfin 认证头要带设备名和应用版本：建源之前注入。

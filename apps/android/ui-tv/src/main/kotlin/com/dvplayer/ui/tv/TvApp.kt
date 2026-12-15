@@ -41,9 +41,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -67,14 +69,8 @@ import com.dvplayer.design.R
 /** 侧边抽屉的导航项，镜像手机端五个页签（docs/M2-ANDROID.md §10）。 */
 private val TvTabs = listOf("首页", "观看", "发现", "搜索", "设置")
 
-/**
- * 遥控器菜单 / 设置键根拦截 hook：MainActivity.dispatchKeyEvent 在 Activity 层
- * 调它开合抽屉（遥控器菜单 / 设置键应开应用侧边抽屉）。ui-tv 不依赖 app 模块，
- * 方向反过来由 app 侧引用本对象。
- */
-object TvKeyHook {
-    var onNavKey: (() -> Unit)? = null
-}
+/** 抽屉 / 路由用的设置页页签下标（与 [TvTabs] 对齐）。 */
+private const val TvTabSettings = 4
 
 /** 左右安全边：真机看 48dp 偏宽，收到 32dp（仍留 overscan 余量）。 */
 internal val TvSafeEdge = 32.dp
@@ -82,11 +78,11 @@ internal val TvSafeEdge = 32.dp
 /**
  * TV 端入口：侧边导航抽屉 + 五个页面（导航改遥控器菜单键弹出抽屉，无常驻顶栏）。
  *
- * 顶栏（含 logo / 页签 / 源入口）撤掉：导航改为按遥控器的菜单 / 设置键从
- * 侧边弹出抽屉；首页左上角一枚「当前源」胶囊，OK 打开源管理覆盖层（含
- * 切源）；没有源时首页显示添加源引导，不留空白首页。仅深色：TV 暗环境
- * 观看，不跟手机双档外观（见概念稿与 UI-DESIGN §5）。焦点环 2dp 主色、
- * 永不隐藏。
+ * 顶栏（含 logo / 页签 / 源入口）撤掉：导航改为按遥控器的菜单键从侧边弹出
+ * 抽屉；遥控器设置键进应用内设置页（路由口径见 [tvNavKeyFor]）。首页左上角
+ * 一枚「当前源」胶囊，OK 直接跳设置页的媒体源区块（源管理不再做弹出层）；
+ * 没有源时首页显示添加源引导，不留空白首页。仅深色：TV 暗环境观看，不跟
+ * 手机双档外观（见概念稿与 UI-DESIGN §5）。焦点环 2dp 主色、永不隐藏。
  *
  * 偏好实例与手机侧同源（[:data] 的 [SearchPrefs] / [PlaybackPrefs] /
  * [AppearancePrefs]）：主题色喂给 [DvTheme]，设置页改了整棵界面立刻跟着换。
@@ -96,7 +92,7 @@ fun TvApp(onOpenDetail: (String) -> Unit, onPlayItem: (String) -> Unit) {
     val context = LocalContext.current
     // 挂到 holder 上：播放页 Activity 共用同一个仓库（和手机侧 PhoneApp 同款）。
     val repo = remember { DvRepository(context).also { DvRepoHolder.repo = it } }
-    // 当前源（手动切源）：空 = 全部源聚合；源列表页切换后首页跟着重拉。
+    // 当前源（手动切源）：空 = 全部源聚合；设置页媒体源区块切换后首页跟着重拉。
     val sourcePrefs = remember { TvSourcePrefs(context) }
     // 首页聚合 feed：当前源非空时只聚合它（手机侧不构造 HomeFeed，零影响）。
     val feed = remember { HomeFeed(repo) { sourcePrefs.activeSourceId.ifBlank { null } } }
@@ -146,48 +142,42 @@ private fun TvRoot(
     val repo = LocalDvRepo.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
-    var sourcesOpen by rememberSaveable { mutableStateOf(false) }
+    // 设置页入口计数：递增即触发设置页把焦点送进媒体源区块。
+    var sourceFocusTick by rememberSaveable { mutableIntStateOf(0) }
     // 首页左上角源胶囊的焦点请求器（胶囊仍可聚焦，UP 可回）。
     val chipFocus = remember { FocusRequester() }
     // 播放按钮焦点请求器：进首页初始焦点落它（信息区第一个可交互元素；
     // 环不能干等顶部胶囊）。
     val heroPlayFocus = remember { FocusRequester() }
-    // 源管理覆盖层首焦点请求器：开覆盖层焦点要进去，不能留在被压住的首页。
-    val overlayFocus = remember { FocusRequester() }
-    // 设置 / 菜单键根拦截 hook 挂接（Activity dispatchKeyEvent 用）。
-    DisposableEffect(Unit) {
-        TvKeyHook.onNavKey = { drawerOpen = !drawerOpen }
-        onDispose { TvKeyHook.onNavKey = null }
+    // 设置页统一入口（设置键 / 首页源胶囊 / 抽屉「源管理」/ 无源引导）：
+    // 跳设置 tab 并把环送进媒体源区块首行「当前源」（页面顶部第一区块）。
+    // 每次进入都要送焦点，用计数而不是布尔，避免重复进入不触发。
+    val openSettingsPage: () -> Unit = {
+        drawerOpen = false
+        tab = TvTabSettings
+        sourceFocusTick++
     }
-    // 覆盖层弹出时焦点落首张源卡。
-    androidx.compose.runtime.LaunchedEffect(sourcesOpen) {
-        if (sourcesOpen) runCatching { overlayFocus.requestFocus() }
+    // 菜单 / 设置键根拦截 hook 挂接（Activity window.callback 包装层用，
+    // 键码路由口径见 [tvNavKeyFor]）。
+    DisposableEffect(Unit) {
+        TvKeyHook.onMenuKey = { drawerOpen = !drawerOpen }
+        TvKeyHook.onSettingsKey = openSettingsPage
+        onDispose {
+            TvKeyHook.onMenuKey = null
+            TvKeyHook.onSettingsKey = null
+        }
     }
     // BACK 语义（对齐手机侧 PhoneApp，叠一层抽屉优先级）：侧边抽屉开着先收抽屉；
-    // 源管理覆盖层开着先收它；非首页的 tab 再回首页。
-    // 用 enabled 互斥保证同一时刻只有一个 handler 生效；页内弹层（搜索键盘 /
-    // 设置弹层 / 源管理自带的切源弹层）自己的 BackHandler 组合得更晚、先命中，
-    // BACK 永远先收页内弹层。
+    // 非首页的 tab 再回首页。用 enabled 互斥保证同一时刻只有一个 handler 生效；
+    // 页内弹层（搜索键盘 / 设置弹层 / 源管理弹层组）自己的 BackHandler 组合得
+    // 更晚、先命中，BACK 永远先收页内弹层。
     BackHandler(enabled = drawerOpen) { drawerOpen = false }
-    BackHandler(enabled = !drawerOpen && sourcesOpen) { sourcesOpen = false }
-    BackHandler(enabled = !drawerOpen && !sourcesOpen && tab != 0) { tab = 0 }
-    // 遥控器菜单 / 设置键：开合侧边导航抽屉（顶栏撤掉后的唯一导航入口）。
+    BackHandler(enabled = !drawerOpen && tab != 0) { tab = 0 }
+    val focusManager = LocalFocusManager.current
     Box(
         Modifier
             .fillMaxSize()
-            .background(palette.background)
-            .onPreviewKeyEvent { event ->
-                val native = event.nativeKeyEvent
-                val isMenuOrSettings =
-                    native.keyCode == android.view.KeyEvent.KEYCODE_MENU ||
-                        native.keyCode == android.view.KeyEvent.KEYCODE_SETTINGS
-                if (native.action == android.view.KeyEvent.ACTION_DOWN && isMenuOrSettings) {
-                    drawerOpen = !drawerOpen
-                    true
-                } else {
-                    false
-                }
-            },
+            .background(palette.background),
     ) {
         if (tab == 0) {
             // 首页：内容全屏铺满（Hero 从视口顶开始，没有顶栏让位）。
@@ -195,7 +185,7 @@ private fun TvRoot(
                 feed = feed,
                 onOpenDetail = onOpenDetail,
                 onPlayItem = onPlayItem,
-                onAddSource = { sourcesOpen = true },
+                onAddSource = openSettingsPage,
                 heroPlayFocus = heroPlayFocus,
             )
         } else {
@@ -213,20 +203,41 @@ private fun TvRoot(
                         playback = playback,
                         appearance = appearance,
                         discoverPrefs = discoverPrefs,
+                        sourcePrefs = sourcePrefs,
+                        sourceFocusTick = sourceFocusTick,
                     )
                 }
             }
         }
-        // 首页左上角「当前源」胶囊：OK 打开源管理覆盖层（含切源 / 添加源；
-        // 源显示在左上角可点切换，右侧源入口随顶栏撤掉）。
-        // 覆盖层开着时隐藏：否则胶囊与覆盖层「源」标题叠在一起。
-        if (tab == 0 && !sourcesOpen) {
+        // 首页左上角「当前源」胶囊：OK 跳设置页的媒体源区块（源管理入口，
+        // 弹出层观感已撤）。
+        //
+        // DOWN 显式路由：胶囊是内容之上的覆盖兄弟节点，焦点搜索从胶囊往下
+        // 落不进内容子树（实测 UP 到胶囊后 DOWN 按不动，master 同样卡死），
+        // 这里补一条确定性下路：moveFocus 几何下搜（无内容时落无源引导），
+        // 落空再兜底要播放按钮的焦点。
+        if (tab == 0) {
             val activeId = sourcePrefs.activeSourceId.takeIf { id -> repo.configs.any { it.id == id } }
             TvHomeSourceChip(
-                modifier = Modifier.align(Alignment.TopStart),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .onPreviewKeyEvent { event ->
+                        val key = event.nativeKeyEvent
+                        if (
+                            key.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN &&
+                                key.action == android.view.KeyEvent.ACTION_DOWN
+                        ) {
+                            if (!focusManager.moveFocus(FocusDirection.Down)) {
+                                runCatching { heroPlayFocus.requestFocus() }
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    },
                 label = repo.configs.firstOrNull { it.id == activeId }?.name ?: "全部源",
                 focusRequester = chipFocus,
-                onClick = { sourcesOpen = true },
+                onClick = openSettingsPage,
             )
         }
         // 侧边导航抽屉：菜单键弹出，含品牌标 + 五个页签 + 源管理入口。
@@ -237,30 +248,9 @@ private fun TvRoot(
                 drawerOpen = false
                 tab = next
             },
-            onManageSources = {
-                drawerOpen = false
-                sourcesOpen = true
-            },
+            onManageSources = openSettingsPage,
             onClose = { drawerOpen = false },
         )
-        // 源管理覆盖层：首页源胶囊与抽屉「源管理」共用入口——全屏压暗底 +
-        // 源列表页（自带切源弹层 / 添加源表单）。压暗 0.85：比 0.6 更实，
-        // 首页内容只留隐约轮廓，标题行不再与透出元素打架。
-        if (sourcesOpen) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.85f)),
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = TvSafeEdge, vertical = 28.dp),
-                ) {
-                    SourceListPage(sourcePrefs, firstItemFocus = overlayFocus)
-                }
-            }
-        }
     }
     // 初始焦点落播放按钮（环不能干等顶部胶囊；播放是
     // 信息区第一个可交互元素，ATV 惯例首焦点给主操作）。启动动画期间窗口
@@ -280,7 +270,7 @@ private fun TvRoot(
     }
 }
 
-/** 首页左上角源胶囊：玻璃底 + 发丝边 + 焦点环；OK 开切源弹层。 */
+/** 首页左上角源胶囊：玻璃底 + 发丝边 + 焦点环；OK 跳设置页媒体源区块。 */
 @Composable
 private fun TvHomeSourceChip(
     modifier: Modifier,

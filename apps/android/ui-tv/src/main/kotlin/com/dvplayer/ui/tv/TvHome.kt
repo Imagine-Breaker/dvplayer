@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.Composable
@@ -85,7 +86,7 @@ fun HomeScreen(
     feed: HomeFeed,
     onOpenDetail: (String) -> Unit,
     onPlayItem: (String) -> Unit,
-    /** 没有源时的引导按钮入口：开源管理覆盖层（不留空白首页）。 */
+    /** 没有源时的引导按钮入口：跳设置页媒体源区块（不留空白首页）。 */
     onAddSource: () -> Unit,
     /** 播放按钮焦点请求器：TvRoot 的初始焦点落它（信息区第一个可交互元素）。 */
     heroPlayFocus: FocusRequester,
@@ -131,26 +132,40 @@ fun HomeScreen(
     // 的顶部胶囊（环干等胶囊）。这里在 Hero 组合出来后补要一次；
     // 焦点请求可能被系统 bring-into-view 顺带滚动（首屏顶部被切），延迟复位
     // 回顶。
+    //
+    // 用户接管优先：重试窗口（最多 ~5s）内一旦按过方向键，环就不再抢回播放
+    // 按钮、滚动也不再复位回顶——否则用户正往行里下移焦点被拽回顶部，体感
+    // 就是「按下没反应 / 焦点乱跳」。
+    var userNavigated by remember { mutableStateOf(false) }
     val focusScope = rememberCoroutineScope()
     LaunchedEffect(slides.isNotEmpty()) {
         if (slides.isNotEmpty()) {
             // 两层保险：TvRoot 的窗口焦点监听 + 这里的轮询。requestFocus 在窗口
             // 焦点到达前会「成功但落空」（实测环时有时无），所以重试
             // 条件用真实焦点态（轮播暂停用的 focused，按钮 onFocusChanged 喂）
-            // ——看到环真上了播放才停；最多 ~5s。成功后延迟复位滚动。
+            // ——看到环真上了播放、或用户已接管，才停；最多 ~5s。成功后延迟复位滚动。
             focusScope.launch {
                 var tries = 0
-                while (tries < 25 && !focused) {
+                while (tries < 25 && !focused && !userNavigated) {
                     runCatching { heroPlayFocus.requestFocus() }
                     tries++
                     delay(200)
                 }
-                delay(150)
-                scrollState.scrollTo(0)
+                if (!userNavigated) {
+                    delay(150)
+                    scrollState.scrollTo(0)
+                }
             }
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                if (event.nativeKeyEvent.keyCode in DPAD_KEY_CODES) userNavigated = true
+                false
+            },
+    ) {
         val density = LocalDensity.current
         // 首屏不能是纯 Hero（ATV 惯例：行区在 Hero 下方可见）：Hero 仍是
         // 主视觉但让出视口底部一条露出带（= 一行卡片行完整高度：行标题 + 海报 +
@@ -201,7 +216,7 @@ fun HomeScreen(
             }
             if (slides.isEmpty() && repo.ready && repo.configs.isEmpty()) {
                 // 没有源：显示添加源引导（不留空白首页），
-                // 按钮打开源管理覆盖层；连上源后 feed 重拉、引导自动退场。
+                // 按钮跳设置页媒体源区块；连上源后 feed 重拉、引导自动退场。
                 // 引导占满视口高度、内容居中。
                 TvHomeNoSourceGuide(height = viewportHeight, onAddSource = onAddSource)
             }
@@ -241,7 +256,7 @@ fun HomeScreen(
 
 /**
  * 无源引导（用户没有源时不留空白首页）：图标 + 一句话 +
- * 「添加源」玻璃胶囊按钮，OK 打开源管理覆盖层。语言与源列表页空态一致。
+ * 「添加源」玻璃胶囊按钮，OK 跳设置页媒体源区块。语言与设置页空态一致。
  */
 @Composable
 private fun TvHomeNoSourceGuide(height: Dp, onAddSource: () -> Unit) {

@@ -1,6 +1,8 @@
 package com.dvplayer.ui.tv
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +28,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -84,6 +87,26 @@ fun TvImage(
 fun Modifier.tvFocusRing(focused: Boolean, shape: Shape = RoundedCornerShape(10.dp)): Modifier {
     val palette = DvTheme.palette
     return if (focused) border(2.dp, palette.accent, shape) else this
+}
+
+/**
+ * 媒体卡焦点放大：获得焦点 tween 放大到 [scale]、失去收回 1.0（TV 端惯例：
+ * 放大为主、焦点环为辅，环保留做清晰指示）。graphicsLayer 只改绘制不参与
+ * 布局，相邻卡不被挤动；放大增量小于卡间距（首页行 14dp / 网格 16dp），
+ * 不遮邻卡。静止（scale == 1f）不挂 graphicsLayer：列表里每张卡都带一层
+ * 离屏层滚动时白费合成（与 design 模块 pressScale 同口径）。
+ */
+@Composable
+fun Modifier.tvFocusScale(focused: Boolean, scale: Float = 1.08f): Modifier {
+    val animated by animateFloatAsState(
+        targetValue = if (focused) scale else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "tvFocusScale",
+    )
+    return if (animated == 1f) this else this.graphicsLayer {
+        scaleX = animated
+        scaleY = animated
+    }
 }
 
 /** 源徽标：品牌图标 + 源名称（同手机侧 SourceIcon），聚合卡片用它标出处。 */

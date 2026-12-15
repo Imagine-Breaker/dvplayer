@@ -103,7 +103,7 @@ class TvSourceFormTarget(val initial: SourceConfig?, val presetKind: String?)
 
 /**
  * 源管理弹层组的持有状态：类型弹层 / 表单 / 动作菜单 / 删除确认四件事。
- * 源列表页与设置页各 remember 一份，弹层本体由 [TvSourceManagerDialogs] 渲染。
+ * 设置页 remember 一份，弹层本体由 [TvSourceManagerDialogs] 渲染。
  */
 class TvSourceManager {
     // 弹层开关由本文件的 TvSourceManagerDialogs 直接读写（同一套状态机）。

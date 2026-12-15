@@ -1893,6 +1893,33 @@ UPnP 错误、SSDP 头）、`DlnaClientTest`（SOAPAction、状态 / 进度、�
   尺寸编码异常（`18538067 01000000`，非标准 unknown-size 写法）。指向
   mpv/ffmpeg mediacodec 对该 MKV 的活锁，客户端暂无最小修复手段（软解兜底 /
   重试策略改动面大），留作已知问题；受影响片目表现为「正在起播…」永驻但 UI 全活。
+- **TV 交互四项（2026-12-15）**：① 遥控器设置键进应用内设置页——
+   新文件 `TvKeys.kt` 纯函数路由（`tvNavKeyFor`：MENU→抽屉、175/176→设置页），
+   MainActivity 的 window.callback 包装层单点消费（Compose 侧不再重复消费）；
+   实测当前 compileSdk 的 KEYCODE_SETTINGS 常量是 176，且 176 在部分系统镜像
+   被系统策略在派发前抢去拉起系统设置（键到不了应用），175 能到达——两个码
+   都收。② 首页源管理撤弹层改跳设置页：源列表页（`TvSourceList.kt`）下线，
+   首页源胶囊 / 抽屉「源管理」/ 无源引导统一跳设置页并把焦点送进媒体源区块
+   首行「当前源」（`sourceFocusTick` 计数触发 FocusRequester 重试；设置页
+   LazyColumn 改普通 Column + verticalScroll，行数有限、焦点行为更确定）；
+   原源列表页标题行的手动切源能力搬进媒体源区块（「当前源」行 + 切换弹层）。
+   ③ 首页 DOWN 链修复，两个根因：其一，初始焦点轮询（最多 ~5s 重试要播放
+   按钮焦点 + 延迟复位回顶）在用户已按方向键后仍抢焦点 / 抢滚动，体感
+   「按下没反应 / 跳回顶部」——加 `userNavigated`（首页 onPreviewKeyEvent
+   收方向键即置位），轮询与回顶都让位；其二，源胶囊是内容之上的覆盖兄弟
+   节点，焦点搜索从胶囊往下落不进内容子树（UP 到胶囊后 DOWN 按不动，master
+   同样卡死，模拟器实测）——胶囊加显式 DOWN 路由（moveFocus 几何下搜，落空
+   兜底要播放按钮焦点）。④ 媒体卡焦点放大：`TvKit.kt` 新增 `tvFocusScale`
+   （tween 180ms，1.0→1.08，graphicsLayer 只改绘制不占布局、静止不挂层），
+   续播行卡 / 海报卡 / 观看页记录卡套用；放大增量小于卡间距（14–16dp），
+   不遮邻卡，焦点环保留。验证（tv4k API 36 x86_64，截图 `tv-403/*.png`）：
+   键 175 进设置页无系统弹窗、胶囊 OK 跳设置页环落「当前源」、添加源弹层
+   全流程、DOWN 单按 / 连按 12 次 / 上下往返 / 轮播切换期按全稳（行尾停住
+   不跳顶、胶囊不再卡死）、焦点放大两帧对比；`:ui-tv:testDebugUnitTest`
+   （新增 `TvKeysTest`）/ `:app-tv:assembleDebug` / 双模块 `lintDebug` 全绿，
+   装机 md5 一致。排查副产品：模拟器上 `input tap` 会把窗口打进 touch mode，
+   touch mode 下 View.requestFocus 返回 false、一切程序化焦点静默落空（重启
+   模拟器即恢复）——验证脚本一律纯 keyevent，别用 tap 测焦点。
 - **TV 三项优化（2026-12-14）**：三件事——① 观看页去掉页头
    hero 块（大标题「观看」+ 副标题），「继续观看 / 观看历史」子胶囊保留并
    上移为页面第一行（源列表页 / 设置页的同款页头不在本轮范围，保持不动）。

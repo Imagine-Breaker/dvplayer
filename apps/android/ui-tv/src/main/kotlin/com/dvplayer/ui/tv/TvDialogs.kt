@@ -36,7 +36,7 @@ import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvTheme
 
 // ------------------------------------------------------------------ 弹层共用件
-// 源管理（TvSourceForm / TvSourceList）与设置页共用；设置页原有的弹层
+// 源管理（TvSourceForm）与设置页共用；设置页原有的弹层
 // 原样搬到这里，视觉与 BACK 语义不变。
 
 /** 弹层外壳：全屏压暗 + 居中卡片。BACK 由各弹层自己的 BackHandler 接。 */

@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -49,6 +50,7 @@ import com.dvplayer.data.AppearancePrefs
 import com.dvplayer.data.DiscoverPrefs
 import com.dvplayer.data.DvRepository
 import com.dvplayer.data.PlaybackPrefs
+import com.dvplayer.data.TvSourcePrefs
 import com.dvplayer.data.UpdateChecker
 import com.dvplayer.data.discover.DiscoverApi
 import com.dvplayer.data.sourceState
@@ -59,14 +61,17 @@ import com.dvplayer.design.DvTheme
 import com.dvplayer.design.SourceIcon
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * TV 设置页：对齐手机侧 SettingsScreen 的内容口径，选 TV 适用子集——
  *
- * - 媒体源：源列表 + 添加 / 编辑 / 重连 / 删除（与源列表页共用
- *   [TvSourceManager] 弹层组，表单在 [TvSourceFormDialog]）；
+ * - 媒体源：源列表 + 当前源切换 + 添加 / 编辑 / 重连 / 删除（弹层组与
+ *   表单共用 [TvSourceManager] / [TvSourceFormDialog]）。首页源胶囊、抽屉
+ *   「源管理」都跳本页并把焦点送进媒体源区块首行「当前源」；
+ *   源管理不再做首页弹出层；
  * - 发现：豆瓣 / TMDB 发现页的外部服务配置（TMDB Key / 代理、
  *   MoviePilot 地址 / Token，同手机侧 DiscoverSettingsCard 的字段），
  *   输入走 [TvKeyboard] 弹层（[TvInputDialog]）；
@@ -85,10 +90,31 @@ fun TvSettingsScreen(
     playback: PlaybackPrefs,
     appearance: AppearancePrefs,
     discoverPrefs: DiscoverPrefs,
+    sourcePrefs: TvSourcePrefs,
+    /** 源入口跳本页时递增：变化即把焦点送进媒体源区块首行「当前源」。 */
+    sourceFocusTick: Int = 0,
 ) {
     val palette = DvTheme.palette
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 媒体源区块首行「当前源」的焦点请求器：源入口跳本页时环落它。
+    val currentSourceFocus = remember { FocusRequester() }
+    // 环是否真上了当前源行：落上去就停重试，不再抢用户后续的焦点操作。
+    var currentSourceFocused by remember { mutableStateOf(false) }
+    // 手动切源弹层开关（原源列表页标题行的能力，搬进媒体源区块）。
+    var switchingSource by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(sourceFocusTick) {
+        if (sourceFocusTick > 0) {
+            // 区块行可能晚一两帧才进布局，重试几次把环送进去（成功与否
+            // 都不再抢用户后续的焦点操作）。
+            var tries = 0
+            while (tries < 10 && !currentSourceFocused) {
+                runCatching { currentSourceFocus.requestFocus() }
+                tries++
+                delay(100)
+            }
+        }
+    }
     val version = remember {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
@@ -160,53 +186,63 @@ fun TvSettingsScreen(
 
     // ------------------------------------------------------------ 弹层状态
     var picker by remember { mutableStateOf<TvPickerState?>(null) }
-    // 源管理弹层组（类型 / 表单 / 动作 / 删除确认）与源列表页共用一套。
+    // 源管理弹层组（类型 / 表单 / 动作 / 删除确认），本体由 TvSourceManagerDialogs 渲染。
     val sourceManager = remember { TvSourceManager() }
     // 「发现」组的输入弹层：当前在编辑哪个字段（null = 没开）。
     var discoverField by remember { mutableStateOf<TvDiscoverField?>(null) }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(
-            modifier = Modifier.widthIn(max = 720.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp),
+        Column(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 24.dp),
         ) {
-            item {
-                Text(
-                    "设置",
-                    color = palette.text,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-                )
-            }
+            Text(
+                "设置",
+                color = palette.text,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+            )
 
             // ---------------------------------------------------------- 媒体源
-            item { TvGroupLabel("媒体源") }
-            item {
-                TvCardBox {
-                    // 添加入口：与源列表页的「＋ 添加源」同一弹层组。
-                    TvSettingRow(
-                        DvGlyph.Plus,
-                        "添加源",
-                        hint = "Emby / Jellyfin / 飞牛 / Plex / 本地目录",
-                        onClick = { sourceManager.openAdd() },
+            TvGroupLabel("媒体源")
+            TvCardBox {
+                // 手动切源入口（原源列表页标题行的能力）：OK 开切换弹层。
+                val activeId = sourcePrefs.activeSourceId
+                    .takeIf { id -> repo.configs.any { it.id == id } }
+                TvSettingRow(
+                    DvGlyph.Refresh,
+                    "当前源",
+                    value = repo.configs.firstOrNull { it.id == activeId }?.name ?: "全部源",
+                    hint = "首页与观看页只显示当前源的内容",
+                    focusRequester = currentSourceFocus,
+                    onFocusedChange = { currentSourceFocused = it },
+                    onClick = { switchingSource = true },
+                )
+                // 添加入口：源管理弹层组（类型 / 表单 / 动作 / 删除确认）。
+                TvSettingRow(
+                    DvGlyph.Plus,
+                    "添加源",
+                    hint = "Emby / Jellyfin / 飞牛 / Plex / 本地目录",
+                    onClick = { sourceManager.openAdd() },
+                )
+                val sources = remember(repo.configs) { repo.configs.sortedBy { it.name } }
+                sources.forEach { cfg ->
+                    TvSourceRow(
+                        repo = repo,
+                        cfg = cfg,
+                        onManage = { sourceManager.openActions(cfg) },
                     )
-                    val sources = remember(repo.configs) { repo.configs.sortedBy { it.name } }
-                    sources.forEach { cfg ->
-                        TvSourceRow(
-                            repo = repo,
-                            cfg = cfg,
-                            onManage = { sourceManager.openActions(cfg) },
-                        )
-                    }
-                    if (sources.isEmpty()) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                        ) {
-                            Text("还没有源", color = palette.faint, fontSize = 13.sp)
-                        }
+                }
+                if (sources.isEmpty()) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                    ) {
+                        Text("还没有源", color = palette.faint, fontSize = 13.sp)
                     }
                 }
             }
@@ -214,167 +250,159 @@ fun TvSettingsScreen(
             // ---------------------------------------------------------- 发现
             // 发现页（豆瓣 / TMDB）的外部服务配置，字段同手机侧
             // DiscoverSettingsCard；TMDB Key 留空就只显示豆瓣。
-            item { TvGroupLabel("发现") }
-            item {
-                TvCardBox {
-                    TvSettingRow(
-                        DvGlyph.Star,
-                        "TMDB API Key",
-                        value = if (discoverPrefs.tmdbConfigured) "已填" else "未填",
-                        hint = "留空就只显示豆瓣热门",
-                        onClick = { discoverField = TvDiscoverField.TmdbKey },
-                    )
-                    TvSettingRow(
-                        DvGlyph.Link,
-                        "TMDB 代理",
-                        value = discoverPrefs.tmdbProxy.ifBlank { "直连" },
-                        hint = "只给 TMDB 用；国内网络连不上 TMDB 时填",
-                        onClick = { discoverField = TvDiscoverField.TmdbProxy },
-                    )
-                    TvSettingRow(
-                        DvGlyph.Play,
-                        "MoviePilot 地址",
-                        value = discoverPrefs.moviePilotUrl.ifBlank { "未填" },
-                        hint = "发现页「添加订阅」推给它",
-                        onClick = { discoverField = TvDiscoverField.PilotUrl },
-                    )
-                    TvSettingRow(
-                        DvGlyph.Check,
-                        "MoviePilot API Token",
-                        value = if (discoverPrefs.pilotConfigured) "已填" else "未填",
-                        hint = "订阅接口 apikey，与地址成对保存",
-                        onClick = { discoverField = TvDiscoverField.PilotToken },
-                    )
-                    TvSettingRow(
-                        DvGlyph.Refresh,
-                        "测试 MoviePilot",
-                        hint = "只读探活，验证地址和 Token",
-                        onClick = {
-                            scope.launch {
-                                val error = DiscoverApi.checkPilot(discoverPrefs)
-                                Toast.makeText(
-                                    context,
-                                    error ?: "连接正常",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                        },
-                    )
-                }
+            TvGroupLabel("发现")
+            TvCardBox {
+                TvSettingRow(
+                    DvGlyph.Star,
+                    "TMDB API Key",
+                    value = if (discoverPrefs.tmdbConfigured) "已填" else "未填",
+                    hint = "留空就只显示豆瓣热门",
+                    onClick = { discoverField = TvDiscoverField.TmdbKey },
+                )
+                TvSettingRow(
+                    DvGlyph.Link,
+                    "TMDB 代理",
+                    value = discoverPrefs.tmdbProxy.ifBlank { "直连" },
+                    hint = "只给 TMDB 用；国内网络连不上 TMDB 时填",
+                    onClick = { discoverField = TvDiscoverField.TmdbProxy },
+                )
+                TvSettingRow(
+                    DvGlyph.Play,
+                    "MoviePilot 地址",
+                    value = discoverPrefs.moviePilotUrl.ifBlank { "未填" },
+                    hint = "发现页「添加订阅」推给它",
+                    onClick = { discoverField = TvDiscoverField.PilotUrl },
+                )
+                TvSettingRow(
+                    DvGlyph.Check,
+                    "MoviePilot API Token",
+                    value = if (discoverPrefs.pilotConfigured) "已填" else "未填",
+                    hint = "订阅接口 apikey，与地址成对保存",
+                    onClick = { discoverField = TvDiscoverField.PilotToken },
+                )
+                TvSettingRow(
+                    DvGlyph.Refresh,
+                    "测试 MoviePilot",
+                    hint = "只读探活，验证地址和 Token",
+                    onClick = {
+                        scope.launch {
+                            val error = DiscoverApi.checkPilot(discoverPrefs)
+                            Toast.makeText(
+                                context,
+                                error ?: "连接正常",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                )
             }
 
             // ---------------------------------------------------------- 播放
-            item { TvGroupLabel("播放") }
-            item {
-                TvCardBox {
-                    TvSettingRow(DvGlyph.Media, "默认内核", value = "自动")
-                    TvSettingRow(
-                        DvGlyph.Clock,
-                        "缓存时长",
-                        value = PlaybackPrefs.cacheLabel(playback.cacheMinutes),
-                        hint = "只预读这些分钟，小片不拉满",
-                        onClick = {
-                            val minutes = PlaybackPrefs.CacheMinuteOptions
-                            picker = TvPickerState(
-                                title = "缓存时长",
-                                subtitle = "只预读这些分钟，小片不拉满；改完下一次播放生效。",
-                                options = minutes.map { PlaybackPrefs.cacheLabel(it) },
-                                selected = minutes.indexOf(playback.cacheMinutes),
-                                onPick = { picker = null; playback.chooseCacheMinutes(minutes[it]) },
-                            )
-                        },
-                    )
-                    TvSettingRow(
-                        DvGlyph.Refresh,
-                        "播放缓冲",
-                        value = PlaybackPrefs.label(playback.bufferSizeMb),
-                        hint = "单文件缓存上限，原盘调大",
-                        onClick = {
-                            val options = PlaybackPrefs.BufferOptions
-                            picker = TvPickerState(
-                                title = "播放缓冲",
-                                subtitle = "单文件缓存上限，原盘调大；改完下一次播放生效。",
-                                options = options.map { PlaybackPrefs.label(it) },
-                                selected = options.indexOf(playback.bufferSizeMb),
-                                onPick = { picker = null; playback.chooseBuffer(options[it]) },
-                            )
-                        },
-                    )
-                    TvSettingRow(
-                        DvGlyph.CheckCircle,
-                        "HDR10+ 切 Media3",
-                        hint = "关掉后探测到 HDR10+ 也留在 mpv",
-                        trailing = { TvSwitch(playback.hdr10PlusToMedia3) { playback.chooseHdr10PlusToMedia3(it) } },
-                    )
-                    TvSettingRow(
-                        DvGlyph.Play,
-                        "播完自动下一集",
-                        hint = "一集播完自动切到选集里的下一集",
-                        trailing = { TvSwitch(playback.autoNext) { playback.chooseAutoNext(it) } },
-                    )
-                }
+            TvGroupLabel("播放")
+            TvCardBox {
+                TvSettingRow(DvGlyph.Media, "默认内核", value = "自动")
+                TvSettingRow(
+                    DvGlyph.Clock,
+                    "缓存时长",
+                    value = PlaybackPrefs.cacheLabel(playback.cacheMinutes),
+                    hint = "只预读这些分钟，小片不拉满",
+                    onClick = {
+                        val minutes = PlaybackPrefs.CacheMinuteOptions
+                        picker = TvPickerState(
+                            title = "缓存时长",
+                            subtitle = "只预读这些分钟，小片不拉满；改完下一次播放生效。",
+                            options = minutes.map { PlaybackPrefs.cacheLabel(it) },
+                            selected = minutes.indexOf(playback.cacheMinutes),
+                            onPick = { picker = null; playback.chooseCacheMinutes(minutes[it]) },
+                        )
+                    },
+                )
+                TvSettingRow(
+                    DvGlyph.Refresh,
+                    "播放缓冲",
+                    value = PlaybackPrefs.label(playback.bufferSizeMb),
+                    hint = "单文件缓存上限，原盘调大",
+                    onClick = {
+                        val options = PlaybackPrefs.BufferOptions
+                        picker = TvPickerState(
+                            title = "播放缓冲",
+                            subtitle = "单文件缓存上限，原盘调大；改完下一次播放生效。",
+                            options = options.map { PlaybackPrefs.label(it) },
+                            selected = options.indexOf(playback.bufferSizeMb),
+                            onPick = { picker = null; playback.chooseBuffer(options[it]) },
+                        )
+                    },
+                )
+                TvSettingRow(
+                    DvGlyph.CheckCircle,
+                    "HDR10+ 切 Media3",
+                    hint = "关掉后探测到 HDR10+ 也留在 mpv",
+                    trailing = { TvSwitch(playback.hdr10PlusToMedia3) { playback.chooseHdr10PlusToMedia3(it) } },
+                )
+                TvSettingRow(
+                    DvGlyph.Play,
+                    "播完自动下一集",
+                    hint = "一集播完自动切到选集里的下一集",
+                    trailing = { TvSwitch(playback.autoNext) { playback.chooseAutoNext(it) } },
+                )
             }
 
             // ---------------------------------------------------------- 外观
-            item { TvGroupLabel("外观") }
-            item {
-                TvCardBox {
-                    Column(Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "主题色",
-                                color = palette.text,
-                                fontSize = 15.sp,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = appearance.preset?.label
-                                    ?: if (appearance.isCustom) "自定义" else DvAccentPreset.Blue.label,
-                                color = palette.faint,
-                                fontSize = 12.sp,
+            TvGroupLabel("外观")
+            TvCardBox {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "主题色",
+                            color = palette.text,
+                            fontSize = 15.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = appearance.preset?.label
+                                ?: if (appearance.isCustom) "自定义" else DvAccentPreset.Blue.label,
+                            color = palette.faint,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DvAccentPreset.entries.forEach { preset ->
+                            TvSwatch(
+                                fill = Color(preset.argb),
+                                selected = !appearance.isCustom && appearance.preset == preset,
+                                onClick = { appearance.choosePreset(preset) },
                             )
                         }
+                    }
+                    if (appearance.isCustom) {
                         Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            DvAccentPreset.entries.forEach { preset ->
-                                TvSwatch(
-                                    fill = Color(preset.argb),
-                                    selected = !appearance.isCustom && appearance.preset == preset,
-                                    onClick = { appearance.choosePreset(preset) },
-                                )
-                            }
-                        }
-                        if (appearance.isCustom) {
-                            Spacer(Modifier.height(12.dp))
-                            TvSettingRow(
-                                DvGlyph.Settings,
-                                "恢复默认主题色",
-                                onClick = { appearance.resetAccent() },
-                            )
-                        }
+                        TvSettingRow(
+                            DvGlyph.Settings,
+                            "恢复默认主题色",
+                            onClick = { appearance.resetAccent() },
+                        )
                     }
                 }
             }
 
             // ---------------------------------------------------------- 关于
-            item { TvGroupLabel("关于") }
-            item {
-                TvCardBox {
-                    TvSettingRow(DvGlyph.Star, "版本", value = version)
-                    TvSettingRow(DvGlyph.Grid, "核心", value = coreVersion)
-                    TvSettingRow(
-                        DvGlyph.Refresh,
-                        "检查更新",
-                        value = flow.rowLabel(),
-                        onClick = {
-                            when (flow) {
-                                is TvUpdateFlow.Available -> updateDialog = (flow as TvUpdateFlow.Available).release
-                                is TvUpdateFlow.Checking, is TvUpdateFlow.Downloading -> Unit
-                                else -> checkUpdate(force = true)
-                            }
-                        },
-                    )
-                }
+            TvGroupLabel("关于")
+            TvCardBox {
+                TvSettingRow(DvGlyph.Star, "版本", value = version)
+                TvSettingRow(DvGlyph.Grid, "核心", value = coreVersion)
+                TvSettingRow(
+                    DvGlyph.Refresh,
+                    "检查更新",
+                    value = flow.rowLabel(),
+                    onClick = {
+                        when (flow) {
+                            is TvUpdateFlow.Available -> updateDialog = (flow as TvUpdateFlow.Available).release
+                            is TvUpdateFlow.Checking, is TvUpdateFlow.Downloading -> Unit
+                            else -> checkUpdate(force = true)
+                        }
+                    },
+                )
             }
         }
     }
@@ -392,6 +420,27 @@ fun TvSettingsScreen(
     }
     // 源管理：类型弹层 / 添加编辑表单 / 动作菜单 / 删除确认。
     TvSourceManagerDialogs(sourceManager, scope)
+    // 切源弹层：第一项「全部源」恢复跨源聚合，其余按名称选源；初始焦点落
+    // 当前档（TvPickerDialog 自带），选中即落盘并关弹层，首页跟着重拉。
+    if (switchingSource) {
+        val activeId = sourcePrefs.activeSourceId
+            .takeIf { id -> repo.configs.any { it.id == id } }
+        TvPickerDialog(
+            title = "切换源",
+            subtitle = "首页与观看页只显示当前源的内容；选「全部源」恢复跨源聚合。",
+            options = listOf("全部源") + repo.configs.map { it.name },
+            selected = if (activeId == null) 0 else repo.configs.indexOfFirst { it.id == activeId } + 1,
+            onPick = { index ->
+                if (index == 0) {
+                    sourcePrefs.setActive("")
+                } else {
+                    repo.configs.getOrNull(index - 1)?.let { sourcePrefs.setActive(it.id) }
+                }
+                switchingSource = false
+            },
+            onDismiss = { switchingSource = false },
+        )
+    }
     // 「发现」组字段输入：键盘弹层（与源表单同一套惯例，不拉 IME）。
     // 保存语义同手机侧：TMDB 两项一起存、MoviePilot 两项一起存。
     discoverField?.let { field ->
@@ -479,6 +528,9 @@ private fun TvCardBox(content: @Composable () -> Unit) {
 /**
  * 设置行：图标 + 标题（+ 说明）+ 右侧值 / 控件。
  * [onClick] 非空才可聚焦（DPAD OK 触发）；纯展示行不进焦点序。
+ * [focusRequester] / [onFocusedChange] 给调用方挂程序化焦点：源入口跳本页时
+ * 设置页按 [TvSettingsScreen] 的 sourceFocusTick 计数重试 requestFocus，
+ * 环落媒体源区块首行「当前源」。
  */
 @Composable
 private fun TvSettingRow(
@@ -488,16 +540,22 @@ private fun TvSettingRow(
     hint: String? = null,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    focusRequester: FocusRequester? = null,
+    onFocusedChange: (Boolean) -> Unit = {},
 ) {
     val palette = DvTheme.palette
     var focused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val base = Modifier
         .fillMaxWidth()
+        .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
         .then(
             if (onClick != null) {
                 Modifier
-                    .onFocusChanged { focused = it.isFocused }
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        onFocusedChange(it.isFocused)
+                    }
                     .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
                     .tvFocusRing(focused, RoundedCornerShape(10.dp))
             } else {
