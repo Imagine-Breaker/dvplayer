@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -16,8 +17,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,6 +33,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,6 +92,9 @@ fun TvPosterCard(
 /**
  * 一行横滑卡片（首页 / 发现共用）：标题行 + 卡片行。
  * 卡片 OK 的落点由调用方路由（首页续播行进播放、其余落详情）。
+ *
+ * 跨行焦点导航由调用方注入（[cardFocusRequesters] + [onVerticalNav]）：
+ * UP/DOWN 显式落上 / 下一行的同列卡，行内左右键交给默认焦点搜索、行端停住。
  */
 @Composable
 fun TvCardRow(
@@ -96,7 +103,14 @@ fun TvCardRow(
     cards: List<HomeCard>,
     emptyText: String,
     onOpenItem: (HomeCard) -> Unit,
+    /** 与 [cards] 对齐的逐卡焦点请求器（跨行导航用）。 */
+    cardFocusRequesters: List<FocusRequester> = emptyList(),
+    /** 本行 LazyRow 的列表状态（跨行导航先滚到目标列再取焦点）。 */
+    listState: LazyListState? = null,
+    /** UP/DOWN 跨行回调：(卡下标, 是否向下)，返回是否已接管；null = 不做显式跨行。 */
+    onVerticalNav: ((Int, Boolean) -> Boolean)? = null,
 ) {
+    val rowState = listState ?: rememberLazyListState()
     val palette = DvTheme.palette
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -106,13 +120,32 @@ fun TvCardRow(
                 SourceBadge(badgeSourceId)
             }
         }
-        Spacer(Modifier.height(10.dp))
         if (cards.isEmpty()) {
+            Spacer(Modifier.height(10.dp))
             Text(text = emptyText, color = palette.faint, fontSize = 13.sp)
         } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(cards, key = { it.itemId }) { card ->
-                    TvRowCard(card, onOpenItem = { onOpenItem(card) })
+            // 标题到卡片的观感间距保持 10dp：LazyRow 的 contentPadding 纵向 8dp
+            // 占去 8dp，这里收窄到 2dp 补齐。
+            Spacer(Modifier.height(2.dp))
+            // contentPadding 给焦点放大留溢出位：LazyRow 会裁掉视口外的绘制，
+            // 边缘卡聚焦放大（1.08）后探出视口，焦点环和圆角会被切（同详情页
+            // 演职人员行口径）。每侧增量实数核算：续播卡宽 160dp、海报卡宽 96dp，
+            // 横向每侧 6.4dp / 3.8dp；纵向最高卡（含副标题 ≈167dp）每侧 6.7dp；
+            // 8dp 溢出位全覆盖。行间距观感由调用方收窄行间隔距保持（见 TvHome）。
+            LazyRow(
+                state = rowState,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            ) {
+                itemsIndexed(cards, key = { _, card -> card.itemId }) { index, card ->
+                    TvRowCard(
+                        card,
+                        onOpenItem = { onOpenItem(card) },
+                        focusRequester = cardFocusRequesters.getOrNull(index),
+                        cardIndex = index,
+                        cardCount = cards.size,
+                        onVerticalNav = onVerticalNav,
+                    )
                 }
             }
         }
@@ -124,7 +157,18 @@ fun TvCardRow(
  * 换成 16:9 宽卡并带进度条 / 剩余时间角标（从 TvHome 移来，首页 / 发现共用）。
  */
 @Composable
-fun TvRowCard(card: HomeCard, onOpenItem: (HomeCard) -> Unit) {
+fun TvRowCard(
+    card: HomeCard,
+    onOpenItem: (HomeCard) -> Unit,
+    /** 跨行导航用焦点请求器（调用方持有）。 */
+    focusRequester: FocusRequester? = null,
+    /** 本卡在行内的下标（行端左右键停住用）。 */
+    cardIndex: Int = 0,
+    /** 行内卡片总数。 */
+    cardCount: Int = 1,
+    /** UP/DOWN 跨行回调：(卡下标, 是否向下)，返回是否已接管；null = 行跨交给默认焦点搜索。 */
+    onVerticalNav: ((Int, Boolean) -> Boolean)? = null,
+) {
     val palette = DvTheme.palette
     var focused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
@@ -137,6 +181,26 @@ fun TvRowCard(card: HomeCard, onOpenItem: (HomeCard) -> Unit) {
             // 定宽：标题再长也在卡宽内省略，不把整行撑开。
             .width(width)
             .onFocusChanged { focused = it.isFocused }
+            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
+            .onPreviewKeyEvent { event ->
+                val key = event.nativeKeyEvent
+                if (key.action != android.view.KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+                when (key.keyCode) {
+                    // UP/DOWN 显式跨行：落上 / 下一行的同列卡。LazyRow 嵌套下
+                    // 几何焦点搜索对行跨解析不可靠（状态依赖地在行内横向误落），
+                    // 行跨不交给它；无相邻行（回调返回 false）或调用方没注入回调
+                    // 时放行进默认搜索（UP 回轮播、行末 DOWN 停住）。
+                    android.view.KeyEvent.KEYCODE_DPAD_UP ->
+                        onVerticalNav?.invoke(cardIndex, false) ?: false
+                    android.view.KeyEvent.KEYCODE_DPAD_DOWN ->
+                        onVerticalNav?.invoke(cardIndex, true) ?: false
+                    // 行端左右键停住原地：不让几何搜索绕到行另一端或误跳邻卡；
+                    // 行中放行进默认搜索正常横移。
+                    android.view.KeyEvent.KEYCODE_DPAD_LEFT -> cardIndex == 0
+                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> cardIndex >= cardCount - 1
+                    else -> false
+                }
+            }
             // 焦点态放大 + 动画（放大为主、环保留）：只改绘制不占布局。
             .tvFocusScale(focused)
             // OK 的落点由调用方路由（续播行 → 播放页，其余 → 详情页）。

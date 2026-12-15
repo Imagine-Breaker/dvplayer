@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -236,7 +237,35 @@ fun HomeScreen(
                 if (feed.loading && feed.rows.all { it.cards.isEmpty() }) {
                     Text(text = "正在连接媒体源…", color = palette.faint, fontSize = 13.sp)
                 }
+                // 跨行焦点导航：navRows = 有卡片的行（空行不参与导航）；逐卡焦点
+                // 请求器按下标创建 / 复用——feed 流式填充、卡数会增长，按下标复用
+                // 避免整表替换时把已聚焦卡的请求器换掉丢焦点。
+                val navRows = feed.rows.filter { it.cards.isNotEmpty() }
+                val rowCardFocus = remember { mutableStateOf<List<List<FocusRequester>>>(emptyList()) }
+                // 逐行列表状态：跨行导航要把目标行滚到目标列后焦点才落得上去
+                // （LazyRow 只合成视口窗口内的卡），按行序创建后复用。
+                val rowListStates = remember { mutableStateOf<List<LazyListState>>(emptyList()) }
+                val navScope = rememberCoroutineScope()
+                val rowCardSignature = navRows.joinToString("|") { row ->
+                    row.cards.joinToString(",") { it.itemId }
+                }
+                androidx.compose.runtime.LaunchedEffect(rowCardSignature) {
+                    val old = rowCardFocus.value
+                    rowCardFocus.value = navRows.mapIndexed { ri, row ->
+                        val list = old.getOrNull(ri).orEmpty().toMutableList()
+                        while (list.size < row.cards.size) list.add(FocusRequester())
+                        if (list.size > row.cards.size) {
+                            list.subList(row.cards.size, list.size).clear()
+                        }
+                        list
+                    }
+                    rowListStates.value = navRows.mapIndexed { ri, _ ->
+                        rowListStates.value.getOrNull(ri) ?: LazyListState()
+                    }
+                }
+                var navRowIndex = 0
                 feed.rows.forEach { row ->
+                    val ri = if (row.cards.isEmpty()) -1 else navRowIndex.also { navRowIndex++ }
                     // 路由约定：继续观看行直接进播放，其余行先落详情页。
                     TvCardRow(
                         title = row.title,
@@ -245,8 +274,40 @@ fun HomeScreen(
                         onOpenItem = { card ->
                             if (row.key == "resume") onPlayItem(card.itemId) else onOpenDetail(card.itemId)
                         },
+                        cardFocusRequesters =
+                            if (ri >= 0) rowCardFocus.value.getOrElse(ri) { emptyList() }
+                            else emptyList(),
+                        listState = rowListStates.value.getOrNull(ri),
+                        onVerticalNav =
+                            if (ri >= 0) { ci, down ->
+                                val targetRi = if (down) ri + 1 else ri - 1
+                                val target = navRows.getOrNull(targetRi)
+                                if (target == null) {
+                                    // 无相邻行（首行 UP / 末行 DOWN）：放行进默认
+                                    // 焦点搜索，UP 回轮播、行末停住。
+                                    false
+                                } else {
+                                    // 目标行卡更少时列下标收口到末列。目标卡可能不
+                                    // 在 LazyRow 合成窗口内：先滚到该列、滚完再请
+                                    // 焦点，否则请求器未挂载会落空；吞键避免回落
+                                    // 到会误落的几何搜索（见 TvRowCard 注释）。
+                                    val index = ci.coerceAtMost(target.cards.size - 1)
+                                    val state = rowListStates.value.getOrNull(targetRi)
+                                    val requester =
+                                        rowCardFocus.value.getOrNull(targetRi)?.getOrNull(index)
+                                    if (state != null && requester != null) {
+                                        navScope.launch {
+                                            state.scrollToItem(index)
+                                            runCatching { requester.requestFocus() }
+                                        }
+                                    }
+                                    true
+                                }
+                            } else null,
                     )
-                    Spacer(Modifier.height(18.dp))
+                    // 行间观感间距保持 18dp：两行 LazyRow 的 contentPadding 纵向
+                    // 各占 8dp（共 16dp），行间隔距收窄到 10dp 补齐。
+                    Spacer(Modifier.height(10.dp))
                 }
                 }
             }
