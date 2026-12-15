@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.LocalDvWindow
+import com.dvplayer.design.sampleAmbientColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max

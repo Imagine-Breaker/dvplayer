@@ -1,20 +1,23 @@
 package com.dvplayer.ui.tv
 
 import androidx.compose.ui.graphics.Color
+import com.dvplayer.design.ambientPrimaryFromSwatches
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * TV 氛围取色纯逻辑单测：[ambientPrimaryFromSwatches] 是
- * ui-phone AmbientColor.kt 同名函数的 TV 副本（B1 双副本漂移点，取色策略
- * 历史上调过多次），这里把四步口径钉死——均值提亮 1.28、发灰借最饱和点
- * （55/45 混）、绕亮度通道差 ×2、亮度封顶 0.60。副本算法改了这里会红。
+ * TV 氛围取色纯逻辑单测：[ambientPrimaryFromSwatches] 是 :design
+ * DvAmbient.kt 的手机 / TV 单一来源实现（前手机/TV 双副本，
+ * 取色策略历史上调过多次），这里把四步口径钉死——均值提亮 1.28、发灰借
+ * 最饱和点（55/45 混）、绕亮度通道差 ×2、亮度封顶 0.60。算法改了这里会红。
  *
- * 连带钉住 TV 侧三个配套纯函数：[Color.mixedWith]、[tvAmbientWashAlpha]、
- * [detailScrimEnd]。取样步 [sampleAmbientTint] 依赖 Bitmap，纯 JVM 测不了，
- * 不在本文件范围（取样网格 / 步长由它上面的 KDoc 与手机侧同口径约束）。
+ * 连带钉住 TV 侧三个配套纯函数：[Color.mixedWith]、[tvAmbientWashAlpha]
+ * （= 统一 [ambientPrimaryFromSwatches] 所在文件的 ambientWashAlpha 深色档）、
+ * [detailScrimEnd]。取样步（:design sampleAmbientColor）依赖 Bitmap，
+ * 纯 JVM 测不了，不在本文件范围（取样网格 / 步长由它的 KDoc 与手机侧同
+ * 口径约束）。
  */
 class TvAmbientTest {
 

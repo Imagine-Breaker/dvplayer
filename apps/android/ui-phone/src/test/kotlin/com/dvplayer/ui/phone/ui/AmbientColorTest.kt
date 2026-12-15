@@ -1,6 +1,8 @@
 package com.dvplayer.ui.phone.ui
 
 import androidx.compose.ui.graphics.Color
+import com.dvplayer.design.ambientPrimaryFromSwatches
+import com.dvplayer.design.ambientWashAlpha
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
