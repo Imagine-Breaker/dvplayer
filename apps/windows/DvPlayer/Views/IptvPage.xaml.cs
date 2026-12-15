@@ -172,6 +172,10 @@ public partial class IptvPage : Page
     public IptvPage()
     {
         InitializeComponent();
+        // 顶部区（订阅卡片 + 工具条）给个随页面高度走的上限：订阅多时它内部滚动，
+        // 频道列表是页面主体，必须留住大部分视口（虚拟化列表要有独立视口才生效）。
+        SizeChanged += (_, _) => UpdateTopAreaMaxHeight();
+        UpdateTopAreaMaxHeight();
         _searchTimer.Tick += (_, _) =>
         {
             _searchTimer.Stop();
@@ -306,10 +310,57 @@ public partial class IptvPage : Page
             _favoritesOnly ? "IptvAccentBrush" : "SurfaceBrush");
     }
 
+    /// <summary>顶部区高度上限：页面高度的 45%。订阅卡片 / 分组 chips 太多时顶部区
+    /// 内部滚动，频道列表仍能拿到至少一半多的视口；页面很矮时保底 140。</summary>
+    private void UpdateTopAreaMaxHeight()
+    {
+        TopScroll.MaxHeight = Math.Max(140, ActualHeight * 0.45);
+    }
+
+    /// <summary>ListBox 模板内部的 ScrollViewer（频道列表自己的滚动器，默认模板的
+    /// PART_ScrollViewer）。模板还没应用时先 ApplyTemplate；再找不到就退回视觉树搜索。</summary>
+    private ScrollViewer? ChannelScrollViewer()
+    {
+        ChannelList.ApplyTemplate();
+        if (ChannelList.Template?.FindName("PART_ScrollViewer", ChannelList) is ScrollViewer found)
+        {
+            return found;
+        }
+        return FindDescendantScrollViewer(ChannelList);
+    }
+
+    private static ScrollViewer? FindDescendantScrollViewer(DependencyObject root)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer match)
+            {
+                return match;
+            }
+            if (FindDescendantScrollViewer(child) is { } found)
+            {
+                return found;
+            }
+        }
+        return null;
+    }
+
     private void RenderChannels(IptvSubscriptionDto active, IptvChannelsDto channels)
     {
         var rows = channels.Channels.Select(channel => ChannelRow.From(channel, active, _epg, _latency)).ToList();
+        // 重置 ItemsSource 会重建容器、列表跳回顶部；原先整页共用一个 ScrollViewer 时
+        // 偏移天然保留，这里手动存取。ScrollToVerticalOffset 自带夹取：搜索收窄后
+        // 位置放不下时照旧被夹回可用范围。
+        var scroll = ChannelScrollViewer();
+        var offset = scroll?.VerticalOffset ?? 0;
         ChannelList.ItemsSource = rows;
+        if (scroll is not null && offset > 0)
+        {
+            ChannelList.UpdateLayout();
+            scroll.ScrollToVerticalOffset(offset);
+        }
         if (!active.HideLogo)
         {
             _ = LoadLogosAsync(rows);
@@ -361,9 +412,11 @@ public partial class IptvPage : Page
         }
         foreach (var (row, image) in loaded)
         {
+            // 行对象就是列表绑定的同一批：ChannelRow.Logo 带变更通知，可见行立即刷新，
+            // 未实体化的行滚进视口时自然取到值。不再调 Items.Refresh()——虚拟化列表
+            // 下它会整体重建视图、把滚动位置弄丢，有变更通知时本来也不需要。
             row.Logo = image;
         }
-        ChannelList.Items.Refresh();
     }
 
     private async Task LoadEpgAsync(IptvSubscriptionDto active, IptvChannelsDto channels)
