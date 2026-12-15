@@ -536,11 +536,11 @@ DvPlayer.exe --window-test
 
 | 项 | 手机 | TV |
 | --- | --- | --- |
-| 基准 | 360dp 宽、16dp 边距 | 960×540 dp 基准、5% overscan 安全区 |
+| 基准 | 360dp 宽、16dp 边距 | 960×540 dp 设计画布；实现为固定 32dp 左右边距（真机校准：48dp 偏宽收窄而来，仍留 overscan 余量） |
 | 正文 | 14sp 起 | 16sp 起（10-foot） |
 | 触控 / 焦点 | 最小 48dp 命中 | 焦点框 2dp 主色，永不隐藏 |
 | 导航 | 顶部分段 + 手势 | 遥控器 DPAD，焦点可恢复，返回逐层退出 |
-| 播放器 | 手势 seek / 亮度 / 音量、锁屏、PiP；失败时盖「播放失败 + 重试」 | 左右 seek、上下切轨、OK 暂停 |
+| 播放器 | 手势 seek / 亮度 / 音量、锁屏、PiP；失败时盖「播放失败 + 重试」 | OK 暂停、←/→ seek、↑ 音轨快循环、↓ 控制条→选集、MENU 信息；焦点进控制条后 OK 激活胶囊（音轨 / 字幕开面板选轨） |
 | 其他 | 媒体通知、下载 | 保持常亮，无通知 / 下载 |
 
 组件库不同（`material3` 与 `androidx.tv:tv-material`），**共享设计令牌与 UiState，
@@ -634,7 +634,7 @@ DvPlayer.exe --window-test
 - **genre 行**（meta 行下、简介上）：点分隔的风格名（`genreLabel` 映射中文，
   没收录的原样显示）；per-item genres 由 core 各源提取（Emby / Jellyfin
   `Genres`、Plex `Genre`、飞牛 `genres`、本地 NFO `<genre>`），源没给数据时
-  整行隐藏、不留空行 / 占位。三端（手机 / macOS / Windows）同款。
+  整行隐藏、不留空行 / 占位。三端（手机 / macOS / Windows）同款；TV 不做中文映射、原样展示源数据。
 - **整页氛围色**（平板双栏；手机背景改预糊场层、不再用 wash）：从详情图（backdrop 缺省海报）
   提一张主色——32×32 取样、均值提亮 1.28、发灰借最饱和取样点、饱和度 ×2、
   亮度封顶 0.60，与桌面 `AmbientTint.Sample` 同一策略，只混图里自己的颜色、

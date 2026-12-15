@@ -74,14 +74,19 @@ fun TvSearchScreen(search: SearchPrefs, onOpenDetail: (String) -> Unit) {
         val q = query.trim()
         if (q.isEmpty()) {
             results = emptyList()
+            searching = false
             searched = false
             error = null
             return@LaunchedEffect
         }
+        // 防抖起点就置「搜索中」并清掉上一轮结果：结果区在防抖等待与
+        // 搜索期间显示加载文案，不拿旧网格冒充本轮（源慢时像卡死）。
+        results = emptyList()
+        searched = false
+        searching = true
         delay(300)
         // 防抖结束才算一次真正的搜索：只记最终词，不记每个中间输入。
         search.remember(q)
-        searching = true
         runCatchingNoCancellation { repo.search(q) }
             .onSuccess {
                 results = it.items
