@@ -31,8 +31,8 @@ namespace DvPlayer.Controls;
 /// 已知坑）。BezelWidth / GlassThickness 等物理参数控件按 DIP 收，进 shader
 /// 前乘 DPI（shader 内当 px 用）。
 ///
-/// 调用方契约：GlassBitmap 由调用方节流刷新摆上来（顶栏 = 120ms RenderTargetBitmap
-/// 捕获，见 MainWindow.CaptureTopBarGlass）；控件自身不抓屏、不持定时器。
+/// 调用方契约：GlassBitmap 由调用方节流刷新摆上来（顶栏 = 事件驱动 + 500ms
+/// 兜底 RenderTargetBitmap 捕获，见 MainWindow.CaptureTopBarGlass）；控件自身不抓屏、不持定时器。
 /// </summary>
 public sealed class LiquidGlass : Border
 {

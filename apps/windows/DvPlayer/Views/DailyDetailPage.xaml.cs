@@ -38,6 +38,13 @@ public partial class DailyDetailPage : Page, ITopBarScrollAware
     }
 
     /// <inheritdoc />
+    public event Action? ScrollActivity
+    {
+        add { _topBarBand.ScrollActivity += value; }
+        remove { _topBarBand.ScrollActivity -= value; }
+    }
+
+    /// <inheritdoc />
     public bool SyncTopBarBackgroundState() => _topBarBand.Sync();
 
     public DailyDetailPage(DailyItem item)

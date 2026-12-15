@@ -4,7 +4,7 @@ using System.Windows.Controls;
 namespace DvPlayer.Controls;
 
 /// <summary>
-/// 海报网格：WrapPanel + 按可用宽度自适应卡片尺寸。
+/// 海报网格：行式虚拟化面板 + 按可用宽度自适应卡片尺寸。
 ///
 /// 列数 = floor(可用宽度 / (MinCardWidth + Gap))，卡片宽度铺满格子、高度 2:3，
 /// 所以窗口再宽也不会在右侧留一条空白。翻到下一列时卡片缩回去。
@@ -16,6 +16,9 @@ namespace DvPlayer.Controls;
 /// &lt;StackPanel Width="{Binding CardSlot,
 ///     RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}"&gt;
 /// </code>
+///
+/// 布局面板使用 <see cref="VirtualizingPosterPanel"/>：Measure 返回全部行总高
+/// 保 extent 正确，Arrange 只排视口内行 ± overscan，降低大库场景的布局与绘制代价。
 /// </summary>
 public class PosterGrid : ItemsControl
 {
@@ -55,7 +58,8 @@ public class PosterGrid : ItemsControl
 
     public PosterGrid()
     {
-        ItemsPanel = new ItemsPanelTemplate(new FrameworkElementFactory(typeof(WrapPanel)));
+        ItemsPanel = new ItemsPanelTemplate(
+            new FrameworkElementFactory(typeof(VirtualizingPosterPanel)));
         SizeChanged += (_, e) => Update(e.NewSize.Width);
     }
 
@@ -87,7 +91,7 @@ public class PosterGrid : ItemsControl
         private set => SetValue(CardHeightProperty, value);
     }
 
-    /// <summary>一个格子的宽度（卡片 + 右侧间距）。WrapPanel 靠它让一行正好铺满。</summary>
+    /// <summary>一个格子的宽度（卡片 + 右侧间距）。虚拟化面板靠它让一行正好铺满。</summary>
     public double CardSlot
     {
         get => (double)GetValue(CardSlotProperty);

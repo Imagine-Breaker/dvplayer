@@ -107,6 +107,9 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
     /// <summary>「继续观看 ›」：MainWindow 负责切到记录页。</summary>
     public event Action? RecordsRequested;
 
+    /// <summary>库内网格海报批次加载完成：MainWindow 拿它驱动磨玻璃补截。</summary>
+    public event Action? BrowseContentChanged;
+
     /// <summary>当前落在背景上的那一帧（新打开页面时补发给 rail 镜像）。</summary>
     public System.Windows.Media.Imaging.BitmapSource? CurrentHeroBackdrop { get; private set; }
 
@@ -121,6 +124,13 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
     {
         add { _topBarBand.VisibilityChanged += value; }
         remove { _topBarBand.VisibilityChanged -= value; }
+    }
+
+    /// <inheritdoc />
+    public event Action? ScrollActivity
+    {
+        add { _topBarBand.ScrollActivity += value; }
+        remove { _topBarBand.ScrollActivity -= value; }
     }
 
     /// <inheritdoc />
@@ -3298,6 +3308,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
 
             // 只给这一页补海报（有缓存的直接命中）。
             await FillMissingPostersAsync(first).ConfigureAwait(true);
+            BrowseContentChanged?.Invoke();
         }
         finally
         {
@@ -3459,8 +3470,9 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
             _total = result.Data.Total;
             _allCards.AddRange(cards);
 
-            // 卡片不虚拟化（WrapPanel）：上千个按钮和图片全留在可视化树里，
-            // 翻几十页后滚动会越来越慢。到上限就停，剩下的让用户用顶栏搜索找。
+            // 卡片布局已虚拟化（VirtualizingPosterPanel 只排视口内行），
+            // 但容器仍全量生成、可视化树节点数不降。到上限就停，
+            // 剩下的让用户用顶栏搜索找。
             _hasMore = cards.Count > 0 &&
                        _allCards.Count < _total &&
                        _allCards.Count < MaxBrowseCards;
@@ -3474,6 +3486,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
                     : _total > 0 ? "已全部加载" : "";
 
             await FillMissingPostersAsync(cards).ConfigureAwait(true);
+            BrowseContentChanged?.Invoke();
         }
         finally
         {

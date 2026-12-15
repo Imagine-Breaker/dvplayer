@@ -133,6 +133,13 @@ public partial class SeriesPage : Page, ITopBarScrollAware
     }
 
     /// <inheritdoc />
+    public event Action? ScrollActivity
+    {
+        add { _topBarBand.ScrollActivity += value; }
+        remove { _topBarBand.ScrollActivity -= value; }
+    }
+
+    /// <inheritdoc />
     public bool SyncTopBarBackgroundState() => _topBarBand.Sync();
 
     /// <summary>片长（秒），按条目缓存；跨源合并进度时换算位置用。</summary>

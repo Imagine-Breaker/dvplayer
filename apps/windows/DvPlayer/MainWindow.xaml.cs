@@ -4404,12 +4404,15 @@ public partial class MainWindow : FluentWindow
     /// 成本压到最低（测试机 150% 缩放下 52 DIP 的带子只约 20 像素高）。</summary>
     private const int TopBarGlassDownsample = 4;
 
-    /// <summary>磨玻璃刷新间隔：顶栏底色显示期间按此周期重截——滚动时玻璃
-    /// 跟住内容，静止时也接得住 Hero 轮播换帧和图片异步加载。</summary>
-    private static readonly TimeSpan TopBarGlassInterval = TimeSpan.FromMilliseconds(120);
+    /// <summary>磨玻璃兜底刷新间隔：事件驱动（滚动 / 换帧 / 加载完成）为主，
+    /// 此定时器仅作保险丝（防信号遗漏导致玻璃停旧帧）。</summary>
+    private static readonly TimeSpan TopBarGlassInterval = TimeSpan.FromMilliseconds(500);
 
     private DispatcherTimer? _topBarGlassTimer;
     private bool _topBarGlassCaptureQueued;
+
+    /// <summary>滚动活动节流：距上次请求 ≥100ms 才真正触发捕获。</summary>
+    private DateTime _lastScrollGlassCapture = DateTime.MinValue;
 
     /// <summary>当前页是否沉浸式（正文从窗口顶起排、顶栏底下有真内容可糊）：
     /// 与 ApplyShellLayout 的 immersiveTop 同口径。</summary>
@@ -4469,16 +4472,22 @@ public partial class MainWindow : FluentWindow
         });
     }
 
+    /// <summary>滚动活动驱动磨玻璃重截（节流 ≥100ms，避免每帧触发）。</summary>
+    private void OnScrollActivityForGlass()
+    {
+        var now = DateTime.UtcNow;
+        if (now - _lastScrollGlassCapture < TimeSpan.FromMilliseconds(100))
+            return;
+
+        _lastScrollGlassCapture = now;
+        RequestTopBarGlassCapture();
+    }
+
     /// <summary>
     /// 截一帧「顶栏正下方内容」铺到磨玻璃层下：RenderTargetBitmap 按 1/4
-    /// 分辨率渲染正文 Frame 的视觉树（与 UiCapture.Save 同一路径，Image 内容
-    /// 渲染正常；§8.4 毙掉的是手动 DrawingContext.DrawImage 预合成，不适用
-    /// 这里），位图喂 LiquidGlass 控件、控件内做磨砂模糊（半径 = 色板键
-    /// TopBarGlassBlurRadius，深浅两本）。截图带对齐正文左上角：侧栏展开时正文
-    /// 推挤到 224，玻璃带跟着走（左段本就被导航面板盖住）；控件自带
-    /// ClipToBounds，折射 / 模糊不外溢。
-    /// 只截正文 Frame：顶栏底下的 BgBrush / 氛围 wash 是平色 / 平滑渐变，
-    /// 模糊前后无差，截不到的透明处直接透出真底即可。
+    /// 分辨率渲染 ContentFrame 的顶栏高度条带，位图喂 LiquidGlass 控件、
+    /// 控件内做磨砂模糊。截图带对齐正文左上角：侧栏展开时正文推挤到 224，
+    /// 玻璃带跟着走（glass.Margin = frame.Margin）。
     /// </summary>
     private void CaptureTopBarGlass()
     {
@@ -4514,6 +4523,9 @@ public partial class MainWindow : FluentWindow
 
         try
         {
+            // 不对 ContentFrame 设 clip：捕获带本就在 RTB 位图界内，Render 的
+            // 代价是整棵可视化树遍历，与 clip / 位图界无关（实测设 clip 不降本），
+            // 单次捕获代价随树规模上升的问题靠捕获降频缓解。
             var bitmap = new RenderTargetBitmap(width, height, 96 * scale, 96 * scale,
                 PixelFormats.Pbgra32);
             bitmap.Render(frame);
@@ -4741,12 +4753,14 @@ public partial class MainWindow : FluentWindow
             if (_topBarAware is not null)
             {
                 _topBarAware.TopBarBackgroundVisibilityChanged -= OnTopBarAwareVisibilityChanged;
+                _topBarAware.ScrollActivity -= OnScrollActivityForGlass;
             }
 
             _topBarAware = aware;
             if (aware is not null)
             {
                 aware.TopBarBackgroundVisibilityChanged += OnTopBarAwareVisibilityChanged;
+                aware.ScrollActivity += OnScrollActivityForGlass;
             }
         }
 
@@ -4759,12 +4773,14 @@ public partial class MainWindow : FluentWindow
             if (_mirrorSource is not null)
             {
                 _mirrorSource.HeroBackdropChanged -= OnHeroBackdrop;
+                _mirrorSource.BrowseContentChanged -= OnBrowseContentChanged;
             }
 
             _mirrorSource = page;
             if (page is not null)
             {
                 page.HeroBackdropChanged += OnHeroBackdrop;
+                page.BrowseContentChanged += OnBrowseContentChanged;
                 ApplyRailMirror(page.CurrentHeroBackdrop);
                 AmbientTint.Apply(page.CurrentHeroBackdrop);
             }
@@ -4780,7 +4796,11 @@ public partial class MainWindow : FluentWindow
         {
             ApplyRailMirror(bitmap);
             AmbientTint.Apply(bitmap);
+            RequestTopBarGlassCapture();
         });
+
+    /// <summary>库内海报批次加载完成：驱动磨玻璃补截。</summary>
+    private void OnBrowseContentChanged() => RequestTopBarGlassCapture();
 
     /// <summary>rail 镜像玻璃换帧；图没下来（null）留着上一张。</summary>
     private void ApplyRailMirror(System.Windows.Media.Imaging.BitmapSource? bitmap)

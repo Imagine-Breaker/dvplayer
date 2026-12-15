@@ -20,6 +20,12 @@ public interface ITopBarScrollAware
     event Action<bool>? TopBarBackgroundVisibilityChanged;
 
     /// <summary>
+    /// 滚动活动信号：每次滚动偏移变化时触发（不限于阈值穿越）。
+    /// MainWindow 侧节流后用于驱动磨玻璃重截，保证滚动期间玻璃跟随。
+    /// </summary>
+    event Action? ScrollActivity;
+
+    /// <summary>
     /// 切页 / GoBack 后外壳拉取「当前该不该显示顶栏底色」。实现必须同时
     /// 把追踪器内部状态对齐到当前滚动位置（页面是 KeepAlive 复用的，
     /// 滚动偏移可能随实例保留），否则后续滚动变化会漏报事件。
@@ -57,6 +63,9 @@ public sealed class TopBarScrollBand
 
     /// <summary>显隐状态变化（MainWindow 驱动 TopBarBackground 的透明度）。</summary>
     public event Action<bool>? VisibilityChanged;
+
+    /// <summary>滚动活动信号：每次 ScrollChanged 都触发，MainWindow 侧节流。</summary>
+    public event Action? ScrollActivity;
 
     /// <summary>开始盯滚动容器（页面构造时调一次即可，重复调无副作用）。</summary>
     public void Attach()
@@ -99,7 +108,11 @@ public sealed class TopBarScrollBand
     /// <summary>hero 高度变了（窗口改尺寸等）后重判：状态翻转才发事件。</summary>
     public void Reevaluate() => RaiseIfChanged();
 
-    private void OnScrollChanged(object sender, ScrollChangedEventArgs e) => RaiseIfChanged();
+    private void OnScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        ScrollActivity?.Invoke();
+        RaiseIfChanged();
+    }
 
     private bool ComputeVisible()
     {
