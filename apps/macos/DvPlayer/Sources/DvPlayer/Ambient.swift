@@ -7,7 +7,8 @@ import DvCore
 ///
 /// - 主色：32×32 重绘后的像素均值（提亮）；
 /// - 强调：取样点里最饱和的一个，均值发灰时借它撑住 tint；
-/// - 按路径缓存（含失败），先出缓存色、异步补真实色。
+/// - 按路径缓存（含失败），先出缓存色、异步补真实色；
+/// - 取色（下载解码 + 重绘均值）在后台线程跑，主线程只把结果写进 binding。
 @MainActor
 enum AmbientTint {
     struct Colors: Equatable {
@@ -15,7 +16,8 @@ enum AmbientTint {
         let accent: Color
     }
 
-    private static let cache = NSCache<NSString, NSArray>()
+    // NSCache 自身线程安全；取色在后台线程跑，故 nonisolated(unsafe)。
+    nonisolated(unsafe) private static let cache = NSCache<NSString, NSArray>()
 
     /// 整页氛围渐变（深色 16%/8% 压进黑、浅色 12%/7% 衬暖白）；没有 Hero 就不上色。
     static func pageGradient(_ colors: Colors?) -> LinearGradient {
@@ -38,6 +40,8 @@ enum AmbientTint {
     }
 
     /// 有缓存立即回填，再异步算真实主色。url 变化时旧值等异步结果覆盖。
+    /// compute 是 nonisolated：取图 / 解码 / 均值都在后台线程跑，
+    /// 这里只负责回填缓存色和把异步结果写回 binding。
     static func apply(_ url: String?, to binding: Binding<Colors?>) {
         let key = url as NSString? ?? ""
         if let hit = cache.object(forKey: key) as? [Double], hit.count >= 6 {
@@ -60,14 +64,19 @@ enum AmbientTint {
 
     // MARK: - 计算
 
-    private static func compute(_ path: String, core: Core?, proxy: String?) async -> Colors? {
+    /// nonisolated：被 MainActor await 时函数体跑在全局并发执行器上，
+    /// 不占主线程（解码 1600px 整图这类尖峰因此离开主线程）。
+    nonisolated private static func compute(_ path: String, core: Core?,
+                                            proxy: String?) async -> Colors? {
         let key = path as NSString
         if let hit = cache.object(forKey: key) as? [Double] {
             return hit.isEmpty ? nil : fromArray(hit)
         }
-        // 和 Hero 用同一个宽度，颜色取样和背景图共用缓存，不重复下载。
+        // 取色只要均值：取 128px 小图就够（服务器源由服务端缩放，请求即小图；
+        // 直链源仍整图下载，但解码在后台线程，不占主线程）。缓存键带宽度，
+        // 与 Hero 的 1600 大图是两条目，多一条小图条目，代价可忽略。
         guard let image = await PosterStore.shared.image(path: path, core: core,
-                                                         proxy: proxy, width: 1600),
+                                                         proxy: proxy, width: 128),
               let samples = sample(image) else {
             cache.setObject(NSArray(), forKey: key, cost: 1)
             return nil
@@ -95,7 +104,7 @@ enum AmbientTint {
         return fromArray(samples6)
     }
 
-    private static func fromArray(_ a: [Double]) -> Colors {
+    nonisolated private static func fromArray(_ a: [Double]) -> Colors {
         Colors(
             primary: Color(.sRGB, red: a[0], green: a[1], blue: a[2], opacity: 1),
             accent: Color(.sRGB, red: a[3], green: a[4], blue: a[5], opacity: 1))
@@ -106,8 +115,8 @@ enum AmbientTint {
         return (Double(ns.redComponent), Double(ns.greenComponent), Double(ns.blueComponent))
     }
 
-    /// 32×32 重绘 + 像素均值 + 8×8 代表色。
-    private static func sample(_ image: NSImage)
+    /// 32×32 重绘 + 像素均值 + 8×8 代表色。nonisolated：随 compute 在后台线程跑。
+    nonisolated private static func sample(_ image: NSImage)
         -> (mean: (r: Double, g: Double, b: Double),
             swatches: [(r: Double, g: Double, b: Double)])? {
         var rect = NSRect(origin: .zero, size: image.size)
@@ -161,27 +170,32 @@ struct AmbientArtwork: View {
     /// 调用方已经取好的图：非 nil 时直接显示，不再走 `.task` 异步等图。
     var overrideImage: NSImage? = nil
     @State private var image: NSImage?
+    /// 预生成的氛围模糊图：氛围层只贴位图，不做实时 blur——实时高斯在
+    /// 视差 scaleEffect 每帧变化时会让栅格化缓存失效、逐帧重糊整张源图。
+    @State private var blurred: NSImage?
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 if let shown = overrideImage ?? image {
-                    if blurOnly {
-                        // 只铺氛围：放大裁切 + 高斯模糊。
-                        Image(nsImage: shown)
+                    // 环境层：同源放大裁切，贴预生成的模糊位图。
+                    if let blurred {
+                        Image(nsImage: blurred)
                             .resizable()
+                            .interpolation(.high)
                             .scaledToFill()
                             .frame(width: geo.size.width, height: geo.size.height)
-                            .blur(radius: 48, opaque: true)
                             .opacity(0.85)
                     } else {
-                        // 环境层：同源放大裁切 + 高斯模糊。
+                        // 还没生成好时先垫清晰图（BlurredPoster 同款策略）：
+                        // 短暂未模糊几乎看不出来，也避免空一块。
                         Image(nsImage: shown)
                             .resizable()
                             .scaledToFill()
                             .frame(width: geo.size.width, height: geo.size.height)
-                            .blur(radius: 48, opaque: true)
                             .opacity(0.85)
+                    }
+                    if !blurOnly {
                         // 主体：完整图居中，不裁切。
                         Image(nsImage: shown)
                             .resizable()
@@ -198,6 +212,9 @@ struct AmbientArtwork: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .task(id: blurTaskKey(geo.size.width)) {
+                await generateBlur(width: geo.size.width)
+            }
         }
         .clipped()
         .clipShape(RoundedRectangle(cornerRadius: corner))
@@ -210,5 +227,36 @@ struct AmbientArtwork: View {
                                                         width: 1600)
             withAnimation(.easeOut(duration: 0.15)) { image = loaded }
         }
+    }
+
+    /// 模糊任务键：图源身份 + 显示宽。Hero 换帧（新 NSImage 实例）或宽度
+    /// 变化时重跑；其余情况键不变，任务不重启、缓存命中不重算。
+    private func blurTaskKey(_ width: CGFloat) -> String {
+        let source: String
+        if let overrideImage {
+            source = "img:\(ObjectIdentifier(overrideImage))"
+        } else {
+            source = url ?? ""
+        }
+        return "\(source)|\(Int(width))"
+    }
+
+    private func generateBlur(width: CGFloat) async {
+        guard width > 0 else { return }
+        // 换图源先清空：旧图的模糊不能盖在新图上（半拍感）。
+        blurred = nil
+        let loaded: NSImage?
+        if let overrideImage {
+            // 图已在手：直接进预生成，不再按路径经 PosterStore 取一次。
+            loaded = await BlurredArt.image(overrideImage, path: url,
+                                            displayWidth: width, radius: 48)
+        } else if let url, !url.isEmpty {
+            loaded = await BlurredArt.image(path: url, core: state.core,
+                                            displayWidth: width, radius: 48)
+        } else {
+            loaded = nil
+        }
+        guard !Task.isCancelled else { return }
+        if let loaded { blurred = loaded }
     }
 }

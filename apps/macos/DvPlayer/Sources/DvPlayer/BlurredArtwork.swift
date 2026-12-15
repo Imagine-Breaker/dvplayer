@@ -43,6 +43,28 @@ enum BlurredArt {
         return blurred
     }
 
+    /// 调用方已经取好的图直接预生成（跳过按路径经 PosterStore 取图一步），
+    /// 其余与 path 入口同款：降采样 → 半径换算 → 高斯 → 裁回。
+    /// 无路径时用对象标识当缓存键的一部分。注意：NSCache 强持有的是结果图
+    /// 而非源图，源图释放后其地址可能被别的对象复用，img:<地址> 键理论上
+    /// 可能命中旧条目；该兜底仅在 path 为 nil/空时触达，实际风险可接受。
+    static func image(_ source: NSImage, path: String?, displayWidth: CGFloat,
+                      radius: CGFloat) async -> NSImage? {
+        guard displayWidth > 0 else { return nil }
+
+        let outWidth = outputWidth(for: displayWidth)
+        let pathKey = (path?.isEmpty == false) ? path! : "img:\(ObjectIdentifier(source))"
+        let key = "\(Int(outWidth))|\(Int(radius.rounded()))|\(pathKey)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+
+        let blurred = await Task.detached(priority: .userInitiated) {
+            make(source, displayWidth: displayWidth, outWidth: outWidth, radius: radius)
+        }.value
+
+        if let blurred { cache.setObject(blurred, forKey: key) }
+        return blurred
+    }
+
     /// 输出宽度上限：模糊图不需要按屏幕原始分辨率存，640px 已经足够。
     private static func outputWidth(for displayWidth: CGFloat) -> CGFloat {
         min(640, max(240, displayWidth))
