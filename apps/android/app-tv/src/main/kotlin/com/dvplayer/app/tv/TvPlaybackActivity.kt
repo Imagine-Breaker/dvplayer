@@ -276,6 +276,10 @@ private fun TvPlaybackRoute(
     // 换集：当前条目 id 一变就重跑 load；ReadyPlayback 的会话随新 url
     // 重建，旧会话在 DisposableEffect 里 close 掉。
     var currentItemId by remember(itemId) { mutableStateOf(itemId) }
+    // 软解兜底重建计数：起播 stall 回调递增，ReadyPlayback 的会话 remember 键
+    // 跟着变（复用换集机制：旧会话 close、新会话以软解起播）。每条目一次
+    // （remember(itemId) 归零），软解实例不再挂 stall 回调，不循环。
+    var softRetry by remember(itemId) { mutableIntStateOf(0) }
     // 换集重跑时先把值清成 null：produceState 的 state 无键，旧值会保留到
     // 新 load 完成，旧会话会继续出声（手机侧同款先停旧会话：
     // PlaybackActivity.kt:414-420）。producer 第一行清值，ReadyPlayback
@@ -327,6 +331,8 @@ private fun TvPlaybackRoute(
                     currentItemId = id
                 }
             },
+            softRetry = softRetry,
+            onStallFallback = { softRetry++ },
         )
     }
 }
@@ -350,8 +356,10 @@ private fun ReadyPlayback(
     onCycleAudio: () -> Unit,
     onToggleSubtitle: () -> Unit,
     onPlayEpisode: (String) -> Unit,
+    softRetry: Int,
+    onStallFallback: () -> Unit,
 ) {
-    val session = remember(load.play.url) {
+    val session = remember(load.play.url, softRetry) {
         TvPlaybackSession(
             context = context,
             repo = repo,
@@ -362,6 +370,8 @@ private fun ReadyPlayback(
             proxy = load.proxy,
             mediaInfo = load.info,
             allowSelfSigned = load.allowSelfSigned,
+            onStallFallback = onStallFallback,
+            forceSoftDecode = softRetry > 0,
         )
     }
     // 会话挂到 Activity 上供键位分发；离开时摘掉。换集时旧会话走这里 close：
@@ -449,7 +459,10 @@ private fun ReadyPlayback(
             kernel = if (load.engineId == EngineId.MPV) "mpv" else "Media3",
             resolution = resolution,
             dynamicRange = if (v?.dolbyVision == true) "Dolby Vision" else null,
-            note = load.kernelNote,
+            note = listOfNotNull(
+                load.kernelNote,
+                if (softRetry > 0) "正在以软件解码重试…" else null,
+            ).joinToString(" · ").ifBlank { null },
         )
     }
 

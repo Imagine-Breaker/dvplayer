@@ -22,6 +22,49 @@ internal object TvPlaybackWatchdog {
 
     /** 继续观察的上限：到点仍没出帧就保持解释层、停止轮询。 */
     const val FOLLOW_LIMIT_MS = 30_000L
+
+    /**
+     * 起播 stall 兜底观察窗口：起播后到这个点检查轮询心跳是否停摆（活锁特征）。
+     * 12s 给慢源（加代理的 NAS 打开流可能数秒）留容忍；只触发一次性软解重建，
+     * 误判代价低。
+     */
+    const val STALL_WINDOW_MS = 12_000L
+
+    /**
+     * 轮询心跳停摆阈值：轮询 200ms 一圈，5s 没刷心跳就是线程挂死（活锁特征），
+     * 不是「慢」——慢源轮询照走。
+     */
+    const val POLL_STALE_MS = 5_000L
+}
+
+/**
+ * 起播 stall 判据（纯函数，单测钉住）：零 libmpv 属性依赖——硬解活锁时属性读
+ * 会跟着引擎锁永挂，黑屏看门狗的出帧信号在那种状态下取不到，只能看 Kotlin 侧。
+ * 四条同时成立才触发：会话没关、没有错误（错误走错误层）、内核轮询心跳停摆
+ * （[com.dvplayer.player.mpv.MpvPlayer.pollHeartbeatStalled]，活锁特征；不用
+ * 「时长没拿到」——本地源 demux 快，冻结前时长可能已读到，有竞态）、片源应有
+ * 视频轨（未知片源不误报）。[pollStalled] 等输入由调用方算：sourceHasVideo 对
+ * 本地源（mediaInfo 不回轨道）按是视频处理，见 TvPlaybackSession。
+ */
+internal fun stallFallbackDue(
+    closed: Boolean,
+    errorPresent: Boolean,
+    pollStalled: Boolean,
+    sourceHasVideo: Boolean,
+): Boolean = !closed && !errorPresent && pollStalled && sourceHasVideo
+
+/**
+ * 一次性门：首次命中返回 true 并锁定，之后恒 false——软解重建后若仍不出帧，
+ * 不再二次重建（黑屏解释层兜底）。
+ */
+internal class StallFallbackGate {
+    private var consumed = false
+
+    fun tryConsume(due: Boolean): Boolean {
+        if (!due || consumed) return false
+        consumed = true
+        return true
+    }
 }
 
 /**

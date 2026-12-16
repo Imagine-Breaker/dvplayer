@@ -73,6 +73,29 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
     @Volatile
     private var errorReported = false
 
+    /** 轮询线程心跳：pollLoop 每圈顶部刷新。活锁时属性读永挂、心跳停摆。 */
+    @Volatile
+    private var lastPollAtMs = 0L
+
+    /**
+     * 轮询线程心跳是否停摆超过 [staleAfterMs]：硬解活锁时 libmpv 属性读攥锁
+     * 永挂，mpv-state 线程回不到循环顶部，心跳停；健康慢源轮询照走（值不变
+     * 也刷心跳）。读是单个 @Volatile 读，零锁——活锁时任何 libmpv 调用都会
+     * 跟着挂。轮询没起（handle=0，已 close）按健康处理，不误报。
+     */
+    fun pollHeartbeatStalled(staleAfterMs: Long): Boolean {
+        if (handle == 0L) return false
+        return SystemClock.elapsedRealtime() - lastPollAtMs >= staleAfterMs
+    }
+
+    /**
+     * 本次 load 起播前强制软解。硬解活锁时引擎救不活（任何同步调用攥着
+     * dispatch 锁永挂），只能重建实例以本旗标起播；口径同 DV P5 软解兜底。
+     * 默认 false，正常路径零影响。
+     */
+    @Volatile
+    var forceSoftDecode: Boolean = false
+
     /** 连续几次轮询都看到 idle-active=yes：一次可能是 loadfile 还没生效。 */
     @Volatile
     private var idlePolls = 0
@@ -427,6 +450,11 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
 
     override fun load(url: String) {
         if (handle == 0L) return
+        // 软解兜底重建实例：起播前切软解（新引擎没在活锁里，setProperty 不会挂）。
+        if (forceSoftDecode && getProperty("hwdec") != "no") {
+            val err = setProperty("hwdec", "no")
+            Log.i(TAG, "软解重试：起播前切软解 -> ${err ?: "ok"}")
+        }
         // 本地文件起播前就知道 profile：P5 直接软解，不用先闪一帧绿紫。
         // P7 / P8 保持硬解，颜色由静态元数据的修正保证（见 apply_static_hdr）。
         if (dvProfile == 5 && getProperty("hwdec") != "no") {
@@ -695,6 +723,7 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
         if (listener != null && poller == null) {
             poller = Thread(::pollLoop, "mpv-state").apply {
                 isDaemon = true
+                lastPollAtMs = SystemClock.elapsedRealtime()
                 start()
             }
         }
@@ -717,6 +746,7 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
         var lastLogAt = 0L
         var lastDrops = 0L
         while (running && handle != 0L) {
+            lastPollAtMs = SystemClock.elapsedRealtime()
             if (rebuildVideoPending) {
                 rebuildVideoPending = false
                 setProperty("vid", "auto")

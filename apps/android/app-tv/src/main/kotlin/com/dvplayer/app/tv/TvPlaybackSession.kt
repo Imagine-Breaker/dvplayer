@@ -51,6 +51,10 @@ class TvPlaybackSession(
     private val proxy: String,
     private val mediaInfo: MediaInfo?,
     private val allowSelfSigned: Boolean,
+    /** 起播 stall 一次性回调：播放页据此重建会话切软解；null 表示不挂兜底。 */
+    private val onStallFallback: (() -> Unit)? = null,
+    /** 本会话是否软解兜底重建实例（[com.dvplayer.player.mpv.MpvPlayer.forceSoftDecode]）。 */
+    private val forceSoftDecode: Boolean = false,
 ) : AutoCloseable {
 
     private companion object {
@@ -172,6 +176,8 @@ class TvPlaybackSession(
             }
         }
         if (engine is MpvPlayer) {
+            // 软解兜底重建实例：新引擎起播前切软解（活锁引擎救不活，只能重建）。
+            engine.forceSoftDecode = forceSoftDecode
             // 播完停最后一帧，别 unload 文件（同手机端）。
             engine.setProperty("keep-open", "yes")
             engine.setCacheSizeMb(512)
@@ -207,6 +213,37 @@ class TvPlaybackSession(
                     com.dvplayer.core.net.SystemCa.ensure(appContext).absolutePath
                 }.onFailure { Log.w(TAG, "内置 CA 包不可用，退回不校验", it) }.getOrNull()
                 if (ca != null) engine.setTlsVerification(true, ca)
+            }
+        }
+        // 起播 stall 兜底（硬解活锁）：活锁时 mpv-state 轮询线程攥在 libmpv 锁上
+        // 永挂（属性读回不来），黑屏看门狗的出帧信号也取不到，都不能当触发器。
+        // 改看轮询心跳停摆（[MpvPlayer.pollHeartbeatStalled]，零锁依赖）+ 无错误
+        // + 有视频轨（[stallFallbackDue]），一次性命中就请求播放页重建会话切软解；
+        // 软解重建实例不再挂（forceSoftDecode=true），防循环。
+        if (engine is MpvPlayer && !forceSoftDecode && onStallFallback != null) {
+            val mpv = engine
+            val gate = StallFallbackGate()
+            reportScope.launch {
+                delay(TvPlaybackWatchdog.STALL_WINDOW_MS)
+                val due = stallFallbackDue(
+                    closed = closed,
+                    errorPresent = _error.value != null,
+                    pollStalled = mpv.pollHeartbeatStalled(
+                        TvPlaybackWatchdog.POLL_STALE_MS,
+                    ),
+                    // 本地源的 mediaInfo 只回路径、不回轨道（core local.rs），
+                    // 不能只看 video 轨；本地目录里播的就是影视文件，按有视频
+                    // 处理。未知片源（mediaInfo 为 null 且非本地）不触发。
+                    sourceHasVideo = mediaInfo?.video != null ||
+                        repo.isLocalItem(source.itemId),
+                )
+                if (gate.tryConsume(due)) {
+                    Log.i(
+                        TAG,
+                        "起播 stall：${TvPlaybackWatchdog.STALL_WINDOW_MS / 1000}s 无进展，触发软解重建",
+                    )
+                    onStallFallback()
+                }
             }
         }
         engine.setListener(::onEvent)

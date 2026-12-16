@@ -672,8 +672,10 @@ class DvRepository(context: Context) {
     /**
      * 条目是不是本地源。条目 id 形如 `<sourceId>:<原始 id>`（核心 hub 统一加
      * 的前缀）；「已看」计数 / 对账只认本地源，口径见 [notePlaybackFinished]。
+     * TV 起播 stall 兜底也用它：本地源的 mediaInfo 只有路径没有轨道信息，
+     * 判「片源有视频轨」时本地源按是视频处理。
      */
-    private fun isLocalItem(itemId: String): Boolean {
+    fun isLocalItem(itemId: String): Boolean {
         val sourceId = itemId.substringBefore(':')
         val kind = configs.firstOrNull { it.id == sourceId }?.kind
         return isLocalSourceKind(kind)
