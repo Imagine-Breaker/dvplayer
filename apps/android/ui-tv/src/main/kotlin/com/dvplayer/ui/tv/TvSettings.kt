@@ -225,7 +225,7 @@ fun TvSettingsScreen(
                 TvSettingRow(
                     DvGlyph.Plus,
                     "添加源",
-                    hint = "Emby / Jellyfin / 飞牛 / Plex / 本地目录",
+                    hint = "Emby / Jellyfin / 飞牛 / Plex / 115 / 夸克 / 本地目录",
                     onClick = { sourceManager.openAdd() },
                 )
                 val sources = remember(repo.configs) { repo.configs.sortedBy { it.name } }

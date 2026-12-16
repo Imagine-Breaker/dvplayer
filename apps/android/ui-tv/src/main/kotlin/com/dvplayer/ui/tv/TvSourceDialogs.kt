@@ -70,9 +70,19 @@ fun TvSourceManagerDialogs(manager: TvSourceManager, scope: CoroutineScope) {
     }
 
     manager.form?.let { target ->
+        val initialCfg = target.initial
         TvSourceFormDialog(
-            initial = target.initial,
+            initial = initialCfg,
             presetKind = target.presetKind,
+            // 网盘源编辑态的「删除」入口：先收编辑弹层，再开删除确认。
+            onDelete = if (initialCfg != null && TvSourceKinds.isCloud(initialCfg.kind)) {
+                {
+                    manager.form = null
+                    manager.openDelete(initialCfg)
+                }
+            } else {
+                null
+            },
             onDismiss = { manager.form = null },
         )
     }
@@ -172,7 +182,13 @@ private fun TvSourceActionSheet(
                 if (state == SourceState.Failed && !conn?.error.isNullOrBlank()) {
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        friendlyError(conn?.error),
+                        // 网盘源没有 Cookie 输入框：核心 AUTH_EXPIRED 文案里的
+                        // 「粘贴 Cookie」半句在 TV 上是误导，换成指向扫码的口径。
+                        if (TvSourceKinds.isCloud(cfg.kind) && cloudAuthExpired(conn?.error)) {
+                            "网盘未登录或凭据已失效，请扫码重新登录"
+                        } else {
+                            friendlyError(conn?.error)
+                        },
                         color = palette.danger,
                         fontSize = 11.5.sp,
                         maxLines = 1,

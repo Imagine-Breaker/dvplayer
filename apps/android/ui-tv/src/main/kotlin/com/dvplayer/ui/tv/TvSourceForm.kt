@@ -19,17 +19,24 @@ import java.util.UUID
  * 约定重做：所有输入走 [TvKeyboard]（不拉 IME）、焦点环 2dp 主色永不隐藏、
  * 弹层 BACK 先收自己再收外层。
  *
- * 类型是手机侧 SourceKindCatalog 的 TV 子集：Plex 授权登录、网盘扫码在
- * TV 上做不了（没浏览器 / 没法扫码），IPTV 没有 TV 屏；Plex 在 TV 降级为
- * 手填地址 + 令牌。SMB / NFS / WebDAV 三端都还没有挂载流程。
+ * 类型是手机侧 SourceKindCatalog 的 TV 子集：网盘（115 / 夸克）仅扫码登录
+ * ——TV 出二维码、手机 App 扫码授权（仅扫码，不做 Cookie 兜底）；
+ * IPTV 没有 TV 屏；Plex 在 TV 降级为手填地址 + 令牌。
+ * SMB / NFS / WebDAV 三端都还没有挂载流程。
  */
 
 /** TV 可添加的源类型；id 与核心适配器 / [SourceConfig.kind] 一致。 */
 internal object TvSourceKinds {
-    /** 弹层里的顺序：媒体服务器在前、本地文件夹在后。 */
-    val ids = listOf("fnos", "emby", "jellyfin", "plex", "local", "strm")
+    /** 弹层里的顺序：媒体服务器在前、网盘居中、本地文件夹在后。 */
+    val ids = listOf("fnos", "emby", "jellyfin", "plex", "p115", "quark", "local", "strm")
 
     fun isLocal(kind: String): Boolean = kind == "local" || kind == "strm"
+
+    /**
+     * 网盘源：115 / 夸克。没有地址 / 账号字段，只有扫码登录；
+     * credential 由 [com.dvplayer.core.config.SourceStore] 写 Keystore。
+     */
+    fun isCloud(kind: String): Boolean = kind == "p115" || kind == "quark"
 
     /** 名称可留空：登录后核心会回报服务器真名（同手机侧 usesServerName）。 */
     fun usesServerName(kind: String): Boolean =
@@ -86,6 +93,40 @@ fun checkLocalDir(path: String): String? {
     }
     return null
 }
+
+// ------------------------------------------------------------------ 网盘源口径
+
+/**
+ * 网盘源提交前校验（同手机侧 AddSourceSheet：名称非空且 credential 非空
+ * 才能提交）。null = 可提交，否则是弹层里就地给出的报错。
+ */
+fun cloudSubmitError(name: String, credential: String): String? = when {
+    credential.isBlank() -> "请先扫码登录网盘"
+    name.isBlank() -> "名称不能为空"
+    else -> null
+}
+
+/**
+ * 网盘凭据失效的专门文案：核心报 `AUTH_EXPIRED`（凭据解析失败 /
+ * 扫码会话过期，见核心 credential.rs 与 cloud/mod.rs 的 Display）时，
+ * 给明确指向重新扫码的文案，不套通用的测连失败话术。
+ *
+ * 返回 null 表示不是凭据失效错误（走通用文案）。只在源已落盘之后调用，
+ * 所以文案里带「已保存」。
+ */
+fun cloudReloginMessage(raw: String?): String? =
+    if (cloudAuthExpired(raw)) {
+        "已保存，但网盘凭据已失效，请重新扫码登录"
+    } else {
+        null
+    }
+
+/**
+ * 是否网盘凭据失效错误（AUTH_EXPIRED）。TV 端没有 Cookie 输入框，核心那句
+ * 「请先扫码或粘贴 Cookie」的 Cookie 半句在 TV 上是误导：动作菜单等展示处
+ * 按 [cloudAuthExpired] 换成指向扫码的文案。
+ */
+fun cloudAuthExpired(raw: String?): Boolean = raw.orEmpty().contains("AUTH_EXPIRED")
 
 // ------------------------------------------------------------------ 表单目标与弹层组
 

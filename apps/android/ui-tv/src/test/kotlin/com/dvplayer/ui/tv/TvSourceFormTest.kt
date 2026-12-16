@@ -8,9 +8,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * 源管理纯逻辑的单测：本地目录校验（[checkLocalDir]）与 TV 可添加类型口径
- * （[TvSourceKinds]）。这两块决定表单里「保存前拦下什么、提示什么」，
- * 文案变化会被这里钉住。
+ * 源管理纯逻辑的单测：本地目录校验（[checkLocalDir]）、网盘校验口径
+ * （[TvSourceKinds] / [cloudSubmitError] / [cloudReloginMessage]）。
+ * 这些决定表单里「保存前拦下什么、提示什么」，文案变化会被这里钉住。
  */
 class TvSourceFormTest {
 
@@ -72,19 +72,62 @@ class TvSourceFormTest {
 
     @Test
     fun `可添加类型是手机目录的 TV 子集`() {
-        // Plex 授权登录、网盘扫码在 TV 上做不了，IPTV 没有 TV 屏；
+        // 网盘（p115 / quark）仅扫码：TV 出码、手机 App 扫、不做 Cookie 兜底；
+        // IPTV 没有 TV 屏仍不在集合里。
         // 这个集合变了要重新对齐交付说明。
         assertEquals(
-            listOf("fnos", "emby", "jellyfin", "plex", "local", "strm"),
+            listOf("fnos", "emby", "jellyfin", "plex", "p115", "quark", "local", "strm"),
             TvSourceKinds.ids,
         )
+    }
+
+    @Test
+    fun `网盘类型是 p115 与 quark`() {
+        assertTrue(TvSourceKinds.isCloud("p115"))
+        assertTrue(TvSourceKinds.isCloud("quark"))
+        assertTrue(!TvSourceKinds.isCloud("emby"))
+        assertTrue(!TvSourceKinds.isCloud("plex"))
+        assertTrue(!TvSourceKinds.isCloud("local"))
+        assertTrue(!TvSourceKinds.isCloud("strm"))
+    }
+
+    @Test
+    fun `网盘提交要名称与凭据都非空`() {
+        // 同手机侧 AddSourceSheet 口径：名称非空且 credential 非空才能提交。
+        assertNull(cloudSubmitError("115 网盘", "{\"v\":1}"))
+        assertEquals("请先扫码登录网盘", cloudSubmitError("115 网盘", ""))
+        assertEquals("请先扫码登录网盘", cloudSubmitError("夸克网盘", "   "))
+        assertEquals("名称不能为空", cloudSubmitError("", "{\"v\":1}"))
+        assertEquals("名称不能为空", cloudSubmitError("  ", "{\"v\":1}"))
+    }
+
+    @Test
+    fun `AUTH_EXPIRED 给专门的重扫文案`() {
+        // 核心报 AUTH_EXPIRED 时明确指向重新扫码，不套通用测连失败文案。
+        val hint = cloudReloginMessage("AUTH_EXPIRED: 登录会话不存在或已过期，请重新获取二维码")
+        assertTrue("应为：$hint", hint!!.contains("重新扫码"))
+        assertTrue(hint.contains("已保存"))
+        // 非凭据失效错误返回 null，走通用文案。
+        assertNull(cloudReloginMessage("连不上服务器，检查地址和网络"))
+        assertNull(cloudReloginMessage(null))
+        assertNull(cloudReloginMessage(""))
+    }
+
+    @Test
+    fun `cloudAuthExpired 只认 AUTH_EXPIRED`() {
+        // 动作菜单按它把「粘贴 Cookie」话术换成指向扫码的文案。
+        assertTrue(cloudAuthExpired("AUTH_EXPIRED: 还没有登录网盘，请先扫码或粘贴 Cookie"))
+        assertTrue(cloudAuthExpired("AUTH_EXPIRED: 登录会话不存在或已过期"))
+        assertTrue(!cloudAuthExpired("连不上服务器，检查地址和网络"))
+        assertTrue(!cloudAuthExpired(null))
+        assertTrue(!cloudAuthExpired(""))
     }
 
     // ------------------------------------------------------------ 提交 id 复用
 
     @Test
     fun `测连失败后再提交复用已落盘的 id`() {
-        // 评审 Medium：新增首提落盘成功后测连失败，再提交若重新生成 UUID，
+        // 新增首提落盘成功后测连失败，再提交若重新生成 UUID，
         // upsert 会加出一条重复源；复用 savedId 才是更新。
         assertEquals("s-abc12345", submitSourceId("s-abc12345", null))
     }

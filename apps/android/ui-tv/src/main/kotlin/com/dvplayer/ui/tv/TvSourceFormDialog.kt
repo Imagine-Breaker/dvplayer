@@ -26,6 +26,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,12 +61,18 @@ import kotlinx.coroutines.launch
  * 测连（[com.dvplayer.data.DvRepository.reconnect]，同手机侧「添加并连接」
  * 的语义）：连上直接收弹层，源列表的状态点 / 库指标 / 延迟已经刷好；连不上
  * 留在弹层里给出人话错误，改完可再提交。编辑时密码留空 = 不改密码。
+ *
+ * 网盘源（115 / 夸克）走云盘分支：没有地址 / 账号字段，内嵌 [TvCloudLogin]
+ * 扫码登录，提交条件 = 名称非空且 credential 非空；编辑态只给
+ * 「重新登录 / 删除」（[TvCloudSourceEditDialog]），不给字段编辑。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TvSourceFormDialog(
     initial: SourceConfig?,
     presetKind: String?,
+    /** 网盘编辑态的「删除」入口；null = 不显示。 */
+    onDelete: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val repo = LocalDvRepo.current
@@ -81,10 +89,21 @@ fun TvSourceFormDialog(
     }
 
     var kind by remember { mutableStateOf(startingKind) }
+    val isCloud = TvSourceKinds.isCloud(kind)
+    // 网盘源的编辑态：不给字段编辑，只给重新登录 / 删除，走独立弹层。
+    if (editing && isCloud) {
+        TvCloudSourceEditDialog(cfg = initial!!, onDelete = onDelete, onDismiss = onDismiss)
+        return
+    }
     var name by remember {
         mutableStateOf(
             initial?.name
-                ?: if (TvSourceKinds.isLocal(startingKind)) sourceKindLabel(startingKind) else "",
+                // 本地 / 网盘源名称默认填类型中文名（同手机侧）。
+                ?: if (TvSourceKinds.isLocal(startingKind) || TvSourceKinds.isCloud(startingKind)) {
+                    sourceKindLabel(startingKind)
+                } else {
+                    ""
+                },
         )
     }
     val initialParts = remember { SourceAddress.parse(initial?.base.orEmpty()) }
@@ -97,6 +116,12 @@ fun TvSourceFormDialog(
     var allowSelfSigned by remember { mutableStateOf(initial?.allowSelfSigned ?: true) }
     var localDir by remember { mutableStateOf(initial?.base.orEmpty()) }
     var onlineScrape by remember { mutableStateOf(initial?.onlineScrape ?: false) }
+    // 网盘登录态：credential / account 由 [TvCloudLogin] 授权成功回调写入；
+    // loginGeneration 在凭据失效（AUTH_EXPIRED）后 +1，用 key() 重建登录区
+    // 重新出码（见 [cloudReloginMessage]）。
+    var cloudCredential by remember { mutableStateOf(initial?.credential.orEmpty()) }
+    var cloudAccount by remember { mutableStateOf(initial?.account.orEmpty()) }
+    var loginGeneration by remember { mutableIntStateOf(0) }
 
     // 备用线路（多 line）：保存语义与手机侧同口径（见 TvBackupLines.kt）。
     // 编辑已有源时默认收起，不被旧线路撑长表单（同手机侧摘要卡约定）；
@@ -143,8 +168,9 @@ fun TvSourceFormDialog(
     val readableDirs = remember(context) { tvReadableDirs(context) }
 
     // 校验口径与手机侧一致：地址走 SourceAddress.validate（同一套文案），
-    // 本地目录走 TV 的可读性校验（checkLocalDir）。
-    val addressError = if (isLocal) null else SourceAddress.validate(host, portText)
+    // 本地目录走 TV 的可读性校验（checkLocalDir），网盘走扫码凭据校验
+    //（cloudSubmitError：名称非空且 credential 非空）。
+    val addressError = if (isLocal || isCloud) null else SourceAddress.validate(host, portText)
     val nameError = if (name.isNotBlank() || usesServerName) null else "名称不能为空"
     // 备用线路逐条校验（同一套 SourceAddress.validate）：任何一条不合法就拦提交。
     val lineErrors = remember(lineDrafts) { tvLineErrors(lineDrafts) }
@@ -153,6 +179,8 @@ fun TvSourceFormDialog(
     }.firstOrNull()
     val submitError = if (isLocal) {
         checkLocalDir(localDir) ?: nameError
+    } else if (isCloud) {
+        cloudSubmitError(name, cloudCredential)
     } else {
         addressError ?: nameError ?: lineErrorText
     }
@@ -275,6 +303,7 @@ fun TvSourceFormDialog(
         }
         val savedKind = lockedSourceKind(initial, kind)
         val savedLocal = TvSourceKinds.isLocal(savedKind)
+        val savedCloud = TvSourceKinds.isCloud(savedKind)
         // 测连失败后再提交时复用上次落盘的 id（见 [submitSourceId]），
         // upsert 变更新不重复加源。
         val id = submitSourceId(savedId, initial?.id)
@@ -283,6 +312,9 @@ fun TvSourceFormDialog(
         val fallbackPort = if (editing) null else SourceAddress.defaultPort(savedKind)
         val base = if (savedLocal) {
             localDir.trim()
+        } else if (savedCloud) {
+            // 网盘源没有地址：base 为空串（同手机侧）。
+            ""
         } else {
             SourceAddress.compose(
                 scheme = scheme,
@@ -292,8 +324,9 @@ fun TvSourceFormDialog(
             )
         }
         // 备用线路：与手机侧同一份保存语义（拼 URL → 去空行 → 去与主线路
-        // 重复 → 去重，见 [tvLineUrls]）。
-        val savedLines = if (savedLocal) {
+        // 重复 → 去重，见 [tvLineUrls]）。本地与网盘源不走线路语义
+        //（网盘分支不渲染备用线路区，同手机侧 AddSourceSheet 对网盘源）。
+        val savedLines = if (savedLocal || savedCloud) {
             emptyList()
         } else {
             tvLineUrls(lineDrafts, base, fallbackPort)
@@ -303,8 +336,9 @@ fun TvSourceFormDialog(
             name = name.trim(),
             kind = savedKind,
             base = base,
-            // paths / credential / account 与 lines 同口径：编辑时原样保留
-            // 手机侧写进来的数据，TV 表单不碰它们；新增为空。
+            // paths 与 lines 同口径：编辑时原样保留手机侧写进来的数据，
+            // TV 表单不碰它们；新增为空。credential / account 网盘源例外，
+            // 来自扫码登录回调（落盘时 SourceStore 写 Keystore）。
             paths = initial?.paths.orEmpty(),
             username = userName.trim(),
             // 编辑时留空 = 沿用旧密码，而不是把密码清空（同手机侧）。
@@ -315,14 +349,14 @@ fun TvSourceFormDialog(
             lines = savedLines,
             // 别名以 URL 为键重建（同手机侧 buildMap）：草稿带着旧别名种子，
             // 「按 URL 保留、被删丢弃」由种子 + 重建继承；空别名不写。
-            lineNames = if (savedLocal) {
+            lineNames = if (savedLocal || savedCloud) {
                 emptyMap()
             } else {
                 tvLineNames(mainLineName, lineDrafts, base, fallbackPort)
             },
             onlineScrape = savedKind == "strm" && onlineScrape,
-            credential = initial?.credential.orEmpty(),
-            account = initial?.account.orEmpty(),
+            credential = if (savedCloud) cloudCredential else initial?.credential.orEmpty(),
+            account = if (savedCloud) cloudAccount else initial?.account.orEmpty(),
         )
         // 先落盘再测连：Keystore / 写入失败时弹层留在原处、说明原因。
         val failure = runCatching { repo.addSource(saved) }.exceptionOrNull()
@@ -342,7 +376,15 @@ fun TvSourceFormDialog(
                 onDismiss()
             } else {
                 // 不做假失败：源已落盘，连接结果如实回报，改完可再提交。
-                formError = "已保存，但连接失败：" + friendlyError(conn?.error)
+                val expired = if (savedCloud) cloudReloginMessage(conn?.error) else null
+                if (expired != null) {
+                    // 凭据失效用专门文案，并清掉凭据重建登录区重新出码，
+                    // 用户重扫后再提交（savedId 复用，upsert 同一源）。
+                    cloudCredential = ""
+                    cloudAccount = ""
+                    loginGeneration++
+                }
+                formError = expired ?: ("已保存，但连接失败：" + friendlyError(conn?.error))
             }
         }
     }
@@ -392,6 +434,7 @@ fun TvSourceFormDialog(
                             when {
                                 editing -> "只改要改的，密码留空表示不修改"
                                 isLocal -> "本地目录直接读文件系统，不需要账号"
+                                isCloud -> "TV 出二维码，用手机的 115 / 夸克 App 扫码授权"
                                 kind == "plex" -> "填 Plex 服务器地址与令牌"
                                 else -> "填服务器地址和账号"
                             },
@@ -477,6 +520,43 @@ fun TvSourceFormDialog(
                         TvFormHint(
                             "本地目录直接读文件系统。TV 端只能读应用私有目录与共享存储，" +
                                 "手机侧的路径在 TV 上看不到。",
+                        )
+                    } else if (isCloud) {
+                        TvFormRow(
+                            label = TvSourceField.Name.label,
+                            value = name,
+                            placeholder = "名称",
+                            focusRequester = focusFor(TvSourceField.Name),
+                            focused = pendingFocus == TvSourceField.Name && editingField == null,
+                            onClick = { openField(TvSourceField.Name) },
+                        )
+                        // 扫码登录区：TV 出码、手机扫（无 Cookie 兜底）。
+                        // loginGeneration 变化即重建（凭据失效后重新出码）。
+                        key(loginGeneration) {
+                            TvCloudLogin(
+                                kind = kind,
+                                proxy = proxy,
+                                initialCredential = cloudCredential,
+                                initialAccount = cloudAccount,
+                                onAuthenticated = { credential, account ->
+                                    cloudCredential = credential
+                                    cloudAccount = account
+                                    formError = null
+                                },
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                        TvFormRow(
+                            label = "HTTP 代理（可选）",
+                            value = proxy,
+                            placeholder = "http://127.0.0.1:7890",
+                            focusRequester = focusFor(TvSourceField.Proxy),
+                            focused = pendingFocus == TvSourceField.Proxy && editingField == null,
+                            onClick = { openField(TvSourceField.Proxy) },
+                        )
+                        TvFormHint(
+                            "扫码登录后按文件浏览；播放时才取直链，不在后台扫全盘。" +
+                                "代理对出码与播放都生效；留空直连。",
                         )
                     } else {
                         TvFormRow(
@@ -604,9 +684,10 @@ fun TvSourceFormDialog(
                         )
                         TvFormHint("代理对这个源的接口、海报和播放都生效；留空直连。")
                     }
-                    formError?.let { error ->
-                        Text(error, color = palette.danger, fontSize = 12.5.sp)
-                    }
+                }
+                // 报错文案放滚动区外：校验失败时恒在按钮上方可见，不用滚动找。
+                formError?.let { error ->
+                    Text(error, color = palette.danger, fontSize = 12.5.sp)
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(
@@ -719,6 +800,131 @@ fun TvSourceFormDialog(
                 pendingFocus = TvSourceField.Dir
             },
         )
+    }
+}
+
+// ------------------------------------------------------------------ 网盘编辑弹层
+
+/**
+ * 网盘源的编辑弹层：不给字段编辑，只给「重新登录 / 删除」。
+ *
+ * 重新登录成功 → 立即落盘新凭据并测连（同添加流程的落盘 + 测连）；不改
+ * 就关闭、沿用已保存的登录（同手机侧「重新扫码可换账号；不改就沿用已保存
+ * 的登录」语义）。删除走 [TvSourceManager] 的二次确认——调用方先收本层
+ * 再开确认，避免删除后弹层还停在已删的源上。
+ */
+@Composable
+private fun TvCloudSourceEditDialog(
+    cfg: SourceConfig,
+    onDelete: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    val repo = LocalDvRepo.current
+    val palette = DvTheme.palette
+    val scope = rememberCoroutineScope()
+    var credential by remember { mutableStateOf(cfg.credential) }
+    var account by remember { mutableStateOf(cfg.account) }
+    var formError by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    var loginGeneration by remember { mutableIntStateOf(0) }
+
+    BackHandler(enabled = !testing) { onDismiss() }
+
+    // 重新登录成功：落盘新凭据 → 测连 → 成功收弹层 / 失败留弹层说明。
+    fun saveAfterRelogin(newCredential: String, newAccount: String) {
+        if (testing) return
+        val saved = cfg.copy(credential = newCredential, account = newAccount)
+        val failure = runCatching { repo.addSource(saved) }.exceptionOrNull()
+        if (failure != null) {
+            formError = "保存源失败：${failure.message ?: "请重试"}"
+            return
+        }
+        formError = null
+        testing = true
+        scope.launch {
+            repo.reconnect(saved.id)
+            val conn = repo.connections[saved.id]
+            testing = false
+            if (conn?.ok == true) {
+                onDismiss()
+            } else {
+                val expired = cloudReloginMessage(conn?.error)
+                if (expired != null) {
+                    // 核心仍报凭据失效：清掉并重建登录区重新出码，让用户重扫。
+                    credential = ""
+                    account = ""
+                    loginGeneration++
+                }
+                formError = expired ?: ("已保存，但连接失败：" + friendlyError(conn?.error))
+            }
+        }
+    }
+
+    DialogShell {
+        Column(
+            Modifier
+                .widthIn(max = 720.dp)
+                .heightIn(max = 470.dp),
+        ) {
+            Text(
+                "编辑 " + sourceKindLabel(cfg.kind),
+                color = palette.text,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "重新扫码可换账号；不改就沿用已保存的登录",
+                color = palette.faint,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Column(
+                Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                key(loginGeneration) {
+                    TvCloudLogin(
+                        kind = cfg.kind,
+                        proxy = cfg.proxy,
+                        initialCredential = credential,
+                        initialAccount = account,
+                        onAuthenticated = { newCredential, newAccount ->
+                            credential = newCredential
+                            account = newAccount
+                            saveAfterRelogin(newCredential, newAccount)
+                        },
+                    )
+                }
+            }
+            // 报错文案放滚动区外（同主表单口径）。
+            formError?.let { error ->
+                Text(error, color = palette.danger, fontSize = 12.5.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onDelete != null) {
+                    TvFormButton(
+                        text = "删除",
+                        enabled = !testing,
+                        onClick = { onDelete() },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                TvFormButton(
+                    text = "取消",
+                    enabled = !testing,
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
     }
 }
 
