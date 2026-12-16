@@ -475,8 +475,11 @@ fun TvSettingsScreen(
 
 // ------------------------------------------------------------------ 更新状态
 
-/** 更新检查的界面状态：UpdateChecker.Result 的映射 + 下载进度。 */
-private sealed interface TvUpdateFlow {
+/**
+ * 更新检查的界面状态：UpdateChecker.Result 的映射 + 下载进度。
+ * `internal`：[TvUpdateDialog] 的 downloading 参数类型要跟着可见。
+ */
+internal sealed interface TvUpdateFlow {
     data object Idle : TvUpdateFlow
     data object Checking : TvUpdateFlow
     data class UpToDate(val current: String) : TvUpdateFlow
@@ -708,9 +711,13 @@ private fun TvSwatch(fill: Color, selected: Boolean, onClick: () -> Unit) {
 // 档位选择 / 删除确认 / 弹层外壳与按钮在 TvKit.kt（源管理共用同一套）；
 // 更新弹层是设置页专属，留在这里。
 
-/** 更新弹层：版本号 + 大小 + 说明摘要 + 下载并安装 / 关闭（同手机侧语义）。 */
+/**
+ * 更新弹层：版本号 + 大小 + 说明摘要 + 下载并安装 / 关闭（同手机侧语义）。
+ * `internal`：弹层显隐与按钮契约的 Robolectric 测试直接组它，不经设置页的
+ * 更新检查管线（那条要真实网络）。
+ */
 @Composable
-private fun TvUpdateDialog(
+internal fun TvUpdateDialog(
     version: String,
     release: UpdateChecker.Release,
     downloading: TvUpdateFlow.Downloading?,

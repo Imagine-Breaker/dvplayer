@@ -55,8 +55,10 @@ import androidx.compose.runtime.setValue
  * 所有网络 / 解码方法都是 suspend，内部切到 IO。
  *
  * 类与取数方法（[search] / [records] / [favorites] / [bitmap] / [libraryOf] /
- * [items] / [detail]）标 `open`：UI 模块的 Robolectric 测试用测试侧子类替换
- * 这些取数口（核心 JNI 在 JVM 上不可用），可见性之外零行为变化。
+ * [items] / [detail] / [itemSources] / [people] / [personWorks] /
+ * [setFavorite] / [setWatched] / [reconnect]）标 `open`：UI 模块的
+ * Robolectric 测试用测试侧子类替换这些取数口（核心 JNI 在 JVM 上不可用），
+ * 可见性之外零行为变化。
  */
 open class DvRepository(context: Context) {
 
@@ -276,7 +278,7 @@ open class DvRepository(context: Context) {
     }
 
     /** 重新连单个源（失败卡片点一下重试）。 */
-    suspend fun reconnect(sourceId: String) {
+    open suspend fun reconnect(sourceId: String) {
         val cfg = configs.firstOrNull { it.id == sourceId } ?: return
         val h = ensureHub() ?: return
         reconnecting = reconnecting + sourceId
@@ -527,7 +529,7 @@ open class DvRepository(context: Context) {
         runCatching { h.genres(scopeId) }.getOrDefault(emptyList())
     }
 
-    suspend fun people(itemId: String): List<Person> = withContext(Dispatchers.IO) {
+    open suspend fun people(itemId: String): List<Person> = withContext(Dispatchers.IO) {
         val h = ensureHub() ?: return@withContext emptyList()
         runCatching { h.people(itemId) }
             .onFailure { Log.w("DvRepo", "people($itemId) 失败：${it.message}") }
@@ -539,7 +541,7 @@ open class DvRepository(context: Context) {
      * 与 [people] 同一条 hub 管线：person id 由 [people] 加过源前缀，直接回传即可
      * 路由；hub 没加载或源不支持时回空列表，调用方不渲染作品列表。
      */
-    suspend fun personWorks(personId: String): List<MediaItem> = withContext(Dispatchers.IO) {
+    open suspend fun personWorks(personId: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val h = ensureHub() ?: return@withContext emptyList()
         runCatching { h.personWorks(personId) }
             .onFailure { Log.w("DvRepo", "personWorks($personId) 失败：${it.message}") }
@@ -567,7 +569,7 @@ open class DvRepository(context: Context) {
      * 与桌面 DetailPage `loadSources` 同一条链路）。hub 没加载时回空列表，
      * 调用方不渲染该分栏。
      */
-    suspend fun itemSources(itemId: String): List<ItemSource> = withContext(Dispatchers.IO) {
+    open suspend fun itemSources(itemId: String): List<ItemSource> = withContext(Dispatchers.IO) {
         val h = ensureHub() ?: return@withContext emptyList()
         h.itemSources(itemId)
     }
@@ -583,12 +585,12 @@ open class DvRepository(context: Context) {
             h.favorites(page, pageSize)
         }
 
-    suspend fun setFavorite(itemId: String, favorite: Boolean) = withContext(Dispatchers.IO) {
+    open suspend fun setFavorite(itemId: String, favorite: Boolean) = withContext(Dispatchers.IO) {
         val h = ensureHub() ?: throw CoreException("核心未加载")
         h.setFavorite(itemId, favorite)
     }
 
-    suspend fun setWatched(itemId: String, watched: Boolean) = withContext(Dispatchers.IO) {
+    open suspend fun setWatched(itemId: String, watched: Boolean) = withContext(Dispatchers.IO) {
         val h = ensureHub() ?: throw CoreException("核心未加载")
         h.setWatched(itemId, watched)
         // 只有核心没抛错才算成功：首页据此决定要不要重拉。

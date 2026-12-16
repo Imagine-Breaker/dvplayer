@@ -66,8 +66,23 @@ data class CloudLoginPoll(
  *
  * 会话、二维码矩阵与 Cookie 兑换都在共享核心；这里只做类型搬运。
  * **线程**：所有方法都是阻塞的（核心内部用同步 HTTP），必须在工作线程调用。
+ *
+ * [gateway] 是登录能力的注入点：默认 null 走下面的 JNI 实现；JVM 测试
+ * （核心 .so 不可用）可换入替身，换入期间三个方法都转给替身。
  */
 object CloudLogin {
+
+    /** 扫码登录能力：发起会话 / 轮询状态 / 取消会话。 */
+    interface Gateway {
+        fun start(kind: String, app: String, cookie: String, proxy: String): CloudLoginStart
+        fun poll(session: String): CloudLoginPoll
+        fun cancel(session: String)
+    }
+
+    /** 当前生效的替身；null = 走 JNI。测试注入，用完复位。 */
+    @Volatile
+    var gateway: Gateway? = null
+
     private val json = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
@@ -80,18 +95,20 @@ object CloudLogin {
         app: String = "",
         cookie: String = "",
         proxy: String = "",
-    ): CloudLoginStart = call(CloudLoginStart.serializer()) {
-        val request = StartRequest(kind = kind, app = app, cookie = cookie, proxy = proxy)
-        Native.cloudLoginStart(json.encodeToString(StartRequest.serializer(), request))
-    }
+    ): CloudLoginStart = gateway?.start(kind, app, cookie, proxy)
+        ?: call(CloudLoginStart.serializer()) {
+            val request = StartRequest(kind = kind, app = app, cookie = cookie, proxy = proxy)
+            Native.cloudLoginStart(json.encodeToString(StartRequest.serializer(), request))
+        }
 
     fun poll(session: String): CloudLoginPoll =
-        call(CloudLoginPoll.serializer()) { Native.cloudLoginPoll(session) }
+        gateway?.poll(session)
+            ?: call(CloudLoginPoll.serializer()) { Native.cloudLoginPoll(session) }
 
     /** 取消会话；关掉登录界面时调，幂等。 */
     fun cancel(session: String) {
         if (session.isBlank()) return
-        runCatching { Native.cloudLoginCancel(session) }
+        gateway?.cancel(session) ?: runCatching { Native.cloudLoginCancel(session) }
     }
 
     @Serializable

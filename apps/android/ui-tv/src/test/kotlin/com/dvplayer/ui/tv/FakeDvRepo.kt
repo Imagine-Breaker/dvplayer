@@ -3,11 +3,13 @@ package com.dvplayer.ui.tv
 import android.content.Context
 import android.graphics.Bitmap
 import com.dvplayer.core.CoreException
+import com.dvplayer.core.ItemSource
 import com.dvplayer.core.ListQuery
 import com.dvplayer.core.MediaDetail
 import com.dvplayer.core.MediaItem
 import com.dvplayer.core.MediaLibrary
 import com.dvplayer.core.Page
+import com.dvplayer.core.Person
 import com.dvplayer.core.PlayRecord
 import com.dvplayer.core.SearchResult
 import com.dvplayer.core.SourceConfig
@@ -26,7 +28,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * - 源配置用 [seedSource] 走 addSource 落 Robolectric 的 SharedPreferences
  *   （:data DvRepositoryMoveSourceTest 同款），configs 同步更新；
  * - [gate] 非空时 search / records / favorites 挂起到 complete，测试据此
- *   钉住加载态与防重复点这类时序语义；
+ *   钉住加载态与防重复点这类时序语义；[detailGate] 同理解详情；
+ * - 详情页 / 源表单的取数口（itemSources / people / personWorks /
+ *   setFavorite / setWatched / reconnect）各有 fake 返回值与调用记录，
+ *   见下方「详情页注入点」；
  * - [searchQueries] / [recordsCalls] 供断言调用契约（会被 IO 线程写，
  *   用并发容器）。
  */
@@ -84,8 +89,79 @@ class FakeDvRepo(context: Context) : DvRepository(context) {
         query: ListQuery?,
     ): Page<MediaItem> = itemsResult
 
-    override suspend fun detail(itemId: String): MediaDetail =
-        detailResult ?: throw CoreException("detail 未设置")
+    override suspend fun detail(itemId: String): MediaDetail {
+        detailGate?.await()
+        return detailResult ?: throw CoreException("detail 未设置")
+    }
+
+    // ------------------------------------------------------------ 详情页注入点
+
+    /** [detail] 的时序闸门：非空时详情挂起到 complete（首屏加载态）。 */
+    var detailGate: CompletableDeferred<Unit>? = null
+
+    /** [itemSources] 的返回；[sourcesError] 非空时优先抛出。 */
+    var sourcesResult: List<ItemSource> = emptyList()
+    var sourcesError: Throwable? = null
+    val sourcesCalls = AtomicInteger(0)
+
+    /** [people] 的返回；[peopleError] 非空时优先抛出。 */
+    var peopleResult: List<Person> = emptyList()
+    var peopleError: Throwable? = null
+    val peopleCalls = AtomicInteger(0)
+
+    /** [personWorks] 的返回；[personWorksError] 非空时优先抛出。 */
+    var personWorksResult: List<MediaItem> = emptyList()
+    var personWorksError: Throwable? = null
+    val personWorksCalls = AtomicInteger(0)
+
+    /** [setFavorite] 的调用记录（itemId → favorite）；非空时优先抛出。 */
+    val favoriteCalls = CopyOnWriteArrayList<Pair<String, Boolean>>()
+    var favoriteError: Throwable? = null
+
+    /** [setWatched] 的调用记录；非空时优先抛出。 */
+    val watchedCalls = CopyOnWriteArrayList<Pair<String, Boolean>>()
+    var watchedError: Throwable? = null
+
+    /**
+     * [reconnect] 的替身：只记调用并把 [reconnectResult] 写进 connections
+     * （null = 不写，表单按「无连接结果」处理）。真实实现绑核心 hub，
+     * JVM 上不可用。
+     */
+    var reconnectResult: SourceConnection? = null
+    val reconnectCalls = CopyOnWriteArrayList<String>()
+
+    override suspend fun itemSources(itemId: String): List<ItemSource> {
+        sourcesCalls.incrementAndGet()
+        sourcesError?.let { throw it }
+        return sourcesResult
+    }
+
+    override suspend fun people(itemId: String): List<Person> {
+        peopleCalls.incrementAndGet()
+        peopleError?.let { throw it }
+        return peopleResult
+    }
+
+    override suspend fun personWorks(personId: String): List<MediaItem> {
+        personWorksCalls.incrementAndGet()
+        personWorksError?.let { throw it }
+        return personWorksResult
+    }
+
+    override suspend fun setFavorite(itemId: String, favorite: Boolean) {
+        favoriteCalls += itemId to favorite
+        favoriteError?.let { throw it }
+    }
+
+    override suspend fun setWatched(itemId: String, watched: Boolean) {
+        watchedCalls += itemId to watched
+        watchedError?.let { throw it }
+    }
+
+    override suspend fun reconnect(sourceId: String) {
+        reconnectCalls += sourceId
+        reconnectResult?.let { connections[sourceId] = it }
+    }
 
     /** 落一个源进 SourceStore（configs 同步；不触发建连）。 */
     fun seedSource(id: String, name: String) {

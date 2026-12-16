@@ -1,0 +1,406 @@
+package com.dvplayer.ui.tv
+
+import android.content.Context
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import com.dvplayer.data.AppearancePrefs
+import com.dvplayer.data.DiscoverPrefs
+import com.dvplayer.data.PlaybackPrefs
+import com.dvplayer.data.TvSourcePrefs
+import com.dvplayer.data.UpdateChecker
+import com.dvplayer.design.DvAccentPreset
+import com.dvplayer.design.DvTheme
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * 设置页的交互覆盖：媒体源区块（空态 / 源行 / 切源弹层 / 添加入口）、
+ * 发现字段输入弹层（落盘与行值翻转）、播放区块（缓存 / 缓冲档位弹层、
+ * 两个开关）、外观（自定义色恢复默认、色块选色）、关于区块与自动更新检查
+ * （断网落「检查失败」）、更新弹层本体的文案与按钮契约。
+ *
+ * 设置页组合即发更新检查（真实网络）：整类 [blockNetworkFast] 把网络按
+ * 死端口接管，检查快速失败、状态确定；[unblockNetwork] 收尾。偏好文件
+ * clearTvTestState 不管的播放 / 外观两份在 setUp 里手清，用例各落默认值。
+ * 色块 / 开关无文本语义：按「可点且无文本」节点的组合序定位（播放区块
+ * 两枚开关在前、外观区块七枚色块在后），点击前先滚到底让目标进视口。
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w1280dp-h720dp")
+class TvSettingsUiTest : TvScreenTestBase() {
+
+    private lateinit var repo: FakeDvRepo
+    private lateinit var playback: PlaybackPrefs
+    private lateinit var appearance: AppearancePrefs
+    private lateinit var discoverPrefs: DiscoverPrefs
+    private lateinit var sourcePrefs: TvSourcePrefs
+
+    @Before
+    fun setUp() {
+        blockNetworkFast()
+        clearTvTestState(context)
+        listOf("dv_playback", "dv_appearance").forEach { name ->
+            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+        }
+        repo = FakeDvRepo(context)
+        playback = PlaybackPrefs(context)
+        appearance = AppearancePrefs(context)
+        discoverPrefs = DiscoverPrefs(context)
+        sourcePrefs = TvSourcePrefs(context)
+    }
+
+    @After
+    fun tearDown() {
+        // 在飞检查协程（组合即发的自动检查走 IO 线程）先收敛再还原代理：
+        // 漏到 unblock 之后会发真实请求，且成功结果进 10 分钟缓存、污染
+        // 同沙箱后续测试类的自动检查。
+        compose.waitForIdle()
+        Thread.sleep(200)
+        unblockNetwork()
+    }
+
+    private fun renderSettings() {
+        compose.setContent {
+            CompositionLocalProvider(LocalDvRepo provides repo) {
+                DvTheme(darkTheme = true) {
+                    TvSettingsScreen(repo, playback, appearance, discoverPrefs, sourcePrefs)
+                }
+            }
+        }
+    }
+
+    private fun awaitText(text: String) {
+        awaitUi {
+            compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun assertTextCount(text: String, expected: Int) {
+        assertEquals(
+            "文本「$text」应出现 $expected 处",
+            expected,
+            compose.onAllNodes(hasText(text)).fetchSemanticsNodes().size,
+        )
+    }
+
+    /**
+     * 可点且无文本语义的节点：播放区块两枚开关 + 外观区块七枚主题色色块
+     * （组合序即此序）。色块 / 开关没有任何文本锚点，只能按序定位。
+     */
+    private val bareClickables = SemanticsMatcher("clickable without text") { node ->
+        SemanticsActions.OnClick in node.config &&
+            SemanticsProperties.Text !in node.config
+    }
+
+    /** 主滚动容器（整页竖向滚动，弹层打开时页面里只有这一个）。 */
+    private val pageScroller = hasScrollAction() and
+        SemanticsMatcher("vertical scroll container") { node ->
+            SemanticsProperties.VerticalScrollAxisRange in node.config
+        }
+
+    /** 设置页主滚动容器滚到底：播放 / 外观 / 关于区块进视口再点。 */
+    private fun scrollSettingsToBottom() {
+        compose.onNode(pageScroller).performSemanticsAction(SemanticsActions.ScrollBy) {
+            scrollBy -> scrollBy(0f, 10_000f)
+        }
+        settle()
+        advanceFrames()
+    }
+
+    /**
+     * 把目标行滚进视口。verticalScroll 对折叠线下的内容不布局（bounds 全
+     * 零），点击也就落不到行上——先滚到达标再点。
+     */
+    private fun scrollSettingsIntoView(text: String) {
+        val viewportH = context.resources.displayMetrics.heightPixels.toFloat()
+        repeat(12) {
+            val node = compose.onAllNodes(hasText(text)).fetchSemanticsNodes()
+                .firstOrNull { it.boundsInRoot.height > 0f }
+            if (node != null) {
+                val b = node.boundsInRoot
+                if (b.top >= 0f && b.bottom <= viewportH) return
+                val delta = if (b.bottom > viewportH) b.bottom - viewportH + 40f else b.top - 40f
+                compose.onNode(pageScroller).performSemanticsAction(SemanticsActions.ScrollBy) {
+                    scrollBy -> scrollBy(0f, delta)
+                }
+            } else {
+                // 还没布局（在折叠线下）：往下滚一段再试。
+                compose.onNode(pageScroller).performSemanticsAction(SemanticsActions.ScrollBy) {
+                    scrollBy -> scrollBy(0f, 600f)
+                }
+            }
+            settle()
+        }
+        error("目标行「$text」滚不进视口")
+    }
+
+    // ------------------------------------------------------------ 媒体源
+
+    @Test
+    fun `empty media group shows the hint and the all-sources default`() {
+        renderSettings()
+        compose.onNodeWithText("还没有源").assertExists()
+        // 没设过当前源：行值是「全部源」。
+        compose.onNodeWithText("全部源").assertExists()
+    }
+
+    @Test
+    fun `seeded sources render rows with idle status`() {
+        repo.seedSource("s1", "客厅")
+        repo.seedSource("s2", "书房")
+        renderSettings()
+        compose.onNodeWithText("客厅").assertExists()
+        compose.onNodeWithText("书房").assertExists()
+        // 两条源行都是未连接。
+        assertTextCount("未连接", 2)
+    }
+
+    @Test
+    fun `add source row opens the kind picker and cancel closes it`() {
+        renderSettings()
+        compose.onNodeWithText("选择源类型").assertDoesNotExist()
+        compose.onNodeWithText("添加源").performClick()
+        compose.onNodeWithText("选择源类型").assertExists()
+        compose.onNodeWithText("取消").performClick()
+        settle()
+        compose.onNodeWithText("选择源类型").assertDoesNotExist()
+    }
+
+    @Test
+    fun `current source row switches and clears the active source`() {
+        repo.seedSource("s1", "客厅")
+        renderSettings()
+        compose.onNodeWithText("当前源").performClick()
+        compose.onNodeWithText("切换源").assertExists()
+        // 弹层选项「客厅」与源行重名：取后组合的那个（弹层在源行之后组合）。
+        compose.onAllNodes(hasText("客厅"))[1].performClick()
+        settle()
+        assertEquals("s1", sourcePrefs.activeSourceId)
+        compose.onNodeWithText("切换源").assertDoesNotExist()
+        // 行值已变成源名：再开弹层，「全部源」只剩弹层里一个匹配。
+        compose.onNodeWithText("当前源").performClick()
+        compose.onNodeWithText("全部源").performClick()
+        settle()
+        assertEquals("", sourcePrefs.activeSourceId)
+    }
+
+    @Test
+    fun `source row opens the action menu`() {
+        repo.seedSource("s1", "客厅")
+        renderSettings()
+        compose.onNodeWithText("客厅").performClick()
+        compose.onNodeWithText("编辑").assertExists()
+        compose.onNodeWithText("重新连接").assertExists()
+        compose.onNodeWithText("删除").assertExists()
+        compose.onNodeWithText("取消").assertExists()
+    }
+
+    // ------------------------------------------------------------ 发现
+
+    @Test
+    fun `tmdb key input saves and flips the row value`() {
+        renderSettings()
+        compose.onNodeWithText("TMDB API Key").performClick()
+        // 输入弹层：空草稿给占位。
+        compose.onNodeWithText("在这里输入…").assertExists()
+        compose.onNodeWithText("a").performClick()
+        compose.onNodeWithText("b").performClick()
+        compose.onNodeWithText("c").performClick()
+        compose.onNodeWithText("完成").performClick()
+        settle()
+        assertEquals("abc", discoverPrefs.tmdbApiKey)
+        compose.onNodeWithText("已填").assertExists()
+        compose.onNodeWithText("在这里输入…").assertDoesNotExist()
+    }
+
+    // ------------------------------------------------------------ 播放
+
+    @Test
+    fun `cache duration picker updates the pref and the row value`() {
+        renderSettings()
+        scrollSettingsIntoView("缓存时长")
+        compose.onNodeWithText("缓存时长").performClick()
+        compose.onNodeWithText("30 分钟").performClick()
+        settle()
+        assertEquals(30, playback.cacheMinutes)
+        // 弹层收起（副标题撤下），行值跟上。
+        compose.onNodeWithText("只预读这些分钟，小片不拉满；改完下一次播放生效。").assertDoesNotExist()
+        compose.onNodeWithText("30 分钟").assertExists()
+    }
+
+    @Test
+    fun `buffer picker updates the pref`() {
+        renderSettings()
+        scrollSettingsIntoView("播放缓冲")
+        compose.onNodeWithText("播放缓冲").performClick()
+        compose.onNodeWithText("2 GB").performClick()
+        settle()
+        assertEquals(2048, playback.bufferSizeMb)
+        compose.onNodeWithText("播放缓冲").assertExists()
+    }
+
+    @Test
+    fun `switch controls flip the playback prefs`() {
+        renderSettings()
+        scrollSettingsToBottom()
+        // 组合序：无文本可点节点先是播放区块两枚开关（HDR10+ / 自动下一集）。
+        val hdrBefore = playback.hdr10PlusToMedia3
+        compose.onAllNodes(bareClickables)[0].performClick()
+        settle()
+        assertEquals("HDR10+ 开关应翻转", !hdrBefore, playback.hdr10PlusToMedia3)
+        val autoBefore = playback.autoNext
+        compose.onAllNodes(bareClickables)[1].performClick()
+        settle()
+        assertEquals("自动下一集开关应翻转", !autoBefore, playback.autoNext)
+    }
+
+    // ------------------------------------------------------------ 外观
+
+    @Test
+    fun `swatch click picks the preset`() {
+        renderSettings()
+        scrollSettingsToBottom()
+        // 缺省未设置：行值是蓝。两枚开关之后的第一枚色块是琥珀。
+        compose.onNodeWithText("蓝").assertExists()
+        compose.onAllNodes(bareClickables)[2].performClick()
+        settle()
+        assertEquals(DvAccentPreset.Amber, appearance.preset)
+        compose.onNodeWithText("琥珀").assertExists()
+    }
+
+    @Test
+    fun `custom accent shows the reset row and resets to default`() {
+        appearance.setCustom(0x123456, persist = true)
+        renderSettings()
+        compose.onNodeWithText("自定义").assertExists()
+        scrollSettingsToBottom()
+        compose.onNodeWithText("恢复默认主题色").performClick()
+        settle()
+        compose.onNodeWithText("恢复默认主题色").assertDoesNotExist()
+        compose.onNodeWithText("蓝").assertExists()
+        assertEquals(null, appearance.preset)
+        assertEquals(false, appearance.isCustom)
+    }
+
+    // ------------------------------------------------------------ 关于 / 更新
+
+    @Test
+    fun `about group shows version core and the blocked update check`() {
+        renderSettings()
+        compose.onNodeWithText("版本").assertExists()
+        compose.onNodeWithText("核心").assertExists()
+        // 核心 .so 不在 JVM 测试里：DvCore.version 兜底「unavailable（原因）」，
+        // 原因随环境变化，按前缀匹配。
+        awaitUi {
+            compose.onAllNodes(SemanticsMatcher("core version unavailable") { node ->
+                SemanticsProperties.Text in node.config &&
+                    node.config[SemanticsProperties.Text].any { it.text.startsWith("unavailable") }
+            }).fetchSemanticsNodes().isNotEmpty()
+        }
+        // 组合自动检查可能命中套件共享的更新缓存（TTL 10 分钟，Robolectric
+        // 同配置类共享类加载器），未必落失败态；手动检查走 force 路径绕过
+        // 缓存，断网夹具下必败。检查未收敛时点击是空操作，重试到失败态出现。
+        scrollSettingsIntoView("检查更新")
+        val deadline = System.currentTimeMillis() + 15_000
+        var failed = false
+        while (!failed && System.currentTimeMillis() < deadline) {
+            compose.onNodeWithText("检查更新").performClick()
+            settle()
+            failed = compose.onAllNodes(hasText("检查失败")).fetchSemanticsNodes().isNotEmpty()
+            if (!failed) Thread.sleep(100)
+        }
+        assertTrue("更新检查应在断网下落到失败态", failed)
+    }
+
+    // ------------------------------------------------------------ 更新弹层（直接组）
+
+    private val release = UpdateChecker.Release(
+        version = "0.2.0",
+        notes = "# 标题\n- 修复一\n- 新增二\n",
+        apkUrl = "https://example.com/apk",
+        sizeBytes = 52 * 1024 * 1024,
+    )
+
+    @Test
+    fun `update dialog shows version size and filtered notes with both buttons`() {
+        var dismissed = 0
+        var downloaded = 0
+        compose.setContent {
+            DvTheme(darkTheme = true) {
+                TvUpdateDialog(
+                    version = "0.1.0",
+                    release = release,
+                    downloading = null,
+                    onDismiss = { dismissed++ },
+                    onDownload = { downloaded++ },
+                )
+            }
+        }
+        compose.onNodeWithText("发现新版本 0.2.0").assertExists()
+        compose.onNodeWithText("当前 0.1.0 · 安装包 52 MB").assertExists()
+        // 说明摘要：# 行过滤，内容行保留。
+        compose.onNodeWithText("- 修复一").assertExists()
+        compose.onNodeWithText("- 新增二").assertExists()
+        compose.onNodeWithText("# 标题").assertDoesNotExist()
+        compose.onNodeWithText("下载并安装").performClick()
+        assertEquals(1, downloaded)
+        compose.onNodeWithText("关闭").performClick()
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun `update dialog downloading state shows progress`() {
+        compose.setContent {
+            DvTheme(darkTheme = true) {
+                TvUpdateDialog(
+                    version = "0.1.0",
+                    release = release,
+                    downloading = TvUpdateFlow.Downloading(
+                        release,
+                        done = 25L * 1024 * 1024,
+                        total = 100L * 1024 * 1024,
+                    ),
+                    onDismiss = {},
+                    onDownload = {},
+                )
+            }
+        }
+        compose.onNodeWithText("正在下载 0.2.0").assertExists()
+        compose.onNodeWithText("25 MB / 100 MB").assertExists()
+        compose.onNodeWithText("下载中…").assertExists()
+    }
+
+    @Test
+    fun `back dismisses the update dialog`() {
+        var dismissed = 0
+        compose.setContent {
+            DvTheme(darkTheme = true) {
+                TvUpdateDialog(
+                    version = "0.1.0",
+                    release = release,
+                    downloading = null,
+                    onDismiss = { dismissed++ },
+                    onDownload = {},
+                )
+            }
+        }
+        compose.activity.onBackPressedDispatcher.onBackPressed()
+        settle()
+        assertEquals(1, dismissed)
+    }
+}
