@@ -274,4 +274,63 @@ class TvKeyRoutingTest {
         routeTvKey(down, KeyEvent.KEYCODE_MENU, ui, null)
         assertEquals(2, ui.controlsTick)
     }
+
+    // ------------------------------------------------------------ 直播直链（seek 禁用）
+
+    @Test
+    fun `直播下左右键吃掉不 seek`() {
+        // 直播无时长语义：←→ 消费掉但不动会话、不出提示。
+        val ui = TvPlaybackUi().apply { live = true }
+        val controls = FakeControls(positionMs = 65_000)
+        assertTrue(routeTvKey(down, KeyEvent.KEYCODE_DPAD_RIGHT, ui, controls))
+        assertTrue(routeTvKey(down, KeyEvent.KEYCODE_DPAD_LEFT, ui, controls))
+        assertTrue(controls.calls.isEmpty())
+        assertNull(ui.seekHint)
+    }
+
+    @Test
+    fun `直播下左右键在条焦点或会话缺失时仍放行`() {
+        val liveUi = TvPlaybackUi().apply {
+            live = true
+            barFocused = true
+        }
+        assertFalse(routeTvKey(down, KeyEvent.KEYCODE_DPAD_RIGHT, liveUi, FakeControls()))
+        val nullControls = TvPlaybackUi().apply { live = true }
+        assertFalse(routeTvKey(down, KeyEvent.KEYCODE_DPAD_LEFT, nullControls, null))
+    }
+
+    @Test
+    fun `直播下 OK 暂停与重试照旧`() {
+        val pauseUi = TvPlaybackUi().apply { live = true }
+        val pauseControls = FakeControls()
+        assertTrue(routeTvKey(down, KeyEvent.KEYCODE_DPAD_CENTER, pauseUi, pauseControls))
+        assertEquals(listOf("togglePause"), pauseControls.calls)
+
+        val retryUi = TvPlaybackUi().apply { live = true }
+        val retryControls = FakeControls(errorText = "流断了")
+        assertTrue(routeTvKey(down, KeyEvent.KEYCODE_DPAD_CENTER, retryUi, retryControls))
+        assertEquals(listOf("retry"), retryControls.calls)
+    }
+
+    @Test
+    fun `直播下 UP 音轨与 MENU 信息层照旧`() {
+        val ui = TvPlaybackUi().apply { live = true }
+        val controls = FakeControls()
+        assertTrue(routeTvKey(down, KeyEvent.KEYCODE_DPAD_UP, ui, controls))
+        assertEquals(listOf("cycleAudio"), controls.calls)
+        assertTrue(routeTvKey(down, KeyEvent.KEYCODE_MENU, ui, controls))
+        assertTrue(ui.infoOpen)
+    }
+
+    @Test
+    fun `直播下 DOWN 送焦点进控制条但不开选集抽屉`() {
+        // 直播无选集（episodesAvailable 恒 false）：条内再按 ↓ 也不开抽屉。
+        val ui = TvPlaybackUi().apply { live = true }
+        assertTrue(routeTvKey(down, KeyEvent.KEYCODE_DPAD_DOWN, ui, FakeControls()))
+        assertTrue(ui.focusBarRequested)
+        assertFalse(ui.drawerOpen)
+        ui.barFocused = true
+        assertTrue(routeTvKey(down, KeyEvent.KEYCODE_DPAD_DOWN, ui, FakeControls()))
+        assertFalse(ui.drawerOpen)
+    }
 }

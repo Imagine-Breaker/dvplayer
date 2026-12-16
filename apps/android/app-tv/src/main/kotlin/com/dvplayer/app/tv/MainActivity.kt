@@ -63,6 +63,17 @@ class MainActivity : ComponentActivity() {
                             .putExtra("item", itemId),
                     )
                 },
+                // IPTV 直播直链（同手机 extras 约定）：播放页走直链分支，
+                // 不经媒体库。
+                onPlayLive = { url, title, headersJson, proxy ->
+                    startActivity(
+                        android.content.Intent(this, TvPlaybackActivity::class.java)
+                            .putExtra("live_url", url)
+                            .putExtra("live_title", title)
+                            .putExtra("live_headers", headersJson)
+                            .putExtra("live_proxy", proxy),
+                    )
+                },
             )
         }
     }

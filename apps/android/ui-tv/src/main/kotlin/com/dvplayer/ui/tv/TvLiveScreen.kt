@@ -1,7 +1,9 @@
 package com.dvplayer.ui.tv
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,10 +64,12 @@ import kotlinx.coroutines.launch
  * 收藏后的列表重载、进页 refreshDue 补刷、EPG / 延迟批量口径（前 50 /
  * 前 24）都同手机。
  *
- * 行整体聚焦、行内不设次级焦点块：OK 起播留给播放集成（本页暂不接线，
- * 不留误导性行为）；收藏走行 MENU 键动作——菜单键在别处是开合抽屉，这里
- * 经 [rowMenuAction] 槽位把「有频道行聚焦」时的菜单键改路由成收藏（无行
- * 聚焦或弹层开着时仍是抽屉语义，路由在 TvRoot）。
+ * 行整体聚焦、行内不设次级焦点块：OK 起播——先经核心解析起播计划（直链 +
+ * 订阅请求头 / 代理），再经 [onPlayLive] 交宿主拉起直链播放（同手机
+ * onPlay 口径，路由在 app-tv 的 MainActivity）；收藏走行 MENU 键动作——
+ * 菜单键在别处是开合抽屉，这里经 [rowMenuAction] 槽位把「有频道行聚焦」
+ * 时的菜单键改路由成收藏（无行聚焦或弹层开着时仍是抽屉语义，路由在
+ * TvRoot）。
  *
  * 焦点序：进页首焦点落频道列表第一行（无订阅时空态落「添加订阅」按钮）；
  * 顶部操作行 → 分组 chips 行 → 频道列表。编辑订阅复用
@@ -76,6 +80,13 @@ internal fun TvLiveScreen(
     store: TvLiveStore,
     /** 频道行 MENU 键动作槽位：非空时菜单键做该行的动作（收藏），空时回抽屉语义。 */
     rowMenuAction: MutableState<(() -> Unit)?> = remember { mutableStateOf(null) },
+    /**
+     * 频道行 OK 起播：核心解析出的直链 + 标题 + 请求头 JSON
+     * （`[{"name":…,"value":…}]`，同手机 extras 约定）+ 代理，交宿主拉
+     * 起直链播放。默认空操作（测试只验列表交互时可忽略）。
+     */
+    onPlayLive: (url: String, title: String, headersJson: String, proxy: String) -> Unit =
+        { _, _, _, _ -> },
 ) {
     val palette = DvTheme.palette
     val scope = rememberCoroutineScope()
@@ -198,6 +209,28 @@ internal fun TvLiveScreen(
             // 随 reload 一起更新）。
             channels = null
             reload()
+        }
+    }
+
+    // 频道行 OK 起播（同手机 onPlay 口径）：核心把订阅配置折算成直链 +
+    // 请求头 / 代理，序列化成手机同款 extras 形状交宿主拉起播放。
+    fun playChannel(target: IptvSubscription, channel: IptvChannel) {
+        scope.launch {
+            try {
+                val plan = store.play(target.id, channel.id)
+                val headers = org.json.JSONArray().apply {
+                    plan.headers.forEach { header ->
+                        put(
+                            org.json.JSONObject()
+                                .put("name", header.name)
+                                .put("value", header.value),
+                        )
+                    }
+                }.toString()
+                onPlayLive(plan.url, plan.title, headers, plan.proxy)
+            } catch (err: Exception) {
+                error = "播放失败：${err.message ?: "未知错误"}"
+            }
         }
     }
 
@@ -469,6 +502,7 @@ internal fun TvLiveScreen(
                                             menuChannelId = null
                                         }
                                     },
+                                    onClick = { playChannel(target, channel) },
                                 )
                             }
                         }
@@ -531,8 +565,8 @@ internal fun TvLiveScreen(
  * 分组标签（hideGroups 关）/ EPG 预览行（hidePreview 关）/ 延迟值
  * （hideLatency 关）/ 收藏星（只读展示，操作走行 MENU 键）。
  *
- * 行整体聚焦、焦点环 2dp 主色；OK 起播在播放集成接线，本页不挂 click
- * （不留误导性行为）。
+ * 行整体聚焦、焦点环 2dp 主色；OK（click）起播交 [onClick]（宿主解析
+ * 直链后拉起播放页），收藏仍走行 MENU 键动作。
  */
 @Composable
 private fun TvLiveChannelRow(
@@ -541,10 +575,12 @@ private fun TvLiveChannelRow(
     nowMs: Long,
     focusRequester: FocusRequester? = null,
     onFocusChanged: (Boolean) -> Unit,
+    onClick: () -> Unit,
 ) {
     val palette = DvTheme.palette
     val channel = model.channel
     var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(10.dp)
     Row(
         Modifier
@@ -554,7 +590,22 @@ private fun TvLiveChannelRow(
                 focused = it.isFocused
                 onFocusChanged(it.isFocused)
             }
+            // 行仍是稳定焦点单元（初始焦点重试、Robolectric 聚焦都靠它）；
+            // OK（DPAD 中心 / ENTER）经 preview 直接落 onClick——叠了
+            // focusable 后键事件会被它吃掉、clickable 的键 click 不触发
+            // （真机实测），preview 在焦点消费之前拦截，两条路都保住。
             .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown &&
+                    (event.key == Key.DirectionCenter || event.key == Key.Enter)
+                ) {
+                    onClick()
+                    true
+                } else {
+                    false
+                }
+            }
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .background(if (focused) palette.glass else Color.Transparent, shape)
             .tvFocusRing(focused, shape)
             .padding(horizontal = 10.dp, vertical = 9.dp),

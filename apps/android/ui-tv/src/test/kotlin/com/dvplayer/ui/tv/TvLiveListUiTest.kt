@@ -7,10 +7,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.dvplayer.core.HttpHeader
 import com.dvplayer.core.IptvChannel
 import com.dvplayer.core.IptvChannels
 import com.dvplayer.core.IptvGroup
 import com.dvplayer.core.IptvList
+import com.dvplayer.core.IptvPlayPlan
 import com.dvplayer.core.IptvProgramme
 import com.dvplayer.core.IptvSubscription
 import com.dvplayer.data.AppearancePrefs
@@ -21,6 +23,7 @@ import com.dvplayer.data.SearchPrefs
 import com.dvplayer.data.TvSourcePrefs
 import com.dvplayer.data.discover.DiscoverStore
 import com.dvplayer.design.DvTheme
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,7 +33,8 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * 直播频道列表与订阅管理的种子数据覆盖：频道行渲染（含 EPG 预览行与延迟
- * 值）、分组 chips 过滤、仅收藏、搜索收窄、行 MENU 键收藏、订阅管理弹层
+ * 值）、分组 chips 过滤、仅收藏、搜索收窄、行 MENU 键收藏、行 OK 起播
+ * （解析计划 → onPlayLive 回调 / 失败落错误条）、订阅管理弹层
  * （开合 / 启用 / 刷新 / 删除确认 / 默认节目单）、进页 refreshDue 补刷与
  * 表单保存后的列表重载。
  *
@@ -43,6 +47,16 @@ import org.robolectric.annotation.GraphicsMode
 class TvLiveListUiTest : TvScreenTestBase() {
 
     private lateinit var store: FakeTvLiveStore
+
+    /** 频道行 OK 起播经 onPlayLive 交出的参数（url / title / headersJson / proxy）。 */
+    private data class LivePlayCall(
+        val url: String,
+        val title: String,
+        val headersJson: String,
+        val proxy: String,
+    )
+
+    private val playedLive = mutableListOf<LivePlayCall>()
 
     // ------------------------------------------------------------ 种子数据
 
@@ -77,7 +91,18 @@ class TvLiveListUiTest : TvScreenTestBase() {
         total = 4,
     )
 
-    private fun buildStore(dueOnEntry: List<IptvSubscription> = emptyList()): FakeTvLiveStore {
+    private fun buildStore(
+        dueOnEntry: List<IptvSubscription> = emptyList(),
+        playPlans: Map<String, IptvPlayPlan> = mapOf(
+            // 只给 c1 备起播计划：其余频道点起播走失败路径（解析不出计划）。
+            "c1" to IptvPlayPlan(
+                url = "http://seed/c1/live.ts",
+                headers = listOf(HttpHeader("User-Agent", "DvPlayerTV")),
+                proxy = "127.0.0.1:7890",
+                title = "CCTV-1 综合",
+            ),
+        ),
+    ): FakeTvLiveStore {
         val now = System.currentTimeMillis()
         val epg = mapOf(
             "c1" to listOf(
@@ -97,6 +122,7 @@ class TvLiveListUiTest : TvScreenTestBase() {
             epgProgrammes = epg,
             probeLatency = mapOf("c1" to 120L, "c3" to 650L),
             dueOnEntry = dueOnEntry,
+            playPlans = playPlans,
         )
     }
 
@@ -104,6 +130,7 @@ class TvLiveListUiTest : TvScreenTestBase() {
     fun setUp() {
         clearTvTestState(context)
         blockNetworkFast()
+        playedLive.clear()
         store = buildStore()
     }
 
@@ -131,6 +158,9 @@ class TvLiveListUiTest : TvScreenTestBase() {
                         onOpenDetail = {},
                         onPlayItem = {},
                         liveStore = store,
+                        onPlayLive = { url, title, headersJson, proxy ->
+                            playedLive += LivePlayCall(url, title, headersJson, proxy)
+                        },
                     )
                 }
             }
@@ -157,10 +187,13 @@ class TvLiveListUiTest : TvScreenTestBase() {
         settle()
     }
 
-    /** 逐键点击（键盘键可点，行内同号文本不可点，用 click 动作区分）。 */
+    /**
+     * 逐键点击：键盘在弹层窗口、层级里排在页面之后——频道行整体可点后
+     * 行内同号文本（频道号 / 徽标）也是可点节点，取最后一个才是键盘键。
+     */
     private fun typeKeys(vararg keys: String) {
         keys.forEach { key ->
-            compose.onNode(hasText(key) and hasClickAction()).performClick()
+            compose.onAllNodes(hasText(key) and hasClickAction()).onLast().performClick()
             settle()
         }
     }
@@ -172,13 +205,14 @@ class TvLiveListUiTest : TvScreenTestBase() {
         renderRoot()
         openLiveTab()
         awaitChannelRows()
-        // 四个频道行齐；分组 chips（可点节点）与摘要在。
+        // 四个频道行齐；分组 chips（可点节点）与摘要在。行整体可点后行
+        // 节点也带分组标签文本，chips 在层级里排前面，按首个可点节点取。
         compose.onNodeWithText("CCTV-2 财经").assertExists()
         compose.onNodeWithText("湖南卫视").assertExists()
         compose.onNodeWithText("东方卫视").assertExists()
         compose.onNode(hasText("全部") and hasClickAction()).assertExists()
-        compose.onNode(hasText("央视") and hasClickAction()).assertExists()
-        compose.onNode(hasText("卫视") and hasClickAction()).assertExists()
+        compose.onAllNodes(hasText("央视") and hasClickAction())[0].assertExists()
+        compose.onAllNodes(hasText("卫视") and hasClickAction())[0].assertExists()
         compose.onNode(hasText("当前 4 个频道")).assertExists()
         // EPG 预览行（带起止钟点，子串匹配）+ 延迟值。
         compose.onNode(hasText("正在播：新闻联播", substring = true)).assertExists()
@@ -191,8 +225,9 @@ class TvLiveListUiTest : TvScreenTestBase() {
         renderRoot()
         openLiveTab()
         awaitChannelRows()
-        // 分组 chip 可点（行内分组标签不可点，用 click 动作区分）。
-        compose.onNode(hasText("央视") and hasClickAction()).performClick()
+        // 分组 chip 可点：行整体可点后行节点也匹配分组文本，chips 在层级
+        // 里排前面，首个可点节点即 chip。
+        compose.onAllNodes(hasText("央视") and hasClickAction())[0].performClick()
         awaitUi { store.channelsCalls.any { it.group == "央视" } }
         // 卫视频道被过滤掉。
         compose.onNodeWithText("湖南卫视").assertDoesNotExist()
@@ -269,6 +304,39 @@ class TvLiveListUiTest : TvScreenTestBase() {
         // 再按一次收起抽屉，复位。
         TvKeyHook.onMenuKey!!.invoke()
         settle()
+    }
+
+    // ------------------------------------------------------------ 行 OK 起播
+
+    @Test
+    fun `channel row ok hands the play plan to the live callback`() {
+        renderRoot()
+        openLiveTab()
+        awaitChannelRows()
+        // 点 CCTV-1 行（种子备了它的起播计划）。
+        compose.onNode(hasText("CCTV-1 综合") and hasClickAction()).performClick()
+        awaitUi { playedLive.isNotEmpty() }
+        assertEquals(listOf("sub-1" to "c1"), store.playCalls)
+        val call = playedLive.single()
+        assertEquals("http://seed/c1/live.ts", call.url)
+        assertEquals("CCTV-1 综合", call.title)
+        assertEquals("127.0.0.1:7890", call.proxy)
+        // 请求头序列化成手机同款 extras 形状。
+        val array = org.json.JSONArray(call.headersJson)
+        assertEquals(1, array.length())
+        assertEquals("User-Agent", array.getJSONObject(0).optString("name"))
+        assertEquals("DvPlayerTV", array.getJSONObject(0).optString("value"))
+    }
+
+    @Test
+    fun `channel row play failure surfaces the error banner`() {
+        renderRoot()
+        openLiveTab()
+        awaitChannelRows()
+        // CCTV-2 没有备起播计划：解析失败落页顶错误条，不起播。
+        compose.onNode(hasText("CCTV-2 财经") and hasClickAction()).performClick()
+        awaitUi { compose.onAllNodes(hasText("播放失败", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        assert(playedLive.isEmpty()) { "解析失败不应交出起播参数" }
     }
 
     // ------------------------------------------------------------ 订阅管理

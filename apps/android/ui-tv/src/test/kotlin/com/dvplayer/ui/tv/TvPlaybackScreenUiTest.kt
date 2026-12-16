@@ -453,4 +453,47 @@ class TvPlaybackScreenUiTest : TvScreenTestBase() {
         settle()
         compose.onNodeWithText("快进 10s").assertDoesNotExist()
     }
+
+    // ------------------------------------------------------------ 直播直链
+
+    @Test
+    fun `live hides seek chips and shows the live marker`() {
+        val ui = TvPlaybackUi().apply { live = true }
+        render(
+            ui = ui,
+            title = "CCTV-1 综合",
+            state = TvPlaybackState(positionMs = 90_000, durationMs = 0),
+        )
+        // 时长位显「直播」，不摆 00:00。
+        compose.onNodeWithText("直播").assertExists()
+        // seek 胶囊不出（直播无时长语义）。
+        compose.onNodeWithText("后退 10s").assertDoesNotExist()
+        compose.onNodeWithText("前进 10s").assertDoesNotExist()
+        // 键位提示换成直播口径（无 ←→ / 选集）。
+        compose
+            .onNodeWithText("OK 播放/暂停 · ↑ 音轨 · ↓ 控制条 · MENU 信息")
+            .assertExists()
+        // 直播流时长恒为 0：不起播加载层。
+        compose.onNodeWithText("正在起播…").assertDoesNotExist()
+    }
+
+    @Test
+    fun `live with focused bar shows the bar hint without episodes`() {
+        val ui = TvPlaybackUi().apply {
+            live = true
+            barFocused = true
+        }
+        render(
+            ui = ui,
+            state = TvPlaybackState(positionMs = 0, durationMs = 0),
+        )
+        compose.onNodeWithText("OK 激活 · ←→ 移焦 · ↑ 退出控制条").assertExists()
+    }
+
+    @Test
+    fun `non live keeps the startup overlay at zero duration`() {
+        // 对照组：普通条目时长未知时照旧压「正在起播…」。
+        render(state = TvPlaybackState(positionMs = 0, durationMs = 0))
+        compose.onNodeWithText("正在起播…").assertExists()
+    }
 }

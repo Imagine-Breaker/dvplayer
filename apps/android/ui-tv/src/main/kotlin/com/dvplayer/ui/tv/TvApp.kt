@@ -88,7 +88,13 @@ internal val TvSafeEdge = 32.dp
  * [AppearancePrefs]）：主题色喂给 [DvTheme]，设置页改了整棵界面立刻跟着换。
  */
 @Composable
-fun TvApp(onOpenDetail: (String) -> Unit, onPlayItem: (String) -> Unit) {
+fun TvApp(
+    onOpenDetail: (String) -> Unit,
+    onPlayItem: (String) -> Unit,
+    /** 直播频道行 OK 起播：直链 + 标题 + 请求头 JSON + 代理（同手机 extras 约定）。 */
+    onPlayLive: (url: String, title: String, headersJson: String, proxy: String) -> Unit =
+        { _, _, _, _ -> },
+) {
     val context = LocalContext.current
     // 挂到 holder 上：播放页 Activity 共用同一个仓库（和手机侧 PhoneApp 同款）。
     val repo = remember { DvRepository(context).also { DvRepoHolder.repo = it } }
@@ -116,6 +122,7 @@ fun TvApp(onOpenDetail: (String) -> Unit, onPlayItem: (String) -> Unit) {
                 searchPrefs,
                 onOpenDetail,
                 onPlayItem,
+                onPlayLive = onPlayLive,
             )
         }
     }
@@ -175,6 +182,9 @@ internal fun TvRoot(
     onOpenDetail: (String) -> Unit,
     onPlayItem: (String) -> Unit,
     liveStore: TvLiveStore? = null,
+    /** 直播频道行 OK 起播（透传给 [TvLiveScreen]，路由在宿主 MainActivity）。 */
+    onPlayLive: (url: String, title: String, headersJson: String, proxy: String) -> Unit =
+        { _, _, _, _ -> },
 ) {
     val palette = DvTheme.palette
     val repo = LocalDvRepo.current
@@ -244,7 +254,7 @@ internal fun TvRoot(
                     .padding(horizontal = TvSafeEdge, vertical = TvSafeEdge),
             ) {
                 when (tab) {
-                    1 -> TvLiveScreen(liveStore, liveRowMenuAction)
+                    1 -> TvLiveScreen(liveStore, liveRowMenuAction, onPlayLive = onPlayLive)
                     2 -> TvWatchScreen(sourcePrefs, onPlayItem, onOpenDetail)
                     3 -> TvDiscoverScreen(discoverPrefs, discoverStore, onOpenDetail)
                     4 -> TvSearchScreen(searchPrefs, onOpenDetail)

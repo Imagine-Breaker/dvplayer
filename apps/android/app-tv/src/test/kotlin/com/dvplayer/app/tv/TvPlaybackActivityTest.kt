@@ -163,4 +163,34 @@ class TvPlaybackActivityTest {
         )
         assertEquals(0f, mapped[0].progress)
     }
+
+    // ------------------------------------------------------------ parseLiveHeaders
+
+    @Test
+    fun `parseLiveHeaders 解析 name-value 数组`() {
+        val headers = parseLiveHeaders(
+            """[{"name":"User-Agent","value":"TV"},{"name":"Referer","value":"https://a/b"}]""",
+        )
+        assertEquals(2, headers.size)
+        assertEquals("User-Agent", headers[0].name)
+        assertEquals("TV", headers[0].value)
+        assertEquals("Referer", headers[1].name)
+    }
+
+    @Test
+    fun `parseLiveHeaders 空输入与坏 JSON 都给空表`() {
+        assertTrue(parseLiveHeaders(null).isEmpty())
+        assertTrue(parseLiveHeaders("").isEmpty())
+        assertTrue(parseLiveHeaders("not json").isEmpty())
+        assertTrue(parseLiveHeaders("""{"name":"x"}""").isEmpty())
+    }
+
+    @Test
+    fun `parseLiveHeaders 跳过无名条目`() {
+        val headers = parseLiveHeaders(
+            """[{"name":"","value":"x"},{"value":"y"},{"name":"K","value":"v"}]""",
+        )
+        assertEquals(1, headers.size)
+        assertEquals("K", headers[0].name)
+    }
 }

@@ -35,6 +35,12 @@ class TvPlaybackUi {
     /** 轨道 / 字幕面板：控制条音轨 / 字幕胶囊 OK 打开，null 关着。 */
     var trackPanel by mutableStateOf<TvTrackPanelKind?>(null)
 
+    /**
+     * IPTV 直播直链模式：无时长语义（←→ seek 禁用、时长位显「直播」）、
+     * 无选集、不起播加载层（直播流时长恒为 0，不能拿它当「还在缓冲」）。
+     */
+    var live by mutableStateOf(false)
+
     val barFocusRequester = FocusRequester()
 }
 

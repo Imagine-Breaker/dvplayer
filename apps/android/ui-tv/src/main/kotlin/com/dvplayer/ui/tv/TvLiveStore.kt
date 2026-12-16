@@ -4,6 +4,7 @@ import com.dvplayer.core.IptvChannel
 import com.dvplayer.core.IptvChannels
 import com.dvplayer.core.IptvCore
 import com.dvplayer.core.IptvList
+import com.dvplayer.core.IptvPlayPlan
 import com.dvplayer.core.IptvProgramme
 import com.dvplayer.core.IptvSubscription
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,9 @@ internal interface TvLiveStore {
     ): IptvChannels
 
     suspend fun favorite(id: String, channelId: String, favorite: Boolean)
+
+    /** 起播计划：直链 + 订阅配置折算的请求头 / 代理（同手机 core.play 口径）。 */
+    suspend fun play(id: String, channelId: String): IptvPlayPlan
 
     /** 节目单预览：返回频道 id → 节目表（时区偏移在实现里折算）。 */
     suspend fun epg(id: String, channelIds: List<String>): Map<String, List<IptvProgramme>>
@@ -86,6 +90,9 @@ internal class IptvCoreTvLiveStore(private val core: IptvCore) : TvLiveStore {
     override suspend fun favorite(id: String, channelId: String, favorite: Boolean) {
         withContext(Dispatchers.IO) { core.favorite(id, channelId, favorite) }
     }
+
+    override suspend fun play(id: String, channelId: String): IptvPlayPlan =
+        withContext(Dispatchers.IO) { core.play(id, channelId) }
 
     override suspend fun epg(id: String, channelIds: List<String>): Map<String, List<IptvProgramme>> =
         withContext(Dispatchers.IO) {

@@ -41,6 +41,8 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
     implementation(libs.androidx.activity.compose)
+    // 直播请求头 extras 的 JSON 解析（与 :core 同一份库，APK 无新增体积）。
+    implementation(libs.kotlinx.serialization.json)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
 }

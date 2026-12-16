@@ -1,7 +1,9 @@
 package com.dvplayer.ui.tv
 
+import com.dvplayer.core.HttpHeader
 import com.dvplayer.core.IptvChannels
 import com.dvplayer.core.IptvList
+import com.dvplayer.core.IptvPlayPlan
 import com.dvplayer.core.IptvProgramme
 import com.dvplayer.core.IptvSubscription
 
@@ -26,6 +28,8 @@ internal class FakeTvLiveStore(
     private val probeLatency: Map<String, Long> = emptyMap(),
     /** 进页 refreshDue 补刷返回的订阅（模拟有自动刷新到期的订阅）。 */
     private val dueOnEntry: List<IptvSubscription> = emptyList(),
+    /** 起播计划种子：频道 id → 计划（缺省时 play 抛错，模拟解析失败）。 */
+    private val playPlans: Map<String, IptvPlayPlan> = emptyMap(),
 ) : TvLiveStore {
 
     var current: IptvList = initial
@@ -33,6 +37,7 @@ internal class FakeTvLiveStore(
 
     val channelsCalls = mutableListOf<TvLiveChannelsCall>()
     val favoriteCalls = mutableListOf<Triple<String, String, Boolean>>()
+    val playCalls = mutableListOf<Pair<String, String>>()
     val activated = mutableListOf<String>()
     val refreshed = mutableListOf<String>()
     val removed = mutableListOf<String>()
@@ -95,6 +100,12 @@ internal class FakeTvLiveStore(
         if (query.isNotEmpty()) rows = rows.filter { it.name.contains(query, ignoreCase = true) }
         if (favoritesOnly) rows = rows.filter { it.favorite }
         return base.copy(channels = rows, total = rows.size)
+    }
+
+    override suspend fun play(id: String, channelId: String): IptvPlayPlan {
+        playCalls += id to channelId
+        return playPlans[channelId]
+            ?: throw IllegalStateException("没有频道 $channelId 的起播计划")
     }
 
     override suspend fun favorite(id: String, channelId: String, favorite: Boolean) {

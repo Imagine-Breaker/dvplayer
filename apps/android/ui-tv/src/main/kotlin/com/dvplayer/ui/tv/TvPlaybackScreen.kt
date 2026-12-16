@@ -185,14 +185,19 @@ fun TvPlaybackScreen(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TvBarChip("后退 10s", focusRequester = null) { onSeek(-10_000) }
-                    Spacer(Modifier.width(8.dp))
+                    // 直播直链没有时长语义：seek 胶囊不出（键路由同禁 ←→）。
+                    if (!ui.live) {
+                        TvBarChip("后退 10s", focusRequester = null) { onSeek(-10_000) }
+                        Spacer(Modifier.width(8.dp))
+                    }
                     TvBarChip(
                         label = if (state.paused) "播放" else "暂停",
                         focusRequester = ui.barFocusRequester,
                     ) { onTogglePause() }
-                    Spacer(Modifier.width(8.dp))
-                    TvBarChip("前进 10s") { onSeek(10_000) }
+                    if (!ui.live) {
+                        Spacer(Modifier.width(8.dp))
+                        TvBarChip("前进 10s") { onSeek(10_000) }
+                    }
                     Spacer(Modifier.weight(1f))
                     TvBarChip("音轨 ${state.audios.firstOrNull { it.selected }?.title ?: "—"}") {
                         // OK 开轨道面板选轨；↑ 仍是快速循环。
@@ -227,7 +232,8 @@ fun TvPlaybackScreen(
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        clockLabel(state.durationMs),
+                        // 直播时长恒为 0：时长位显「直播」，别摆一个 00:00。
+                        if (ui.live) "直播" else clockLabel(state.durationMs),
                         color = Color.White.copy(alpha = 0.8f),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
@@ -240,7 +246,12 @@ fun TvPlaybackScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        if (ui.barFocused) "OK 激活 · ←→ 移焦 · ↓ 选集 · ↑ 退出控制条" else "OK 播放/暂停 · ←/→ 快进 10s · ↑ 音轨 · ↓ 控制条→选集 · MENU 信息",
+                        when {
+                            ui.live && ui.barFocused -> "OK 激活 · ←→ 移焦 · ↑ 退出控制条"
+                            ui.live -> "OK 播放/暂停 · ↑ 音轨 · ↓ 控制条 · MENU 信息"
+                            ui.barFocused -> "OK 激活 · ←→ 移焦 · ↓ 选集 · ↑ 退出控制条"
+                            else -> "OK 播放/暂停 · ←/→ 快进 10s · ↑ 音轨 · ↓ 控制条→选集 · MENU 信息"
+                        },
                         color = Color.White.copy(alpha = 0.65f),
                         fontSize = 11.sp,
                         maxLines = 1,
@@ -318,8 +329,9 @@ fun TvPlaybackScreen(
             }
         }
 
-        // 起播加载层。
-        if (error == null && state.durationMs == 0L) {
+        // 起播加载层。直播流时长恒为 0，不能拿 durationMs==0 当「还在缓冲」
+        // （否则直播画面上永远压着一层「正在起播…」）。
+        if (error == null && !ui.live && state.durationMs == 0L) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("正在起播…", color = Color.White.copy(alpha = 0.8f), fontSize = 15.sp)
             }

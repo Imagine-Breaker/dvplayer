@@ -55,6 +55,11 @@ class TvPlaybackSession(
     private val onStallFallback: (() -> Unit)? = null,
     /** 本会话是否软解兜底重建实例（[com.dvplayer.player.mpv.MpvPlayer.forceSoftDecode]）。 */
     private val forceSoftDecode: Boolean = false,
+    /**
+     * IPTV 直播直链（同手机 LivePlayback 口径）：实时流没有续播语义——
+     * 不写本地续播点、不向媒体库报进度（itemId 只是占位）。
+     */
+    private val live: Boolean = false,
 ) : AutoCloseable, TvPlaybackControls {
 
     private companion object {
@@ -317,9 +322,9 @@ class TvPlaybackSession(
         return true
     }
 
-    /** 退出 / 进后台写回本地续播位置。 */
+    /** 退出 / 进后台写回本地续播位置（直播不写：实时流没有续播语义）。 */
     fun save() {
-        if (closed) return
+        if (closed || live) return
         postCommand {
             runCatching {
                 val (position, duration) = snapshot()
@@ -345,13 +350,16 @@ class TvPlaybackSession(
         // 线程收尾——内核冻住时主线程会跟着死（2026-12 实测换集 ANR + 杀进程）。
         // 绕过 postCommand 的 closed 守卫，直接入队。
         commandQueue.offer(Runnable {
-            runCatching {
-                val (position, duration) = snapshot()
-                if (duration > 0) {
-                    memory.save(source.url, position, duration)
-                    // 退出时的最后一次上报用独立 scope：reportStopped 是 suspend。
-                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                        runCatchingNoCancellation { repo.reportStopped(source.itemId, position / 1000, duration / 1000) }
+            // 直播不写续播、不上报（itemId 是 "live:" 占位，进媒体库是脏数据）。
+            if (!live) {
+                runCatching {
+                    val (position, duration) = snapshot()
+                    if (duration > 0) {
+                        memory.save(source.url, position, duration)
+                        // 退出时的最后一次上报用独立 scope：reportStopped 是 suspend。
+                        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                            runCatchingNoCancellation { repo.reportStopped(source.itemId, position / 1000, duration / 1000) }
+                        }
                     }
                 }
             }
@@ -361,6 +369,7 @@ class TvPlaybackSession(
     }
 
     private fun reportProgress(positionMs: Long, durationMs: Long) {
+        if (live) return
         if (positionMs <= 0 || durationMs <= 0) return
         if (pendingSeekMs > 0) return
         val now = SystemClock.elapsedRealtime()

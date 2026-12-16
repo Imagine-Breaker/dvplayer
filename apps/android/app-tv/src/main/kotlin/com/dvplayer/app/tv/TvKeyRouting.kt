@@ -32,6 +32,7 @@ interface TvPlaybackControls {
  *
  * [action] / [keyCode] 取 [KeyEvent] 的 ACTION_DOWN / KEYCODE_* 值；
  * [ui] 是键位分发和 Compose 共用的 UI 状态（[TvPlaybackUi]）。
+ * [ui.live]（直播直链模式）时 ←→ seek 键禁用（直播无时长语义）。
  */
 internal fun routeTvKey(
     action: Int,
@@ -96,6 +97,8 @@ internal fun routeTvKey(
             if (ui.drawerOpen || ui.trackPanel != null || ui.barFocused || controls == null) {
                 return false
             }
+            // 直播直链没有时长语义：seek 键吃掉不做任何事。
+            if (ui.live) return true
             val delta = if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -10_000L else 10_000L
             val target = (controls.positionMs + delta).coerceAtLeast(0)
             controls.seekTo(target)

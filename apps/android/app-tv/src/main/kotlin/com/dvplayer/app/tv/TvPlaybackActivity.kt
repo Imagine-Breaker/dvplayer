@@ -40,6 +40,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.material3.Text
+import com.dvplayer.core.HttpHeader
 import com.dvplayer.core.MediaDetail
 import com.dvplayer.core.MediaInfo
 import com.dvplayer.core.MediaItem
@@ -72,11 +73,14 @@ import com.dvplayer.data.runCatchingNoCancellation
 /**
  * TV 播放页：整屏 SurfaceView + [TvPlaybackScreen] 的层。
  *
- * 进入方式：`--es item <sourceId:itemId>`（和手机侧同一个约定）。
- * 键位（docs/UI-DESIGN §5 / 概念稿 v3）：OK 播放暂停 / 错误重试；←→ seek ±10s；
- * ↑ 音轨循环 / 收起轨道面板或选集抽屉；↓ 进控制条、条内再按一次开选集抽屉
- * （抽屉内 OK 换集，多季时焦点先落季胶囊、↓ 再进剧集行）；控制条音轨 / 字幕
- * 胶囊 OK 开轨道 / 字幕面板（OK 选中、↑ 收起）；MENU 信息层；BACK 停播退出。
+ * 进入方式：`--es item <sourceId:itemId>`（和手机侧同一个约定）；IPTV 直播
+ * 走 `--es live_url <url> live_title <名> live_headers <json> live_proxy <代理>`
+ * 直链分支（同手机 extras 约定，不经媒体库）。
+ * 键位（docs/UI-DESIGN §5 / 概念稿 v3）：OK 播放暂停 / 错误重试；←→ seek ±10s
+ * （直播直链禁用，无时长语义）；↑ 音轨循环 / 收起轨道面板或选集抽屉；↓ 进
+ * 控制条、条内再按一次开选集抽屉（直播无选集不开；抽屉内 OK 换集，多季时
+ * 焦点先落季胶囊、↓ 再进剧集行）；控制条音轨 / 字幕胶囊 OK 开轨道 / 字幕
+ * 面板（OK 选中、↑ 收起）；MENU 信息层；BACK 停播退出。
  *
  * TV 不做 PiP / 投屏 / 弹幕，会话是 [TvPlaybackSession] 精简版。
  */
@@ -111,12 +115,27 @@ class TvPlaybackActivity : ComponentActivity() {
         // back 下键事件本就不派发，走 dispatcher 才是正路）。
         wrapWindowKeys(::handleTvKey)
 
+        // IPTV 直播直链（同手机 extras 约定）：live_url 非空就走直链分支，
+        // 不经过媒体库（无 repo.load / playSource / 续播 / DV 探测 / 选集）。
+        val liveUrl = intent.getStringExtra("live_url")?.takeIf { it.isNotBlank() }
+        val live = if (liveUrl != null) {
+            LiveIntent(
+                url = liveUrl,
+                title = intent.getStringExtra("live_title")?.takeIf { it.isNotBlank() } ?: "直播",
+                headers = parseLiveHeaders(intent.getStringExtra("live_headers")),
+                proxy = intent.getStringExtra("live_proxy").orEmpty(),
+            )
+        } else {
+            null
+        }
+        ui.live = live != null
         val itemId = intent.getStringExtra("item").orEmpty()
         setContent {
             // 强调色跟着设置走（和 TvApp / 详情页同款约定）。
             DvTheme(darkTheme = true, accent = AppearancePrefs.accentOf(this)) {
                 TvPlaybackRoute(
                     itemId = itemId,
+                    live = live,
                     ui = ui,
                     onSession = { sessionRef = it },
                     onExit = { finish() },
@@ -162,8 +181,51 @@ class TvPlaybackActivity : ComponentActivity() {
 
 private const val TAG = "DvTvPlayback"
 
+/** IPTV 直播直链入口参数（intent extras 解析后的形状）。 */
+internal data class LiveIntent(
+    val url: String,
+    val title: String,
+    val headers: List<HttpHeader>,
+    val proxy: String,
+)
+
+/**
+ * 直播请求头：`[{"name":…,"value":…}]`；解析失败就当没有（同手机口径）。
+ * 用 kotlinx.serialization 而不是 org.json：Android 的 org.json 在纯 JVM
+ * 单测里是 stub，真解析逻辑测不到。
+ */
+internal fun parseLiveHeaders(raw: String?): List<HttpHeader> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return try {
+        val element = kotlinx.serialization.json.Json.parseToJsonElement(raw)
+        (element as? kotlinx.serialization.json.JsonArray)
+            ?.mapNotNull { item ->
+                val obj = item as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                val name = obj["name"]?.let {
+                    (it as? kotlinx.serialization.json.JsonPrimitive)?.content
+                }.orEmpty()
+                val value = obj["value"]?.let {
+                    (it as? kotlinx.serialization.json.JsonPrimitive)?.content
+                }.orEmpty()
+                if (name.isBlank()) null else HttpHeader(name, value)
+            }
+            .orEmpty()
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
 /** 起播加载结果。 */
 private sealed interface Load {
+    /**
+     * 直播直链：绕过媒体库加载（无详情 / 选集 / 续播 / DV 探测），引擎固定
+     * MPV（同手机 LivePlayback 口径），startMs=0、allowSelfSigned。
+     */
+    data class Direct(
+        val title: String,
+        val play: PlaySource,
+        val proxy: String,
+    ) : Load
     data class Ready(
         val title: String,
         val sourceId: String,
@@ -200,8 +262,24 @@ private fun TvPlaybackRoute(
     onTogglePause: () -> Unit,
     onCycleAudio: () -> Unit,
     onToggleSubtitle: () -> Unit,
+    live: LiveIntent? = null,
 ) {
     val context = LocalContext.current
+    if (live != null) {
+        // 直播直链：没有要异步拉的媒体库数据，直接组会话进播放层。
+        DirectPlayback(
+            title = live.title,
+            url = live.url,
+            headers = live.headers,
+            proxy = live.proxy,
+            ui = ui,
+            onSession = onSession,
+            onTogglePause = onTogglePause,
+            onCycleAudio = onCycleAudio,
+            onToggleSubtitle = onToggleSubtitle,
+        )
+        return
+    }
     // 主界面挂过 holder 就共用同一个仓库；直接 adb 进来时自己建一个连上。
     val repo = remember {
         (DvRepoHolder.repo ?: DvRepository(context).also { DvRepoHolder.repo = it })
@@ -223,6 +301,9 @@ private fun TvPlaybackRoute(
     }
 
     when (val current = loaded) {
+        // 直链分支在函数开头已提前返回，加载器永远不会产出它。
+        is Load.Direct -> Unit
+
         null -> LoadingNotice("正在连接媒体源…")
 
         is Load.Failed -> TvPlaybackScreen(
@@ -455,6 +536,138 @@ private fun ReadyPlayback(
                 }
             },
         )
+    }
+}
+
+/**
+ * 直播直链播放层：绕过媒体库的精简版 [ReadyPlayback]——引擎固定 MPV、
+ * startMs=0、不写续播不报进度（[TvPlaybackSession] 的 live 口径）、无选集
+ * （↓ 不开抽屉）、不挂 stall 软解兜底（对齐手机，直播流不适用硬解活锁
+ * 兜底的判定）。itemId 用 `live:$url` 占位，不进任何媒体库语义。
+ */
+@Composable
+private fun DirectPlayback(
+    title: String,
+    url: String,
+    headers: List<HttpHeader>,
+    proxy: String,
+    ui: TvPlaybackUi,
+    onSession: (TvPlaybackSession?) -> Unit,
+    onTogglePause: () -> Unit,
+    onCycleAudio: () -> Unit,
+    onToggleSubtitle: () -> Unit,
+) {
+    val context = LocalContext.current
+    // 会话构造仍要一个仓库实例（直播路径不碰它）：与主界面共用 holder。
+    val repo = remember {
+        (DvRepoHolder.repo ?: DvRepository(context).also { DvRepoHolder.repo = it })
+    }
+    val play = remember(url, headers) {
+        PlaySource(
+            itemId = "live:$url",
+            title = title,
+            url = url,
+            headers = headers,
+            isDirect = true,
+        )
+    }
+    val session = remember(play.url) {
+        TvPlaybackSession(
+            context = context,
+            repo = repo,
+            source = play,
+            engineId = EngineId.MPV,
+            dvProfile = null,
+            startPositionMs = 0,
+            proxy = proxy,
+            mediaInfo = null,
+            allowSelfSigned = true,
+            onStallFallback = null,
+            forceSoftDecode = false,
+            live = true,
+        )
+    }
+    DisposableEffect(session) {
+        onSession(session)
+        onDispose {
+            onSession(null)
+            session.close()
+        }
+    }
+
+    val state by session.state.collectAsState()
+    val error by session.error.collectAsState()
+
+    // 播放中保持常亮（同 ReadyPlayback：暂停 / 出错放开）。
+    val activityWindow = androidx.activity.compose.LocalActivity.current?.window
+    LaunchedEffect(state.paused, state.ended) {
+        if (activityWindow == null) return@LaunchedEffect
+        if (!state.paused && !state.ended) {
+            activityWindow.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            activityWindow.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+    DisposableEffect(activityWindow) {
+        onDispose { activityWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+
+    val surfaceView = remember(session) {
+        SurfaceView(context).apply {
+            holder.addCallback(object : SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: SurfaceHolder) {
+                    session.attach(holder.surface, width, height)
+                    session.attachView(this@apply)
+                }
+
+                override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
+                    session.attach(holder.surface, w, h)
+                }
+
+                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                    session.detach()
+                }
+            })
+        }
+    }
+
+    // SourceBadge 等小组件要读 LocalDvRepo（同 ReadyPlayback 的包裹）。
+    CompositionLocalProvider(LocalDvRepo provides repo) {
+    TvPlaybackScreen(
+        ui = ui,
+        title = title,
+        sourceId = "",
+        state = state,
+        error = error,
+        onRetry = session::retry,
+        // 直播禁 seek：控制条也不出 seek 胶囊，回调留空兜底。
+        onSeek = {},
+        onTogglePause = onTogglePause,
+        onCycleAudio = onCycleAudio,
+        onToggleSubtitle = onToggleSubtitle,
+        seasons = emptyList(),
+        activeSeason = 0,
+        episodes = emptyList(),
+        onSeasonSelect = {},
+        onPlayEpisode = {},
+        spec = TvSpec(kernel = "mpv", resolution = null, dynamicRange = null, note = null),
+        onSelectTrack = { kind, id ->
+            when (kind) {
+                TvTrackPanelKind.AUDIO ->
+                    id?.let { session.selectTrack(TrackKind.AUDIO, it) }
+                TvTrackPanelKind.SUBTITLE ->
+                    session.selectTrack(TrackKind.SUB, id ?: "no")
+            }
+            ui.trackPanel = null
+            ui.barFocused = false
+            ui.focusBarRequested = true
+        },
+        video = {
+            key(session) {
+                AndroidView(factory = { surfaceView }, modifier = Modifier.fillMaxSize())
+            }
+        },
+    )
     }
 }
 
