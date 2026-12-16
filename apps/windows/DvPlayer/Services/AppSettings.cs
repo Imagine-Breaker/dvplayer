@@ -63,6 +63,18 @@ public sealed class AppSettings
     /// <summary>搜索页的最近搜索记录：最新在前，最多 10 条。</summary>
     public List<string> SearchHistory { get; set; } = new();
 
+    /// <summary>
+    /// 关闭跨源聚合搜索：全局搜索只查一个源，聚合与「全部」都不再跨源；
+    /// 单源搜索与文件播放不受影响（R29）。
+    /// </summary>
+    public bool DisableCrossSource { get; set; }
+
+    /// <summary>全局搜索 / 浏览上次用的范围（全部 / 单源 / 单库 / 聚合）。</summary>
+    public SearchScopeSelection SearchScope { get; set; } = new();
+
+    /// <summary>自定义聚合范围：只存对本机源 / 库的引用，不复制数据。</summary>
+    public List<SearchAggregate> SearchAggregates { get; set; } = new();
+
     /// <summary>列表每页条数（媒体库与搜索共用）。</summary>
     public int PageSize { get; set; } = 60;
 
@@ -226,6 +238,7 @@ public sealed class AppSettings
 
     /// <summary>每日推荐：TMDB v3 API Key。留空 = 只显示豆瓣热门。</summary>
     public string? TmdbApiKey { get; set; }
+    public Dictionary<string,JsonElement> ScrapePreferences { get; set; } = new();
 
     // —— WebDAV 选择性同步（字段与 macOS / Android 同名同语义） ——
     public string? SyncRemoteUrl { get; set; }
@@ -299,6 +312,9 @@ public sealed class AppSettings
                 settings.HomeLibraries = settings.HomeLibraries
                     .Where(entry => entry.Value is not null)
                     .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
+                // 搜索范围 / 聚合只引用本机源与库：这里只做结构归一，
+                // 引用失效（源或库被删）由 SearchScopes.Resolve 退到可用范围。
+                SearchScopes.Normalize(settings);
                 return settings;
             }
         }

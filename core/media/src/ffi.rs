@@ -91,6 +91,21 @@ where
     out
 }
 
+/// 自建库与文件夹操作。用与其它媒体调用相同的响应和字符串释放约定。
+#[no_mangle]
+pub extern "C" fn dv_catalog_call(payload: *const c_char) -> *mut c_char {
+    guard("dv_catalog_call", || {
+        let result = read_cstr(payload)
+            .ok_or_else(invalid_config)
+            .and_then(|text| {
+                let text = zeroize::Zeroizing::new(text);
+                let request = serde_json::from_str(&text).map_err(|_| invalid_config())?;
+                crate::catalog::call(request).map_err(MediaError::Other)
+            });
+        reply(result)
+    })
+}
+
 fn invalid_config() -> MediaError {
     MediaError::Provider {
         code: "INVALID_CONFIG",
@@ -698,10 +713,14 @@ pub extern "C" fn dv_hub_add_many_stream(
         // 以前整个调用期间都拿着 `Mutex<MediaHub>`：首页明明已经有一个源连上了，
         // 所有查询也要等最慢的那个超时才返回，界面只能一直转圈。
         let results = crate::hub::connect_many(&parsed, |config, result, info| {
-            emit(info);
-            if let Ok(source) = result {
+            if info.offline_index {
+                if let Some(source) = sources::create(&config) {
+                    h.write().push_offline_index(&config.id, source);
+                }
+            } else if let Ok(source) = result {
                 h.write().push_source(&config.id, source);
             }
+            emit(info);
         });
 
         reply(Ok(results))
@@ -777,6 +796,20 @@ pub extern "C" fn dv_hub_shuffle_pick(
 }
 
 #[no_mangle]
+pub extern "C" fn dv_hub_discover(handle: *const HubHandle, payload: *const c_char) -> *mut c_char {
+    guard("dv_hub_discover", || {
+        let Some(h) = (unsafe { handle.as_ref() }) else {
+            return reply::<serde_json::Value>(Err(MediaError::Other("null handle".into())));
+        };
+        let Some(q) = read_cstr(payload) else {
+            return reply::<serde_json::Value>(Err(MediaError::Other("null query".into())));
+        };
+        let _gate = h.queries.enter();
+        reply(h.read().discover(&q))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn dv_hub_search(handle: *const HubHandle, query: *const c_char) -> *mut c_char {
     guard("dv_hub_search", || {
         let Some(h) = (unsafe { handle.as_ref() }) else {
@@ -787,6 +820,20 @@ pub extern "C" fn dv_hub_search(handle: *const HubHandle, query: *const c_char) 
         };
         let _gate = h.queries.enter();
         reply(h.read().search(&q))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dv_hub_current_versions(handle: *const HubHandle, item_id: *const c_char) -> *mut c_char {
+    guard("dv_hub_current_versions", || {
+        let Some(h) = (unsafe { handle.as_ref() }) else {
+            return reply::<Vec<ItemSource>>(Err(MediaError::Other("null handle".into())));
+        };
+        let Some(id) = read_cstr(item_id) else {
+            return reply::<Vec<ItemSource>>(Err(MediaError::Other("null item id".into())));
+        };
+        let _gate = h.queries.enter();
+        reply(h.read().current_versions(&id))
     })
 }
 

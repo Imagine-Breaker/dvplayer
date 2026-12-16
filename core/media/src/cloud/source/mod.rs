@@ -9,6 +9,7 @@ mod login;
 mod progress;
 
 pub use adapter::{create, CloudKind, CloudSource};
+pub(crate) use adapter::{catalog_account, catalog_page, catalog_sidecar};
 pub use credential::CredentialFile;
 pub use login::{
     cancel, poll, start, CloudAccount, LoginAppView, PollView, QrView, StartView,

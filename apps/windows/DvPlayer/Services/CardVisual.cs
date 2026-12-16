@@ -79,19 +79,30 @@ public abstract class CardVisual : INotifyPropertyChanged
     protected void Raise(string name) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
-    public async Task ApplyPosterAsync(string? posterPath)
-    {
-        if (string.IsNullOrWhiteSpace(posterPath))
-        {
-            return;
-        }
+    [JsonIgnore]
+    public string ArtworkStatus { get; private set; } = "暂无封面";
+    private int _artworkGeneration;
 
+    public Task ApplyPosterAsync(string? posterPath) => ApplyPosterAsync(posterPath, null);
+
+    public async Task ApplyPosterAsync(string? posterPath, string? fallback)
+    {
+        var generation = ++_artworkGeneration;
+        if (string.IsNullOrWhiteSpace(posterPath)) posterPath = fallback;
+        if (string.IsNullOrWhiteSpace(posterPath)) return;
+        ArtworkStatus = "正在加载封面";
+        Raise(nameof(ArtworkStatus));
         var bitmap = await PosterLoader.LoadAsync(posterPath).ConfigureAwait(true);
+        if (generation != _artworkGeneration) return;
+        if (bitmap is null && !string.IsNullOrWhiteSpace(fallback) && fallback != posterPath)
+            bitmap = await PosterLoader.LoadAsync(fallback).ConfigureAwait(true);
+        if (generation != _artworkGeneration) return;
         if (bitmap is null)
         {
+            ArtworkStatus = "封面加载失败";
+            Raise(nameof(ArtworkStatus));
             return;
         }
-
         ApplyBitmap(bitmap);
     }
 

@@ -12,15 +12,25 @@
     </Grid.RowDefinitions>
 
     <!-- 页头只有标题：查询框在顶栏（全局搜索），页内不再重复一个，
-         否则两个输入框的文本还要互相同步。 -->
+         否则两个输入框的文本还要互相同步。右侧是范围菜单（跨源开关 / 聚合）。 -->
     <Grid Height="52">
       <TextBlock Text="搜索" Style="{StaticResource PageTitle}" VerticalAlignment="Center" />
+      <Button x:Name="ScopeMenuButton" Style="{StaticResource ToolButton}"
+              HorizontalAlignment="Right" VerticalAlignment="Center"
+              Click="OnScopeMenuClick" ToolTip="搜索范围与聚合">
+        <TextBlock Text="&#xE712;" FontFamily="{StaticResource IconFont}" FontSize="13" />
+      </Button>
     </Grid>
 
-    <!-- 状态行：结果数 / 正在搜索 / 失败源；空文本时整行收起 -->
+    <!-- 范围条 + 状态行。范围条由代码按设置里的源 / 库 / 聚合生成。 -->
     <StackPanel Grid.Row="1" Margin="0,12,0,0">
+      <ScrollViewer x:Name="ScopeScroll" HorizontalScrollBarVisibility="Hidden"
+                    VerticalScrollBarVisibility="Disabled" Margin="0,0,0,2">
+        <StackPanel x:Name="ScopeBar" Orientation="Horizontal" />
+      </ScrollViewer>
+
       <TextBlock x:Name="StatusText" Style="{StaticResource Caption}"
-                 Margin="2,0,0,0" Visibility="Collapsed" />
+                 Margin="2,10,0,0" Visibility="Collapsed" />
 
       <!-- 最近搜索：输入框为空（空态）时贴在标题下方，位置和 macOS 一致。
            结果页不显示，由 RefreshHistory 跟着空态一起收起。 -->
@@ -64,7 +74,7 @@
                  Foreground="{DynamicResource FaintBrush}" />
     </StackPanel>
 
-    <!-- 结果 -->
+    <!-- 结果：按 offset/limit 增量加载，底部「加载更多」不打断海报网格 -->
     <ScrollViewer x:Name="ResultScroll" Grid.Row="2" VerticalScrollBarVisibility="Hidden"
                   Margin="0,18,0,0" Visibility="Collapsed">
       <StackPanel Margin="0,0,0,28">
@@ -107,6 +117,9 @@
             </DataTemplate>
           </controls:PosterGrid.ItemTemplate>
         </controls:PosterGrid>
+        <Button x:Name="LoadMoreButton" Content="加载更多"
+                Style="{StaticResource GhostButton}" HorizontalAlignment="Center"
+                Margin="0,4,0,0" Visibility="Collapsed" Click="OnLoadMoreClick" />
       </StackPanel>
     </ScrollViewer>
   </Grid>

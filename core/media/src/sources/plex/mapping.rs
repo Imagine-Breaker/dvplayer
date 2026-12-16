@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::error::{provider_error, ApiError};
-use crate::sources::MediaSource;
-use crate::{HttpHeader, ImageSource, ListQuery, MediaDetail, MediaItem, MediaKind, MediaLibrary,
+use crate::sources::{routing, MediaSource};
+use crate::{HttpHeader, ImageSource, ItemSource, ListQuery, MediaDetail, MediaItem, MediaKind, MediaLibrary,
     Paged, Person, PlayRecord, PlaySource, Result};
 
 use super::routes::Routes;
@@ -135,7 +135,7 @@ impl MediaSource for PlexSource {
             eprintln!("[plex] {}: {}", "plex.search", format!("local catalog unavailable: {:?}", error));
             Vec::new()
         });
-        let response = self.get("/hubs/search", &[("query", query.to_owned()), ("limit", "50".into())])?;
+        let response = self.get("/hubs/search", &[("query", query.to_owned()), ("limit", "50".into()), ("includeGuids", "1".into())])?;
         let container = container(&response)?;
         for hub in rows(container, "Hub")? {
             for value in rows(hub, "Metadata")? {
@@ -156,8 +156,9 @@ impl MediaSource for PlexSource {
     }
 
     fn detail(&self, id: &str) -> Result<MediaDetail> {
-        let response = self.get(&format!("/library/metadata/{}", path_id(id)?), &[])?;
-        let item = detail_item(&response, id)?;
+        let base = routing::base(id);
+        let response = self.get(&format!("/library/metadata/{}", path_id(base)?), &[("includeGuids","1".into())])?;
+        let item = detail_item(&response, base)?;
         let kind = kind(item);
         let playable = matches!(kind, MediaKind::Movie | MediaKind::Episode | MediaKind::Video);
         Ok(MediaDetail { id:id.to_owned(), title:required(item, "title").ok_or_else(invalid)?.into(),
@@ -175,8 +176,9 @@ impl MediaSource for PlexSource {
     }
 
     fn people(&self, id: &str) -> Result<Vec<Person>> {
-        let response = self.get(&format!("/library/metadata/{}", path_id(id)?), &[])?;
-        let item = detail_item(&response,id)?;
+        let base = routing::base(id);
+        let response = self.get(&format!("/library/metadata/{}", path_id(base)?), &[("includeGuids","1".into())])?;
+        let item = detail_item(&response,base)?;
         let mut people = Vec::new();
         for (shape, job) in [("Role", "演员"), ("Director", "导演"), ("Writer", "编剧")] {
             people.extend(rows(item, shape)?.iter().filter_map(|person| {
@@ -203,12 +205,55 @@ impl MediaSource for PlexSource {
         }).collect())
     }
 
+    fn versions(&self, item_id: &str) -> Result<Vec<ItemSource>> {
+        let base = routing::base(item_id);
+        let response = self.get(&format!("/library/metadata/{}", path_id(base)?), &[("includeGuids","1".into())])?;
+        let item = detail_item(&response, base)?;
+        let mut rows_out = Vec::new();
+        for media in rows(item, "Media")? {
+            let parts = rows(media, "Part")?;
+            let playable = parts.len() == 1 && parts.first().and_then(|p| required(p, "key"))
+                .is_some_and(|key| key.starts_with("/library/parts/") && !key.contains('?'));
+            let media_id = identifier(&media["id"]).unwrap_or_default();
+            let duration = number(&media["duration"]).or_else(|| number(&item["duration"])).unwrap_or(0);
+            let offset = number(&item["viewOffset"]).unwrap_or(0);
+            let progress = if duration > 0 { (offset as f64 / duration as f64).clamp(0.0, 1.0) } else { 0.0 };
+            let resolution = text(media, "videoResolution").or_else(|| text(media, "container"));
+            let label = text(media, "title").or_else(|| {
+                match (text(media, "videoResolution"), text(media, "container")) {
+                    (Some(r), Some(c)) => Some(format!("{r} · {c}")),
+                    (Some(r), None) => Some(r),
+                    (None, Some(c)) => Some(c),
+                    _ => None,
+                }
+            });
+            rows_out.push(ItemSource {
+                item_id: if media_id.is_empty() { base.to_owned() }
+                    else { routing::route(base, &[("media", &media_id)]) },
+                source_id: self.id.clone(),
+                source_name: self.name.clone(),
+                resolution,
+                progress,
+                label: Some(if playable { label.unwrap_or_else(|| "Plex 版本".into()) }
+                    else { "分段媒体暂不支持".into() }),
+                available: playable,
+            });
+        }
+        if rows_out.is_empty() {
+            rows_out.push(ItemSource {
+                item_id: base.to_owned(), source_id: self.id.clone(), source_name: self.name.clone(),
+                resolution: None, progress: 0.0, label: Some("没有可播放版本".into()), available: false,
+            });
+        }
+        Ok(rows_out)
+    }
+
     fn report_progress(&self, item_id: &str, position: i64, duration: i64) -> Result<()> {
-        self.report_timeline(item_id, position, duration, "playing")
+        self.report_timeline(routing::base(item_id), position, duration, "playing")
     }
 
     fn report_stopped(&self, item_id: &str, position: i64, duration: i64) -> Result<()> {
-        self.report_timeline(item_id, position, duration, "stopped")
+        self.report_timeline(routing::base(item_id), position, duration, "stopped")
     }
 
     fn play_source(&self, item_id: &str) -> Result<PlaySource> {
@@ -474,6 +519,7 @@ pub(crate) fn fetch_page(routes: &Routes, source_id: &str, target: BrowseTarget<
         }
     };
     let mut parameters = vec![("X-Plex-Container-Start",offset.to_string()),("X-Plex-Container-Size",size.to_string())];
+    parameters.push(("includeGuids","1".into()));
     if let Some(genre) = &query.genre { parameters.push(("genre",genre.clone())); }
     if let Some(sort) = query.sort.as_deref().and_then(|name| match name {
         "name" => Some("titleSort"), "added" => Some("addedAt"), "release" => Some("originallyAvailableAt"),
@@ -508,6 +554,8 @@ fn item(source_id: &str, row: &Value) -> Option<MediaItem> {
         };
         let kind = kind(row);
         Some(MediaItem { id:identifier(&row["ratingKey"])?, title:required(row,"title")?.into(), kind,
+            tmdb_id:matches!(kind, MediaKind::Movie | MediaKind::Series).then(|| guid(row,"tmdb://")).flatten(),
+            imdb_id:matches!(kind, MediaKind::Movie | MediaKind::Series).then(|| guid(row,"imdb://")).flatten(),
             source_id:source_id.into(), poster_path:text(row,"thumb"), parent_id:identifier(&row["parentRatingKey"]),
             parent_title:text(row,"parentTitle"), year:positive_int(row,"year"), runtime_seconds:duration.map(|ms| ms / 1000),
             progress, is_favorite:false, is_watched:number(&row["viewCount"]).map(|count| count > 0),

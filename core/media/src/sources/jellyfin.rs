@@ -35,20 +35,21 @@ use crate::error::{percent_encode, MediaError, Result};
 use crate::models::{
     Person,
     AudioInfo, MediaInfo, SubtitleInfo, VideoInfo,
-    AudioTrack, Genre, HttpHeader, ImageSource, ListQuery, MediaDetail, MediaItem, MediaKind,
-    MediaLibrary, Paged, PlayRecord, PlaySource, SubtitleTrack,
+    AudioTrack, Genre, HttpHeader, ImageSource, ItemSource, ListQuery, MediaDetail, MediaItem,
+    MediaKind, MediaLibrary, Paged, PlayRecord, PlaySource, SubtitleTrack,
 };
 use crate::sources::{
     client_device, client_version, iso8601_to_unix, job_label, language_label,
     login_error_context, redirect_note, subtitle_extension, MediaSource,
 };
+use crate::sources::routing;
 
 const TICKS_PER_SECOND: i64 = 10_000_000;
 
 /// 列表接口要的字段：不带 MediaStreams（单集几十条，翻页会很重）。
 const LIST_FIELDS: &str = "Overview,ProductionYear,RunTimeTicks,UserData,ImageTags,\
 BackdropImageTags,ParentId,SeriesId,SeriesName,IndexNumber,ParentIndexNumber,\
-ChildCount,RecursiveItemCount,CommunityRating,Status,PremiereDate";
+ChildCount,RecursiveItemCount,CommunityRating,Status,PremiereDate,ProviderIds";
 
 /// 详情 / 播放要的字段：多出原名、轨道、文件路径。
 const DETAIL_FIELDS: &str = "Overview,ProductionYear,RunTimeTicks,UserData,ImageTags,\
@@ -384,6 +385,43 @@ impl JellyfinSource {
         Ok(dto.items.iter().map(|d| self.map_item(d)).collect())
     }
 
+    /// 限定在一个库里搜索：同搜索，多一个 `parentId` 与分页。
+    pub fn search_library(
+        &self,
+        library_id: &str,
+        query: &str,
+        page: i32,
+        page_size: i32,
+    ) -> Result<Paged<MediaItem>> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(Paged::empty(page, page_size));
+        }
+        let user = self.user_id()?;
+        let limit = page_size.clamp(1, 200);
+        let start = (i64::from(page.max(1) - 1) * i64::from(limit)).to_string();
+        let params = vec![
+            ("userId", user.to_string()),
+            ("parentId", library_id.to_string()),
+            ("recursive", "true".into()),
+            ("searchTerm", q.to_string()),
+            ("startIndex", start),
+            ("limit", limit.to_string()),
+            ("includeItemTypes", "Movie,Series,Episode".into()),
+            ("fields", LIST_FIELDS.into()),
+            ("enableImages", "true".into()),
+            ("imageTypeLimit", "1".into()),
+            ("enableImageTypes", "Primary,Backdrop".into()),
+        ];
+        let dto: ItemQueryDto = self.get("/Items", &params)?;
+        Ok(Paged {
+            items: dto.items.iter().map(|d| self.map_item(d)).collect(),
+            total: dto.total_record_count,
+            page,
+            page_size,
+        })
+    }
+
     fn list(
         &self,
         parent_id: &str,
@@ -452,7 +490,8 @@ impl JellyfinSource {
     }
 
     pub fn detail(&self, item_id: &str) -> Result<MediaDetail> {
-        let d = self.item(item_id)?;
+        let base = routing::base(item_id);
+        let d = self.item(base)?;
         let item = self.map_item(&d);
         let playable = matches!(
             item.kind,
@@ -460,14 +499,14 @@ impl JellyfinSource {
         );
 
         Ok(MediaDetail {
-            id: item.id.clone(),
+            id: item_id.to_owned(),
             title: item.title.clone(),
             kind: item.kind,
             original_title: d.original_title.clone(),
             overview: item.overview.clone(),
             poster_path: item.poster_path.clone(),
             backdrop_path: item.backdrop_path.clone(),
-            logo_path: has_image(&d, "Logo").then(|| format!("{item_id}/Logo")),
+            logo_path: has_image(&d, "Logo").then(|| format!("{base}/Logo")),
             rating: item.rating,
             release_date: item.release_date.clone(),
             runtime_seconds: item.runtime_seconds,
@@ -479,7 +518,7 @@ impl JellyfinSource {
             resolution: item.resolution.clone(),
             audio_type: None,
             color_range: None,
-            play_item_id: playable.then(|| item.id.clone()),
+            play_item_id: playable.then(|| item_id.to_owned()),
             single_child_id: item.single_child_id,
             parent_id: item.parent_id.clone(),
             is_favorite: d.user_data.as_ref().map(|u| u.is_favorite),
@@ -563,18 +602,21 @@ impl JellyfinSource {
     /// 有些服务端的反代没放行 `/Users/{id}/Items/{id}/UserData`（Monta HD 的
     /// Emby 4.9 就直接 404），所以失败时退回老写法。
     pub fn report_progress(&self, item_id: &str, position: i64, _duration: i64) -> Result<()> {
+        let item_id = routing::base(item_id);
         self.report_session(item_id, position, false)
             .or_else(|_| self.write_user_data(item_id, position))
     }
 
     /// 播放结束 / 关窗：`Stopped` 之后服务端才把位置写进 UserData。
     pub fn report_stopped(&self, item_id: &str, position: i64, _duration: i64) -> Result<()> {
+        let item_id = routing::base(item_id);
         self.report_session(item_id, position, true)
             .or_else(|_| self.write_user_data(item_id, position))
     }
 
     /// 老写法：直接改用户数据。适合没开 Sessions 路由的服务端。
     fn write_user_data(&self, item_id: &str, position: i64) -> Result<()> {
+        let item_id = routing::base(item_id);
         let user = self.user_id()?;
         let body = serde_json::json!({
             "PlaybackPositionTicks": position.max(0) * TICKS_PER_SECOND,
@@ -601,6 +643,7 @@ impl JellyfinSource {
 
     /// `Sessions/Playing` 系列要的播放会话；没播过就先查一次 PlaybackInfo。
     fn session_for(&self, item_id: &str) -> Result<(String, String)> {
+        let item_id = routing::base(item_id);
         if let Ok(slot) = self.play.lock() {
             if let Some(play) = slot.as_ref() {
                 if play.item_id == item_id {
@@ -636,6 +679,7 @@ impl JellyfinSource {
     }
 
     fn report_session(&self, item_id: &str, position: i64, stopped: bool) -> Result<()> {
+        let item_id = routing::base(item_id);
         let (media_id, session_id) = self.session_for(item_id)?;
         let body = serde_json::json!({
             "ItemId": item_id,
@@ -679,7 +723,42 @@ impl JellyfinSource {
         self.post_empty("/Sessions/Playing/Progress", &body)
     }
 
+    /// 同一条目的多个可选版本（Jellyfin 的 `MediaSources`）。
+    ///
+    /// 版本 id 带一个不透明选择器 `~media=<MediaSourceId>`；裸 id 仍表示
+    /// 「服务器默认版本」，老界面不受影响。只有一个版本时返回空表。
+    pub fn versions(&self, item_id: &str) -> Result<Vec<ItemSource>> {
+        let base = routing::base(item_id);
+        let user = self.user_id()?;
+        let info: PlaybackInfoDto = self.post_json(
+            &format!("/Items/{base}/PlaybackInfo"),
+            &serde_json::json!({ "UserId": user }),
+        )?;
+        if info.media_sources.len() < 2 {
+            return Ok(Vec::new());
+        }
+        let progress = self
+            .item(base)
+            .map(|d| self.map_item(&d).progress)
+            .unwrap_or(0.0);
+        Ok(info
+            .media_sources
+            .into_iter()
+            .filter(|media| !media.id.is_empty())
+            .map(|media| ItemSource {
+                item_id: routing::route(base, &[("media", media.id.as_str())]),
+                source_id: self.id.clone(),
+                source_name: self.name.clone(),
+                resolution: source_resolution(&media),
+                progress,
+                available: true,
+                label: version_label(&media),
+            })
+            .collect())
+    }
+
     pub fn play_source(&self, item_id: &str) -> Result<PlaySource> {
+        let (item_id, selector) = routing::split(item_id);
         let item = self.item(item_id)?;
         let user = self.user_id()?;
         let info: PlaybackInfoDto = self
@@ -693,7 +772,12 @@ impl JellyfinSource {
                 MediaError::Other(format!("读取播放信息失败：{err}"))
             })?;
 
-        let media = info.media_sources.first().cloned().unwrap_or_default();
+        let wanted = routing::field(selector, "media");
+        let media = wanted
+            .as_deref()
+            .and_then(|id| info.media_sources.iter().find(|m| m.id == id).cloned())
+            .or_else(|| info.media_sources.first().cloned())
+            .unwrap_or_default();
         let media_id = media.id.clone();
 
         // 进度上报要用这个会话；换集时旧的自动作废。
@@ -835,7 +919,7 @@ impl JellyfinSource {
 
     /// 演职人员：条目详情里的 `People` 字段。
     pub fn people(&self, item_id: &str) -> Result<Vec<Person>> {
-        let item = self.item(item_id)?;
+        let item = self.item(routing::base(item_id))?;
 
         Ok(item
             .people
@@ -877,16 +961,22 @@ impl JellyfinSource {
 
     /// 详情页「媒体信息」：一次 `PlaybackInfo` 就带全部轨道属性。
     pub fn media_info(&self, item_id: &str) -> Result<MediaInfo> {
-        let item = self.item(item_id)?;
+        let (base, selector) = routing::split(item_id);
+        let item = self.item(base)?;
         let user = self.user_id()?;
         let info: PlaybackInfoDto = self
             .post_json(
-                &format!("/Items/{item_id}/PlaybackInfo"),
+                &format!("/Items/{base}/PlaybackInfo"),
                 &serde_json::json!({ "UserId": user }),
             )
             .unwrap_or_default();
 
-        let media = info.media_sources.first().cloned().unwrap_or_default();
+        let wanted = routing::field(selector, "media");
+        let media = wanted
+            .as_deref()
+            .and_then(|id| info.media_sources.iter().find(|m| m.id == id).cloned())
+            .or_else(|| info.media_sources.first().cloned())
+            .unwrap_or_default();
         let path = media
             .path
             .clone()
@@ -1021,6 +1111,7 @@ impl JellyfinSource {
 
     fn item(&self, item_id: &str) -> Result<ItemDto> {
         let user = self.user_id()?;
+        let item_id = routing::base(item_id);
         if self.legacy {
             self.get(
                 &format!("/Users/{user}/Items/{item_id}"),
@@ -1067,6 +1158,14 @@ impl JellyfinSource {
 
         MediaItem {
             id: d.id.clone(),
+            tmdb_id: matches!(kind, MediaKind::Movie | MediaKind::Series)
+                .then(|| d.provider_ids.as_ref().and_then(|p| p.tmdb.clone()))
+                .flatten()
+                .filter(|s| !s.is_empty()),
+            imdb_id: matches!(kind, MediaKind::Movie | MediaKind::Series)
+                .then(|| d.provider_ids.as_ref().and_then(|p| p.imdb.clone()))
+                .flatten()
+                .filter(|s| !s.is_empty()),
             title,
             kind,
             source_id: self.id.clone(),
@@ -1259,6 +1358,7 @@ impl JellyfinSource {
 
     /// 收藏 / 取消收藏。
     pub fn set_favorite(&self, item_id: &str, favorite: bool) -> Result<()> {
+        let item_id = routing::base(item_id);
         let user = self.user_id()?;
         let method = if favorite { Method::POST } else { Method::DELETE };
         if self.legacy {
@@ -1306,6 +1406,7 @@ impl JellyfinSource {
 
     /// 标记已观看 / 未观看。
     pub fn set_watched(&self, item_id: &str, watched: bool) -> Result<()> {
+        let item_id = routing::base(item_id);
         let user = self.user_id()?;
         let method = if watched { Method::POST } else { Method::DELETE };
         if self.legacy {
@@ -1328,6 +1429,7 @@ impl JellyfinSource {
 
     /// 移除观看记录：只清续播点，不动已看标记。
     pub fn remove_play_record(&self, item_id: &str) -> Result<()> {
+        let item_id = routing::base(item_id);
         let user = self.user_id()?;
         // 不送 `Played: false`：那会把已看完的集改回未看。
         // 只把进度清零，UserData 的其他字段保持原样。
@@ -1403,6 +1505,16 @@ impl MediaSource for JellyfinSource {
         JellyfinSource::search(self, query)
     }
 
+    fn search_library(
+        &self,
+        library_id: &str,
+        query: &str,
+        page: i32,
+        page_size: i32,
+    ) -> Result<Paged<MediaItem>> {
+        JellyfinSource::search_library(self, library_id, query, page, page_size)
+    }
+
     fn detail(&self, item_id: &str) -> Result<MediaDetail> {
         JellyfinSource::detail(self, item_id)
     }
@@ -1437,6 +1549,10 @@ impl MediaSource for JellyfinSource {
 
     fn play_source(&self, item_id: &str) -> Result<PlaySource> {
         JellyfinSource::play_source(self, item_id)
+    }
+
+    fn versions(&self, item_id: &str) -> Result<Vec<ItemSource>> {
+        JellyfinSource::versions(self, item_id)
     }
 
     fn media_info(&self, item_id: &str) -> Result<MediaInfo> {
@@ -1596,6 +1712,42 @@ struct PlaybackInfoDto {
     media_sources: Vec<MediaSourceDto>,
 }
 
+/// 版本标签：`4K · HEVC · DV · MKV · 78.6 GB`，有服务器命名就放最前。
+fn version_label(media: &MediaSourceDto) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(name) = media.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        parts.push(name.to_string());
+    }
+    if let Some(video) = media.media_streams.iter().find(|s| s.kind == "Video") {
+        if let Some(res) = resolution_label(video) {
+            parts.push(res);
+        }
+        if let Some(codec) = video.codec.as_deref().filter(|s| !s.is_empty()) {
+            parts.push(codec.to_ascii_uppercase());
+        }
+        if let Some(hdr) = color_label(video) {
+            parts.push(hdr);
+        }
+    }
+    if let Some(container) = media.container.as_deref().filter(|s| !s.is_empty()) {
+        parts.push(container.to_ascii_uppercase());
+    }
+    if let Some(size) = media.size.filter(|s| *s > 0) {
+        parts.push(format!("{:.1} GB", size as f64 / 1e9));
+    }
+    let label = parts.join(" · ");
+    (!label.is_empty()).then_some(label)
+}
+
+/// 版本行上的清晰度；拿不到就 None（界面不显示，不猜）。
+fn source_resolution(media: &MediaSourceDto) -> Option<String> {
+    media
+        .media_streams
+        .iter()
+        .find(|s| s.kind == "Video")
+        .and_then(resolution_label)
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct MediaSourceDto {
@@ -1603,6 +1755,10 @@ struct MediaSourceDto {
     id: String,
     #[serde(default)]
     path: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    container: Option<String>,
     /// 文件大小（字节）。
     #[serde(default)]
     size: Option<u64>,

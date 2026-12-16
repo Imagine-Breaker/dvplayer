@@ -45,6 +45,11 @@ pub struct MediaLibrary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaItem {
+    /// 作品级 ID。剧集条目不得填入单集的外部 ID。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmdb_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imdb_id: Option<String>,
     pub id: String,
     pub title: String,
     pub kind: MediaKind,
@@ -118,6 +123,10 @@ pub struct MediaItem {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default = "default_available")]
+    pub available: bool,
     /// 带源前缀的条目 id，界面用它切源。
     pub item_id: String,
     pub source_id: String,
@@ -126,6 +135,10 @@ pub struct ItemSource {
     pub resolution: Option<String>,
     #[serde(default)]
     pub progress: f64,
+}
+
+fn default_available() -> bool {
+    true
 }
 
 /// 搜索时没有响应的源。

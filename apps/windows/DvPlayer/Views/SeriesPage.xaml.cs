@@ -145,19 +145,20 @@ public partial class SeriesPage : Page, ITopBarScrollAware
     /// <summary>片长（秒），按条目缓存；跨源合并进度时换算位置用。</summary>
     private readonly Dictionary<string, long> _durationCache = new();
 
-    /// <summary>同一部片在其它源里的最大进度（0–1）。</summary>
-    private double _sourcesMaxProgress;
-
-    /// <summary>Trakt 上记的播放进度（0–1）；电影换设备 / 换源时用来补续播点。</summary>
-    private double? _traktProgress;
-
-    /// <summary>其它源「同一集」的最大进度（0–1）。剧集在「资源」里只有整剧进度。</summary>
-    private double? _crossEpisodeProgress;
-
-    /// <summary>详情页「资源」的原始行：找同集时要知道每个源的剧条目 id。</summary>
+    /// <summary>详情页「资源」的原始行：剧集容器用它换源浏览，电影 / 单集放精确版本。</summary>
     private List<ItemSourceDto> _sourceRows = new();
 
-    /// <summary>合并后要覆盖的起播位置：null = 用源自己的，0 = 别的源已看完（从头播）。</summary>
+    /// <summary>当前目标（电影 / 选中集）的精确版本行：ItemId 已是可直接播放的资源。</summary>
+    private List<ItemSourceDto> _versionRows = new();
+    private string? _versionTargetId;
+    private ItemSourceDto? _pickedVersion;
+    private readonly Dictionary<string, List<ItemSourceDto>> _versionCache = new();
+    /// <summary>版本查询代次：切集后旧回包直接丢弃。</summary>
+    private int _versionSeq;
+    /// <summary>这次打开版本菜单是「点播放但先问」：选完直接起播。</summary>
+    private bool _playAfterVersionPick;
+
+    /// <summary>起播位置覆盖：null = 用这份资源自己的续播点，0 = 重头播。</summary>
     private long? _mergedStart;
 
     private MediaInfoDto? _tracks;
@@ -529,7 +530,6 @@ public partial class SeriesPage : Page, ITopBarScrollAware
                 Trace.Write($"detail cache hit id={_itemId}");
                 await ApplySnapshotAsync(cached, preferredSeasonId).ConfigureAwait(true);
                 _ = LoadSourcesAsync();
-                _ = LoadTraktProgressAsync();
                 return;
             }
         }
@@ -557,7 +557,6 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         RenderHeader();
         _ = LoadPeopleAsync();
         _ = LoadSourcesAsync();
-        _ = LoadTraktProgressAsync();
 
         clock.Restart();
         // 电影 / 单集 / 视频没有「子项」。Emby 对 Movie 的 ParentId 查询回 404
@@ -1804,27 +1803,24 @@ public partial class SeriesPage : Page, ITopBarScrollAware
     }
 
     /// <summary>
-    /// 同一部片在别的源看过更多时，按进度取较长的那条续播。
-    /// 只在片长可用、且另一条明显更大（>1%）时覆盖；≥99.5% 视为看完，从头播。
-    /// 只对电影 / 视频合并：剧集在「资源」里的进度是整部剧最近一集的，换算当前集会跳错。
+    /// 续播点只认「当前这份精确资源」自己的进度。
+    /// 同作品的不同剪辑 / 版本、Trakt 的整片百分比都不拿来换秒数：
+    /// 时间轴没有证据时，宁可从头播，也不让用户跳到错误的位置。
     /// </summary>
     private void ApplyMergedResume()
     {
-        var ownSeconds = _resumeCache.TryGetValue(_playTargetId ?? "", out var cached) ? cached : 0;
-        var duration = _durationCache.TryGetValue(_playTargetId ?? "", out var cachedDuration)
+        var id = PlayItemId;
+        var ownSeconds = id is not null && _resumeCache.TryGetValue(id, out var cached) ? cached : 0;
+        var duration = id is not null && _durationCache.TryGetValue(id, out var cachedDuration)
             ? cachedDuration
             : 0;
         var kind = _detail?.Kind?.ToLowerInvariant() ?? "";
-        var isMovie = kind is "movie" or "video";
         var isSeries = kind is "series" or "tv" or "season" or "folder";
 
-        // 飞牛的播放源不给片长（duration=0）：电影退到详情，剧集退到当前集。
-        // 按季号 + 集号认集：Number 是全剧行号，和 _resumeEpisode 不是一个东西。
-        if (duration <= 0 && isSeries && _resumeEpisode > 0)
+        // 飞牛的播放源不给片长（duration=0）：电影退到详情，剧集退到选中集自己的片长。
+        if (duration <= 0 && isSeries)
         {
-            duration = _episodeTiles.FirstOrDefault(t =>
-                    t.EpisodeNumber == _resumeEpisode &&
-                    (_resumeSeason <= 0 || t.SeasonNumber == _resumeSeason))
+            duration = _episodeTiles.FirstOrDefault(t => t.Id == _playTargetId)
                 ?.RuntimeSeconds ?? 0;
         }
         if (duration <= 0)
@@ -1832,43 +1828,351 @@ public partial class SeriesPage : Page, ITopBarScrollAware
             duration = _detail?.RuntimeSeconds ?? 0;
         }
 
-        if (duration <= 0 || (!isMovie && !isSeries))
-        {
-            _mergedStart = null;
-            _resumeSeconds = ownSeconds;
-            return;
-        }
-
-        var own = (double)ownSeconds / duration;
-        // 跨源进度是按续播集找的；选中集不是续播集时不套用，
-        // 免得拿别的集的进度来起播这一集。
-        var best = isMovie
-            ? Math.Max(_sourcesMaxProgress, _traktProgress ?? 0)
-            : _playTargetId == _resumeTargetId ? _crossEpisodeProgress ?? 0 : 0;
-
-        if (best >= 0.995)
+        // 记录停在片尾 = 已看完：这一次从 0 起，别让 mpv 一加载就 EOF。
+        if (ownSeconds >= 5 && duration > 0 && (double)ownSeconds / duration >= 0.995)
         {
             _mergedStart = 0;
             _resumeSeconds = 0;
-            Trace.Write($"resume merge done {best:P0} -> play from start");
+            return;
         }
-        else if (best > own + 0.01)
+
+        _mergedStart = null;
+        _resumeSeconds = ownSeconds;
+    }
+
+    /// <summary>当前要播的精确条目：用户选过别的版本时用它，否则就是选中集 / 条目本身。</summary>
+    private string? PlayItemId =>
+        _pickedVersion is { Available: true } picked &&
+        _versionTargetId is { Length: > 0 } target && target == VersionTargetId
+            ? picked.ItemId
+            : _playTargetId;
+
+    /// <summary>版本归属的条目：电影是它自己，剧集是当前选中的那一集。</summary>
+    private string? VersionTargetId => _playTargetId ?? _itemId;
+
+    private string VersionScope() => VersionScopeFor(_playTargetId ?? _itemId);
+
+    private string VersionScopeFor(string target)
+    {
+        var tile = _episodeTiles.FirstOrDefault(t => t.Id == target);
+        return VersionPrefs.Scope(_detail?.Kind, _detail?.TmdbId, _detail?.ImdbId,
+            _detail?.Title, DetailYear(), tile?.SeasonNumber, tile?.EpisodeNumber);
+    }
+
+    /// <summary>把某个目标的精确版本行装进状态：保留用户这次已经明确选过的那一版。</summary>
+    private void ApplyVersionRows(string target, List<ItemSourceDto> rows)
+    {
+        if (target != _versionTargetId)
         {
-            var seconds = (long)Math.Round(duration * best);
-            _mergedStart = seconds;
-            _resumeSeconds = seconds;
-            Trace.Write($"resume merge {best:P0} -> {seconds}s (own {own:P0})");
+            _versionTargetId = target;
+            _pickedVersion = null;
+        }
+
+        var keep = _pickedVersion is { } picked
+            ? rows.FirstOrDefault(row => row.ItemId == picked.ItemId)
+            : null;
+        if (keep is not null)
+        {
+            _pickedVersion = keep.ItemId == target ? null : keep;
         }
         else
         {
-            _mergedStart = null;
-            _resumeSeconds = ownSeconds;
-            if (own > 0 || best > 0)
+            var pick = VersionPrefs.Resolve(rows, VersionScope(), target, _resumeItemId);
+            _pickedVersion = pick.Row.ItemId == target ? null : pick.Row;
+            Trace.Write($"version pick {pick.Reason} id={pick.Row.ItemId} ask={pick.Ask}");
+        }
+
+        _versionRows = rows;
+        var playId = PlayItemId;
+        _resumeSeconds = playId is not null && _resumeCache.TryGetValue(playId, out var resume)
+            ? resume
+            : 0;
+        _mergedStart = null;
+    }
+
+    /// <summary>
+    /// 取「选中集」的精确版本行：先查当前源的这一行，其它来源随后补进同一份列表。
+    /// 只按选中集查询，不逐格探测；结果是这一集自己的资源行。
+    /// </summary>
+    private async Task LoadVersionsAsync(string target)
+    {
+        if (string.IsNullOrEmpty(target))
+        {
+            return;
+        }
+
+        _versionTargetId = target;
+        _pickedVersion = null;
+        _versionRows = _versionCache.TryGetValue(target, out var cached)
+            ? cached
+            : new List<ItemSourceDto>();
+        UpdateVersionUi();
+
+        var core = AppServices.Instance.Core;
+        if (core is null || _versionCache.ContainsKey(target))
+        {
+            return;
+        }
+
+        var seq = ++_versionSeq;
+        var quick = await Task.Run(() => core.ItemSources(target, true)).ConfigureAwait(true);
+        if (seq != _versionSeq || _playTargetId != target)
+        {
+            return;
+        }
+
+        if (quick.Ok && quick.Data is { Count: > 0 } quickRows)
+        {
+            ApplyVersionRows(target, quickRows);
+            UpdateVersionUi();
+            if (IsLeafKind(_detail?.Kind))
             {
-                var other = isSeries ? "same episode" : "best";
-                Trace.Write($"resume keep own {ownSeconds}s (own {own:P0}, {other} {best:P0})");
+                RenderSources(quickRows);
             }
         }
+
+        var full = await Task.Run(() => core.ItemSources(target)).ConfigureAwait(true);
+        if (seq != _versionSeq || _playTargetId != target)
+        {
+            return;
+        }
+
+        if (!full.Ok || full.Data is null || full.Data.Count == 0)
+        {
+            return;
+        }
+
+        _versionCache[target] = full.Data;
+        ApplyVersionRows(target, full.Data);
+        UpdateVersionUi();
+        if (IsLeafKind(_detail?.Kind))
+        {
+            _sourceRows = full.Data;
+            RenderSources(full.Data);
+        }
+
+        _ = LoadMediaInfoAsync();
+    }
+
+    /// <summary>用户明确选了某一版：记住它，续播点跟着这份资源自己的实际进度走。</summary>
+    private void SelectVersion(ItemSourceDto row)
+    {
+        if (!row.Available)
+        {
+            return;
+        }
+
+        _pickedVersion = row.ItemId == VersionTargetId ? null : row;
+        VersionPrefs.Remember(VersionScope(), row);
+        _resumeSeconds = _resumeCache.TryGetValue(row.ItemId, out var resume) ? resume : 0;
+        _mergedStart = null;
+        UpdatePlayButton();
+        UpdateVersionUi();
+        UpdateMetaLine();
+        _ = LoadMediaInfoAsync();
+        Trace.Write($"version select id={row.ItemId} source={row.SourceId} label={row.Label}");
+    }
+
+    /// <summary>版本按钮 / 当前版本提示：只有一个可用资源时不制造空菜单。</summary>
+    private void UpdateVersionUi()
+    {
+        var rows = _versionTargetId is { Length: > 0 } target && target == VersionTargetId
+            ? _versionRows
+            : new List<ItemSourceDto>();
+        var available = rows.Count(row => row.Available);
+        VersionButton.Visibility = available > 1 ? Visibility.Visible : Visibility.Collapsed;
+        VersionButton.IsEnabled = available > 1;
+
+        var playId = PlayItemId;
+        var chosen = playId is null ? null : rows.FirstOrDefault(row => row.ItemId == playId);
+        if (chosen is null)
+        {
+            VersionStatusText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var label = string.IsNullOrWhiteSpace(chosen.Label) ? chosen.Resolution : chosen.Label;
+        VersionStatusText.Text = string.IsNullOrWhiteSpace(label)
+            ? $"当前：{chosen.SourceName}"
+            : $"当前：{chosen.SourceName} · {label}";
+        VersionStatusText.Visibility = Visibility.Visible;
+        VersionButton.ToolTip = VersionStatusText.Text;
+    }
+
+    private void OnVersionClick(object sender, RoutedEventArgs e)
+    {
+        _playAfterVersionPick = false;
+        OpenVersionMenu();
+    }
+
+    /// <summary>主题化的版本菜单；不可用项保留展示但不可点，当前项打勾。</summary>
+    private void OpenVersionMenu()
+    {
+        if (_versionRows.Count == 0 || _versionTargetId != VersionTargetId)
+        {
+            return;
+        }
+
+        var menu = new ContextMenu
+        {
+            Style = (Style)FindResource("DarkContextMenu"),
+            PlacementTarget = VersionButton,
+            Placement = PlacementMode.Bottom,
+        };
+
+        var current = PlayItemId;
+        foreach (var row in _versionRows)
+        {
+            var label = string.IsNullOrWhiteSpace(row.Label) ? row.Resolution : row.Label;
+            var progress = row.Progress is > 0.01 and < 0.995 ? $"  {row.Progress:P0}" : "";
+            var header = string.IsNullOrWhiteSpace(label)
+                ? row.SourceName + progress
+                : $"{row.SourceName}  {label}{progress}";
+            if (!row.Available)
+            {
+                header += "  （不可用）";
+            }
+
+            var item = new MenuItem
+            {
+                Header = header,
+                Style = (Style)FindResource("DarkMenuItem"),
+                Tag = row.ItemId,
+                IsEnabled = row.Available,
+                ToolTip = row.Available ? null : row.Label,
+            };
+
+            if (row.ItemId == current)
+            {
+                item.Icon = new TextBlock
+                {
+                    Text = "\uE73E",
+                    FontFamily = (FontFamily)FindResource("IconFont"),
+                    FontSize = 12,
+                    Foreground = (Brush)FindResource("AccentInkBrush"),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+            }
+
+            item.Click += OnVersionMenuClick;
+            menu.Items.Add(item);
+        }
+
+        if (menu.Items.Count > 0)
+        {
+            CloudCatalog.MenuSeparator(menu);
+        }
+        CloudCatalog.MenuCommand(menu, "版本偏好…", () =>
+        {
+            OpenVersionPreferences();
+            return Task.CompletedTask;
+        }, "\uE713");
+
+        menu.IsOpen = true;
+    }
+
+    /// <summary>默认版本策略与优先来源。所有值只写本机的 version-prefs.json。</summary>
+    private void OpenVersionPreferences()
+    {
+        var panel = new StackPanel();
+        Window? dialog = null;
+        void Reopen()
+        {
+            dialog?.Close();
+            Dispatcher.BeginInvoke(new Action(OpenVersionPreferences));
+        }
+        var intro = CloudCatalog.Muted("同一部片有多个版本时，默认怎么选。继续观看里已有确切进度的那份资源始终优先。", 12.5);
+        intro.TextWrapping = TextWrapping.Wrap;
+        intro.TextTrimming = TextTrimming.None;
+        panel.Children.Add(intro);
+
+        void AddChoice(string title, string hint, VersionMode mode, bool selected)
+        {
+            var label = CloudCatalog.Label((selected ? "✓ " : "") + title, 13.5, selected ? "AccentInkBrush" : "TextBrush", true);
+            var detail = CloudCatalog.Faint(hint, 12);
+            detail.Margin = new Thickness(18, 2, 0, 0);
+            var body = new StackPanel();
+            body.Children.Add(label);
+            body.Children.Add(detail);
+            var button = CloudCatalog.ActionButton(body, () =>
+            {
+                VersionPrefs.Mode = mode;
+                Reopen();
+                return Task.CompletedTask;
+            });
+            button.HorizontalContentAlignment = HorizontalAlignment.Left;
+            button.Margin = new Thickness(0, 10, 0, 0);
+            button.Padding = new Thickness(12, 8, 12, 8);
+            panel.Children.Add(button);
+        }
+
+        panel.Children.Add(CloudCatalog.SectionText("默认选择"));
+        AddChoice("自动选择", "当前来源 / 上次选过的版本优先。", VersionMode.Auto, VersionPrefs.Mode == VersionMode.Auto);
+        AddChoice("优先指定来源", "有多个版本时先选下面指定的来源。", VersionMode.PreferSource, VersionPrefs.Mode == VersionMode.PreferSource);
+        AddChoice("每次询问", "有多个候选时先打开版本菜单再播放。", VersionMode.Ask, VersionPrefs.Mode == VersionMode.Ask);
+
+        panel.Children.Add(CloudCatalog.SectionText("优先来源"));
+        var sources = AppServices.Instance.Settings.Sources.Where(s => s.Kind is not ("local" or "strm")).ToList();
+        if (sources.Count == 0)
+        {
+            panel.Children.Add(CloudCatalog.Faint("还没有服务器或网盘账号。", 12));
+        }
+        foreach (var source in sources)
+        {
+            var selected = VersionPrefs.PreferredSourceId == source.Id;
+            var label = CloudCatalog.Label((selected ? "✓ " : "") + source.Name, 13, selected ? "AccentInkBrush" : "TextBrush");
+            var row = CloudCatalog.ActionButton(label, () =>
+            {
+                VersionPrefs.PreferredSourceId = source.Id;
+                Reopen();
+                return Task.CompletedTask;
+            });
+            row.HorizontalContentAlignment = HorizontalAlignment.Left;
+            row.Padding = new Thickness(12, 6, 12, 6);
+            row.Margin = new Thickness(0, 6, 0, 0);
+            panel.Children.Add(row);
+        }
+
+        dialog = CloudCatalog.Dialog(this, "版本偏好", panel, 520);
+        dialog.ShowDialog();
+        UpdateVersionUi();
+    }
+
+    private async void OnVersionMenuClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: string id })
+        {
+            return;
+        }
+
+        var row = _versionRows.FirstOrDefault(item => item.ItemId == id);
+        if (row is not { Available: true })
+        {
+            return;
+        }
+
+        SelectVersion(row);
+        if (!_playAfterVersionPick)
+        {
+            return;
+        }
+
+        _playAfterVersionPick = false;
+        await PlayAndWaitAsync(PlayItemId ?? id,
+            _mergedStart is { } merged ? merged : null).ConfigureAwait(true);
+    }
+
+    /// <summary>双击集卡时按缓存给这一集挑一个默认版本；没有缓存就直接播这一集本身。</summary>
+    private string PlayIdFor(string target)
+    {
+        if (!_versionCache.TryGetValue(target, out var rows) || rows.Count == 0)
+        {
+            return target;
+        }
+
+        var pick = VersionPrefs.Resolve(rows, VersionScopeFor(target), target, null);
+        return pick.Row.Available ? pick.Row.ItemId : target;
     }
 
     private void UpdatePlayButton()
@@ -1991,7 +2295,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
             return;
         }
 
-        await PlayAndWaitAsync(_playTargetId, 0).ConfigureAwait(true);
+        await PlayAndWaitAsync(PlayItemId ?? _playTargetId, 0).ConfigureAwait(true);
     }
 
     private async void OnWatchedClick(object sender, RoutedEventArgs e)
@@ -2330,7 +2634,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
 
         if (audios.Count > 1)
         {
-            var index = TrackPrefs.Audio(_playTargetId ?? _itemId)
+            var index = TrackPrefs.Audio(PlayItemId ?? _itemId)
                 ?? Math.Max(0, audios.FindIndex(a => a.IsDefault));
             var audio = audios[Math.Min(index, audios.Count - 1)];
             var name = audio.Language ?? audio.Title ?? audio.Codec ?? "默认";
@@ -2340,7 +2644,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
 
         if (subs.Count > 0)
         {
-            var index = TrackPrefs.ResolveSubtitle(_playTargetId ?? _itemId, subs);
+            var index = TrackPrefs.ResolveSubtitle(PlayItemId ?? _itemId, subs);
             var subtitle = index == TrackPrefs.SubtitleOff ? null : subs.ElementAtOrDefault(index);
             SubtitleLabel.Text = subtitle is null
                 ? "字幕：关"
@@ -2351,12 +2655,22 @@ public partial class SeriesPage : Page, ITopBarScrollAware
 
     private async void OnPlayClick(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrEmpty(_playTargetId))
+        if (string.IsNullOrEmpty(PlayItemId))
         {
             return;
         }
 
-        await PlayAndWaitAsync(_playTargetId,
+        // 多个候选 + 「每次询问」：原记录的确切资源优先，其余先挑一版再播。
+        if (_versionTargetId == VersionTargetId &&
+            _versionRows.Count(row => row.Available) > 1 &&
+            VersionPrefs.Resolve(_versionRows, VersionScope(), PlayItemId, _resumeItemId, _pickedVersion).Ask)
+        {
+            _playAfterVersionPick = true;
+            OpenVersionMenu();
+            return;
+        }
+
+        await PlayAndWaitAsync(PlayItemId,
             _mergedStart is { } merged ? merged : null).ConfigureAwait(true);
     }
 
@@ -2381,7 +2695,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         Trace.Write($"episode double click play id={id}");
         // 双击的第一下已经选中过，这里再调一次只是兜底。
         SelectEpisode(id);
-        await PlayAndWaitAsync(id, null).ConfigureAwait(true);
+        await PlayAndWaitAsync(PlayIdFor(id), null).ConfigureAwait(true);
     }
 
     /// <summary>
@@ -2423,6 +2737,9 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         _mergedStart = null;
         UpdatePlayButton();
         UpdateMetaLine();
+
+        // 选中集的精确版本行：先查当前源的这一集，其它来源随后补。
+        _ = LoadVersionsAsync(id);
 
         // 重取选中集的媒体信息；请求途中又选了别的集，
         // LoadMediaInfoAsync 里的 pending 机制会记最新目标补跑，旧回包不覆盖。
@@ -2498,6 +2815,8 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         _mediaInfoCache.Clear();
         _resumeCache.Clear();
         _durationCache.Clear();
+        _versionCache.Clear();
+        _versionSeq++;
         await LoadDetailPageAsync(_currentSeasonId).ConfigureAwait(true);
     }
 
@@ -2771,154 +3090,8 @@ public partial class SeriesPage : Page, ITopBarScrollAware
     // —— 资源（同一部片的多个来源）——
 
     /// <summary>
-    /// 剧集按「同一集」跨源合并：在别的源里找同季同集号的集，读它的位置。
-    /// 只认 1%–99.5%，另一源已看完的集不拿来覆盖，免得这一集从 0 重播。
-    /// </summary>
-    private async Task LoadCrossSourceEpisodeProgressAsync()
-    {
-        var core = AppServices.Instance.Core;
-
-        if (core is null || _resumeEpisode <= 0 || _sourceRows.Count <= 1)
-        {
-            _crossEpisodeProgress = null;
-            ApplyMergedResume();
-            return;
-        }
-
-        var activeSeason = _seasons.FirstOrDefault(chip => chip.Active);
-        var season = _seasonItems.FirstOrDefault(item => item.Id == activeSeason?.Id)
-            ?.SeasonNumber ?? 0;
-
-        double? best = null;
-        foreach (var row in _sourceRows)
-        {
-            if (row.ItemId == _itemId || row.ItemId == _playTargetId)
-            {
-                continue;
-            }
-
-            var value = await EpisodeProgressAsync(core, row.ItemId, season, _resumeEpisode)
-                .ConfigureAwait(true);
-            if (value is { } found)
-            {
-                best = Math.Max(best ?? 0, found);
-            }
-        }
-
-        _crossEpisodeProgress = best;
-        if (best is { } progress)
-        {
-            Trace.Write($"cross episode E{_resumeEpisode} best={progress:P0}");
-        }
-        ApplyMergedResume();
-    }
-
-    /// <summary>在另一个源的同一部剧里找同季同集号的那一集，返回播放进度（0–1）。</summary>
-    private static async Task<double?> EpisodeProgressAsync(MediaCore core, string sourceItemId,
-        int season, int number)
-    {
-        try
-        {
-            var first = await Task.Run(() => core.Children(sourceItemId, 1, 300))
-                .ConfigureAwait(false);
-            var kids = first.Data?.Items ?? new List<MediaItemDto>();
-
-            MediaItemDto? episode = null;
-            var seasonItem = kids.FirstOrDefault(item => item.Kind == "season" &&
-                (item.SeasonNumber ?? 0) == season);
-            if (seasonItem is not null)
-            {
-                var episodes = await Task.Run(() => core.Children(seasonItem.Id, 1, 600))
-                    .ConfigureAwait(false);
-                var items = episodes.Data?.Items ?? new List<MediaItemDto>();
-                // 集号优先；未刮削目录里常没有 episodeNumber，按顺序补第 N 集。
-                episode = items.FirstOrDefault(item => (item.EpisodeNumber ?? 0) == number)
-                    ?? (number >= 1 && number <= items.Count ? items[number - 1] : null);
-            }
-            else
-            {
-                episode = kids.FirstOrDefault(item => (item.EpisodeNumber ?? 0) == number)
-                    ?? (number >= 1 && number <= kids.Count ? kids[number - 1] : null);
-            }
-
-            if (episode is null)
-            {
-                return null;
-            }
-
-            var play = await Task.Run(() => core.PlaySource(episode.Id)).ConfigureAwait(false);
-            if (!play.Ok || play.Data is null)
-            {
-                return null;
-            }
-
-            // 飞牛等源播放源不给 duration，退到条目的片长。
-            var duration = play.Data.DurationSeconds > 0
-                ? play.Data.DurationSeconds
-                : episode.RuntimeSeconds ?? 0;
-            if (duration <= 0)
-            {
-                return null;
-            }
-
-            var progress = (double)play.Data.PositionSeconds / duration;
-            return progress is > 0.01 and < 0.995 ? progress : null;
-        }
-        catch (Exception ex)
-        {
-            Trace.Write("cross episode failed: " + ex.Message);
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// Trakt 的 playback：电影在别的设备 / 别的源看过更多时，用它补续播点。
-    /// 匹配走 TMDB / IMDb id，没有才按片名 + 年份；拿不到就当作没有。
-    /// </summary>
-    private async Task LoadTraktProgressAsync()
-    {
-        if (_detail is not { } detail || detail.Kind != "movie")
-        {
-            return;
-        }
-
-        var client = TraktClient.Shared;
-        if (!client.IsLoggedIn)
-        {
-            return;
-        }
-
-        try
-        {
-            int? year = detail.ReleaseDate is { Length: >= 4 } date &&
-                        int.TryParse(date[..4], out var parsed)
-                ? parsed
-                : null;
-
-            var match = await client.MatchAsync(MediaText.Clean(detail.Title), year, false,
-                detail.TmdbId, detail.ImdbId).ConfigureAwait(true);
-            if (match is null)
-            {
-                return;
-            }
-
-            _traktProgress = await client.PlaybackProgressAsync(match, null, null)
-                .ConfigureAwait(true);
-            if (_traktProgress is { } value)
-            {
-                Trace.Write($"trakt playback {match.Title} {value:P0}");
-                ApplyMergedResume();
-            }
-        }
-        catch (Exception ex)
-        {
-            Trace.Write("trakt playback failed: " + ex.Message);
-        }
-    }
-
-    /// <summary>
     /// 详情页「资源」：核心用详情标题跨源找回同一部片，去重规则和搜索一样。
-    /// 单源也显示一行，用户一眼能看到这部片在哪个库；点别的卡切源。
+    /// 电影 / 单集的行就是精确版本；剧集容器仍然用于换源浏览。
     /// </summary>
     private async Task LoadSourcesAsync()
     {
@@ -2936,35 +3109,59 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         }
 
         var rows = result.Data;
-        var bestId = rows[0].ItemId;
         _sourceRows = rows;
-        _sourcesMaxProgress = rows.Count > 0 ? rows.Max(row => row.Progress) : 0;
-        // 合并在 LoadCrossSourceEpisodeProgressAsync 里统一做一次，免得日志重复。
-        await LoadCrossSourceEpisodeProgressAsync().ConfigureAwait(true);
 
+        if (IsLeafKind(_detail?.Kind))
+        {
+            _versionCache[_itemId] = rows;
+            ApplyVersionRows(_itemId, rows);
+            UpdateVersionUi();
+        }
+
+        RenderSources(rows);
+        Trace.Write($"sources id={_itemId} count={rows.Count}");
+    }
+
+    /// <summary>「资源」行：当前 / 不可用标签、版本标签、这一份资源的精确进度。</summary>
+    private void RenderSources(List<ItemSourceDto> rows)
+    {
+        var current = PlayItemId;
+        var bestId = rows.FirstOrDefault(row => row.Available)?.ItemId;
         SourcesList.ItemsSource = rows.Select(row =>
         {
-            var current = row.ItemId == _itemId;
-            var badge = current ? "当前" : row.ItemId == bestId ? "推荐" : "";
+            var active = row.ItemId == current;
+            var badge = !row.Available
+                ? "不可用"
+                : active
+                    ? "当前"
+                    : row.ItemId == bestId ? "推荐" : "";
+            var label = row.Label ?? "";
 
             return new SourceCardView
             {
                 Id = row.ItemId,
                 Name = row.SourceName,
+                Label = label,
+                LabelVisibility = string.IsNullOrWhiteSpace(label)
+                    ? Visibility.Collapsed
+                    : Visibility.Visible,
                 Resolution = row.Resolution ?? "",
                 ResolutionVisibility = string.IsNullOrWhiteSpace(row.Resolution)
                     ? Visibility.Collapsed
                     : Visibility.Visible,
-                Progress = row.Progress > 0.01 ? $"看过 {row.Progress:P0}" : "未看",
+                Progress = row.Progress is > 0.01 and < 0.995
+                    ? $"看过 {row.Progress:P0}"
+                    : row.Progress >= 0.995 ? "已看完" : "未看",
                 Badge = badge,
                 BadgeVisibility = badge.Length > 0 ? Visibility.Visible : Visibility.Collapsed,
                 BadgeBrush = (System.Windows.Media.Brush)FindResource(
-                    current ? "AccentInkBrush" : "MutedBrush"),
+                    active ? "AccentInkBrush" : row.Available ? "MutedBrush" : "FaintBrush"),
                 BadgeBackground = (System.Windows.Media.Brush)FindResource(
-                    current ? "AccentSoftBrush" : "ChipBrush"),
+                    active ? "AccentSoftBrush" : "ChipBrush"),
                 BorderBrush = (System.Windows.Media.Brush)FindResource(
-                    current ? "AccentInkBrush" : "LineBrush"),
-                BorderThickness = new Thickness(current ? 1.5 : 1),
+                    active ? "AccentInkBrush" : "LineBrush"),
+                BorderThickness = new Thickness(active ? 1.5 : 1),
+                ToolTip = row.Available ? null : label,
             };
         }).ToList();
 
@@ -2973,9 +3170,8 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         SourcesLeftButton.Visibility = scrollable ? Visibility.Visible : Visibility.Collapsed;
         SourcesRightButton.Visibility = scrollable ? Visibility.Visible : Visibility.Collapsed;
 
-        SourcesCount.Text = $"{rows.Count} 个来源";
+        SourcesCount.Text = rows.Count > 1 ? $"已找到 {rows.Count} 个资源" : "";
         SourcesSection.Visibility = Visibility.Visible;
-        Trace.Write($"sources id={_itemId} count={rows.Count}");
     }
 
     private void OnSourceClick(object sender, MouseButtonEventArgs e)
@@ -2985,7 +3181,19 @@ public partial class SeriesPage : Page, ITopBarScrollAware
             return;
         }
 
-        // 点当前源什么也不做，免得白刷一次详情。
+        // 电影 / 视频 / 单集：点哪张卡就选哪一版，不跳详情、也不自动起播。
+        if (IsLeafKind(_detail?.Kind))
+        {
+            var row = _versionRows.FirstOrDefault(item => item.ItemId == id)
+                      ?? _sourceRows.FirstOrDefault(item => item.ItemId == id);
+            if (row is { Available: true })
+            {
+                SelectVersion(row);
+            }
+            return;
+        }
+
+        // 剧集容器：卡片是「别的源里的这部剧」，仍然进那个源的详情。
         if (id == _itemId)
         {
             return;
@@ -2993,6 +3201,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
 
         NavigationService?.Navigate(new SeriesPage(id));
     }
+
 
     private void OnSourcesScrollLeft(object sender, RoutedEventArgs e) =>
         SmoothScroll.ScrollBy(SourcesScroller, -520);
@@ -3003,9 +3212,12 @@ public partial class SeriesPage : Page, ITopBarScrollAware
     /// <summary>资源卡片：源名 + 分辨率 + 进度，当前源描边。</summary>
     private sealed record SourceCardView
     {
-        public required string Id { get; init; }
-        public required string Name { get; init; }
-        public required string Resolution { get; init; }
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public required string Label { get; init; }
+    public required Visibility LabelVisibility { get; init; }
+    public required string? ToolTip { get; init; }
+    public required string Resolution { get; init; }
         public required Visibility ResolutionVisibility { get; init; }
         public required string Progress { get; init; }
         public required string Badge { get; init; }
@@ -3113,9 +3325,21 @@ public partial class SeriesPage : Page, ITopBarScrollAware
 
     private async Task LoadMediaInfoAsync()
     {
-        var id = _playTargetId;
+        var id = PlayItemId;
         if (string.IsNullOrEmpty(id) || AppServices.Instance.Core is not { } core)
         {
+            return;
+        }
+
+        // 网盘：详情页不取直链、不探远程；点播放时核心才解析这一份资源，
+        // 续播点也由那时返回的播放源给出。
+        if (VersionPrefs.IsCloudItem(id))
+        {
+            if (PlayItemId == id)
+            {
+                UpdateTrackButtons(null);
+                UpdateVersionUi();
+            }
             return;
         }
 
@@ -3153,13 +3377,12 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         }
 
         // 读的过程中切了季，就等新的那次请求。
-        if (_playTargetId == id)
+        if (PlayItemId == id)
         {
             _resumeSeconds = _resumeCache.TryGetValue(id, out var resume) ? resume : 0;
             ApplyMergedResume();
             UpdatePlayButton();
-            // 续播集要等这一轮才有；「资源」先到也没关系，这里再找一次同集。
-            _ = LoadCrossSourceEpisodeProgressAsync();
+            UpdateVersionUi();
             UpdateTrackButtons(info);
             RenderMediaInfo(info);
             UpdateLocation(info);

@@ -14,6 +14,7 @@ use super::discovery::Candidate;
 use super::error::{provider_error, ApiError};
 use super::mapping::{detail_item, number, path_id, required, rows};
 use super::routes::Routes;
+use crate::sources::routing;
 
 /// 一次播放解析的结果。
 pub(crate) struct Played {
@@ -47,7 +48,27 @@ impl<'a> Catalog<'a> {
 
     /// v1 PlaySource represents one URL. Never silently play only part 1 of a
     /// stacked movie or seek an item-global offset inside that first part.
-    fn select(&self) -> Result<(&'a Value, &'a Value), ApiError> {
+    fn select(&self, media_id: Option<&str>) -> Result<(&'a Value, &'a Value), ApiError> {
+        if let Some(wanted) = media_id {
+            let Some(media) = self.media.iter().find(|media| {
+                super::mapping::identifier(&media["id"]).as_deref() == Some(wanted)
+            }) else {
+                return Err(ApiError::new("NOT_FOUND", "Plex media version is no longer available"));
+            };
+            let parts = rows(media, "Part").map_err(provider_error)?;
+            if parts.len() > 1 {
+                return Err(ApiError::new(
+                    "UNSUPPORTED_CAPABILITY",
+                    "Multipart Plex media requires a playback queue, which this player does not support yet",
+                ));
+            }
+            if let Some(part) = parts.first().filter(|part| {
+                required(part, "key").is_some_and(|key| key.starts_with("/library/parts/") && !key.contains('?'))
+            }) {
+                return Ok((media, part));
+            }
+            return Err(ApiError::new("UNSUPPORTED_CAPABILITY", "Plex returned no playable part for the selected version"));
+        }
         let mut multipart = false;
         for media in self.media {
             let parts = rows(media, "Part").map_err(provider_error)?;
@@ -78,10 +99,12 @@ impl<'a> Catalog<'a> {
 pub(crate) fn resolve(routes: &Routes, item_id: &str) -> Result<Played, ApiError> {
     let generation = routes.generation()?;
     let route = routes.pick(false)?;
-    let response = load(routes, &route, item_id)?;
-    let item = detail_item(&response, item_id).map_err(provider_error)?;
+    let (base, selector) = routing::split(item_id);
+    let selected_media = routing::field(selector, "media");
+    let response = load(routes, &route, base)?;
+    let item = detail_item(&response, base).map_err(provider_error)?;
     let catalog = Catalog::read(item)?;
-    let (media, part) = catalog.select()?;
+    let (media, part) = catalog.select(selected_media.as_deref())?;
 
     // part 的 key 必须是本站的相对路径：Plex 偶尔回绝对 URL 或带查询串的
     // 形式，那些会把 token 拼到错误的位置，直接判为不可播。
@@ -112,7 +135,7 @@ pub(crate) fn resolve(routes: &Routes, item_id: &str) -> Result<Played, ApiError
 }
 
 fn load(routes: &Routes, route: &Candidate, item: &str) -> Result<Value, ApiError> {
-    let path = format!("/library/metadata/{}", path_id(item).map_err(provider_error)?);
+    let path = format!("/library/metadata/{}", path_id(routing::base(item)).map_err(provider_error)?);
     routes.get_at(route, &path, &[])
 }
 
@@ -136,7 +159,7 @@ mod tests {
         ]));
         let item = detail_item(&container, "1").unwrap();
         let catalog = Catalog::read(item).unwrap();
-        let (media, part) = catalog.select().unwrap();
+        let (media, part) = catalog.select(None).unwrap();
         assert_eq!(media["id"], "2");
         assert_eq!(part["key"], "/library/parts/9/1/file.mkv");
     }
@@ -146,7 +169,20 @@ mod tests {
         let container = item_with(json!([{ "id": "1" }]));
         let item = detail_item(&container, "1").unwrap();
         let catalog = Catalog::read(item).unwrap();
-        assert!(catalog.select().is_err());
+        assert!(catalog.select(None).is_err());
+    }
+
+    #[test]
+    fn selected_media_id_is_honored_and_unknown_is_rejected() {
+        let item = item_with(json!([
+            { "id": "1", "Part": [{ "key": "/library/parts/1/a.mkv" }] },
+            { "id": "2", "Part": [{ "key": "/library/parts/2/b.mkv" }] }
+        ]));
+        let row = detail_item(&item, "1").unwrap();
+        let catalog = Catalog::read(row).unwrap();
+        assert_eq!(catalog.select(Some("2")).unwrap().0["id"], "2");
+        assert!(catalog.select(Some("3")).is_err());
+        assert!(catalog.select(Some("2")).is_ok());
     }
 
     #[test]
@@ -156,7 +192,7 @@ mod tests {
             { "key": "/library/parts/2/part2.mkv" },
         ] }]));
         let item = detail_item(&container, "1").unwrap();
-        let error = Catalog::read(item).unwrap().select().err().unwrap();
+        let error = Catalog::read(item).unwrap().select(None).err().unwrap();
         assert_eq!(error.code, "UNSUPPORTED_CAPABILITY");
     }
 
@@ -168,7 +204,7 @@ mod tests {
             { "id": "3", "Part": [{ "key": "/library/parts/3/file.mkv" }] },
         ]));
         let item = detail_item(&container, "1").unwrap();
-        let (media, _) = Catalog::read(item).unwrap().select().unwrap();
+        let (media, _) = Catalog::read(item).unwrap().select(None).unwrap();
         assert_eq!(media["id"], "3");
     }
 

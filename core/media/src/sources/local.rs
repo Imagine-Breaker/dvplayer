@@ -807,6 +807,8 @@ impl LocalSource {
             title: film.title.clone(),
             kind: MediaKind::Movie,
             source_id: self.id.clone(),
+            tmdb_id: film.meta.tmdb_id.clone(),
+            imdb_id: film.meta.imdb_id.clone(),
             poster_path: film.meta.poster.as_deref().map(qualify_img),
             parent_id: None,
             parent_title: None,
@@ -868,6 +870,8 @@ impl LocalSource {
             title: show.title.clone(),
             kind: MediaKind::Series,
             source_id: self.id.clone(),
+            tmdb_id: show.meta.tmdb_id.clone(),
+            imdb_id: show.meta.imdb_id.clone(),
             poster_path: Self::show_poster(show).as_deref().map(qualify_img),
             parent_id: None,
             parent_title: None,
@@ -927,6 +931,8 @@ impl LocalSource {
             last_played: None,
             season_number: Some(season.number),
             episode_number: None,
+            tmdb_id: show.meta.tmdb_id.clone(),
+            imdb_id: show.meta.imdb_id.clone(),
             episode_count: Some(season.episodes.len() as i32),
             local_episode_count: Some(season.episodes.len() as i32),
             season_count: None,
@@ -977,6 +983,8 @@ impl LocalSource {
             resolution: resolution_label(&episode.rel),
             last_played,
             season_number: Some(season.number),
+            tmdb_id: show.meta.tmdb_id.clone(),
+            imdb_id: show.meta.imdb_id.clone(),
             episode_number: Some(episode.number),
             episode_count: Some(season.episodes.len() as i32),
             local_episode_count: Some(season.episodes.len() as i32),
@@ -1393,6 +1401,17 @@ impl MediaSource for LocalSource {
             return Ok(show.meta.people.clone());
         }
         Ok(Vec::new())
+    }
+
+    fn search_library(&self, library_id: &str, query: &str, page: i32, page_size: i32) -> Result<Paged<MediaItem>> {
+        if library_id != LIBRARY_ID {
+            return Err(MediaError::Other("本地库不存在".into()));
+        }
+        let hits = self.search(query)?;
+        let total = hits.len() as i64;
+        let offset = (page - 1).max(0) as usize * page_size as usize;
+        let items = hits.into_iter().skip(offset).take(page_size as usize).collect();
+        Ok(Paged { items, total, page, page_size })
     }
 
     fn search(&self, query: &str) -> Result<Vec<MediaItem>> {

@@ -425,7 +425,8 @@
           <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.35" Color="#000000" />
         </Border.Effect>
         <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto">
-          <StackPanel>
+          <Grid>
+          <StackPanel x:Name="SourcePopupRoot">
             <!-- 跨源首页：正文不传源，核心把已连接源的库聚合成一份 -->
             <Border CornerRadius="8" Padding="10,7" Cursor="Hand"
                     MouseLeftButtonUp="OnSourcePopupItemClick" Tag="all">
@@ -469,6 +470,8 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
           </StackPanel>
+          <StackPanel x:Name="SourcePopupDrill" Visibility="Collapsed" />
+          </Grid>
         </ScrollViewer>
       </Border>
     </Popup>
