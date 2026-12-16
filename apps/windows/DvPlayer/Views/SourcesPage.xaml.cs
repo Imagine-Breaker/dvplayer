@@ -250,7 +250,7 @@ public partial class SourcesPage : Page
             // 凭据面板在 Plex 下是收起的：切过来先把账号密码清掉，
             // 免得把上一种类型残留的密码当成 Plex 令牌存进源里。
             UserBox.Text = string.Empty;
-            PassBox.Password = string.Empty;
+            PassBox.Value = string.Empty;
         }
         if (PlexLoginPanel is not null)
         {
@@ -1315,7 +1315,7 @@ public partial class SourcesPage : Page
         LineList.Children.Clear();
         MainLineNameBox.Text = string.Empty;
         UserBox.Text = string.Empty;
-        PassBox.Password = string.Empty;
+        PassBox.Value = string.Empty;
         ProxyBox.Text = string.Empty;
         CloudLoginPanel.Reset();
         ResetPlexLogin();
@@ -1479,8 +1479,8 @@ public partial class SourcesPage : Page
         }
 
         BaseBox.Text = server.Base;
-        // 令牌走密码框：保存逻辑不用第二份，界面也不给它单独的输入框。
-        PassBox.Password = server.Token;
+        // 令牌走凭据框（脱敏回显）：保存逻辑不用第二份，界面也不给它单独的输入框。
+        PassBox.Value = server.Token;
         // 备用线路整排重建：LinePanel 在 Plex 下是收起的，但保存时 CollectLines
         // 照样会把这里填的行写进源配置，所以一次登录就把全部线路落盘。
         LineList.Children.Clear();
@@ -1768,7 +1768,7 @@ public partial class SourcesPage : Page
         }
     }
 
-    /// <summary>编辑：把现有源填回表单，密码留空表示不改。</summary>
+    /// <summary>编辑：把现有源填回表单；密码脱敏回显，不改就保持原样。</summary>
     private void StartEdit(string id, bool scrollIntoView)
     {
         var source = AppServices.Instance.Settings.Sources.FirstOrDefault(s => s.Id == id);
@@ -1817,7 +1817,8 @@ public partial class SourcesPage : Page
             }
         }
         UserBox.Text = source.Username;
-        PassBox.Password = string.Empty;
+        // 已存密码脱敏回显（等长圆点，眼睛可切换查看）：未编辑直接保存 = 沿用原值。
+        PassBox.Value = source.Password;
         ProxyBox.Text = source.Proxy;
         if (source.Kind is "p115" or "quark")
         {
@@ -1843,8 +1844,8 @@ public partial class SourcesPage : Page
             source.OnlineScrape ||
             LibraryCollageSwitch.IsChecked == true;
         SetAdvancedExpanded(hasAdvanced);
-        // NFS 与 Plex 没有密码框，别留一句「密码留空」让人找。
-        AddStatus.Text = SelectedKind() is "nfs" or "plex" ? string.Empty : "密码留空表示不修改。";
+        // NFS 与 Plex 没有密码框，别留一句密码提示让人找。
+        AddStatus.Text = SelectedKind() is "nfs" or "plex" ? string.Empty : "密码以掩码回显，不改就保持原样。";
 
         NameBox.Focus();
         if (scrollIntoView)
@@ -2262,7 +2263,7 @@ public partial class SourcesPage : Page
         var baseUri = BaseBox.Text.Trim();
         var proxy = ProxyBox.Text.Trim();
         var user = UserBox.Text.Trim();
-        var pass = PassBox.Password;
+        var pass = PassBox.Value;
         // 编辑已有源时类型锁定：沿用原类型；只有新增才采用弹框里选的类型。
         var settings = AppServices.Instance.Settings;
         var editing = _editingId is null
@@ -2307,7 +2308,7 @@ public partial class SourcesPage : Page
             SaveCollageOptions(settings, cloudConfig.Id);
             settings.Save();
 
-            PassBox.Password = string.Empty;
+            PassBox.Value = string.Empty;
             CloseAddPanel();
             _ = ReconnectAsync(null);
             _ = RefreshCardDataAsync();
@@ -2483,7 +2484,7 @@ public partial class SourcesPage : Page
         // 连接结果由卡片和状态栏显示，别让「保存并连接」一直等下去。
         // 状态栏只报整轮结果（「已连接 N 个服务器」/「部分源不可用：…」），
         // 不能把「别的源连上了」说成刚保存的这个源连上了。
-        PassBox.Password = string.Empty;
+        PassBox.Value = string.Empty;
         CloseAddPanel();
         _ = ReconnectAsync(null);
         _ = RefreshCardDataAsync();

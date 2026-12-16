@@ -1,6 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:local="clr-namespace:DvPlayer.Services">
+                    xmlns:local="clr-namespace:DvPlayer.Services"
+                    xmlns:controls="clr-namespace:DvPlayer.Controls">
 
   <local:SliderFillConverter x:Key="SliderFillConverter" />
 
@@ -343,6 +344,131 @@
   </Style>
   <Style x:Key="InputPasswordForm" TargetType="PasswordBox" BasedOn="{StaticResource InputPassword}">
     <Setter Property="Padding" Value="10,7" />
+  </Style>
+
+  <!-- 凭据输入框（SecretBox）：脱敏回显 + 眼睛切换查看。真实值在控件字段里，
+       显示层（掩码 PasswordBox / 明文 TextBox）只承载显示文本，保存读控件的
+       Value。外观与 InputPassword 同档（圆角 9、焦点主题色描边），尺寸两档：
+       默认 Padding 10,9；表单紧凑档在用到处写 Padding="10,7"（同 InputPasswordForm）。
+       眼睛图标用矢量画的（MDL2 字体没有「眼睛加斜杠」字形，不赌码位）：
+       掩码态是睁眼（点按显示明文），明文态是带斜杠的眼（点按恢复掩码）。 -->
+  <Style TargetType="{x:Type controls:SecretBox}">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="Padding" Value="10,9" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="{x:Type controls:SecretBox}">
+          <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9">
+            <Grid Margin="{TemplateBinding Padding}">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <!-- 掩码显示层：按字符渲染圆点（FixedMask 时是固定圆点串）。
+                   真实值不在这里，保存读控件的 Value。焦点指示统一走外框
+                   主题色描边（下方 IsKeyboardFocusWithin 触发器），内层不再画焦点环。 -->
+              <PasswordBox x:Name="PART_Mask" Grid.Column="0"
+                           FocusVisualStyle="{x:Null}"
+                           Background="Transparent" BorderThickness="0"
+                           Foreground="{TemplateBinding Foreground}"
+                           CaretBrush="{TemplateBinding Foreground}"
+                           FontSize="{TemplateBinding FontSize}"
+                           Padding="0" VerticalAlignment="Center">
+                <PasswordBox.Template>
+                  <ControlTemplate TargetType="PasswordBox">
+                    <ScrollViewer x:Name="PART_ContentHost" />
+                  </ControlTemplate>
+                </PasswordBox.Template>
+              </PasswordBox>
+
+              <!-- 明文显示层：眼睛切到明文时才显示；编辑仍写回 Value。 -->
+              <TextBox x:Name="PART_Plain" Grid.Column="0"
+                       FocusVisualStyle="{x:Null}"
+                       Background="Transparent" BorderThickness="0"
+                       Foreground="{TemplateBinding Foreground}"
+                       CaretBrush="{TemplateBinding Foreground}"
+                       FontSize="{TemplateBinding FontSize}"
+                       Padding="0" VerticalAlignment="Center"
+                       Visibility="Collapsed">
+                <TextBox.Template>
+                  <ControlTemplate TargetType="TextBox">
+                    <ScrollViewer x:Name="PART_ContentHost" />
+                  </ControlTemplate>
+                </TextBox.Template>
+              </TextBox>
+
+              <!-- 眼睛切换：只换显示层不改值，不设二次验证门槛。
+                   图标直接放在外层模板里（GetTemplateChild 只认本层模板元素，
+                   穿不进嵌套模板的名字作用域）；按钮是叠在图标上的透明点击层，
+                   悬停底色与按压反馈在它自己的模板里做。 -->
+              <Grid Grid.Column="1" Width="24" Height="18" Margin="6,0,0,0"
+                    VerticalAlignment="Center">
+                <!-- 掩码态：睁眼（点按显示明文） -->
+                <Canvas x:Name="PART_EyeOpen" Width="18" Height="13"
+                        HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Path StrokeThickness="1.3" IsHitTestVisible="False"
+                        Stroke="{DynamicResource MutedBrush}"
+                        Data="M1,6.5 C4.2,2.3 13.8,2.3 17,6.5 C13.8,10.7 4.2,10.7 1,6.5 Z" />
+                  <Ellipse Width="4.2" Height="4.2" Canvas.Left="6.9" Canvas.Top="4.4"
+                           IsHitTestVisible="False"
+                           Fill="{DynamicResource MutedBrush}" />
+                </Canvas>
+                <!-- 明文态：带斜杠的眼（点按恢复掩码） -->
+                <Canvas x:Name="PART_EyeClosed" Width="18" Height="13"
+                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Visibility="Collapsed">
+                  <Path StrokeThickness="1.3" IsHitTestVisible="False"
+                        Stroke="{DynamicResource MutedBrush}"
+                        Data="M1,6.5 C4.2,2.3 13.8,2.3 17,6.5 C13.8,10.7 4.2,10.7 1,6.5 Z" />
+                  <Ellipse Width="4.2" Height="4.2" Canvas.Left="6.9" Canvas.Top="4.4"
+                           IsHitTestVisible="False"
+                           Fill="{DynamicResource MutedBrush}" />
+                  <Path StrokeThickness="1.5" IsHitTestVisible="False"
+                        StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                        Stroke="{DynamicResource MutedBrush}"
+                        Data="M2.8,11.3 L15.2,1.7" />
+                </Canvas>
+                <Button x:Name="PART_Eye" Background="Transparent" BorderThickness="0"
+                        Padding="0" Cursor="Hand" ToolTip="显示明文">
+                  <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                      <Border x:Name="HoverBd" Background="{TemplateBinding Background}"
+                              CornerRadius="5">
+                        <ContentPresenter HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                          <Setter TargetName="HoverBd" Property="Background"
+                                  Value="{DynamicResource SurfaceHoverBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                          <Setter TargetName="HoverBd" Property="Opacity" Value="0.7" />
+                        </Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Button.Template>
+                </Button>
+              </Grid>
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <!-- 任一显示层或眼睛拿到键盘焦点，整框描边跟主题色（同 InputPassword）。 -->
+            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
 
   <!-- 复选框（设置页弹幕「类型」这类）：WPF-UI 自带隐式 CheckBox 样式，但取的是

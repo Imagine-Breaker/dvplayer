@@ -34,7 +34,8 @@ public partial class CloudLoginPanel : UserControl
         InitializeComponent();
     }
 
-    /// <summary>切类型 / 编辑源时调用。凭据为空时自动开始扫码。</summary>
+    /// <summary>切类型 / 编辑源时调用。凭据为空时自动开始扫码；
+    /// 已存凭据（编辑路径）以固定脱敏回显在 Cookie 框里。</summary>
     public void SetSource(string kind, string? credential, string? account, string? proxy = null)
     {
         // 换源 / 换类型：作废还在路上的启动结果，别画到这次的面板上。
@@ -43,6 +44,7 @@ public partial class CloudLoginPanel : UserControl
         _proxy = proxy ?? "";
         _credential = credential ?? "";
         _account = account ?? "";
+        CookieBox.Value = _credential;
         ApplyCopy();
         if (string.IsNullOrEmpty(_credential))
         {
@@ -74,7 +76,7 @@ public partial class CloudLoginPanel : UserControl
         HintText.Visibility = Visibility.Collapsed;
         StatusText.Visibility = Visibility.Collapsed;
         CookiePanel.Visibility = Visibility.Collapsed;
-        CookieBox.Password = string.Empty;
+        CookieBox.Value = string.Empty;
         ReloginButton.Visibility = Visibility.Collapsed;
         CancelButton.Visibility = Visibility.Collapsed;
     }
@@ -251,7 +253,7 @@ public partial class CloudLoginPanel : UserControl
             }
         }
         // 登录成功：粘贴框里的 Cookie 是凭据，立刻从输入框清掉。
-        CookieBox.Password = string.Empty;
+        CookieBox.Value = string.Empty;
         EndSession();
         QrBox.Visibility = Visibility.Collapsed;
         HintText.Visibility = Visibility.Collapsed;
@@ -320,6 +322,8 @@ public partial class CloudLoginPanel : UserControl
     {
         _credential = "";
         _account = "";
+        // 凭据已清空：Cookie 框的固定脱敏回显跟着撤掉，别留着旧凭据的假象。
+        CookieBox.Value = string.Empty;
         ReloginButton.Visibility = Visibility.Collapsed;
         await BeginAsync();
     }
@@ -338,16 +342,17 @@ public partial class CloudLoginPanel : UserControl
             ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    /// <summary>截图巡检用：展开 Cookie 粘贴区并填一段示例凭据，核对掩码显示（M-6 回归）。</summary>
+    /// <summary>截图巡检用：展开 Cookie 粘贴区并填一段示例凭据，核对固定脱敏回显
+    /// （以前 Cookie 明文摆在输入框里；现在长凭据只回显固定圆点数）。</summary>
     public void ShowMaskedCookieForShot()
     {
         CookiePanel.Visibility = Visibility.Visible;
-        CookieBox.Password = "UID=demo; CID=demo; SEID=demo-not-a-real-cookie";
+        CookieBox.Value = "UID=demo; CID=demo; SEID=demo-not-a-real-cookie";
     }
 
     private async void OnCookieLogin(object sender, RoutedEventArgs e)
     {
-        var cookie = CookieBox.Password.Trim();
+        var cookie = CookieBox.Value.Trim();
         if (cookie.Length == 0)
         {
             return;

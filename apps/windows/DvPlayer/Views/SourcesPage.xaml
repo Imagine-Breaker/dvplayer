@@ -445,7 +445,9 @@
           <TextBox x:Name="UserBox" Style="{StaticResource InputForm}" />
 
           <TextBlock x:Name="PassLabel" Text="密码 / API Key" Style="{StaticResource FieldLabel}" />
-          <PasswordBox x:Name="PassBox" Style="{StaticResource InputPasswordForm}" />
+          <!-- 凭据框：编辑时已存密码脱敏回显（等长圆点），眼睛切换查看；
+               保存读控件的 Value，「留空 = 不修改」契约不受回显影响。 -->
+          <controls:SecretBox x:Name="PassBox" Padding="10,7" />
         </StackPanel>
 
         <!-- Plex 表单只留三样：登录/取消登录、服务器下拉、状态文案。

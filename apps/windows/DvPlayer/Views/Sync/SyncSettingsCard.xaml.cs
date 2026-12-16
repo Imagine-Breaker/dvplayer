@@ -51,8 +51,8 @@ public partial class SyncSettingsCard : UserControl
         var settings = AppServices.Instance.Settings;
         RemoteUrlBox.Text = settings.SyncRemoteUrl ?? "";
         UserBox.Text = settings.SyncUsername ?? "";
-        PasswordBox.Password = settings.SyncPassword ?? "";
-        PassphraseBox.Password = settings.SyncPassphrase ?? "";
+        SyncPasswordBox.Value = settings.SyncPassword ?? "";
+        SyncPassphraseBox.Value = settings.SyncPassphrase ?? "";
         CredentialsCheck.IsChecked = settings.SyncIncludeCredentials ?? true;
 
         _checks.Clear();
@@ -98,8 +98,8 @@ public partial class SyncSettingsCard : UserControl
         var settings = AppServices.Instance.Settings;
         settings.SyncRemoteUrl = RemoteUrlBox.Text.Trim();
         settings.SyncUsername = UserBox.Text;
-        settings.SyncPassword = PasswordBox.Password;
-        settings.SyncPassphrase = PassphraseBox.Password;
+        settings.SyncPassword = SyncPasswordBox.Value;
+        settings.SyncPassphrase = SyncPassphraseBox.Value;
         settings.SyncCategories = Categories.Select(c => c.Id).Where(IsChecked).ToList();
         settings.SyncIncludeCredentials = CredentialsCheck.IsChecked == true;
         settings.Save();
