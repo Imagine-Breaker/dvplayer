@@ -159,6 +159,9 @@ internal fun TvHomeFeedEffect(
  *
  * `internal`：骨架交互的 Robolectric 测试直接组 prefs / feed 调它，不必经
  * [TvApp] 的整包装配（TvApp 只多一层 DvTheme / 建仓 / connect / feed 首拉）。
+ *
+ * [liveStore] 是直播页的数据接缝（null 时按应用目录建真实核心包装）：测试
+ * 注入种子数据替身，直播页交互不必碰 JNI。
  */
 @Composable
 internal fun TvRoot(
@@ -171,9 +174,17 @@ internal fun TvRoot(
     searchPrefs: SearchPrefs,
     onOpenDetail: (String) -> Unit,
     onPlayItem: (String) -> Unit,
+    liveStore: TvLiveStore? = null,
 ) {
     val palette = DvTheme.palette
     val repo = LocalDvRepo.current
+    val context = LocalContext.current
+    val liveStore = liveStore ?: remember(context) {
+        IptvCoreTvLiveStore(com.dvplayer.core.IptvCore(context.filesDir.absolutePath))
+    }
+    // 频道行 MENU 键动作槽位：直播页有频道行聚焦且无弹层时非空（收藏动作），
+    // 菜单键经它改路由；空时保持开合抽屉的既有语义。
+    val liveRowMenuAction = remember { mutableStateOf<(() -> Unit)?>(null) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     // 设置页入口计数：递增即触发设置页把焦点送进媒体源区块。
@@ -192,9 +203,13 @@ internal fun TvRoot(
         sourceFocusTick++
     }
     // 菜单 / 设置键根拦截 hook 挂接（Activity window.callback 包装层用，
-    // 键码路由口径见 [tvNavKeyFor]）。
+    // 键码路由口径见 [tvNavKeyFor]）。菜单键有动态语义：直播页频道行聚焦
+    // 时做行内动作（收藏，见 [TvLiveScreen]），否则开合抽屉。
     DisposableEffect(Unit) {
-        TvKeyHook.onMenuKey = { drawerOpen = !drawerOpen }
+        TvKeyHook.onMenuKey = {
+            val rowAction = liveRowMenuAction.value
+            if (rowAction != null) rowAction() else drawerOpen = !drawerOpen
+        }
         TvKeyHook.onSettingsKey = openSettingsPage
         onDispose {
             TvKeyHook.onMenuKey = null
@@ -229,7 +244,7 @@ internal fun TvRoot(
                     .padding(horizontal = TvSafeEdge, vertical = TvSafeEdge),
             ) {
                 when (tab) {
-                    1 -> TvLiveScreen()
+                    1 -> TvLiveScreen(liveStore, liveRowMenuAction)
                     2 -> TvWatchScreen(sourcePrefs, onPlayItem, onOpenDetail)
                     3 -> TvDiscoverScreen(discoverPrefs, discoverStore, onOpenDetail)
                     4 -> TvSearchScreen(searchPrefs, onOpenDetail)

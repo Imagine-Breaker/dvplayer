@@ -22,12 +22,13 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * 直播页签的导航与空态覆盖：抽屉六页签（直播插首页之后）、直播路由到
- * 空态骨架、BACK 两级语义（弹层先收、再回首页）。「添加订阅」开表单
- * 的链路在这里只验到表单上屏与 BACK 收合；表单内部交互见
- * [TvLiveFormDialogUiTest]。
+ * 空态、BACK 两级语义（弹层先收、再回首页）。「添加订阅」开表单的链路
+ * 在这里只验到表单上屏与 BACK 收合；表单内部交互见
+ * [TvLiveFormDialogUiTest]，有订阅时的频道列表 / 订阅管理见
+ * [TvLiveListUiTest]。
  *
- * 与 [TvRootUiTest] 同款底座：FakeDvRepo + 断网夹具；抽屉补间动画
- * 用 [advanceFrames] 走完再断言。
+ * 与 [TvRootUiTest] 同款底座：FakeDvRepo + 断网夹具 + 空的直播数据替身
+ * （无订阅 → 空态）；抽屉补间动画用 [advanceFrames] 走完再断言。
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -63,6 +64,7 @@ class TvLiveUiTest : TvScreenTestBase() {
                         SearchPrefs(context),
                         onOpenDetail = {},
                         onPlayItem = {},
+                        liveStore = FakeTvLiveStore(),
                     )
                 }
             }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+      与手机端同一份口径：局域网 NAS 与 IPTV 订阅源的直链大多没有 TLS
+      （http://192.168.x.x:5005、http 的 m3u 台标）。浏览、播放与台标
+      加载都要连这类地址，所以放开明文；HTTPS 仍只信任系统 CA。
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
