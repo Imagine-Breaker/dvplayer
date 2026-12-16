@@ -7,7 +7,7 @@ import android.view.Display
 /**
  * 内核路由（A7 的第一块）：按设备能力 + 片源特征选内核。
  *
- * 规则（M2 定稿）：
+ * 规则：
  * 1. 非本地文件 → mpv。
  * 2. 蓝光原盘（ISO / BDMV 目录）→ mpv：只有它链了 libbluray，能选播放列表、
  *    章节与 PGS 字幕；Media3 不认识原盘结构。

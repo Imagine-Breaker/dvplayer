@@ -84,15 +84,15 @@ struct PosterCard: View {
 
     let item: MediaItem
     var width: CGFloat
-    /// 是否显示「已看」角标：只有首页每库行与库内 Grid 打开（技术方案 §4.4 / D6）；
+    /// 是否显示「已看」角标：只有首页每库行与库内 Grid 打开；
     /// 搜索页 / 观看记录页 / 详情页相关推荐等调用点不传。
     var showsWatchedBadge: Bool = false
     var onTap: () -> Void
 
     /// 分辨率角标（右上）：「显示分辨率」设置开 + 条目带分辨率才显示。
-    /// 已看时让位给「已看」角标——右上角同一时刻只显示一个（对齐 Windows，方案 D5）；
+    /// 已看时让位给「已看」角标——右上角同一时刻只显示一个（对齐 Windows）；
     /// 没开「已看」角标的调用点（搜索 / 记录 / 相关推荐）不存在让位，照常显示。
-    /// 2026-12-11 Owner 决定恢复：v3 P0（afd26ff）曾撤掉，但 Windows 一直保留。
+    /// 已恢复：v3 时期（afd26ff）曾撤掉，但 Windows 一直保留。
     private var badge: String? {
         guard state.settings.showResolution,
               let resolution = item.resolution, !resolution.isEmpty,
@@ -138,7 +138,7 @@ struct PosterCard: View {
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    // 「已看」角标：样式照抄详情页选集卡（技术方案 §4.4 / §4.6），
+                    // 「已看」角标：样式照抄详情页选集卡，
                     // 只在首页每库行与库内 Grid 打开；isWatched 为 nil 一律不显示。
                     if showsWatchedBadge, item.isWatched == true {
                         HStack(spacing: 3) {

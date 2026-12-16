@@ -61,7 +61,7 @@ enum class PlayerAspect(val label: String, val hint: String) {
 data class PlayerTrack(
     val title: String,
     /**
-     * 选项的第二行说明（item 224）：编码 / 声道 / 图形 / 外挂这类详情组合
+     * 选项的第二行说明：编码 / 声道 / 图形 / 外挂这类详情组合
      * （`DTS · 5.1`、`PGS · 图形`）。轨名里已含语言 / 标题，这里不重复。
      * 空串 = 没有详情字段，[TrackList] / PickRow 不画第二行。
      */
@@ -138,7 +138,7 @@ data class PlayerEpisode(
      */
     val record: PlayerEpisodeRecord? = null,
     /**
-     * 这一集「已看」（口径 b：服务器已看标记或进度 ≥ 99.5%），调用方用
+     * 这一集「已看」（服务器已看标记或进度 ≥ 99.5%），调用方用
      * [com.dvplayer.ui.phone.ui.isItemWatched] 从条目上算好传入；选集据此
      * 画右上角「已看」角标。预览数据默认 false。
      */

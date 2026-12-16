@@ -6,7 +6,7 @@
 //!
 //! 目录规划按调研文档 `.omp/research/cloud-drive-115-quark.md` §5.2：夸克在
 //! 同级的 `cloud/quark/`，与 `p115` 共享本文件的错误分类、限速、JSON 边界与
-//! 测试 mock（PR #31 评审修复：公共部分已从夸克分支提升到本文件）。
+//! 测试 mock（公共部分已从夸克分支提升到本文件）。
 
 pub mod p115;
 pub mod quark;

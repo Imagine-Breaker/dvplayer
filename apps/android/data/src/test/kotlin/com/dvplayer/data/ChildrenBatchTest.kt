@@ -7,7 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * 剧集分批取全（item 260）：单季 >500 集不再截断，分批合并按条目 Id 去重。
+ * 剧集分批取全：单季 >500 集不再截断，分批合并按条目 Id 去重。
  * 与 Windows `EpisodeMerge`、macOS `episodesWithoutSeen` / `PlayerEpisode.list`
  * 同口径：服务器分页不稳时同一份条目可能跨页重复返回，合并前按 Id 过滤。
  *

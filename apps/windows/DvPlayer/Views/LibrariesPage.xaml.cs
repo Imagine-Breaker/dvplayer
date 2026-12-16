@@ -114,7 +114,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
     public System.Windows.Media.Imaging.BitmapSource? CurrentHeroBackdrop { get; private set; }
 
     /// <summary>
-    /// 顶栏底色滚动感知（item 222）：hero 滚过一大半才让外壳显顶栏半透明底色。
+    /// 顶栏底色滚动感知：hero 滚过一大半才让外壳显顶栏半透明底色。
     /// hero 高度以 HeroShell 为准（UpdateHeroSize 按视口算好的那个）。
     /// </summary>
     private readonly TopBarScrollBand _topBarBand;
@@ -214,7 +214,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
         // 库网格的分类 / 排序 / 风格 / 分页和滚动位置都还在，不用重新选一遍。
         KeepAlive = true;
         InitializeComponent();
-        // 顶栏底色滚动感知（item 222）：hero 滚过一大半（阈值见
+        // 顶栏底色滚动感知：hero 滚过一大半（阈值见
         // TopBarScrollBand.ThresholdRatio）就让外壳淡入顶栏半透明底色，
         // 滚回顶部再淡出融进大图。
         _topBarBand = new TopBarScrollBand(OverviewRoot, () => HeroShell.Height);
@@ -308,7 +308,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
             }
             else if (OverviewPanel.Visibility == Visibility.Visible)
             {
-                // 回到首页（D7）：同签名 skip 时首页行原本不重拉，详情页里
+                // 回到首页：同签名 skip 时首页行原本不重拉，详情页里
                 // 标记过的「已看」反映不到行上——这里重拉各库第一页原地换条目。
                 _ = RefreshHomeRowsAsync();
             }
@@ -1920,7 +1920,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
         HeroPlaceholder.Height = height;
         UpdateHeroTypography(height);
         UpdateHeroParallax();
-        // hero 高度变了，顶栏底色的滚动阈值跟着变（item 222）：
+        // hero 高度变了，顶栏底色的滚动阈值跟着变：
         // 停在原处没滚动也要重判，翻转了就报给外壳。
         _topBarBand.Reevaluate();
     }
@@ -2063,7 +2063,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
     public void ScrollOverview(double offset) => OverviewRoot.ScrollToVerticalOffset(offset);
 
     /// <summary>滚动容器 / hero 高度（自检钩子用）：--scroll-burst 首页连拍
-    /// 阈值穿越帧用（item 261 白线排查 / 复验）。</summary>
+    /// 阈值穿越帧用（白线排查 / 复验）。</summary>
     public ScrollViewer ScrollForShot() => OverviewRoot;
 
     public double HeroHeightForShot() => HeroShell.Height;
@@ -2303,7 +2303,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
             MyMediaRoot.Visibility == Visibility.Visible)
         {
             TopBar.Visibility = Visibility.Collapsed;
-            // 库内网格 / 我的媒体清单模式没有 hero（item 222 只管 hero 概览）：
+            // 库内网格 / 我的媒体清单模式没有 hero（只管 hero 概览）：
             // 顶栏底色维持原样常显，不参与滚动感知。
             _topBarBand.SetForced(true);
             return;
@@ -3127,7 +3127,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
     /// 右键「标记为已观看」成功后就地更新角标：按 Id 找首页行 / 库内 Grid 里的
     /// 卡片，置已看状态（「已看」角标显示、分辨率角标隐藏）。卡片实例是同一份，
     /// 基类 INotifyPropertyChanged 直接驱动 UI，不必等重拉。只遍历这两处装配
-    /// （D6：角标范围严格限定首页行与库内 Grid），其它列表不在此更新。
+    /// （角标范围严格限定首页行与库内 Grid），其它列表不在此更新。
     /// </summary>
     private void MarkWatchedOnCards(string id)
     {
@@ -3320,7 +3320,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
     }
 
     /// <summary>
-    /// 从详情页回到首页时就地重拉各库第一页（D7，网格视图走 RefreshBrowseAsync）：
+    /// 从详情页回到首页时就地重拉各库第一页（网格视图走 RefreshBrowseAsync）：
     /// 只换每个库一行的条目，Hero / 继续观看 / 库卡 / 滚动位置都不动。
     /// 失败保留旧数据（对齐 RefreshBrowseAsync 的容错）：单库失败留该库旧快照，
     /// 全部失败整页不动。
@@ -3888,7 +3888,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
 
     /// <summary>
     /// 列表条目 → 卡片。showWatchedBadge 只给首页每库行与库内 Grid 传 true
-    /// （D6：角标范围严格限定这两处）；其它装配路径保持默认 false，不出角标。
+    /// （角标范围严格限定这两处）；其它装配路径保持默认 false，不出角标。
     /// </summary>
     private static ItemCard ToCard(MediaItemDto item, bool showWatchedBadge = false)
     {
@@ -3903,7 +3903,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
             Sub = MediaText.Describe(item),
             Badge = showBadge ? item.Resolution! : "",
             ResolutionVisibility = showBadge ? Visibility.Visible : Visibility.Collapsed,
-            // 只认 Some(true)：源不支持 / 未看都是 null 或 false，一律不显示（D2）。
+            // 只认 Some(true)：源不支持 / 未看都是 null 或 false，一律不显示。
             IsWatched = showWatchedBadge && item.IsWatched == true,
             PosterPath = item.PosterPath,
             Initial = Palette.InitialOf(item.Title),
@@ -3981,7 +3981,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
         public string? PosterPath { get; init; }
 
         /// <summary>分辨率角标本该不该显示（「显示分辨率」设置开 + 有条目分辨率）；
-        /// 已看时让位给「已看」角标（D5），由 <see cref="BadgeVisibility"/> 汇总。</summary>
+        /// 已看时让位给「已看」角标，由 <see cref="BadgeVisibility"/> 汇总。</summary>
         public Visibility ResolutionVisibility { get; init; } = Visibility.Collapsed;
 
         private bool _watched;
@@ -4009,7 +4009,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
         public Visibility WatchedVisibility => _watched ? Visibility.Visible : Visibility.Collapsed;
 
         /// <summary>分辨率角标可见性：未看 且 设置开 且 有分辨率才显示；
-        /// 已看时收起——右上角同一时刻只显示一个角标（D5 / 方案 A）。</summary>
+        /// 已看时收起——右上角同一时刻只显示一个角标。</summary>
         public Visibility BadgeVisibility => _watched ? Visibility.Collapsed : ResolutionVisibility;
 
         public bool IsPlayable => MediaText.IsPlayable(Kind);

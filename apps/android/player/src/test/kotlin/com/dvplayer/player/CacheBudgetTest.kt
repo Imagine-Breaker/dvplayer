@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * 缓存预算纯函数单测（item 164）：取小逻辑、无限制档、默认码率、
+ * 缓存预算纯函数单测：取小逻辑、无限制档、默认码率、
  * 码率估算各分支、回看缓存折算。
  */
 class CacheBudgetTest {

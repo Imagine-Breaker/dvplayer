@@ -345,7 +345,7 @@ struct DetailPage: View {
                     .background(Color.black.opacity(0.4), in: Circle())
             }
             .buttonStyle(.plain)
-            // 2026-12-11 Owner 定稿：胶囊留在左上不挪位，返回钮让到它
+            // 胶囊留在左上不挪位，返回钮让到它
             // 右边同一行（收起 144 / 展开 264），和顶栏控件同一套让位口径。
             .padding(.leading, state.contentLeadingTop)
             // top 9 = 胶囊中线 26 − 按钮半径 17：与胶囊同一条中线
@@ -381,7 +381,7 @@ struct DetailPage: View {
             for _ in 0..<120 where detail == nil || episodes.isEmpty {
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
-            // 播放按钮跟随选中集（item 177 后续）：自检也点按钮的同一目标。
+            // 播放按钮跟随选中集：自检也点按钮的同一目标。
             // `DVPLAYER_SELECT_EP` 在集列表到位后 ~250ms 内点集卡，多等一拍
             // 让选中落定再取目标，不然会抢在选中之前按兜底集起播。
             for _ in 0..<40 where selectedEpisodeId == nil {
@@ -560,7 +560,7 @@ struct DetailPage: View {
         HStack(spacing: 10) {
             Button {
                 guard let detail else { return }
-                // 播放按钮跟随选中集（item 177 后续，Owner 真机反馈）：点击
+                // 播放按钮跟随选中集（真机反馈）：点击
                 // 目标和文案 / 时间后缀同一口径，都取 `pillEpisode`；电影 /
                 // 单集没有集列表时退回原口径（续播集 / 条目 id）。
                 let target = pillEpisode?.id ?? playTargetId ?? detail.id
@@ -1151,7 +1151,7 @@ struct DetailPage: View {
         }
     }
 
-    /// 补页收尾后给播放窗补全量选集（与 Windows item 269 W5 同缺口）：
+    /// 补页收尾后给播放窗补全量选集（与 Windows 同缺口）：
     /// 播放窗开着、且正在播的就是本页起的集（正在播的集在本页集列表里）才补；
     /// 从别处打开的播放窗、或中途切了季，都不动它。定位不用管——PlayerView
     /// 的 onAppear / onChange 会在列表变化时自己滚到当前集。
@@ -1495,7 +1495,7 @@ struct DetailPage: View {
                 self.detail = try? await core.detail(effectiveId)
                 DetailCache.shared.drop(effectiveId)
                 await state.refreshRecords()
-                // 标记已看后源卡口径要跟上（item 409，与 Android 两端 onSuccess
+                // 标记已看后源卡口径要跟上（与 Android 两端 onSuccess
                 // 重取同口径）：core 的 itemSources 按 is_watched 兜底成看完，
                 // 但本页 sources 是进页时的快照，不重取资源卡会停在旧进度、
                 // 和动作行按钮打架。失败留旧列表——loadSources 的 `?? []`
@@ -1556,7 +1556,7 @@ struct DetailPage: View {
     @State private var didAutoJumpResume = false
 
     /// 起播时选集还没补全（只把第一页传给了播放窗）：补页结束后把全量列表
-    /// 补进播放窗（与 Windows item 269 W5 同缺口；macOS 的定位 PlayerView
+    /// 补进播放窗（与 Windows 同缺口；macOS 的定位 PlayerView
     /// 已用 onAppear / onChange 兜住，这里只补「列表更新」一半）。
     @State private var playerPlaylistPending = false
 

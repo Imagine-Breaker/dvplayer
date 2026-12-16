@@ -94,7 +94,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
     private bool _episodesAreFlat;
 
     /// <summary>
-    /// 集列表是否加载完成（item 269 W2）：补页循环自然退出（短页 / 空页 / 失败兜底 /
+    /// 集列表是否加载完成：补页循环自然退出（短页 / 空页 / 失败兜底 /
     /// 本页无新条目）或「首页即全量、补页未启动」时置位。段按钮只在完成后构建，
     /// 长剧加载期间不出段按钮、段边界也不随批次变；任何整页重渲染都重置回未完成。
     /// EnsureEpisodesAsync 是完成后的补充取数，不会把标志重置回去。
@@ -102,7 +102,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
     private bool _episodesLoadComplete;
 
     /// <summary>
-    /// 等补全选集的播放窗（item 269 W5）：补页未完成时起播，窗口拿到的只是部分列表；
+    /// 等补全选集的播放窗：补页未完成时起播，窗口拿到的只是部分列表；
     /// 补页完成（<see cref="OnEpisodesLoadComplete"/>）后把全量列表补进去。
     /// </summary>
     private PlayWindow? _playlistPlayer;
@@ -120,7 +120,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
     private readonly Dictionary<string, long> _resumeCache = new();
 
     /// <summary>
-    /// 顶栏底色滚动感知（item 222）：hero（HeroRoot，最小 470 的大图 + 标题区）
+    /// 顶栏底色滚动感知：hero（HeroRoot，最小 470 的大图 + 标题区）
     /// 滚过一大半才让外壳显顶栏半透明底色，滚回顶部再淡出融进大图。
     /// </summary>
     private readonly TopBarScrollBand _topBarBand;
@@ -184,7 +184,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         _initialSeason = Math.Max(0, initialSeason);
         _resumeItemId = resumeItemId;
         InitializeComponent();
-        // 顶栏底色滚动感知（item 222）：hero 滚过一大半（阈值见
+        // 顶栏底色滚动感知：hero 滚过一大半（阈值见
         // TopBarScrollBand.ThresholdRatio）就让外壳淡入顶栏半透明底色。
         // hero 高度取 HeroRoot 实际高度（MinHeight 470，随内容可能更高）；
         // 没布局出来时算 0，视为停在顶部、不显底色。
@@ -196,7 +196,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         PageScroll.SizeChanged += (_, _) =>
         {
             UpdateBackdropHeight();
-            // 窗口改尺寸 hero 高度也会变：阈值跟着重判（item 222）。
+            // 窗口改尺寸 hero 高度也会变：阈值跟着重判。
             _topBarBand.Reevaluate();
         };
         Unloaded += (_, _) => ThemeService.Changed -= OnThemeChanged;
@@ -286,7 +286,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
     public void ScrollByForShot(double offset) => PageScroll.ScrollToVerticalOffset(offset);
 
     /// <summary>滚动容器 / hero 高度（自检钩子用）：--scroll-burst 连拍阈值
-    /// 穿越帧、按几何定位顶栏带用（item 261 白线排查）。</summary>
+    /// 穿越帧、按几何定位顶栏带用（白线排查）。</summary>
     public ScrollViewer ScrollForShot() => PageScroll;
 
     public double HeroHeightForShot() => HeroRoot.ActualHeight;
@@ -653,7 +653,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
                 }
                 else
                 {
-                    // 首页即全量、补页未启动：加载完成（item 269 W2）。
+                    // 首页即全量、补页未启动：加载完成。
                     OnEpisodesLoadComplete();
                 }
 
@@ -680,7 +680,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         }
         else
         {
-            // 首页即全量、补页未启动：加载完成（item 269 W2）。
+            // 首页即全量、补页未启动：加载完成。
             OnEpisodesLoadComplete();
         }
     }
@@ -790,7 +790,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         }
         else
         {
-            // 缓存里就是全量、补页未启动：加载完成（item 269 W2）。
+            // 缓存里就是全量、补页未启动：加载完成。
             OnEpisodesLoadComplete();
         }
     }
@@ -855,7 +855,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         else
         {
             // 首页即全量，或取数失败（错误已显示在状态行）：加载完成，
-            // 段按钮按已有数据兜底出现（item 269 W2）。
+            // 段按钮按已有数据兜底出现。
             OnEpisodesLoadComplete();
         }
     }
@@ -874,7 +874,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
                 }
             }
 
-            // item 269 W2：补页循环自然退出（短页 / 空页 / 失败 / 本页无新条目）——
+            // 补页循环自然退出（短页 / 空页 / 失败 / 本页无新条目）——
             // 加载完成，段按钮 / 续播定位 / 播放窗补选集都在这里一次性收尾。
             // 中途切了季的话新季有自己的加载周期，别碰标志。
             if (_episodesParentId == parentId)
@@ -917,7 +917,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         var added = await AppendEpisodesAsync(items).ConfigureAwait(true);
         SaveCache();
 
-        // item 269 W1 止损守卫：服务器分页不稳、重复返回同一满页时（合并去重后
+        // 止损守卫：服务器分页不稳、重复返回同一满页时（合并去重后
         // 没有新条目），沿用 JumpToRangeAsync 的既有口径——本页没有新东西就停，
         // 别原地空转：每转一圈重建一次分段、重写一次缓存，循环永不停止。
         if (!added)
@@ -967,7 +967,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
 
     private async Task RenderEpisodesCoreAsync(List<MediaItemDto> items, int total)
     {
-        // item 269 W2：任何整页重渲染（首载 / 缓存命中 / 切季 / 播放回来刷新）
+        // 任何整页重渲染（首载 / 缓存命中 / 切季 / 播放回来刷新）
         // 都回到「未完成」——段按钮等补页收尾（OnEpisodesLoadComplete）再建。
         _episodesLoadComplete = false;
 
@@ -1030,7 +1030,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
                 ? $"共 {_episodeTotal} 集"
                 : $"{_episodeTotal} 集";
 
-            // item 269 W2：整页渲染不建段——加载期间段按钮不出现（先把上一季 /
+            // 整页渲染不建段——加载期间段按钮不出现（先把上一季 /
             // 上一次的旧段收掉，免得切季时残留），补页收尾时一次性建全量段。
             HideRangeChips();
 
@@ -1045,7 +1045,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
             UpdatePlayButton();
             // 时长口径跟选中集：集列表到了就按选中集自己的片长刷 meta 行。
             UpdateMetaLine();
-            // item 269 W4：续播定位（滚动）不在这儿做——延到补页收尾
+            // 续播定位（滚动）不在这儿做——延到补页收尾
             // （OnEpisodesLoadComplete）只滚一次，加载期间视口不被拽走。
             // 选中态（上面的 MarkActiveEpisode / 播放按钮 / meta 行）保持即时。
         }
@@ -1208,7 +1208,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
 
     /// <summary>
     /// 后台补的一页：只加新卡片，不整表重建。
-    /// 返回值 = 这一页有没有带来新集（item 269 W1 止损守卫靠它决定还补不补）。
+    /// 返回值 = 这一页有没有带来新集（止损守卫靠它决定还补不补）。
     /// </summary>
     private async Task<bool> AppendEpisodesAsync(List<MediaItemDto> items)
     {
@@ -1227,7 +1227,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         EpisodeCountText.Text = _crossSeason
             ? $"共 {_episodeTotal} 集"
             : $"{_episodeTotal} 集";
-        // item 269 W2：加载期间不重建段按钮（补页收尾时一次性建全量）；
+        // 加载期间不重建段按钮（补页收尾时一次性建全量）；
         // 完成后的补充取数（EnsureEpisodesAsync）照旧随批重建。
         if (_episodesLoadComplete)
         {
@@ -1269,20 +1269,20 @@ public partial class SeriesPage : Page, ITopBarScrollAware
             {
                 SetActiveSeason(_activeSeason);
             }
-            // item 269 W2：同上，加载期间不重建段按钮。
+            // 同上，加载期间不重建段按钮。
             if (_episodesLoadComplete)
             {
                 BuildRangeChips();
             }
-            // item 269 W4：这里只改选中态（播哪一集：播放按钮 / 高亮 / meta 行，
+            // 这里只改选中态（播哪一集：播放按钮 / 高亮 / meta 行，
             // 保持即时）；滚动定位延到补页收尾（OnEpisodesLoadComplete）只滚一次，
             // 加载期间视口不被续播集拽走。
             UpdatePlayButton();
 
-            // item 269 续修（Owner 验收：加载完后有时不滚到待播集）：完成事件
+            // 续修：加载完后有时不滚到待播集——完成事件
             // 已经跑过、续播集才晚到（补页循环提前退出 / 完成后补充取数）——旧代码
             // 的 append 也在这里滚；滚动收敛到收尾唯一调用后，晚到的集错过那一次
-            // 机会，视口停在顶部。只在已完成时补滚；加载期间仍延到收尾（W4 不变）。
+            // 机会，视口停在顶部。只在已完成时补滚；加载期间仍延到收尾。
             if (_episodesLoadComplete)
             {
                 // 入口点名的那一集晚到：即使已按别的续播点滚过一次，也要滚到它
@@ -1326,7 +1326,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         RangeRow.ItemsSource = _rangeChips;
     }
 
-    /// <summary>收掉段按钮行：整页重渲染时先清掉旧段（item 269 W2），完成后才重建。</summary>
+    /// <summary>收掉段按钮行：整页重渲染时先清掉旧段，完成后才重建。</summary>
     private void HideRangeChips()
     {
         _rangeChips.Clear();
@@ -1454,7 +1454,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
     }
 
     /// <summary>
-    /// 集列表加载完成（item 269 W2/W4/W5 的唯一收尾点）：补页循环所有正常出口
+    /// 集列表加载完成（唯一收尾点）：补页循环所有正常出口
     /// （短页 / 空页 / 失败兜底 / 本页无新条目）与「首页即全量、补页未启动」
     /// 分支都到这里。段按钮在这一次性建全量，续播定位只滚一次，播放窗补选集。
     /// 完成判定以「补页循环自然退出」为事件源；count vs total 只作日志——
@@ -1475,7 +1475,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
     }
 
     /// <summary>
-    /// 给播放窗补选集（item 269 W5）：补页未完成时起播，窗口拿到的只是部分列表；
+    /// 给播放窗补选集：补页未完成时起播，窗口拿到的只是部分列表；
     /// 加载完成后把全量列表补进去。起播后切了季 / 换了条目（加载周期变了）就不动
     /// 窗口的列表，免得把不相干的集塞进去。
     /// </summary>
@@ -2443,7 +2443,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
 
         if (player is not null)
         {
-            // item 269 W5：补页未完成时起播，窗口拿到的只是部分列表——记下来，
+            // 补页未完成时起播，窗口拿到的只是部分列表——记下来，
             // 补页完成（OnEpisodesLoadComplete）时把全量选集补进去。
             if (!_episodesLoadComplete && !string.IsNullOrEmpty(_episodesParentId))
             {

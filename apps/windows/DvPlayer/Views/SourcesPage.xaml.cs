@@ -1128,7 +1128,7 @@ public partial class SourcesPage : Page
     /// <summary>点表单外收起（卡片下的透明命中层，不再垫遮罩）；和「取消」同一条路径。</summary>
     private void OnFormScrimClick(object sender, MouseButtonEventArgs e) => CloseAddPanel();
 
-    /// <summary>展开 / 收起「高级选项」（item 274 分组）：备用线路、联网刮削、代理、
+    /// <summary>展开 / 收起「高级选项」分组：备用线路、联网刮削、代理、
     /// 海报墙这些可选项折在这里；必填常用项在基础区常显，不受影响。</summary>
     private void OnAdvancedToggleClick(object sender, RoutedEventArgs e) =>
         SetAdvancedExpanded(AdvancedPanel.Visibility != Visibility.Visible);
@@ -1153,8 +1153,8 @@ public partial class SourcesPage : Page
     }
 
     /// <summary>弹层扩到整个应用窗口：ContentFrame 左边距让侧栏（224/0）、上边距让
-    /// 顶栏（52/0），页面根网格自己还有 32/18 边距——固定负边距盖不全这些（Owner
-    /// 274 验收反馈：居中和投影要和选类型窗口一样相对应用窗口，而不是服务器页面
+    /// 顶栏（52/0），页面根网格自己还有 32/18 边距——固定负边距盖不全这些（口径：
+    /// 居中和投影要和选类型窗口一样相对应用窗口，而不是服务器页面
     /// 内容区）。显示时量弹层在窗口坐标里的 rect，用负边距一次补平盖满整窗；透明
     /// 命中层的模态语义和 picker 一致（表单开着时点卡片外收起）。</summary>
     private void LayoutFormOverlayToWindow()
@@ -1174,7 +1174,7 @@ public partial class SourcesPage : Page
 
     /// <summary>弹层 resize 重挂挂在哪个窗口上（null = 没挂）。LayoutFormOverlayToWindow
     /// 是一次性量测：弹层开着拖窗口边框 / 跨屏 DPI 变化都不会重算，overlay 尺寸会
-    /// stale（评审 L1）。表单打开时挂、收起或页面卸载时摘，不留悬挂引用。</summary>
+    /// stale。表单打开时挂、收起或页面卸载时摘，不留悬挂引用。</summary>
     private Window? _overlayResizeWindow;
 
     private void AttachResizeRelayout()
@@ -1241,7 +1241,7 @@ public partial class SourcesPage : Page
         CloudLoginPanel.Reset();
         ResetPlexLogin();
         LoadCollageOptions(null);
-        // 新增路径：高级选项默认折叠（item 274）。编辑路径在 StartEdit 里按已有值决定。
+        // 新增路径：高级选项默认折叠。编辑路径在 StartEdit 里按已有值决定。
         SetAdvancedExpanded(false);
         SelectKind("fnos");
     }
@@ -1756,7 +1756,7 @@ public partial class SourcesPage : Page
             AddLineRow(line, alias);
         }
         // 高级选项默认折叠；但这个源在代理 / 备用线路 / 别名 / 联网刮削 / 海报墙上已有值时
-        // 自动展开，编辑不把已填的数据藏起来（item 274）。
+        // 自动展开，编辑不把已填的数据藏起来。
         var hasAdvanced =
             !string.IsNullOrWhiteSpace(source.Proxy) ||
             (source.Lines?.Any(item => !string.IsNullOrWhiteSpace(item)) ?? false) ||

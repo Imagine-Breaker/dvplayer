@@ -66,7 +66,7 @@ class LibraryCollageOptionsTest {
         // 海报够三格：backdrop 不进场。
         assertEquals(listOf("p1", "p2", "p3"),
             libraryFallbackArts(listOf("p1", "p2", "p3"), listOf("b1", "b2")))
-        // 海报不足：backdrop 补位（PR #25 拆两列后一度丢掉的行为）。
+        // 海报不足：backdrop 补位（拆两列后一度丢掉的行为）。
         assertEquals(listOf("p1", "b1", "b2"),
             libraryFallbackArts(listOf("p1"), listOf("b1", "b2", "b3")))
         // 一张海报都没有：全部由 backdrop 补。

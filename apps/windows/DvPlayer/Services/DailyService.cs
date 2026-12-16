@@ -1382,7 +1382,7 @@ public sealed class DailyItem : CardVisual
 
     public async Task LoadPosterAsync()
     {
-        // 竖版海报裁切铺满（2:3 卡）。v3 P4 曾改成「横图优先 + 模糊铺底」的
+        // 竖版海报裁切铺满（2:3 卡）。v3 曾改成「横图优先 + 模糊铺底」的
         // 16:9 卡，竖海报两侧只剩糊图，用户 2026-12-01 要求改回。
         var url = PosterUrl ?? BackdropUrl;
         if (string.IsNullOrWhiteSpace(url))

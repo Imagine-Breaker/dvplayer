@@ -82,7 +82,7 @@ struct BrowseView: View {
             PageScroll(showsScroller: true) {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
                     ForEach(items) { item in
-                        // 库内 Grid 开「已看」角标（技术方案 §4.4-2 / D6）。
+                        // 库内 Grid 开「已看」角标。
                         PosterCard(item: item, width: 168, showsWatchedBadge: true) {
                             if item.kind == "folder", let onOpenFolder {
                                 onOpenFolder(item)

@@ -297,7 +297,7 @@ object TrackLabels {
     /**
      * 声道数 → 习惯叫法（`6` → `5.1`、`2` → `2.0`、`8` → `7.1`）。
      *
-     * 音轨选项第二行说明用（item 224）：播放页的两条映射路径
+     * 音轨选项第二行说明用：播放页的两条映射路径
      * （[com.dvplayer.ui.phone.player.PlayerUiModelFactory] 与播放会话的内核轨
      * 补全）共用这里，格式才不会一边 `5.1` 一边 `6ch`。null / 0 = 源没给。
      */
@@ -311,7 +311,7 @@ object TrackLabels {
     }
 
     /**
-     * 音轨第二行说明里的编码来源（item 251）：**服务器轨道表的 codec 优先，
+     * 音轨第二行说明里的编码来源：**服务器轨道表的 codec 优先，
      * 服务器表缺失时才退回内核轨的 codec**。
      *
      * 对齐桌面端：服务器表的音轨显示（详情页音轨卡 / 选轨菜单、播放器「媒体信息」
@@ -325,7 +325,7 @@ object TrackLabels {
         serverCodec?.ifBlank { null } ?: kernelCodec?.ifBlank { null }
 
     /**
-     * 音轨选项的第二行说明（item 224/251）：编码 · profile · 声道 · 声道布局 · [外挂]。
+     * 音轨选项的第二行说明：编码 · profile · 声道 · 声道布局 · [外挂]。
      *
      * 播放页两条映射路径（[com.dvplayer.ui.phone.player.PlayerUiModelFactory] 工厂
      * 与播放会话的内核轨补全）共用这里，编码来源 / 格式才不会一边一个样。编码来源

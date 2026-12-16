@@ -10,7 +10,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * 「缓存时长」设置的持久化读写（item 164）。
+ * 「缓存时长」设置的持久化读写。
  *
  * SharedPreferences 行为交给 Robolectric 的真实现；断言分两层：
  * 实例间读写（新建 [PlaybackPrefs] 应读回上次的选择）与非法值兜底。

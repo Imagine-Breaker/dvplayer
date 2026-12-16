@@ -23,7 +23,7 @@
        → 导航胶囊/面板(31/32) → 窗口按钮(60)。整窗 BgBrush 垫底 +
        AmbientWashBrush 全窗铺：页边的带必须是「Hero 映出的氛围光」——
        灰白底色带是采样主色过亮导致的，封顶在 AmbientTint.cs
-       （2026-12-01 用户拍板，mac 不动）。 -->
+       （2026-12-01 定，mac 不动）。 -->
   <Grid>
 
     <!-- v3：页面底色整窗垫底。左边距露出的 Mica 条在关了壁纸 / 透明效果、
@@ -43,26 +43,26 @@
            Background="Transparent"
            Navigated="OnContentNavigated" />
 
-    <!-- 顶栏底色 + 磨玻璃（item 261）：整窗宽、只垫顶栏自身高度 52。
-         item 222（Owner）的滚动感知保持不动——沉浸页（首页 / 媒体详情）hero
+    <!-- 顶栏底色 + 磨玻璃：整窗宽、只垫顶栏自身高度 52。
+         滚动感知保持不动——沉浸页（首页 / 媒体详情）hero
          滚过一大半（高度 × 0.55）才淡入、滚回顶部淡出融进大图，由代码按
          页面滚动感知摆整条 Opacity（见 MainWindow.SetTopBarBackgroundVisible）；
          非沉浸页照旧常显。
-         材质从均匀半透明实底改窗内液态玻璃（item 261 续：Owner 真机反馈
+         材质从均匀半透明实底改窗内液态玻璃（反馈
          「磨玻璃不够糊」、加颗粒版仍「效果不行」后，按 Ack-Hunter-Lee/
          wpf-liquid-glass 重做并抽成可复用控件 Controls/LiquidGlass.cs）：
          磨砂材质 = 顶栏正下方内容的低清截图（1/4 降采样，代码节流刷新，见
          MainWindow.CaptureTopBarGlass）在控件内模糊（半径 = 色板键
          TopBarGlassBlurRadius，深浅两本）；HLSL 做边缘折射 / 顶光高光 / 宽缓
-         暗角；tint 仍是 TopBarBackgroundBrush（Owner 三轮调透的那本，不另立
+         暗角；tint 仍是 TopBarBackgroundBrush（三轮调透的那本，不另立
          键，走控件 TintBrush sibling 层）。截图只取正文 Frame——顶栏底下的
          BgBrush / 氛围 wash 本就是平色 / 平滑渐变，透明处直接透出真底即可。
          WPF-UI 4.3 没有窗口内 Acrylic 画刷、DWM backdrop 又只管整窗
-         （docs §6.5 / §8.2 / §8.6）。Owner 复看截图后定：不要顶栏下方那截
+         （docs §6.5 / §8.2 / §8.6）。不要顶栏下方那截
          渐变尾，底边即硬边。层级在正文之上、顶栏（Z20）之下；命中透传，
          窗口拖动区仍是 CaptionDragHeight 52 那条（带内非按钮区域拖动移窗，
          行为不变）。
-         item 277（Owner「非沉浸页按没改以前的」）：玻璃只归沉浸页。非沉浸页
+         玻璃只归沉浸页。非沉浸页
          （源列表 / 设置等）顶栏只显旧版均匀半透明实底 TopBarSolidFill，玻璃
          层整条收起不挂 slab；沉浸页玻璃路径与显隐节奏原样不动。两层互斥，
          由 UpdateTopBarGlassState 按 IsImmersiveTopPage 同款口径切（与带的
@@ -71,13 +71,13 @@
     <Border x:Name="TopBarBackground" Height="52" VerticalAlignment="Top"
             IsHitTestVisible="False" Panel.ZIndex="19" Background="Transparent">
       <Grid>
-        <!-- 旧版均匀半透明实底（item 277）：仅非沉浸页显示，观感即磨玻璃
+        <!-- 旧版均匀半透明实底：仅非沉浸页显示，观感即磨玻璃
              改造前（基线 46dc42b）的顶栏带；整条铺满、不随正文推挤（同基线）。 -->
         <Border x:Name="TopBarSolidFill" Background="{DynamicResource TopBarBackgroundBrush}" />
         <!-- 液态玻璃控件：Margin 由代码对齐正文左上角（侧栏展开随正文推挤）；
-           仅沉浸页显示（item 277 门控，见 UpdateTopBarGlassState）——非沉浸页
+           仅沉浸页显示（门控见 UpdateTopBarGlassState）——非沉浸页
            整条 Collapsed，陈旧截图位图不再透出。滚动感知淡入淡出摆整条
-           Opacity，两层跟着一起动（item 222 契约不动）。 -->
+           Opacity，两层跟着一起动（契约不动）。 -->
         <controls:LiquidGlass x:Name="TopBarGlass" Visibility="Collapsed"
                               TintBrush="{DynamicResource TopBarBackgroundBrush}" />
       </Grid>
@@ -165,10 +165,10 @@
                          Foreground="{DynamicResource MutedBrush}" />
             </Border>
             <ControlTemplate.Triggers>
-              <!-- 悬停反馈 2026-12-12（item 207 后续第三轮，Owner 拍板 e1922
+              <!-- 悬停反馈 2026-12-12（后续第三轮，
                    「加一点悬停反馈」）：原来悬停把底色换 NavHoverBrush（5.5%
                    半透明黑），浅色下等于把白玻璃底换成灰调、白底丢了还几乎
-                   看不见——Owner 明确要白底保持，故去掉换底老行为，悬停不改
+                   看不见——白底须保持，故去掉换底老行为，悬停不改
                    底色（浅玻璃白 / 深玻璃暗照旧）。反馈只走描边：1px 边框
                    HairlineBrush→HairlineStrongBrush（浅 8%→15% 黑 / 深 6%→20%
                    白，现成两本色板键、不硬编码），和源胶囊 / 圆钮的 hover
@@ -178,12 +178,12 @@
                 <Setter TargetName="Bd" Property="BorderBrush"
                         Value="{DynamicResource HairlineStrongBrush}" />
               </Trigger>
-              <!-- 焦点态（item 207）：原来只有全局 FocusRing 一圈 1.5px 细线，
+              <!-- 焦点态：原来只有全局 FocusRing 一圈 1.5px 细线，
                    浅色玻璃胶囊上看不清；聚焦时外框描边换 AccentInkBrush
                    （主题色派生、两主题对比都够），与环叠加双重提示。
-                   2026-12-12（item 207 后续第二轮）：描边 1px→2px——真机穷举
+                   2026-12-12（后续第二轮）：描边 1px→2px——真机穷举
                    ☰ 焦点路径后，焦点真落上的路径（Tab / 焦点返回）测试机描边
-                   都可见，但 Owner 仍报看不清、e1848 截图无描边（与「悬停无焦
+                   都可见，但实际仍看不清、截图无描边（与「悬停无焦
                    点」态吻合，也不排除其显示器上 1px 过细）；按决策树把焦点态
                    加强到 2px。只动焦点态：正常态仍是 1px 发丝边，不变。 -->
               <Trigger Property="IsFocused" Value="True">
@@ -479,7 +479,7 @@
                 Orientation="Horizontal"
                 HorizontalAlignment="Right" VerticalAlignment="Top"
                 Panel.ZIndex="60">
-      <!-- item 214：鼠标按下期间暂失 Focusable 压住 WPF 的 click-to-focus
+      <!-- 鼠标按下期间暂失 Focusable 压住 WPF 的 click-to-focus
            （点击后按钮不留键盘焦点，IsFocused 触发器不垫底，颜色还原）；
            Click / LostMouseCapture 恢复 Focusable，Tab 可达性不受影响
            （见 OnCaptionButtonPreviewMouseDown）。 -->

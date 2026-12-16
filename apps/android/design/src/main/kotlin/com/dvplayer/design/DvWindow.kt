@@ -44,7 +44,7 @@ data class DvWindow(val width: Dp, val height: Dp = 800.dp) {
     /**
      * 海报网格的列数。
      *
-     * 手机固定 3 列（设计定稿，不因为大屏手机变 4 列），平板往上加。
+     * 手机固定 3 列（不因为大屏手机变 4 列），平板往上加。
      */
     fun gridColumns(): Int = when {
         wide -> 6

@@ -45,7 +45,7 @@ object PlaybackHolder {
     private var currentUrl: String? = null
 
     /**
-     * 当前会话的条目 id：退出播放时告诉详情页「刚播的是哪一集」（item 177）。
+     * 当前会话的条目 id：退出播放时告诉详情页「刚播的是哪一集」。
      * 详情页的媒体信息要跟着刚播的那集走——续播集挑选会跳过已看完的集，
      * 只按续播集挑会停在不一致的旧集上。
      */
@@ -181,11 +181,11 @@ object PlaybackHolder {
         currentProxy = proxyValue
         currentItemId = source.itemId
 
-        // 起播对账（T6-O1）：新会话意味着条目进入播放，按核心当前的已看状态
+        // 起播对账：新会话意味着条目进入播放，按核心当前的已看状态
         // 重置它的「播放完成」翻转计数。PlaySource 上的进度是核心 play_source
         // 直读进度文件的新鲜值，本地源据此算出与核心 finished_entry 同口径的
         // 判定；否则上一轮的计数状态会把「取消已看 / 外部改过进度 → 重看到
-        // ≥95%」的翻转吃掉，首页不重拉（T6 真机回归观察 O1）。复用会话
+        // ≥95%」的翻转吃掉，首页不重拉。复用会话
         // （同一片回到播放页）不进这里：期间状态若有变化，setWatched / 进度
         // 保存各自已对账。
         DvRepoHolder.repo?.notePlaybackStarted(
@@ -330,7 +330,7 @@ object PlaybackHolder {
             s.stopReportJob
         }
         // 刚播完的条目 id 要在 session 清空前拿走：详情页刷新时靠它把选中集
-        // 切到这一集（item 177）。
+        // 切到这一集。
         val playedItemId = currentItemId
         session = null
         suspended?.let { runCatching { it.close() } }

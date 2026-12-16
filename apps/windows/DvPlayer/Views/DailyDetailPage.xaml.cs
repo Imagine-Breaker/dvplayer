@@ -25,7 +25,7 @@ public partial class DailyDetailPage : Page, ITopBarScrollAware
     private string? _imdbUrl;
 
     /// <summary>
-    /// 顶栏底色滚动感知（item 222）：和媒体详情页同一套——hero（HeroRoot，
+    /// 顶栏底色滚动感知：和媒体详情页同一套——hero（HeroRoot，
     /// 最小 470）滚过一大半才让外壳显顶栏半透明底色，滚回顶部再淡出。
     /// </summary>
     private readonly TopBarScrollBand _topBarBand;
@@ -51,11 +51,11 @@ public partial class DailyDetailPage : Page, ITopBarScrollAware
     {
         InitializeComponent();
         _item = item;
-        // 顶栏底色滚动感知（item 222）：hero 滚过一大半（阈值见
+        // 顶栏底色滚动感知：hero 滚过一大半（阈值见
         // TopBarScrollBand.ThresholdRatio）就让外壳淡入顶栏半透明底色。
         _topBarBand = new TopBarScrollBand(PageScroll, () => HeroRoot.ActualHeight);
         _topBarBand.Attach();
-        // 窗口改尺寸 hero 高度可能跟着变：阈值重判（item 222）。
+        // 窗口改尺寸 hero 高度可能跟着变：阈值重判。
         PageScroll.SizeChanged += (_, _) => _topBarBand.Reevaluate();
         Loaded += OnLoaded;
         KeyDown += OnKeyDown;

@@ -20,7 +20,7 @@
 //! - QuarkPan（MIT，<https://github.com/lich0821/QuarkPan>）：扫码状态码与
 //!   `account/info` 换 Cookie 流程；
 //! - 同项目 115 分支的 `cloud/p115`：错误分类、限速器、响应边界与 mock 服务器
-//!   的等价实现——已按 PR #31 评审决议提升到 `cloud/mod.rs` 共享层，本模块
+//!   的等价实现——已提升到 `cloud/mod.rs` 共享层，本模块
 //!   不再自带拷贝。
 //!
 //! 以上均按接口事实重写，没有逐行复制；如后续转写具体函数，在源文件头保留
@@ -441,7 +441,7 @@ impl Quark {
         changed
     }
 
-    /// Cookie 明文快照。评审 #13：返回 `Zeroizing` 包装，Drop 时
+    /// Cookie 明文快照。返回 `Zeroizing` 包装，Drop 时
     /// 清零——调用方只用于构造请求头，不让明文副本驻留。
     pub(crate) fn cookie_snapshot(&self) -> CloudResult<Zeroizing<String>> {
         let state = lock_mutex(&self.credential);

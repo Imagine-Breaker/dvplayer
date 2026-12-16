@@ -62,7 +62,7 @@ internal fun collageArtPaths(paths: List<String>, limit: Int): List<String> =
 /**
  * 库卡「三格回退」的取图：拼贴没生成 / 没启用时，卡片用前几张图拼三格。
  *
- * PR #25 把素材拆成 posters / backdrops 两列后，三格一度只吃海报，海报不足
+ * 把素材拆成 posters / backdrops 两列后，三格一度只吃海报，海报不足
  * 3 张的库兜底卡会缺格。这里恢复补位口径：先放海报，不足再用 backdrop 补，
  * 跳过空白与重复图，最多 [slots] 格。两列都空时返回空表，调用方走渐变占位。
  */

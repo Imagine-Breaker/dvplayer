@@ -122,7 +122,7 @@
 
   <!-- 浮在大图上的玻璃控件底（外壳顶栏：☰ 胶囊 / 全局搜索框；2026-12-11
        起返回钮 / 源胶囊 / 刷新钮也统一用它，原实色 SurfaceBrush 在顶栏上
-       切出死板色块）。Owner 反馈「工具栏上的按钮都加一点透明度」：alpha
+       切出死板色块）。按反馈「工具栏上的按钮都加一点透明度」：alpha
        从 55% 黑降到 45%（浅色 80% 白降到 70%），宁透得保守，图标/文字
        靠各自前景色与 1px 边线保对比。 -->
   <SolidColorBrush x:Key="GlassPanelBrush" Color="#73000000" />
@@ -162,24 +162,24 @@
 
   <!-- v3：Hero 改悬浮圆角卡后，「淡到页面底色」的 OverviewFadeBrush 已删
        （压暗改用固定色 BannerScrim 两层，写在 LibrariesPage Hero 里）。
-       旧的顶栏压暗渐变 2026-12-11 移除过一版；同日 Owner 又要求给顶栏垫
+       旧的顶栏压暗渐变 2026-12-11 移除过一版；同日改为给顶栏垫
        半透明底色（详情页改沉浸式后顶栏浮在图上没底色、不好看），于是新增
-       TopBarBackgroundBrush。初版是 76 = 52 + 24 的渐变（尾段淡出），Owner
-       复看截图后定：不要拖到内容上的渐变尾（像一层投影），只垫顶栏自身
-       高度 52 的均匀半透明实底（10% 黑，Owner 三次复看逐步调透：
+       TopBarBackgroundBrush。初版是 76 = 52 + 24 的渐变（尾段淡出），最终
+       不要拖到内容上的渐变尾（像一层投影），只垫顶栏自身
+       高度 52 的均匀半透明实底（10% 黑，逐步调透：
        30% → 20% → 10%，要看出沉浸式 feeling），
        底边硬边。深浅两本同 key。 -->
   <SolidColorBrush x:Key="TopBarBackgroundBrush" Color="#1A000000" />
 
-  <!-- 顶栏液态玻璃磨砂半径（item 261，DIP）：与浅色同 key 同机制（低清截图
+  <!-- 顶栏液态玻璃磨砂半径（DIP）：与浅色同 key 同机制（低清截图
        在 LiquidGlass 控件内模糊 + HLSL 折射 / 高光 / 暗角 + tint sibling 层），
-       深浅各调各的；最终值 Owner 真机定。tint 沿用上面这本 10% 黑，不另立键。
-       2026-12-12 item 261 续：Owner 真机反馈「毛玻璃不够糊」，28 → 40；
+       深浅各调各的；最终值真机定。tint 沿用上面这本 10% 黑，不另立键。
+       2026-12-12 续：反馈「毛玻璃不够糊」，28 → 40；
        其后按 wpf-liquid-glass 整体重做抽控件 Controls/LiquidGlass.cs，
        颗粒层随重做移除。 -->
   <sys:Double x:Key="TopBarGlassBlurRadius">40</sys:Double>
 
-  <!-- 窗口按钮的键盘焦点底（item 207，与浅色同 key）：深色用 15% 白
+  <!-- 窗口按钮的键盘焦点底（与浅色同 key）：深色用 15% 白
        提亮，焦点块在深色顶栏带上读得出来、又不至于白得发烫。 -->
   <SolidColorBrush x:Key="FocusFillBrush" Color="#26FFFFFF" />
 

@@ -130,7 +130,7 @@ fun HeroBackdrop(
     // 来的颜色上越压越暗。颜色逐行对得上，就看不出过渡从哪一行开始。
     var profile by remember { mutableStateOf<List<Color>>(emptyList()) }
 
-    // 容器照旧铺自己的底色（旧行为，评审 Low）：位图解码后按容器几何铺满、
+    // 容器照旧铺自己的底色（旧行为）：位图解码后按容器几何铺满、
     // 整块盖住，这层底色只在解码完成前的首帧可见——没有它，首页 hero 首帧
     // 会透页面底色（一瞬透底），也是一处「突然变了」。
     BoxWithConstraints(modifier.background(p.surfaceAlt)) {

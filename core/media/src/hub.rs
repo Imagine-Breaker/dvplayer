@@ -1828,7 +1828,7 @@ mod tests {
         /// 播放源回报的续播点（秒）。飞牛标已看后会清零。
         play_position: u64,
         /// `set_watched` 写回后的已看态：真源标记后服务端状态就翻了，
-        /// 重读 detail 要跟着变（item 409 的写读同口径链路靠它钉住）。
+        /// 重读 detail 要跟着变（写读同口径链路靠它钉住）。
         marked_watched: std::sync::atomic::AtomicBool,
         /// 缓存用例要数「到底问了几次服务器」。
         detail_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -2404,7 +2404,7 @@ mod tests {
         assert!((own.progress - 1.0).abs() < 1e-9, "{}", own.progress);
     }
 
-    /// 标记已看的写读同口径（item 409）：`set_watched` 写回后 hub 失效详情 /
+    /// 标记已看的写读同口径：`set_watched` 写回后 hub 失效详情 /
     /// 搜索缓存，重读「资源」行必须按 is_watched 兜底成看完——飞牛标已看会把
     /// 续播点 ts 清零，只看播放进度会把这一行算成「未看」，和动作行按钮打架。
     #[test]
@@ -3086,7 +3086,7 @@ mod tests {
     }
 
     /// `libraries()` 直接 panic 的假源：钉死「worker panic 按该源失败处理」。
-    /// 评审 Low 备案：防未来重构把 panic 静默改成穿透（串行旧口径）或拖垮整体。
+    /// 同时防未来重构把 panic 静默改成穿透（串行旧口径）或拖垮整体。
     struct PanickingStub {
         /// 调用次数：panic 不该被重试（重试只看返回的 Err，unwind 跳过循环）。
         calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,

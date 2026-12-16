@@ -132,7 +132,7 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float verticalFactor = smoothstep(-8.0, 8.0, sideDiff);
     float dirFactor = lerp(0.1, 1.0, verticalFactor);
 
-    // 底缘压亮线（item 261 续，Owner 真机反馈「滚动时顶栏下面一条白线」）：
+    // 底缘压亮线（反馈「滚动时顶栏下面一条白线」）：
     // 顶光模型物理上只该照亮顶缘；底缘那条内侧亮线在 52 DIP 薄带上读作顶栏
     // 下方的白缝（真机连拍定性：亮线物理行 = 带末行，峰值 +60~120 亮度，
     // 顶栏隐藏时无、显隐淡入淡出全程随 Opacity 缩放）。按「距底缘像素」把
@@ -140,7 +140,7 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float distToBottom = halfSize.y - px.y;
     dirFactor *= smoothstep(1.0, 5.0, distToBottom);
 
-    // 顶缘压亮线（item 261 续四，Owner「顶部也同样处理」）：顶光模型的 highlight
+    // 顶缘压亮线（「顶部也同样处理」）：顶光模型的 highlight
     // 在顶缘 distToTop≈0-1 处≈1，与底缘白线同源（同一条 exp 高亮线、同乘
     // dirFactor），同法压掉，顶边也成硬边。域与底缘门控一致：距顶缘 1px 内
     // 全压、5px 恢复；侧缘中段、折射、磨砂、tint、暗角不动。

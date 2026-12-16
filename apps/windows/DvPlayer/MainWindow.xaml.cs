@@ -88,7 +88,7 @@ public partial class MainWindow : FluentWindow
             RailMirror.Opacity = ThemeService.IsLight ? 0.14 : 0.22);
         RailMirror.Opacity = ThemeService.IsLight ? 0.14 : 0.22;
 
-        // 顶栏液态玻璃（item 261 续）：磨砂半径读色板键 TopBarGlassBlurRadius——
+        // 顶栏液态玻璃：磨砂半径读色板键 TopBarGlassBlurRadius——
         // 换外观时整本色板被换掉，挂 ThemeService.Changed 重取；折射 / 高光 /
         // 暗角由控件内 HLSL 承担，tint 走控件 TintBrush（XAML DynamicResource）。
         ApplyTopBarGlassFrostRadius();
@@ -889,8 +889,8 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        // --focus-hover <focus>:<hover>：焦点 + 真实悬停叠加态自检（item 207
-        // 后续），抓真实桌面（含 adorner 焦点环）后退出，不跑页面巡检。
+        // --focus-hover <focus>:<hover>：焦点 + 真实悬停叠加态自检，
+        // 抓真实桌面（含 adorner 焦点环）后退出，不跑页面巡检。
         if (ArgumentAfter("--focus-hover") is { Length: > 0 } focusHoverSpec)
         {
             await FocusHoverForShotAsync(
@@ -899,7 +899,7 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        // --focus-path <path>：☰ 焦点获取路径穷举自检（item 207 后续第二轮），
+        // --focus-path <path>：☰ 焦点获取路径穷举自检，
         // 真实鼠标 / 键盘输入走系统输入队列，抓真实桌面后退出，不跑页面巡检。
         if (ArgumentAfter("--focus-path") is { Length: > 0 } focusPathSpec)
         {
@@ -2230,10 +2230,10 @@ public partial class MainWindow : FluentWindow
     }
 
     /// <summary>
-    /// --focus 自检（item 207 焦点视觉回归）：给指定顶栏控件上键盘焦点，
+    /// --focus 自检（焦点视觉回归）：给指定顶栏控件上键盘焦点，
     /// 多截一张 focus-&lt;target&gt;.png。target：navpill / rail / pill / search /
-    /// min / max / close / refresh。min / max / close 在 item 207 之前
-    /// Focusable=False，焦点根本落不上来；rail 要先展开导航面板才有这颗钮。
+    /// min / max / close / refresh。min / max / close 原本 Focusable=False，
+    /// 焦点根本落不上来；rail 要先展开导航面板才有这颗钮。
     /// 截图后焦点留在控件上（Session 0 里清不掉），本次运行的常规页面截图
     /// 也会带焦点态；要干净常规态单跑一次不带 --focus 的截图。
     /// </summary>
@@ -2302,8 +2302,8 @@ public partial class MainWindow : FluentWindow
     }
 
     /// <summary>
-    /// --focus-hover &lt;focusTarget&gt;:&lt;hoverTarget&gt; 自检（item 207 后续）：
-    /// Owner 复验报「鼠标在按钮上时焦点视觉看不清」，而 --focus 钩子只上键盘
+    /// --focus-hover &lt;focusTarget&gt;:&lt;hoverTarget&gt; 自检：
+    /// 复验反馈「鼠标在按钮上时焦点视觉看不清」，而 --focus 钩子只上键盘
     /// 焦点、没有鼠标悬停，恰好避开真实操作的叠加态。这个钩子给键盘焦点和/或
     /// 真实鼠标悬停（SetCursorPos 到控件中心，WPF 的 IsMouseOver 自己跟上），
     /// 然后 SaveScreen 抓真实桌面整窗（含 FocusRing 那层 adorner——RenderTargetBitmap
@@ -2362,19 +2362,19 @@ public partial class MainWindow : FluentWindow
     }
 
     /// <summary>
-    /// --focus-path &lt;path&gt; 自检（item 207 后续第二轮，☰ 焦点路径穷举）：
-    /// Owner 报「☰ 焦点看不清」，e1848 截图里 ☰ 没有琥珀描边；隐藏焦点假设
-    /// （点 ☰ 展开后焦点留在 opacity=0 胶囊上）已被 Owner 证伪（没点过展开）。
+    /// --focus-path &lt;path&gt; 自检（☰ 焦点路径穷举）：
+    /// 反馈「☰ 焦点看不清」，截图里 ☰ 没有琥珀描边；隐藏焦点假设
+    /// （点 ☰ 展开后焦点留在 opacity=0 胶囊上）已被证伪（没点过展开）。
     /// 这个钩子用真实输入穷举 ☰（NavPillButton）的焦点获取路径，各路径抓一张
     /// 真实桌面（SaveScreen，含 adorner 层）：
     ///   a-click  真实鼠标点击 ☰。副作用：导航展开、胶囊淡出到 opacity=0，
     ///            焦点留在被隐藏的胶囊上（隐藏焦点态本身也留档取证）；
     ///   b-tab    真实 Tab 键直到焦点落到 ☰，记录完整 Tab 序列（核键盘可达性
     ///            与到达成本）；
-    ///   c-hover  仅鼠标悬停 ☰、不点击也不上键盘焦点（核 Owner 是否把悬停
+    ///   c-hover  仅鼠标悬停 ☰、不点击也不上键盘焦点（核是否把悬停
     ///            当焦点——悬停只换 NavHoverBrush 底色，本来就没有描边）；
     ///   d-return 先真实点击搜索框把焦点挪走，再 Tab 回 ☰（焦点返回路径）；
-    ///   e-click-max item 214：真实鼠标点击最大化按钮。修复前点击后按钮
+    ///   e-click-max：真实鼠标点击最大化按钮。修复前点击后按钮
     ///            持有键盘焦点，FocusFillBrush 一直盖着 hover（颜色不还原、
     ///            悬停无反馈）；修复后 post 的 isFocused 应为 false。抓三张
     ///            真实桌面：pre 点击前悬停对照、post 点击后（底色应还原）、
@@ -2480,12 +2480,12 @@ public partial class MainWindow : FluentWindow
                 break;
 
             case "e-click-max":
-                // item 214：真实鼠标点击最大化按钮，核「点击后颜色还原、
+                // 真实鼠标点击最大化按钮，核「点击后颜色还原、
                 // 悬停反馈恢复」。修复前 post 的 isFocused=True（按钮持有
                 // 键盘焦点，FocusFillBrush 常驻）；修复后应为 False。
                 // 先真实点一下搜索框把窗口激活：SetForegroundWindow 常被
                 // 前台锁拒掉，不激活窗口直接点 max，点击引发的激活流程会
-                // 插进来搅焦点，测不到 Owner 的「活跃窗口上点按钮」场景。
+                // 插进来搅焦点，测不到「活跃窗口上点按钮」场景。
                 var activateCenter = GlobalSearchBox.PointToScreen(
                     new Point(GlobalSearchBox.ActualWidth / 2, GlobalSearchBox.ActualHeight / 2));
                 SetCursorPos((int)activateCenter.X, (int)activateCenter.Y);
@@ -2522,7 +2522,7 @@ public partial class MainWindow : FluentWindow
                             $"state={WindowState}");
                 UiCapture.SaveScreen(this, Path.Combine(dir, "fp-e-click-max-post.png"));
 
-                // 点击后再悬停：核悬停反馈恢复（Owner 报的「悬停无变化」
+                // 点击后再悬停：核悬停反馈恢复（「悬停无变化」
                 // 态）。最大化后按钮位置变了，重新算中心。
                 var hoverCenter = MaximizeButton.PointToScreen(
                     new Point(MaximizeButton.ActualWidth / 2, MaximizeButton.ActualHeight / 2));
@@ -2655,8 +2655,8 @@ public partial class MainWindow : FluentWindow
                     await Task.Delay(600);
                 }
 
-                // --scroll-burst <dir>：滚动穿越顶栏阈值时连拍逐帧（item 261
-                // 白线排查 / 修后复验的自检路径，见 BurstScrollShootAsync）。
+                // --scroll-burst <dir>：滚动穿越顶栏阈值时连拍逐帧（白线
+                // 排查 / 修后复验的自检路径，见 BurstScrollShootAsync）。
                 if (ArgumentAfter("--scroll-burst") is { Length: > 0 } burstDir &&
                     ContentFrame.Content is SeriesPage burstPage)
                 {
@@ -2921,8 +2921,8 @@ public partial class MainWindow : FluentWindow
             }
 
             // --cloud-form p115|quark：服务器页打开对应的网盘添加表单，
-            // 验证选中网盘类型后登录区接上类型并开始出码（回归 H-W1：
-            // 出二维码或网络错误都算接线成功，空面板才是坏了）。
+            // 验证选中网盘类型后登录区接上类型并开始出码（出二维码或网络错误
+            // 都算接线成功，空面板才是坏了）。
             if (ArgumentAfter("--cloud-form") is { Length: > 0 } cloudForm &&
                 ContentFrame.Content is SourcesPage cloudPage)
             {
@@ -2962,7 +2962,7 @@ public partial class MainWindow : FluentWindow
             }
 
             // --resize-window WxH：表单展开后把主窗口改一次尺寸，核对弹层 resize
-            // 重挂生效（评审 L1：开着表单拖窗口后仍盖满整窗、居中基准跟窗）。
+            // 重挂生效（开着表单拖窗口后仍盖满整窗、居中基准跟窗）。
             if (ArgumentAfter("--resize-window") is { Length: > 0 } resizeSpec)
             {
                 var parts = resizeSpec.Split('x');
@@ -2992,7 +2992,7 @@ public partial class MainWindow : FluentWindow
                 await Task.Delay(300);
             }
 
-            // --confirm：打开确认框（非模态）合成截图，核对投影与类型对话框同一档（item 274）。
+            // --confirm：打开确认框（非模态）合成截图，核对投影与类型对话框同一档。
             if (Environment.GetCommandLineArgs().Contains("--confirm"))
             {
                 var confirmDialog = new ConfirmDialog { Owner = this };
@@ -3178,7 +3178,7 @@ public partial class MainWindow : FluentWindow
                 }
             }
 
-            // --focus <target>：给顶栏控件上焦点再截一张焦点态（item 207）。
+            // --focus <target>：给顶栏控件上焦点再截一张焦点态。
             // 放在常规页面截图之前：截完焦点交回窗口，tag.png 仍是不带焦点的常规态。
             var focusTarget = ArgumentAfter("--focus");
             if (focusTarget is { Length: > 0 })
@@ -4263,7 +4263,7 @@ public partial class MainWindow : FluentWindow
     private LibrariesPage? _mirrorSource;
 
     /// <summary>
-    /// 当前挂接的沉浸式大图页（顶栏底色滚动感知，item 222）：首页 /
+    /// 当前挂接的沉浸式大图页（顶栏底色滚动感知）：首页 /
     /// 媒体详情实现 ITopBarScrollAware，hero 滚过一大半才显示顶栏
     /// 半透明底色；其它页不挂接，底色照旧常显。
     /// </summary>
@@ -4304,9 +4304,9 @@ public partial class MainWindow : FluentWindow
         // 先把推挤动画的 hold 释放掉，不然 SetValue 会被动画值盖住。
         ReleaseInsetAnimations();
         // 上边距按页走（沉浸式顶栏，对齐 macOS ShellView）：首页正文从窗口顶
-        // 开始，Hero 一直铺到顶栏底下；媒体详情同契约（Owner 2026-12-11：
-        // 详情页改成首页那样沉浸式）。顶栏浮层压在图上；TopBarBackground
-        // 半透明底色在沉浸页改由 hero 滚动感知显隐（item 222：滚过一大半
+        // 开始，Hero 一直铺到顶栏底下；媒体详情同契约（详情页也是沉浸式）。
+        // 顶栏浮层压在图上；TopBarBackground
+        // 半透明底色在沉浸页改由 hero 滚动感知显隐（滚过一大半
         // 才显，见 OnContentNavigated / SetTopBarBackgroundVisible），
         // 非沉浸页常显。PersonPage 是列表页没有大图，照旧让出顶栏带；
         // 其余页也照旧——macOS 非首页同样垫一条。
@@ -4321,7 +4321,7 @@ public partial class MainWindow : FluentWindow
             : Visibility.Collapsed;
         // 顶栏 68 = 躲左上 ☰（12+32+余量），与正文左缘不再对齐（正文 0+页面 padding 28）。
         TopBar.Margin = new Thickness(_railExpanded ? 240 : 68, 0, 150, 0);
-        // 刷新钮只在媒体库首页出现（Owner 2026-12-11 e1811 定稿：详情页不再
+        // 刷新钮只在媒体库首页出现：详情页不再
         // 显示，含从首页进来的——此前跟着下面 onHome 的规则在首页进来的详情
         // 上也显示，OnTopRefreshClick 的回退栈首页实例同批删掉）。
         RefreshTopButton.Visibility = ContentFrame.Content is LibrariesPage
@@ -4338,7 +4338,7 @@ public partial class MainWindow : FluentWindow
             : ContentFrame.Content is LibrariesPage;
         SourcePillButton.Visibility = onHome ? Visibility.Visible : Visibility.Collapsed;
         UpdateSourcePill();
-        // 磨玻璃（item 261）：正文边距变了（侧栏推挤），截图带跟着对齐重截。
+        // 磨玻璃：正文边距变了（侧栏推挤），截图带跟着对齐重截。
         RequestTopBarGlassCapture();
     }
 
@@ -4349,7 +4349,7 @@ public partial class MainWindow : FluentWindow
     }
 
     /// <summary>
-    /// 顶栏半透明底色的显隐（item 222）：沉浸式大图页由 hero 滚动感知驱动
+    /// 顶栏半透明底色的显隐：沉浸式大图页由 hero 滚动感知驱动
     /// （滚过一大半才显），180ms 透明度淡入淡出；非沉浸页常显，直接摆值。
     /// 底色本身 IsHitTestVisible=False，透明度不影响窗口拖动区。
     /// </summary>
@@ -4378,7 +4378,7 @@ public partial class MainWindow : FluentWindow
                 });
         }
 
-        // 磨玻璃（item 261）跟着底色的显隐走：显示且沉浸页才开截图定时器，
+        // 磨玻璃跟着底色的显隐走：显示且沉浸页才开截图定时器，
         // 其余立即停（淡出动画期间玻璃不必再刷）。
         UpdateTopBarGlassState(visible);
     }
@@ -4387,16 +4387,16 @@ public partial class MainWindow : FluentWindow
     private void OnTopBarAwareVisibilityChanged(bool visible) =>
         SetTopBarBackgroundVisible(visible, animate: true);
 
-    // —— 顶栏液态玻璃（item 261） ——
+    // —— 顶栏液态玻璃 ——
     //
-    // item 277 起玻璃只归沉浸页（首页 / 媒体详情）：非沉浸页顶栏退回磨玻璃
+    // 玻璃只归沉浸页（首页 / 媒体详情）：非沉浸页顶栏退回磨玻璃
     // 改造前的均匀半透明实底（TopBarSolidFill，见 UpdateTopBarGlassState 切层），
     // 本节的截图 / 玻璃机制只在沉浸页生效。
     //
     // 顶栏底色（TopBarBackground）从均匀半透明实底改窗内液态玻璃：顶栏正下方
     // 内容的低清截图喂 LiquidGlass 控件（Controls/LiquidGlass.cs），控件内磨砂
     // 模糊 + HLSL 边缘折射 / 高光 / 暗角 + tint sibling 层。滚动感知的显隐
-    // 契约（item 222）不动，只换材质。截图路线沿用项目既有的窗内捕获
+    // 契约不动，只换材质。截图路线沿用项目既有的窗内捕获
     // （docs/UI-DESIGN.md §6.5-2 / §8.2）：WPF-UI 4.3 没有窗口内 Acrylic 画刷；
     // DWM backdrop 只管整窗、且整窗垫底已决定不再赌系统 backdrop（§8.6）。
 
@@ -4420,7 +4420,7 @@ public partial class MainWindow : FluentWindow
         ContentFrame?.Content is LibrariesPage or SeriesPage or DailyDetailPage;
 
     /// <summary>
-    /// 顶栏带两层按页切（item 277）+ 按「底色显示 × 页面沉浸」启停磨玻璃刷新。
+    /// 顶栏带两层按页切 + 按「底色显示 × 页面沉浸」启停磨玻璃刷新。
     /// 切层：沉浸页（首页 / 媒体详情，与 IsImmersiveTopPage 同口径、与
     /// ITopBarScrollAware 实现集合一致）显玻璃收旧实底；非沉浸页反过来——
     /// 只显磨玻璃改造前的均匀半透明实底，玻璃整条 Collapsed（陈旧截图位图
@@ -4539,13 +4539,13 @@ public partial class MainWindow : FluentWindow
     }
 
     /// <summary>
-    /// --scroll-burst &lt;dir&gt; 自检（item 261 白线排查 / 修后复验同一条路径）：
+    /// --scroll-burst &lt;dir&gt; 自检（白线排查 / 修后复验同一条路径）：
     /// 先滚回顶（顶栏带淡出、磨玻璃停刷），再向下滚穿越阈值（带淡入、磨玻璃
     /// 开始刷）；每步整窗 RTB 截一帧，并把滚动偏移 / 带透明度 / DPI / 磨玻璃
     /// 位图尺寸追加进 burst.log，帧与几何可对照定位（白线在第几行、带底缘
     /// 在 capture 的哪一行、淡入中途长什么样）。
     /// </summary>
-    /// <summary>连拍前把主窗口抢回前台（item 214 同款模式）：screen-* 是窗口
+    /// <summary>连拍前把主窗口抢回前台：screen-* 是窗口
     /// 矩形的桌面 BitBlt，别的窗口（Explorer 等）盖在上面就抓成遮挡者；前台锁
     /// 首试常失败，重试几次（同 FocusPathForShotAsync 的处理）。</summary>
     private async Task EnsureForegroundForShotAsync()
@@ -4583,8 +4583,8 @@ public partial class MainWindow : FluentWindow
             await Task.Delay(70);
             var name = $"{phase}-{frame:D4}.png";
             UiCapture.Save(this, Path.Combine(dir, name));
-            // 真机视角一帧：桌面 BitBlt（含 DWM 合成与物理像素缩放），Owner
-            // 看到的白线若在合成层，RTB logical 截图看不到，靠这帧抓。
+            // 真机视角一帧：桌面 BitBlt（含 DWM 合成与物理像素缩放），
+            // 实际看到的白线若在合成层，RTB logical 截图看不到，靠这帧抓。
             UiCapture.SaveScreen(this, Path.Combine(dir, $"screen-{name}"));
             File.AppendAllText(log,
                 $"{name} phase={phase} offset={scroll.VerticalOffset:F1} " +
@@ -4660,7 +4660,7 @@ public partial class MainWindow : FluentWindow
             outAnim.Duration = new Duration(TimeSpan.FromMilliseconds(220));
             outAnim.Completed += (_, _) => RailPanel.Visibility = Visibility.Collapsed;
             RailPanelShift.BeginAnimation(TranslateTransform.XProperty, outAnim);
-            // 磨玻璃（item 261）：正文推挤回 0，截图带重新对齐（动画中由
+            // 磨玻璃：正文推挤回 0，截图带重新对齐（动画中由
             // 截图定时器自愈，这里补一帧即时的）。
             RequestTopBarGlassCapture();
             return;
@@ -4672,7 +4672,7 @@ public partial class MainWindow : FluentWindow
         inAnim.KeyFrames.Add(new LinearDoubleKeyFrame(8, KeyTime.FromPercent(0.72)));
         inAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
         RailPanelShift.BeginAnimation(TranslateTransform.XProperty, inAnim);
-        // 磨玻璃（item 261）：正文推挤到 224，截图带重新对齐。
+        // 磨玻璃：正文推挤到 224，截图带重新对齐。
         RequestTopBarGlassCapture();
     }
 
@@ -4743,7 +4743,7 @@ public partial class MainWindow : FluentWindow
             SetGlobalSearchText(AppServices.Instance.Settings.SearchKeyword ?? "");
         }
 
-        // 顶栏底色滚动感知（item 222）：沉浸式大图页（首页 / 媒体详情）的
+        // 顶栏底色滚动感知：沉浸式大图页（首页 / 媒体详情）的
         // hero 滚动驱动 TopBarBackground 显隐；其它页不挂接、底色常显。
         // 切页先摘旧页再挂新页，并拉一次当前状态直接摆值（不播动画）——
         // 首页 KeepAlive 复用实例，GoBack 回来时滚动偏移可能还在。
@@ -5021,7 +5021,7 @@ public partial class MainWindow : FluentWindow
     }
 
     /// <summary>
-    /// item 214 兜底：鼠标按下拖出、没产生 Click 时（Click 里的恢复走不到），
+    /// 兜底：鼠标按下拖出、没产生 Click 时（Click 里的恢复走不到），
     /// 把 Focusable 恢复回去，按钮不会被永久剔出 Tab 序列。两个入口互补：
     /// 按钮捕获了鼠标的话松开必丢捕获（LostMouseCapture）；没捕获的模型下
     /// 指针拖出按钮边界会走 MouseLeave。Click 路径上也会恢复，幂等。
@@ -5037,7 +5037,7 @@ public partial class MainWindow : FluentWindow
     private void OnCaptionButtonPreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         // 压住 WPF 的 click-to-focus：鼠标按下期间暂失 Focusable，这一次
-        // 点击就不给按钮键盘焦点（item 214 的根因：焦点一给，IsFocused
+        // 点击就不给按钮键盘焦点（根因：焦点一给，IsFocused
         // 触发器就垫上 FocusFillBrush，点击后底色退不掉）。Click 里同步
         // 恢复 Focusable=true，Tab 可达性不受影响。
         if (sender is ButtonBase b)
@@ -5047,13 +5047,13 @@ public partial class MainWindow : FluentWindow
     }
 
     /// <summary>
-    /// item 214：鼠标点击窗口按钮后，不把键盘焦点留在按钮上。
+    /// 鼠标点击窗口按钮后，不把键盘焦点留在按钮上。
     ///
-    /// 机制：item 207 去掉 Focusable=False 之后，WPF 默认在鼠标按下时把
+    /// 机制：去掉 Focusable=False 之后，WPF 默认在鼠标按下时把
     /// 键盘焦点给到按钮（focus-path a-click 探针实证过「焦点留在被点元素
     /// 上」）。点 max 后窗口保持激活，按钮一直持有焦点，CaptionButton 的
     /// IsFocused 触发器持续垫 FocusFillBrush，且 focus 触发器声明在
-    /// IsMouseOver 之后、压过 hover——Owner 观感就是「点击后颜色不还原、
+    /// IsMouseOver 之后、压过 hover——观感就是「点击后颜色不还原、
     /// 悬停无反馈」。min 看似正常只是最小化失去激活、恢复时焦点未必留在
     /// 按钮上，不是行为差异而是焦点存活差异。
     ///
@@ -5063,13 +5063,13 @@ public partial class MainWindow : FluentWindow
     /// FocusFillBrush 不垫，底色自然退场，hover / 常态照常接管。Click 里
     /// 恢复 Focusable=true，Tab 可达性不受影响。
     /// 不在 Click 里补 Keyboard.ClearFocus() / Focus() 抢焦点：真机实证
-    /// （item 214 探针 e-click-max）ClearFocus 把焦点清成 null 时按钮的
+    /// （探针 e-click-max）ClearFocus 把焦点清成 null 时按钮的
     /// IsFocused 不翻、Window.Focus() 又是 no-op，事后补救都退不掉底色；
     /// 不拿焦点才是干净解。
     /// 键盘激活（Space / Enter）不走 PreviewMouseLeftButtonDown——Focusable
     /// 只在鼠标按下期间暂失，键盘路径全程 true，焦点保留，键盘用户不丢位、
     /// 仍能连按切换。
-    /// 触发器序 hover < focus < press 不动——item 207/214 的「Tab 焦点
+    /// 触发器序 hover < focus < press 不动——「Tab 焦点
     /// 视觉不被 hover 盖掉」原样保住。
     /// </summary>
     private void EndCaptionMousePress(object sender)
@@ -5190,7 +5190,7 @@ public partial class MainWindow : FluentWindow
 
         UpdateMaximizeVisual();
         UpdateMaximizedPadding();
-        // 磨玻璃（item 261）：最大化 / 还原改了正文宽度，重截一帧
+        // 磨玻璃：最大化 / 还原改了正文宽度，重截一帧
         // （显示中由截图定时器自愈，这里补即时的）。
         RequestTopBarGlassCapture();
     }

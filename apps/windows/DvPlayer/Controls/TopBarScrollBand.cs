@@ -4,7 +4,7 @@ using System.Windows.Controls;
 namespace DvPlayer.Controls;
 
 /// <summary>
-/// 沉浸式大图页（首页 / 媒体详情）的顶栏底色滚动感知契约（item 222）。
+/// 沉浸式大图页（首页 / 媒体详情）的顶栏底色滚动感知契约。
 ///
 /// 这些页正文从窗口顶起排、顶栏浮在大图上；外壳（MainWindow）靠本契约
 /// 决定顶栏半透明底色 TopBarBackground 的显隐：hero 还露着时完全透明
@@ -40,13 +40,13 @@ public interface ITopBarScrollAware
 ///
 /// 阈值取 hero 高度 × 0.55 而不是「hero 底缘接近顶栏底缘」（heroH − 52）：
 /// 后者要等 hero 几乎全隐藏（约 87%）底色才出来，顶栏早已压在正文内容上，
-/// 出现得太晚。0.55 落在 Owner 建议的 0.5–0.6 档（item 222：「hero 图
+/// 出现得太晚。0.55 落在 0.5–0.6 档（「hero 图
 /// 隐藏了一大半后才显示」）。hero 高度以各页的 hero 块为准（首页 HeroShell、
 /// 详情 HeroRoot），三页口径一致。
 /// </summary>
 public sealed class TopBarScrollBand
 {
-    /// <summary>阈值 = hero 高度 × 该比例（item 222：hero 隐藏一大半才显底色）。</summary>
+    /// <summary>阈值 = hero 高度 × 该比例（hero 隐藏一大半才显底色）。</summary>
     public const double ThresholdRatio = 0.55;
 
     private readonly ScrollViewer _scroller;

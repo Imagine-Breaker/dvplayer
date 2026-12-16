@@ -744,7 +744,7 @@ var tests = new (string Name, Action Run)[]
     }),
     ("danmaku X-Error-Message is sanitized before it reaches the user", () =>
     {
-        // 服务器给的错误文本是任意内容（item 126，口径对齐 Android #16c）：
+        // 服务器给的错误文本是任意内容（口径对齐 Android 端）：
         // 控制字符要去掉（防终端 / toast 注入），超长串要截断加省略号——
         // 这条消息会经 ShowToast / DanmakuSearchHint 原样甩给用户。
         var dirty = "bad\u0001signature\u0007" + new string('x', 500);
@@ -783,7 +783,7 @@ var tests = new (string Name, Action Run)[]
             Environment.SetEnvironmentVariable("DVPLAYER_DANDANPLAY_BASE", previous);
         }
     }),
-    // PR 评审 #1 回归：导入的本地弹幕不得泄漏到后续每一集。
+    // 回归：导入的本地弹幕不得泄漏到后续每一集。
     // 泄漏发生在 PlayWindow（WPF 窗口）的私有字段 / 方法里，本工程只链纯逻辑
     // 源文件、不引 WPF 外壳，没法直接单测；这里用与 PlayWindow 相同的数据结构
     // （episodeId -> comments 缓存 + 导入标记 + 当前集）和相同的两条「按当前集
@@ -862,11 +862,11 @@ var tests = new (string Name, Action Run)[]
         Require(baseline != LibraryCollagePolicy.ArtworkScope("1", "src-1", "[s1]", "[c2]", "False"));
         Require(baseline != LibraryCollagePolicy.ArtworkScope("1", "src-1", "[s1]", "[c1]", "True"));
     }),
-    // —— 条目 113 ③：海报磁盘缓存键不得含鉴权头（token 随登录会话轮换）——
+    // —— 海报磁盘缓存键不得含鉴权头（token 随登录会话轮换）——
     ("poster disk key is stable across auth token rotation", () =>
     {
         // 磁盘键以前含 Authorization 头：token 每次登录都换 → 重启后拼贴海报
-        // 在磁盘上全部 miss、整组重下（FIX-REPORT §2.5 的代价）。现在键只看
+        // 在磁盘上全部 miss、整组重下。现在键只看
         // scope / url / proxy：两个会话请求同一张图（headers 只差 token）必须
         // 命中同一份磁盘文件。
         const string scope = "artwork-scope-abc";
@@ -898,7 +898,7 @@ var tests = new (string Name, Action Run)[]
         Require(baseline != LibraryCollagePolicy.PosterDiskKey(scope + "-other", url, headers, null));
         Require(baseline != LibraryCollagePolicy.PosterDiskKey(scope, url, headers, "http://proxy.example:8080"));
     }),
-    // —— PR #32 分诊 #7：自定义源地址（常带 token）不得明文落盘 ——
+    // —— 自定义源地址（常带 token）不得明文落盘 ——
     ("danmaku custom source urls sealed for storage", () =>
     {
         const string token = "dp-token-abc123";
@@ -937,7 +937,7 @@ var tests = new (string Name, Action Run)[]
         Require(restored.CustomSources[0].Url == url);
         Require(restored.SourceUrl == url);
     }),
-    // —— PR #32 分诊 #9：畸形源地址的异常不得把 token 带进 toast / player.log ——
+    // —— 畸形源地址的异常不得把 token 带进 toast / player.log ——
     ("danmaku malformed source url keeps token out of errors", () =>
     {
         const string token = "leak-token-999";
@@ -970,7 +970,7 @@ var tests = new (string Name, Action Run)[]
         Require(!ping.Contains(token, StringComparison.Ordinal));
         Require(ping == "地址无效");
     }),
-    // —— PR #32 分诊 #14：带 BOM 的 JSON 响应要识别为 JSON ——
+    // —— 带 BOM 的 JSON 响应要识别为 JSON ——
     // U+FEFF 不算空白字符，TrimStart() 去不掉；Ordinal 嗅探 StartsWith("{")
     // 失败会退到 XML 解析，弹幕变 0 条。GetAsync 剥 BOM 后两条路都正常。
     ("danmaku BOM-prefixed json comments still parse", () =>

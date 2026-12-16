@@ -115,7 +115,7 @@ private fun PlayerGlass(
  * 内部滚动，面板本身永远不铺满。
  *
  * 竖屏 sheet 从 46% 加到 2/3：选集从横排卡片条改成竖排列表后要装得下
- * 足够多的集（用户反馈「选集列表太小了，选集都不方便」，2026-12 item 163）；
+ * 足够多的集（用户反馈「选集列表太小了，选集都不方便」）；
  * 音轨 / 字幕列表本来就短，面板跟着内容收，不受影响。
  */
 @Composable
@@ -697,7 +697,7 @@ private fun TrackList(tracks: List<PlayerTrack>, onPick: (Int) -> Unit, maxHeigh
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(track.title, color = text, fontSize = DvType.CardTitle.fontSize)
-                    // 第二行说明（item 224）：有详情字段才画，没有就不占位。
+                    // 第二行说明：有详情字段才画，没有就不占位。
                     if (track.detail.isNotBlank()) {
                         Text(track.detail, color = muted, fontSize = DvType.Micro.fontSize)
                     }

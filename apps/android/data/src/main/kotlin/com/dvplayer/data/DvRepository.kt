@@ -88,7 +88,7 @@ class DvRepository(context: Context) {
      * 以及本地库播放完成——进度保存首次跨过 95% 阈值（见 [notePlaybackFinished]）。
      *
      * 源首页记录首屏加载时的值，从详情 / 播放返回发现变了就重拉首屏，
-     * 让「已看」角标跟着更新（方案 D7 / §4.5-4；播放完成这一路是 T5 回归补的）。
+     * 让「已看」角标跟着更新。
      * 失败不计数：详情页按钮会回滚、核心没落盘，首页也不该刷。
      */
     var watchedRevision by mutableIntStateOf(0)
@@ -587,9 +587,9 @@ class DvRepository(context: Context) {
     suspend fun setWatched(itemId: String, watched: Boolean) = withContext(Dispatchers.IO) {
         val h = ensureHub() ?: throw CoreException("核心未加载")
         h.setWatched(itemId, watched)
-        // 只有核心没抛错才算成功：首页据此决定要不要重拉（D7）。
+        // 只有核心没抛错才算成功：首页据此决定要不要重拉。
         watchedRevision++
-        // 对账（T6-O1）：核心写成功后以核心状态为准，重置该条目的翻转计数状态。
+        // 对账：核心写成功后以核心状态为准，重置该条目的翻转计数状态。
         // 本地源的 setWatched 就是改进度（标看=pos 顶满、取消=pos 归 0），与
         // 核心 finished_entry 的推导同向；不对账的话上一轮的「已看完」会把
         // 「取消已看 → 重看到 ≥95%」的翻转吃掉，首页不重拉、角标陈旧。
@@ -644,7 +644,7 @@ class DvRepository(context: Context) {
     }
 
     /**
-     * 起播对账（T6-O1）：条目进入播放时，按核心当前的已看状态重置它的翻转
+     * 起播对账：条目进入播放时，按核心当前的已看状态重置它的翻转
      * 计数状态，见 [PlaybackFinishCounter.reconcile]。
      *
      * [positionSeconds] / [durationSeconds] 用起播拿到的 [com.dvplayer.core.PlaySource]

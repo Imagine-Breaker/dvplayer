@@ -296,7 +296,7 @@ private struct DailyCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack {
                     // 竖版海报卡：按 2:3 裁切铺满，不留模糊边。
-                    // （v3 P4 曾改成 16:9 横卡 + 图居中 + 同源模糊铺底，
+                    // （v3 曾改成 16:9 横卡 + 图居中 + 同源模糊铺底，
                     // 竖海报两侧只剩糊图，用户 2026-12-01 要求改回。）
                     DailyPoster(url: item.poster, title: item.title)
 

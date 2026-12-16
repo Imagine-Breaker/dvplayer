@@ -1139,7 +1139,7 @@ public partial class PlayWindow : Window
             _ = LoadDanmakuAsync();
         }
 
-        // item 269 W5：列表晚到时选集面板恰好开着，就定位到当前集（对齐 macOS
+        // 列表晚到时选集面板恰好开着，就定位到当前集（对齐 macOS
         // PlayerView 的 onAppear / onChange 双定位）。记录路径下列表到达时面板
         // 通常还没开（按钮此前是隐藏的），这里是空操作。
         if (EpisodePanel.Visibility == Visibility.Visible)
@@ -1149,7 +1149,7 @@ public partial class PlayWindow : Window
     }
 
     /// <summary>
-    /// 详情页补页完成（item 269 W5）：把全量选集补进来——补页未完成时起播，
+    /// 详情页补页完成：把全量选集补进来——补页未完成时起播，
     /// 开窗只拿到了一页列表。复用 <see cref="SetPlaylist"/> 的渲染 / 选中 / 定位路径。
     /// 世代号防覆盖：用户正在面板内切集时（<see cref="SwitchToAsync"/> 在跑），
     /// 列表是换集所需全集的超集、渲染按当前 <c>_itemId</c> 标选中，两者不冲突；
@@ -7276,7 +7276,7 @@ public partial class PlayWindow : Window
 
         ApplySourceToUi(source);
         UpdatePlaylistSelection();
-        // item 269 W5：换集跟随——选集面板开着时把视口滚到新当前集
+        // 换集跟随——选集面板开着时把视口滚到新当前集
         // （对齐 macOS onChange(of: session.itemId) → scrollTo）。
         ScrollPlaylistToCurrent();
         LoadingPanel.Visibility = Visibility.Visible;

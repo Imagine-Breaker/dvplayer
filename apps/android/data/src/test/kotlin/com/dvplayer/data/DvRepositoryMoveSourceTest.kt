@@ -13,7 +13,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * `DvRepository.moveSource` 拖动排序的边界语义（item 239）。
+ * `DvRepository.moveSource` 拖动排序的边界语义。
  *
  * 这一层对 `configs` 做扁平重排：相同 id、无效 id 一律无操作（不抛异常），
  * 命中则 `removeAt(from)` + `add(to, item)` 后经 `saveInPlace` 写回。

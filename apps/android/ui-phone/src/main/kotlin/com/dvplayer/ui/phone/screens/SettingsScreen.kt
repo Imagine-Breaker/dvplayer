@@ -57,7 +57,7 @@ import com.dvplayer.ui.phone.data.SubtitleStylePrefs
 import com.dvplayer.ui.phone.data.SyncPrefs
 
 /**
- * 设置子页面路由（item 282）：设置主页只放分组入口，点进来在本 tab 内
+ * 设置子页面路由：设置主页只放分组入口，点进来在本 tab 内
  * 切到对应子页面配置该组。分组与原设置页的分组标题一一对应，不增删参数。
  */
 internal enum class SettingsRoute {
@@ -72,7 +72,7 @@ internal enum class SettingsRoute {
 }
 
 /**
- * 设置页入口（item 282 改造）：主页只放分组入口（标题 + 一行摘要 / 关键
+ * 设置页入口：主页只放分组入口（标题 + 一行摘要 / 关键
  * 当前值），点进独立子页面配置该组；返回键先回设置主页。
  *
  * 参数、默认值、持久化键全部不变，只是按原来的分组搬进子页面。
@@ -304,7 +304,7 @@ private fun EntryChevron() {
 
 // ------------------------------------------------------------------ 统一行样式
 //
-// 设置页风格基线（item 282 审过、视觉规格再校、协调者全量自审再校）：
+// 设置页风格基线：
 //   行内边距 横 12dp / 竖 12dp（4dp 节奏，行高 ≥48dp）；图标 32dp 圆角 9dp 槽 + 8dp 间距；
 //   行标题 15sp（Body）+ Medium；副标题 13sp、muted（≥4.5:1），与标题间距 4dp；
 //   右侧静态当前值 13sp 一律 p.text（accent 只留给选中/激活态；添加/清除这类

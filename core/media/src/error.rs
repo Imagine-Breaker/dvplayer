@@ -27,10 +27,10 @@ pub enum MediaError {
 
 pub type Result<T> = std::result::Result<T, MediaError>;
 
-/// 清洗跨 FFI 边界的错误文本（item 243）：在 [`crate::ffi::reply`] 出口统一应用。
+/// 清洗跨 FFI 边界的错误文本：在 [`crate::ffi::reply`] 出口统一应用。
 ///
 /// 服务器响应外壳的 msg、网络错误链等都是不受信文本，会原样进三端界面与日志。
-/// 口径与三端外壳的 sanitizeErrorDetail 一致（item 126 / item 234 已评审）：
+/// 口径与三端外壳的 sanitizeErrorDetail 一致：
 /// 去 ISO 控制字符（U+0000–U+001F、U+007F–U+009F，防终端 / 日志 / toast 注入）、
 /// 收首尾空白、限长 200 字符加省略号。
 ///

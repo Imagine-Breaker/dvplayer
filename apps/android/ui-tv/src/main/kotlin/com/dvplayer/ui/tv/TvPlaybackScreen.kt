@@ -195,7 +195,7 @@ fun TvPlaybackScreen(
                     TvBarChip("前进 10s") { onSeek(10_000) }
                     Spacer(Modifier.weight(1f))
                     TvBarChip("音轨 ${state.audios.firstOrNull { it.selected }?.title ?: "—"}") {
-                        // B2-c：OK 开轨道面板选轨；↑ 仍是快速循环。
+                        // OK 开轨道面板选轨；↑ 仍是快速循环。
                         if (state.audios.isNotEmpty()) openTrackPanel(TvTrackPanelKind.AUDIO)
                         else onCycleAudio()
                     }
@@ -246,7 +246,7 @@ fun TvPlaybackScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    // 实际输出规格 chips（B2-c / §5）：内核 / 实际编码 / 分辨率帧率 /
+                    // 实际输出规格 chips：内核 / 实际编码 / 分辨率帧率 /
                     // 动态范围 / 降级原因，拿不到的不占位。
                     if (spec != null || state.videoCodec != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -261,7 +261,7 @@ fun TvPlaybackScreen(
             }
         }
 
-        // 选集抽屉（B2-b）：季胶囊 + 剧集剧照横滑，当前集强调色标记。
+        // 选集抽屉：季胶囊 + 剧集剧照横滑，当前集强调色标记。
         AnimatedVisibility(
             visible = ui.drawerOpen && error == null,
             enter = fadeIn(),
@@ -277,7 +277,7 @@ fun TvPlaybackScreen(
             )
         }
 
-        // 轨道 / 字幕面板（B2-c）：横排胶囊，选中态填强调色；↑ 收起（Activity 路由）。
+        // 轨道 / 字幕面板：横排胶囊，选中态填强调色；↑ 收起（Activity 路由）。
         AnimatedVisibility(
             visible = ui.trackPanel != null && error == null,
             enter = fadeIn(),
@@ -695,7 +695,7 @@ private fun TvEpisodeCard(
 }
 
 /**
- * 轨道 / 字幕面板（B2-c）：横排胶囊轨道行。
+ * 轨道 / 字幕面板：横排胶囊轨道行。
  * 开的时候焦点落在选中行；←→ 移焦、OK 选中（字幕面板多一行「关」）、↑ 收起
  * （Activity 路由）；选中后调用方关面板、焦点回控制条。
  */
@@ -759,7 +759,7 @@ private fun TvTrackPanel(
     }
 }
 
-/** 底部实际输出规格胶囊（B2-c / §5）：10sp 玻璃底小圆角，拿不到的不画。 */
+/** 底部实际输出规格胶囊：10sp 玻璃底小圆角，拿不到的不画。 */
 @Composable
 private fun SpecPill(text: String) {
     Text(

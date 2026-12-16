@@ -533,7 +533,7 @@ private fun InlineField(
             .background(p.surfaceAlt)
             .border(0.5.dp, p.divider, RoundedCornerShape(6.dp))
             // minimumInteractiveComponentSize 是布局扩展：视觉盒（底色/描边）随之
-            // 扩到 ≥48dp、内容居中——与同步页输入框同高，评审定夺接受。
+            // 扩到 ≥48dp、内容居中——与同步页输入框同高。
             .minimumInteractiveComponentSize()
             .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.CenterStart,

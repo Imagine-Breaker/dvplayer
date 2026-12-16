@@ -200,7 +200,7 @@ fun SourceHomeScreen(
             }
         } else if (state.watchedRevision != repo.watchedRevision) {
             // 详情页标记 / 取消、本地播放完成（进度跨过 95%）后返回：重拉首屏，
-            // 让「已看」角标跟上（D7；播放完成这一路是 T5 回归补的）。
+            // 让「已看」角标跟上。
             // 失败保留旧数据、revision 不前进，下次返回再试。
             val fresh = loadSourceHome(
                 repo = repo, state = state, sourceId = sourceId, libs = libs,
@@ -894,7 +894,7 @@ fun SourceHomeScreen(
                                         item = item,
                                         onClick = { onOpenDetail(item.id) },
                                         modifier = Modifier.appearStagger(index),
-                                        // 首页每库行开「已看」角标（D6 仅两处之一）。
+                                        // 首页每库行开「已看」角标（仅两处之一）。
                                         showsWatchedBadge = true,
                                     )
                                 }
@@ -1017,7 +1017,7 @@ private fun LibraryCard(
             } else if (!library.posterPath.isNullOrBlank()) {
                 RemoteImage(library.posterPath, Modifier.fillMaxSize())
             } else Row(modifier = Modifier.fillMaxSize()) {
-                // 三格回退：海报不足用 backdrop 补位（PR #25 前的混排口径）。
+                // 三格回退：海报不足用 backdrop 补位（拆两列前的混排口径）。
                 val arts = libraryFallbackArts(posters, backdrops)
                 if (arts.isEmpty()) {
                     Box(
@@ -1550,7 +1550,7 @@ private suspend fun upgradeHeroes(
  */
 private class SourceHomeState {
     var contentRevision: Int = -1
-    /** 上一次首屏加载时的 `DvRepository.watchedRevision`；从详情返回发现变了就重拉（D7）。 */
+    /** 上一次首屏加载时的 `DvRepository.watchedRevision`；从详情返回发现变了就重拉。 */
     var watchedRevision: Int = -1
     /** 上一次首屏是按哪些库拉的；隐藏 / 取消隐藏后和当前列表对不上就重拉。 */
     var loadedLibIds by mutableStateOf<Set<String>>(emptySet())

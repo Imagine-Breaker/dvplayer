@@ -98,7 +98,7 @@ enum Theme {
     static let glassStroke = dyn(0xFFFFFF, 0x000000, darkAlpha: 0.10, lightAlpha: 0.07)
 
     /// 跟随主题的浮层菜单底（源切换弹层）：弹层浮在首页 Hero 上、
-    /// 不压在播放器画面上，必须跟浅 / 深主题走（2026-12-11 Owner 真机反馈：
+    /// 不压在播放器画面上，必须跟浅 / 深主题走（真机反馈：
     /// 浅色模式下弹层还是写死深色面板，菜单文字几乎不可读）。
     /// 深色值沿用旧 `onImagePanelBg` 原值，深色观感不变；浅色值近白
     /// 半透明面，配 `Theme.text` 深字读得清。
@@ -133,7 +133,7 @@ enum Theme {
     /// 展开面板宽度（v3：216 → 224，8pt 网格）。
     static let railExpandedWidth: CGFloat = 224
     /// 顶栏 / 详情返回钮在收起态给导航胶囊让出的左边距。
-    /// （2026-12-11 Owner 定稿：详情态胶囊不挪位，返回钮让到它右边
+    /// （详情态胶囊不挪位，返回钮让到它右边
     /// 同一行；正文 / 标题不让，见 `AppState.immersiveLeading`。）
     static let pillReservedLeading: CGFloat = 144
     /// 导航展开 / 收起的 spring（1.28 轻微过冲，推挤有弹性）。
@@ -326,7 +326,7 @@ struct InputField: View {
     var secure: Bool = false
     /// 紧凑档：整框固定 34px 高（与右键菜单项 / Plex 下拉 / 顶部搜索框同档）。
     /// 只在添加 / 编辑服务器表单里打开；缺省 false 保持原有尺寸（上下内边距 8），
-    /// 不影响设置页等其它调用点。字号 13.5、圆角 9 两档一致（item 274）。
+    /// 不影响设置页等其它调用点。字号 13.5、圆角 9 两档一致。
     var compact: Bool = false
 
     var body: some View {

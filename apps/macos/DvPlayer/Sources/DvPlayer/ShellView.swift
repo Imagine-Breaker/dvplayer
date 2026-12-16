@@ -27,7 +27,7 @@ struct ShellView: View {
                 VStack(spacing: 0) {
                     // 顶栏是浮层：正文先让出它的高度（详情页没有顶栏，满高）。
                     // 首页例外：hero 要一直铺到窗口顶（参考图的沉浸感），
-                    // 顶栏不垫 scrim（Owner 2026-12-11：Hero 顶部要清晰），
+                    // 顶栏不垫 scrim（Hero 顶部要清晰），
                     // 控件可读性靠各自的玻璃底。
                     if topBarVisible && state.page != .home {
                         Spacer(minLength: Theme.topBarHeight)
@@ -114,7 +114,7 @@ struct ShellView: View {
     /// 首页本地详情（`homeDetailId`）与每日推荐资料页（`dailyDetailItem`）
     /// 叠在页面内部，外壳不知情时顶栏该藏没藏：首页还会被源胶囊
     /// （与返回钮同一条 leading）盖住返回钮。
-    /// 2026-12-11 Owner 定稿：胶囊不挪位（窗口圆点留在左上才是 macOS
+    /// 胶囊不挪位（窗口圆点留在左上才是 macOS
     /// 的样子），详情返回钮让到胶囊右边同一行（`contentLeadingTop`），
     /// 正文 / 标题保持满幅 40。
     private var topBarVisible: Bool {
@@ -554,7 +554,7 @@ private struct SidebarItem: View {
 // MARK: - 顶栏（源胶囊 + 全局搜索）
 
 /// 浮在内容顶上的 52px 顶栏：左 = 源胶囊，右 = 全局搜索。
-/// 不做实底也不垫渐变（§3 顶栏规则，Owner 2026-12-11）：Hero 顶部保持清晰，
+/// 不做实底也不垫渐变（§3 顶栏规则）：Hero 顶部保持清晰，
 /// 控件可读性靠各自的玻璃底。
 private struct TopBar: View {
     @EnvironmentObject private var state: AppState
@@ -594,7 +594,7 @@ private struct TopBar: View {
         .padding(.leading, state.contentLeadingTop)
         .padding(.trailing, 28)
         .frame(height: Theme.topBarHeight)
-        // 顶栏不垫渐变也不做实底（§3 顶栏规则，Owner 2026-12-11：Hero 顶部
+        // 顶栏不垫渐变也不做实底（§3 顶栏规则：Hero 顶部
         // 要清晰，旧那条 76px 压暗带在 Hero 头上切出一条黑带）。滚动内容从
         // 下面穿过时，控件靠自己的玻璃底（glassPanel 胶囊 / 圆钮）读得清。
         .overlay(alignment: .topLeading) {

@@ -7,7 +7,7 @@ import org.junit.Test
 /**
  * 「播放完成」翻转计数与本地源 kind 判断。
  *
- * 回归点（T5 → T6 口径补充）：本地库看完 ≥95% 后返回首页，每库行角标要
+ * 回归点：本地库看完 ≥95% 后返回首页，每库行角标要
  * 自动出现；进度每 10 秒保存一次，越过 95% 后每次保存都满足口径，只有
  * 「未看完 → 看完」的翻转才计数，避免 watchedRevision 反复加一、首页
  * 每次返回都重拉。口径必须和核心 finished_entry（local.rs）一致：恰好
@@ -68,7 +68,7 @@ class PlaybackFinishCounterTest {
         assertFalse(counter.note("s1:f/b", 97, 100))
     }
 
-    // —— T6-O1 对账（reconcile）——
+    // —— 对账（reconcile）——
 
     @Test
     fun `取消已看后重置再看到阈值正常计数`() {
@@ -126,8 +126,8 @@ class PlaybackFinishCounterTest {
     @Test
     fun `对账本身不计数_重启后已看条目起播不多计`() {
         // 进程重启后计数器为空；对核心已看完的条目起播对账置「已看完」，
-        // 从近尾段续播的首次保存虽已跨阈也不再多计——顺带消除了 T6 评审
-        // 接受的「重启后多计一次 bump」（仅多一次无害重拉）。
+        // 从近尾段续播的首次保存虽已跨阈也不再多计——顺带消除了「重启后多计
+        // 一次 bump」（仅多一次无害重拉）。
         val counter = PlaybackFinishCounter()
         counter.reconcile("s1:f/a", true)
         assertFalse(counter.note("s1:f/a", 96, 100))

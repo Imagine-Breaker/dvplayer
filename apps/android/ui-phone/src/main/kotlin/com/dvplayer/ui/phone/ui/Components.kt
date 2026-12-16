@@ -337,7 +337,7 @@ fun ProgressLine(
 // ------------------------------------------------------------------ 已看判定
 
 /**
- * 「已看」的进度阈值（口径 b，12-11 拍板，macOS / Windows 详情页同一条）：
+ * 「已看」的进度阈值（macOS / Windows 详情页同一条）：
  * 进度 ≥ 99.5% 算已看。时长缺失时 core 给 progress=0，不算已看。
  */
 internal const val WatchedProgressThreshold = 0.995
@@ -346,7 +346,7 @@ internal const val WatchedProgressThreshold = 0.995
 internal const val EpisodeProgressMinFraction = 0.01
 
 /**
- * 「已看」判定（口径 b）：服务器标记已看（Emby `UserData.Played` / 飞牛 `watched`），
+ * 「已看」判定：服务器标记已看（Emby `UserData.Played` / 飞牛 `watched`），
  * 或进度 ≥ [WatchedProgressThreshold]。详情页选集卡、库列表海报卡、播放器选集
  * （[com.dvplayer.ui.phone.player.PlayerEpisode.watched]）共用；单测钉在
  * screens/WatchedBadgeTest。播放器映射在 app-phone 模块，故为 public。
@@ -363,7 +363,7 @@ internal fun showsEpisodeProgress(progress: Double): Boolean =
     progress > EpisodeProgressMinFraction && progress < WatchedProgressThreshold
 
 /**
- * 「已看」角标（口径 b 的唯一形态）：绿勾 + 「已看」、深色半透明底，压在看图
+ * 「已看」角标（唯一形态）：绿勾 + 「已看」、深色半透明底，压在看图
  * TopEnd。库列表海报卡、详情页选集卡、播放器选集（竖排列表 / 横排卡片条）
  * 共用这一个 composable，三端视觉一致。
  *
@@ -407,7 +407,7 @@ fun WatchedBadge(modifier: Modifier = Modifier) {
  * 而集数对"追到哪了"更有用。
  *
  * `watchedBadge` 为 true 时右上角画「已看」角标，并顶掉 [badge]（同一角标位
- * 同一时刻只显示一个，方案 D5）。
+ * 同一时刻只显示一个）。
  */
 @Composable
 fun PosterCard(
@@ -443,7 +443,7 @@ fun PosterCard(
             RemoteImage(posterPath, Modifier.fillMaxSize())
             if (watchedBadge) {
                 // 「已看」角标：与集数 / 分辨率角标同一右上角位，同一时刻只显示一个
-                // （D5）——已看时顶掉原角标（包装层已把 badge 置空，这里再兜一层）。
+                // ——已看时顶掉原角标（包装层已把 badge 置空，这里再兜一层）。
                 WatchedBadge(Modifier.align(Alignment.TopEnd))
             } else if (badge != null) {
                 Text(
@@ -502,14 +502,14 @@ fun PosterCard(
     width: Dp = 104.dp,
     fillWidth: Boolean = false,
     /**
-     * 是否显示「已看」角标：只有首页每库行与库内 Grid 传 true（方案 D6），
-     * 搜索页 / 观看记录页不传。口径 b（与详情页选集卡同一条）：
+     * 是否显示「已看」角标：只有首页每库行与库内 Grid 传 true，
+     * 搜索页 / 观看记录页不传。口径（与详情页选集卡同一条）：
      * `isWatched` 为 true 或进度 ≥ [WatchedProgressThreshold] 才显示。
      */
     showsWatchedBadge: Boolean = false,
 ) {
     val watched = showsWatchedBadge && isItemWatched(item)
-    // D5：「已看」与集数 / 分辨率共用右上角同一角标位，已看时顶掉原角标。
+    // 「已看」与集数 / 分辨率共用右上角同一角标位，已看时顶掉原角标。
     val badge = if (watched) null
     else item.episodeCount?.takeIf { it > 1 }?.toString() ?: item.resolution
     PosterCard(

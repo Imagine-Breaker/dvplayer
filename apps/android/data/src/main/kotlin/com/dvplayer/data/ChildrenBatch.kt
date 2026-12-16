@@ -5,7 +5,7 @@ import com.dvplayer.core.MediaItem
 import com.dvplayer.core.Page
 
 /**
- * 剧集分批取全（分批合并按条目 Id 去重，item 260）。
+ * 剧集分批取全（分批合并按条目 Id 去重）。
  *
  * 单季可能超过一页：以前一次取 500 条，超出的截断丢集（没有补页机制）。
  * 这里循环翻页取全，合并时按条目 Id 去重——与三端详情页 / 播放窗的分批合并

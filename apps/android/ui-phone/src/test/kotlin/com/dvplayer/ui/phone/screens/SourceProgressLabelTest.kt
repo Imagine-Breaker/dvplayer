@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * 详情页「资源」卡进度文字口径（item 409，与 TV 端 sourceProgressLabel
+ * 详情页「资源」卡进度文字口径（与 TV 端 sourceProgressLabel
  * 同一条，钉住防两端漂移）：progress > 0.01 给「看过 x%」、否则「未看」。
  * 标记已看后 core 的 item_sources 按 is_watched 兜底回 progress=1.0
  * （飞牛标已看会把续播点 ts 清零），源卡必须显示「看过 100%」，

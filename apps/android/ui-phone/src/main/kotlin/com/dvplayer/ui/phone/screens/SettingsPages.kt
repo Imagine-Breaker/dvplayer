@@ -77,7 +77,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
- * 设置子页面统一框架（item 282）：ScreenHeader（返回 + 标题，与媒体库
+ * 设置子页面统一框架：ScreenHeader（返回 + 标题，与媒体库
  * 二级页同一契约）+ 内容 + 底部浮空 tab 预留。左右留白与设置主页同为
  * [DvPageInset]，宽屏时收进可读宽度居中。
  *
@@ -196,15 +196,15 @@ internal fun SettingsPlaybackPage(
 }
 
 /**
- * 缓存时长（item 164）：点开选 2 / 5 / 10 / 30 分钟或「无限制」。
+ * 缓存时长：点开选 2 / 5 / 10 / 30 分钟或「无限制」。
  *
  * 预读按「分钟数」约束：预算 = min(「播放缓冲」MB 硬上限, 估算码率 × 分钟数)，
  * 几百兆的小片不再被一次性整文件拉满。默认 10 分钟；「无限制」= 旧行为
  * （只受 MB 上限）。改完下一次播放生效。
  *
- * item 217：选择弹层从锚定的 DropdownMenu 改成底部弹出（[PickerSheet]），
+ * 选择弹层从锚定的 DropdownMenu 改成底部弹出（[PickerSheet]），
  * 手机上更好点，档位说明也放进了弹层标题下。
- * item 282：行排版并入设置页统一的 [SettingRow]。
+ * 行排版并入设置页统一的 [SettingRow]。
  */
 @Composable
 private fun CacheDurationRow(prefs: PlaybackPrefs, showDivider: Boolean) {
@@ -241,8 +241,8 @@ private fun CacheDurationRow(prefs: PlaybackPrefs, showDivider: Boolean) {
  * 高档码率片仍被这里兜住（原盘调大）；小体积片由分钟档约束，不再整文件拉满。
  * 改完下一次播放生效。
  *
- * item 217：和 [CacheDurationRow] 一起，选择弹层改成底部弹出（[PickerSheet]）。
- * item 282：行排版并入设置页统一的 [SettingRow]。
+ * 和 [CacheDurationRow] 一起，选择弹层改成底部弹出（[PickerSheet]）。
+ * 行排版并入设置页统一的 [SettingRow]。
  */
 @Composable
 private fun BufferSizeRow(prefs: PlaybackPrefs, showDivider: Boolean) {
@@ -392,7 +392,7 @@ private fun ThemeModePicker(current: AppearanceMode, onPick: (AppearanceMode) ->
 @Composable
 private fun AccentSwatches(appearance: AppearancePrefs) {
     val selectedPreset = appearance.preset ?: DvAccent.Default
-    // 定夺排一行：8 个 44dp 触控盒 + 2dp 间距 = 366dp，443dp 屏卡内容
+    // 排一行：8 个 44dp 触控盒 + 2dp 间距 = 366dp，443dp 屏卡内容
     // 宽 ~381dp 放得下（48dp 要 398dp 放不下，宽度与触控只能取其一）。
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -627,7 +627,7 @@ internal fun SettingsSyncPage(
 ) {
     SettingsSubPage(title = "同步", onBack = onBack) {
         item {
-            // item 282：补上统一卡片内衬——原来这一段直接贴着卡片边。
+            // 补上统一卡片内衬——原来这一段直接贴着卡片边。
             CardBox {
                 Column(Modifier.padding(CardContentPadding)) {
                     SyncSettingsSection(
@@ -656,7 +656,7 @@ internal fun SettingsAboutPage(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    // 共享核心版本（bug 211/213 之后加）：jniLibs 里的 .so 旧没旧，
+    // 共享核心版本：jniLibs 里的 .so 旧没旧，
     // 这里一眼能看，不用解包 APK 才知道。
     val coreVersion = remember { DvCore.version }
 

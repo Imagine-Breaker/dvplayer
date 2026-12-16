@@ -4,7 +4,7 @@ import XCTest
 @testable import DvCore
 @testable import DvPlayer
 
-/// 分批合并去重 + 播放窗重复集 Id 去重（item 260）。
+/// 分批合并去重 + 播放窗重复集 Id 去重。
 /// 与 Windows `EpisodeMerge`、Android `fetchAllChildren` 同口径：服务器分页不稳
 /// （同集多版本排序键相同）时同一份条目可能跨页重复返回，合并前按条目 Id 过滤。
 final class EpisodeMergeTests: XCTestCase {

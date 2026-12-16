@@ -4,7 +4,7 @@ using Xunit;
 namespace DvPlayer.EpisodeMergeTests;
 
 /// <summary>
-/// 分批合并去重（item 260）：详情页补页 / 播放窗取全按条目 Id 去重的口径。
+/// 分批合并去重：详情页补页 / 播放窗取全按条目 Id 去重的口径。
 /// 与 macOS `episodesWithoutSeen` / `PlayerEpisode.list`、Android `fetchAllChildren`
 /// 对齐：服务器分页不稳（同集多版本排序键相同）时同一份条目可能跨页重复返回，
 /// 合并前必须按 Id 过滤，否则计数虚高、列表重复。

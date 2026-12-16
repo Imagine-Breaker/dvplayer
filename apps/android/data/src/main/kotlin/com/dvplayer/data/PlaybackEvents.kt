@@ -29,7 +29,7 @@ object PlaybackEvents {
     /**
      * 刚播完那一集的条目 id（拿不到时 null）。
      *
-     * 详情页靠它把「选中集」切到刚播的那一集（item 177）：续播集挑选会跳过
+     * 详情页靠它把「选中集」切到刚播的那一集：续播集挑选会跳过
      * 已看完（≥99.5%）的集，若只按续播集挑，媒体信息会停在不一致的那一集上。
      */
     val lastPlayedItemId: StateFlow<String?> = _lastPlayedItemId.asStateFlow()

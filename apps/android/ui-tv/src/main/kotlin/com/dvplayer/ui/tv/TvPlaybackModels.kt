@@ -26,13 +26,13 @@ class TvPlaybackUi {
     /** MENU 信息层。 */
     var infoOpen by mutableStateOf(false)
 
-    /** 选集抽屉（B2-b 实装）。 */
+    /** 选集抽屉。 */
     var drawerOpen by mutableStateOf(false)
 
     /** 当前条目有没有选集（季或集）：没有就不让抽屉开，别弹一个空壳。 */
     var episodesAvailable by mutableStateOf(false)
 
-    /** 轨道 / 字幕面板（B2-c）：控制条音轨 / 字幕胶囊 OK 打开，null 关着。 */
+    /** 轨道 / 字幕面板：控制条音轨 / 字幕胶囊 OK 打开，null 关着。 */
     var trackPanel by mutableStateOf<TvTrackPanelKind?>(null)
 
     val barFocusRequester = FocusRequester()
@@ -41,10 +41,10 @@ class TvPlaybackUi {
 /** 界面用的一条轨道（app-tv 的会话翻好递过来）。 */
 data class TvTrack(val id: String, val title: String, val selected: Boolean)
 
-/** 轨道 / 字幕面板的种类（B2-c）。 */
+/** 轨道 / 字幕面板的种类。 */
 enum class TvTrackPanelKind { AUDIO, SUBTITLE }
 
-/** 播放页实际输出规格：底部 chips 和信息层同源（B2-c / §5）。 */
+/** 播放页实际输出规格：底部 chips 和信息层同源。 */
 data class TvSpec(
     /** 当前内核（mpv / Media3）。 */
     val kernel: String,

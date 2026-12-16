@@ -1152,7 +1152,7 @@ v2 的 56px 常驻图标栏撤了，内容区拿到整宽。v3.1 把开合改成
   能看出条块，不够糊；
 - **坑（写死）**：WPF 的 `RenderTargetBitmap` 管线里
   `DrawingContext.DrawImage(BitmapSource)` 画不出主体层（黑底），
-  位图预合成方案已毙，两层 Image 是定稿，不要有人再来试；
+  位图预合成方案已毙，两层 Image 是最终方案，不要有人再来试；
 - 豆瓣 feed 封面是 `s_ratio_poster`（~270px 宽），放大后主体糊：
   集中升级同路径 `/view/photo/l/`（~1080px），失败回退原地址
   （Win `DailyService.UpgradeDouban`、mac `PosterStore`）；Win 解码
@@ -1172,7 +1172,7 @@ v2 的 56px 常驻图标栏撤了，内容区拿到整宽。v3.1 把开合改成
 - 正文左边距（40）露出的窗口层原本赌 Mica backdrop：测试机 / 远程桌面
   没壁纸或关了透明效果时透出**纯黑一条**，浅色模式整页左缘黑边
   （179fb11 的教训，六页浅色截图 + PIL 逐列检测确认）；
-- 定稿：Windows 根 Grid 加 `BgBrush` **整窗垫底**，不再依赖系统 backdrop
+- 最终：Windows 根 Grid 加 `BgBrush` **整窗垫底**，不再依赖系统 backdrop
   兜底；导航面板的 `WindowGlassBrush`（#B317171D / #B3FBFBFD）自带
   tint，垫底后观感不变。macOS 无此问题（窗口不透明）。
 

@@ -7,7 +7,7 @@ using DvPlayer.Shaders;
 namespace DvPlayer.Controls;
 
 /// <summary>
-/// 窗内磨砂毛玻璃（液态玻璃）控件——item 261 续（2026-12-12）Owner 真机反馈
+/// 窗内磨砂毛玻璃（液态玻璃）控件——真机反馈
 /// 「毛玻璃效果感觉不够糊」→ 加颗粒版仍「效果不行」后，按 Ack-Hunter-Lee/
 /// wpf-liquid-glass（MIT）的思路重做并抽成可复用控件：顶栏磨玻璃先用，以后
 /// 弹层 / 卡片 / 播放浮层要同款玻璃直接摆一个控件即可。
@@ -21,7 +21,7 @@ namespace DvPlayer.Controls;
 ///      shader 内做（半径 &gt;3px 手动采样会重影），模糊必须在背景层。
 ///   2. 液态玻璃 shader 层：<see cref="GlassyEffect"/>（HLSL vendored，隐式输入
 ///      = 本层渲染 = 磨砂位图）做边缘折射（凸剖面 + 斯涅尔）+ 顶光高光 + 宽缓
-///      暗角——玻璃的「厚度感 / 透镜边」都来自这层，Owner 要的磨砂观感主来源。
+///      暗角——玻璃的「厚度感 / 透镜边」都来自这层，也是磨砂观感的主来源。
 ///   3. tint sibling 层：<see cref="TintBrush"/> 可读性 veil，不进 shader（无自
 ///      反馈），叠在玻璃上；用哪本色板键由调用方定（控件不立 tint 键）。
 ///

@@ -355,7 +355,7 @@ internal fun toggleSymbolMode(symbols: Boolean, symbolMode: Boolean): Boolean =
 /**
  * [symbols] 参数变化后的符号层复位纯口径：字段不支持符号层时层必须复位
  * ——否则层还开着、切换键却不渲染（symbols=false），按键又被字母层过滤，
- * 用户回不到字母层（评审修过的回归点，单测钉住）。
+ * 用户回不到字母层（回归点，单测钉住）。
  * 字段支持时保留当前层状态：实际流转里离开无符号层字段时层已复位，
  * 进入有符号层字段时这里拿到的恒是 false，行为与原 `symbolMode = false` 一致。
  */

@@ -5,7 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * 播放亮度会话缓存（条目 367）：
+ * 播放亮度会话缓存：
  * 起播亮度 = 用户调整过的缓存值 ?: 默认最高；缓存只活在进程内存里，
  * 再次调整覆盖旧值，清除（clear）只用于模拟进程重启。
  */

@@ -51,7 +51,7 @@ private val LiveAccent = Color(0xFFFFB020)
  * `data/SourceKindCatalog.kt`，桌面端保持同一份 id、顺序、分组与文案
  * （Android 暂缺 SMB / NFS / WebDAV）。
  *
- * item 225：原来是居中 Dialog（选中后卡片翻面再开表单）。这是选择类弹层，
+ * 原来是居中 Dialog（选中后卡片翻面再开表单）。这是选择类弹层，
  * 网格又高（三组九类，小屏上接近满屏且原来没有滚动），后续表单 [AddSourceSheet]
  * 本身就是底部抽屉，故统一底部化：点蒙层 / 下拉收起，网格超高时内部滚动
  * （和 [PickerSheet]、[LineSheet] 同一套约定：把手、palette 取色、本体随内容收）。

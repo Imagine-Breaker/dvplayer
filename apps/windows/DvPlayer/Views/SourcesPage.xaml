@@ -354,9 +354,9 @@
     </Popup>
 
     <!-- 添加 / 编辑表单：选中类型后从弹框翻转进来，以浮动对话框的呈现盖在应用
-         窗口上（Owner 274 验收反馈：和选类型窗口一样相对应用窗口居中、带同级
+         窗口上（和选类型窗口一样相对应用窗口居中、带同级
          投影，而不是在服务器页面内容区里居中）。
-         不垫压暗层（Owner item 189：只说带阴影，没说要垫底）；
+         不垫压暗层（只要求带阴影，不要求垫底）；
          透明背景仍可命中，点卡片外收起的行为不变。
          覆盖范围由 code-behind 在显示时量 rect 补负边距（LayoutFormOverlayToWindow）：
          ContentFrame 左让侧栏 224/0、上让顶栏 52/0，页面根网格还有 32/18 边距，
@@ -368,10 +368,10 @@
                     MaxHeight="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=Grid}}">
         <!-- MinHeight 取视口高度：内容不足一屏时 AddPanel（VerticalAlignment=Center）
              被顶到垂直居中、相对窗口上下留白相等；超过一屏时 Grid 被内容撑开，
-             正常滚动不裁切（item 274）。 -->
+             正常滚动不裁切。 -->
         <Grid MinHeight="{Binding ViewportHeight, ElementName=FormScroller}">
     <!-- 投影与类型选择对话框 AddSourceDialog 同级（0.35 档）：表单要读起来是
-         浮在窗口上的对话框（Owner 274 验收反馈）。上下边距 64 对称：居中基准
+         浮在窗口上的对话框。上下边距 64 对称：居中基准
          落回窗口中线；长表单顶对齐时也避开 52px 顶栏。 -->
     <Border x:Name="AddPanel" Style="{StaticResource PanelCard}" Width="480"
             HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -386,7 +386,7 @@
                    Style="{StaticResource Caption}" Margin="0,5,0,0" TextWrapping="Wrap" />
 
         <!-- ══ 基础 ══ 必填常用项常显：名称、地址、账号密码、该类型的目录。
-             归属把握：不藏住该类型跑起来所必需的项（item 274 分组）。 -->
+             归属把握：不藏住该类型跑起来所必需的项。 -->
         <TextBlock Text="名称" Style="{StaticResource FieldLabel}" />
         <!-- 留空就用服务器自己的名字（Emby / Jellyfin 从 /System/Info/Public 读）；
              别预填「飞牛影视」，否则切换类型时会被当成用户取的名字锁住。 -->

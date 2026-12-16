@@ -170,7 +170,7 @@ class TvPlaybackActivity : ComponentActivity() {
 
             KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (ui.drawerOpen || ui.trackPanel != null) return false
-                // 控制条里再按一次 ↓：开选集抽屉（B2-b）；没有选集就不开，别弹空壳。
+                // 控制条里再按一次 ↓：开选集抽屉；没有选集就不开，别弹空壳。
                 // 第一下 ↓ 的 requestFocus 是异步的：连按两下时第二下可能还落在
                 // 「焦点请求中」，把 focusBarRequested 也当「已在条内」，
                 // 不然快速双击永远只算第一下、抽屉永远不开。
@@ -273,7 +273,7 @@ private fun TvPlaybackRoute(
     val repo = remember {
         (DvRepoHolder.repo ?: DvRepository(context).also { DvRepoHolder.repo = it })
     }
-    // 换集（B2-b）：当前条目 id 一变就重跑 load；ReadyPlayback 的会话随新 url
+    // 换集：当前条目 id 一变就重跑 load；ReadyPlayback 的会话随新 url
     // 重建，旧会话在 DisposableEffect 里 close 掉。
     var currentItemId by remember(itemId) { mutableStateOf(itemId) }
     // 换集重跑时先把值清成 null：produceState 的 state 无键，旧值会保留到
@@ -395,7 +395,7 @@ private fun ReadyPlayback(
         onDispose { activityWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
 
-    // ---- 选集抽屉（B2-b）----
+    // ---- 选集抽屉 ----
     // 季胶囊：标题空回退「第 N 季」。
     val seasons = remember(load.seasons) {
         load.seasons.mapIndexed { index, season ->
@@ -433,7 +433,7 @@ private fun ReadyPlayback(
         mapEpisodes(seasonEpisodes, load.itemId, load.records)
     }
 
-    // 实际输出规格（B2-c / §5）：内核来自路由结果，分辨率 / 帧率 / 动态范围来自
+    // 实际输出规格：内核来自路由结果，分辨率 / 帧率 / 动态范围来自
     // 服务端详情；实际解码编码在 state.videoCodec 里，屏幕层合并展示。
     val spec = remember(load) {
         val v = load.info?.video
@@ -578,7 +578,7 @@ private suspend fun load(repo: DvRepository, context: Context, itemId: String): 
         if (engineId != routedEngine) {
             Log.i(TAG, "DV P$dvForRoute：TV 路由改 Media3（原 $routedEngine）")
         }
-        // 降级原因（B2-c / §5）：DV P5 改路由 Media3 时播放页写清，别让用户猜。
+        // 降级原因：DV P5 改路由 Media3 时播放页写清，别让用户猜。
         val kernelNote = if (engineId == EngineId.MEDIA3 && routedEngine == EngineId.MPV) {
             "DV P$dvForRoute → 只播 BL"
         } else {
@@ -594,7 +594,7 @@ private suspend fun load(repo: DvRepository, context: Context, itemId: String): 
         val nearEnd = durationMs > 0 && saved >= durationMs - 5_000
         val startMs = saved.takeIf { it >= 5_000L && !nearEnd } ?: 0L
 
-        // 选集（B2-b）：和起播同一次 load 里拿，失败不挡播放（抽屉只是没得选）。
+        // 选集：和起播同一次 load 里拿，失败不挡播放（抽屉只是没得选）。
         // 门控日志：抽屉开不开全看这两个 size，静默吞失败会查无对证。
         val episodeBox = runCatchingNoCancellation { loadEpisodes(repo, detail) }
             .onFailure { Log.w(TAG, "loadEpisodes 异常：${it.message}") }

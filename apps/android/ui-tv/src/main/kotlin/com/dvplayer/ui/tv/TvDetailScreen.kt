@@ -278,7 +278,7 @@ fun TvDetailScreen(
                                     scope.launch {
                                         runCatchingNoCancellation { repo.setWatched(d.id, next) }
                                             .onSuccess {
-                                                // 标记已看后源卡口径要跟上（item 409）：core 的
+                                                // 标记已看后源卡口径要跟上：core 的
                                                 // item_sources 按 is_watched 兜底成看完，但本页
                                                 // sources 是进页时的快照，不重取源卡会停在旧
                                                 // 进度，和动作行按钮打架。失败就留旧列表。

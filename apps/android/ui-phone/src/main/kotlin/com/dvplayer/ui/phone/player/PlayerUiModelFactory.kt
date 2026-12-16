@@ -196,7 +196,7 @@ object PlayerUiModelFactory {
                 PlayerTrack(
                     title = labels[index],
                     // 工厂路径跑在内核轨到达之前，没有内核来源：编码 / profile /
-                    // 声道 / 布局都取服务器表（item 251 口径与内核轨路径一致，
+                    // 声道 / 布局都取服务器表（口径与内核轨路径一致，
                     // 见 TrackLabels.audioDetail）。
                     detail = TrackLabels.audioDetail(
                         serverCodec = track.codec,
@@ -219,7 +219,7 @@ object PlayerUiModelFactory {
             PlayerTrack(
                 title = labels[index],
                 // 没有服务器表（本地源等）：编码 / profile / 声道取播放源的探测流。
-                // 起播后内核轨路径在同样没有服务器表时会退内核 codec（item 251），
+                // 起播后内核轨路径在同样没有服务器表时会退内核 codec，
                 // 两边都是「服务器侧来源优先、没有才退」的同一口径。
                 detail = TrackLabels.audioDetail(
                     serverCodec = track.codec,
@@ -273,11 +273,11 @@ object PlayerUiModelFactory {
     }
 
     /**
-     * 字幕选项的第二行说明（item 224）：格式 / 编码 · 图形 · 外挂。
+     * 字幕选项的第二行说明：格式 / 编码 · 图形 · 外挂。
      *
      * 与 [com.dvplayer.data.TrackLabels.audioDetail] 同一约定：没有字段就返回空串，
      * 面板不画第二行。语言已在轨名里（`中文 · 简体`），这里不再重复。
-     * 编码来源服务器表优先（与音轨 item 251 口径一致）：format / codec 先取服务器
+     * 编码来源服务器表优先（与音轨口径一致）：format / codec 先取服务器
      * 表的规整值，本地源没有服务器表才退内核的 ffmpeg 名。
      */
     private fun subtitleDetail(format: String?, codec: String?, bitmap: Boolean, external: Boolean): String =

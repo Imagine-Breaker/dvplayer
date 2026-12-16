@@ -208,7 +208,7 @@ private struct Target {
 
     /// 凭据只能拼进 URL 走 argv，挂载期间对本机其他用户经 `ps` 短暂可见——
     /// 调查过环境变量 / stdin / 配置文件 / keychain 等替代通道，两个工具都
-    /// 不提供，接受现状（item 132，2026-12）：
+    /// 不提供，接受现状：
     ///
     /// - `mount_smbfs`（macOS 版）：凭据只有 URL 或交互提示两种来路。没有
     ///   `-A authfile`（FreeBSD 独有，实测 illegal option）；nsmb.conf 的

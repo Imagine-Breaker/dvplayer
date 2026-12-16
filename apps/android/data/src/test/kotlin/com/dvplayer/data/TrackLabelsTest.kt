@@ -102,7 +102,7 @@ class TrackLabelsTest {
 
     @Test
     fun `声道数转习惯叫法`() {
-        // 音轨选项第二行说明（item 224）：播放页两条映射路径共用这份格式。
+        // 音轨选项第二行说明：播放页两条映射路径共用这份格式。
         assertEquals("5.1", TrackLabels.channelsLabel(6))
         assertEquals("7.1", TrackLabels.channelsLabel(8))
         assertEquals("2.0", TrackLabels.channelsLabel(2))
@@ -115,7 +115,7 @@ class TrackLabelsTest {
 
     @Test
     fun `音轨编码来源服务器表优先内核兜底`() {
-        // item 251（对齐桌面端）：服务器轨道表的规整名优先；服务器表缺失才退
+        // 对齐桌面端：服务器轨道表的规整名优先；服务器表缺失才退
         // 内核的 ffmpeg 名。旧口径（内核优先）会让起播前后同一条音轨翻名。
         assertEquals("DTS-HD MA", TrackLabels.audioCodec("DTS-HD MA", "dts"))
         // 服务器表 codec 空串视同缺失，退内核。

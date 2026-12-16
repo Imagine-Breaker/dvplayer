@@ -243,7 +243,7 @@ impl Quark {
             HttpHeader {
                 // 直链随行的 Cookie 头要交给播放器使用，解包为明文 String
                 // （与 export_cookie 同理，属产品需求、不在清零范围）；
-                // 函数内的快照副本（评审 #13 的 cookie_snapshot 包装）
+                // 函数内的快照副本（cookie_snapshot 的 Zeroizing 包装）
                 // 在作用域结束时清零。
                 name: "Cookie".to_owned(),
                 value: snapshot.to_string(),
@@ -877,7 +877,7 @@ mod tests {
     #[test]
     fn http_429_exhausts_attempts_and_returns_rate_limited() {
         // 连续 429 直到 max_attempts：返回 RATE_LIMITED 且保留 HTTP 429 的
-        // api_code（评审 #8：原实现丢 api_code），重试次数正好用满。
+        // api_code（此前实现会丢 api_code），重试次数正好用满。
         let server = MockServer::start(vec![
             Reply::text(429, "slow down"),
             Reply::text(429, "slow down"),

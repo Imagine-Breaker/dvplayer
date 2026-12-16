@@ -108,7 +108,7 @@ class PlayerUiModelFactoryTest {
         assertEquals("正在播放", titleOf(""))
     }
 
-    // —— 选项第二行说明（item 224）——
+    // —— 选项第二行说明 ——
 
     private fun modelOf(info: MediaInfo?, streams: PlaySource = play("片名")) =
         PlayerUiModelFactory.from(
@@ -136,7 +136,7 @@ class PlayerUiModelFactoryTest {
 
     @Test
     fun `音轨编码照用服务器表规整名`() {
-        // item 251（对齐桌面端）：工厂路径的编码始终取服务器表（规整名如
+        // 对齐桌面端：工厂路径的编码始终取服务器表（规整名如
         // 「DTS-HD MA」，不编内核名）；起播后内核轨路径在
         // TrackLabels.audioDetail 里同样服务器表优先、内核 ffmpeg 名兜底，
         // 同一条音轨起播前后的 detail 才一致。

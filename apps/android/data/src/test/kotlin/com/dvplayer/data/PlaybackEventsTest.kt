@@ -8,7 +8,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 「播放结束了」事件的条目 id 透传（item 177）。
+ * 「播放结束了」事件的条目 id 透传。
  *
  * 详情页靠 revision 唤醒重取、靠 [PlaybackEvents.lastPlayedItemId] 把选中集
  * 切到「刚播的那集」——续播集挑选会跳过已看完（≥99.5%）的集，只按它挑会让

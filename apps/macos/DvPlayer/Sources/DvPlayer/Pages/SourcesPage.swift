@@ -36,7 +36,7 @@ struct SourcesPage: View {
     @State private var collage = LibraryCollageOptions()
     /// STRM 库：是否允许手动刮削时联网请求 TMDB。
     @State private var onlineScrape = false
-    /// 「高级选项」分组是否展开（item 274）：默认折叠；编辑已有源时若代理 / 备用线路 /
+    /// 「高级选项」分组是否展开：默认折叠；编辑已有源时若代理 / 备用线路 /
     /// 别名 / 联网刮削 / 海报墙已有值，beginEdit 会自动展开，不藏起已填的数据。
     @State private var advancedExpanded = false
     @State private var saving = false
@@ -734,7 +734,7 @@ struct SourcesPage: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             // ══ 基础 ══ 必填常用项常显：名称、地址、账号密码、该类型成立所必需的目录。
-            // 可选项（备用线路 / 联网刮削 / 代理 / 海报墙）收进下面的「高级选项」（item 274）。
+            // 可选项（备用线路 / 联网刮削 / 代理 / 海报墙）收进下面的「高级选项」。
             VStack(alignment: .leading, spacing: 6) {
 
                 FieldLabel(text: "名称")
@@ -773,7 +773,7 @@ struct SourcesPage: View {
                                 .buttonStyle(SecondaryButtonStyle())
                         }
                         // 联网刮削是可选项，挪进「高级选项」；目录本身是这个类型必需的
-                        // 「地址」，整段留在基础常显（item 274 分组）。
+                        // 「地址」，整段留在基础常显（高级选项分组）。
                     }
                 } else {
                     HStack(spacing: 10) {
@@ -854,7 +854,7 @@ struct SourcesPage: View {
 
             // ══ 高级选项 ══ 默认折叠，可选项收进来：备用线路、联网刮削、代理、海报墙。
             // 上面的必填常用项不受影响；编辑已有源时这些项只要已有值，beginEdit 会自动
-            // 展开，不把已填的数据藏起来（item 274）。
+            // 展开，不把已填的数据藏起来。
             Button {
                 withAnimation(.easeOut(duration: 0.16)) { advancedExpanded.toggle() }
             } label: {
@@ -1015,9 +1015,9 @@ struct SourcesPage: View {
     }
 
     /// 表单弹层：新增时从类型弹框翻转进来，编辑直接出现。
-    /// 不垫压暗层（Owner item 189：和选类型弹框一样，表单后面不要遮罩）；
+    /// 不垫压暗层（和选类型弹框一样，表单后面不要遮罩）；
     /// 透明层只负责接住卡片外的点击收起表单，行为不变。
-    /// 垂直方向：内容不足一屏时上下留白相等（居中），超过一屏时照常滚动不裁切（item 274）。
+    /// 垂直方向：内容不足一屏时上下留白相等（居中），超过一屏时照常滚动不裁切。
     /// 弹层容器挂在 PageScroll 的 .overlay 上：顶边让出顶栏（Theme.topBarHeight，
     /// 实测 52）、底边贴窗口底。表单比视口短时两个 Spacer 在容器里居中 → 相对窗口
     /// 上下留白差整一条顶栏高。表单没填满视口时把 ScrollView 上移半条顶栏高，居中
@@ -1043,7 +1043,7 @@ struct SourcesPage: View {
 
             // 居中放在 ScrollView 内容里：内层 VStack minHeight 顶到封顶高度 820，
             // 内容不足一屏时两个 Spacer 均分空余（上下留白相等），超过一屏时
-            // VStack 被内容撑开、正常滚动不裁切（item 274，和 Windows 侧
+            // VStack 被内容撑开、正常滚动不裁切（和 Windows 侧
             // MinHeight=ViewportHeight 同一思路）。maxWidth 锁住宽度提案：
             // 内层 VStack 不填宽的话长表单会塌成固有宽度。
             // 量表单卡高度：决定 formCenteringShift 是否回补顶栏半高。
@@ -1181,7 +1181,7 @@ struct SourcesPage: View {
         spareLines = []
         mainLineName = ""
         collage = LibraryCollageOptions()
-        // 新增路径：高级选项默认折叠（item 274）。
+        // 新增路径：高级选项默认折叠。
         advancedExpanded = false
     }
 
@@ -1245,7 +1245,7 @@ struct SourcesPage: View {
         onlineScrape = config.onlineScrape ?? false
         collage = state.settings.libraryCollages[config.id] ?? LibraryCollageOptions()
         // 高级选项默认折叠；但这个源在代理 / 备用线路 / 别名 / 联网刮削 / 海报墙上已有值时
-        // 自动展开，编辑不把已填的数据藏起来（item 274）。
+        // 自动展开，编辑不把已填的数据藏起来。
         advancedExpanded = !proxy.trimmingCharacters(in: .whitespaces).isEmpty
             || !spareLines.isEmpty || !mainLineName.isEmpty
             || onlineScrape || collage.enabled

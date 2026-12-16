@@ -1420,7 +1420,7 @@ fn remote_clock_ahead_is_only_a_warning() {
     assert_eq!(source_names(outcome.package.as_ref().unwrap()), vec!["A"]);
 }
 
-// —— push 覆盖与 value 分区（PR 评审修复回归） ——
+// —— push 覆盖与 value 分区（修复回归） ——
 
 #[test]
 fn push_overwrite_does_not_resurrect_on_other_devices() {
@@ -1500,7 +1500,7 @@ fn value_both_changed_with_equal_rev_reports_one_conflict() {
     let dir_a = tempfile::tempdir().unwrap();
     let dir_b = tempfile::tempdir().unwrap();
     // 固定未来时钟：next_rev 始终走计数器递增路径，rev 可精确构造。
-    // 两台设备用同一个设备 id，模拟评审指出的 id 碰撞——这是 rev 并列的唯一途径。
+    // 两台设备用同一个设备 id，模拟 id 碰撞——这是 rev 并列的唯一途径。
     let clock = Rev::new(state::now_ms() + 3_600_000, 0, "aaaaaaaa");
 
     let mut engine_a = Engine::open(dir_a.path()).unwrap();

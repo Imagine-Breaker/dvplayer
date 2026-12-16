@@ -217,7 +217,7 @@ data class MediaItem(
     val progress: Double = 0.0,
     val isFavorite: Boolean = false,
     /**
-     * 已看：服务端源透传列表的 `is_watched`，本地库由进度推导（core T1）。
+     * 已看：服务端源透传列表的 `is_watched`，本地库由进度推导。
      * 没看过 / 源不支持时核心省略该键，默认 null——UI 只认 `true`。
      */
     val isWatched: Boolean? = null,
@@ -426,7 +426,7 @@ data class Person(
 @Serializable
 data class MediaInfo(
     val path: String? = null,
-    /** 文件大小（字节）：服务器流信息或本地 stat；缓存预算的码率估算用（item 164）。 */
+    /** 文件大小（字节）：服务器流信息或本地 stat；缓存预算的码率估算用。 */
     val sizeBytes: Long? = null,
     val video: VideoInfo? = null,
     val audios: List<AudioInfo> = emptyList(),

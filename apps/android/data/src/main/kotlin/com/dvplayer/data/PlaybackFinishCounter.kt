@@ -3,7 +3,7 @@ package com.dvplayer.data
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 「播放完成」翻转计数器（T5 回归补充：播放看完后首页行角标自动刷新）。
+ * 「播放完成」翻转计数器（播放看完后首页行角标自动刷新）。
  *
  * 进度每 10 秒保存一次，越过 95% 之后每次保存都满足「看完」；不去重的话
  * `DvRepository.watchedRevision` 会被反复加一，首页每次返回都白白重拉
@@ -38,7 +38,7 @@ internal class PlaybackFinishCounter {
      * 计数状态只记得「本进程最近一次进度保存时的已看状态」。核心状态被不经过
      * 进度保存的手段改掉时——详情页「取消已看」（setWatched）、回归测试外部
      * 种子进度文件——陈旧状态会把下一次「未看完 → ≥95%」的翻转吃掉，首页
-     * 不重拉、角标陈旧（T6 真机回归观察 O1）。起播 / setWatched 成功后用它
+     * 不重拉、角标陈旧。起播 / setWatched 成功后用它
      * 把状态拨回核心真值：已看置「已看完」（再跨阈不再 bump），未看置
      * 「未看完」（跨阈正常 bump）。
      *

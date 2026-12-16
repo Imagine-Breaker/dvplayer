@@ -24,7 +24,7 @@ import java.net.URLEncoder
 /**
  * 取图偏好：卡片默认 [Auto]（宽度大才用横图 backdrop）；外部资料页背景取
  * 图按 poster → backdrop 显式兜底（[Poster] / [Backdrop]），与宽度无关——
- * 「只有 backdrop 无 poster」的条目在 64px 取色调用上也能拿到图（评审 Low）。
+ * 「只有 backdrop 无 poster」的条目在 64px 取色调用上也能拿到图。
  */
 enum class DiscoverImagePrefer { Auto, Poster, Backdrop }
 

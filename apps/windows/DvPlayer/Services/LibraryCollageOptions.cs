@@ -140,8 +140,8 @@ internal static class LibraryCollagePolicy
     /// <summary>
     /// 带作用域的图片下载磁盘缓存键（PosterLoader 落盘文件名用它哈希）。
     /// <paramref name="headers"/> 刻意不参与键：鉴权头（飞牛 Authorization 等）
-    /// 随登录会话轮换，进键的话重启后拼贴海报在磁盘上全部 miss、整组重下
-    /// （条目 113 / FIX-REPORT §2.5 的用户可感代价）。headers 只影响鉴权、
+    /// 随登录会话轮换，进键的话重启后拼贴海报在磁盘上全部 miss、整组重下。
+    /// headers 只影响鉴权、
     /// 不改变同一 URL 的响应内容：鉴权失败是非 2xx，PosterLoader 在写盘前
     /// 就返回 null、不会缓存任何东西；200 但解不出图时解码失败分支会删掉
     /// 文件。所以同 scope + url + proxy 就是同一张图，跨登录会话可共享。

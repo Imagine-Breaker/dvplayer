@@ -47,7 +47,7 @@ struct PlayerEpisode: Identifiable, Hashable {
     /// 补号规则和详情页的 `makeRows` 一致，两边显示同一个号。
     /// 分页不稳（同集多版本排序键相同）时同一份条目可能跨页重复返回：按条目 Id
     /// 去重，重复条目直接丢弃、不再补成新集号——否则同一集会在播放列表里出现
-    /// 两次且号不同（item 260）。
+    /// 两次且号不同。
     static func list(from items: [MediaItem], season: Int?) -> [PlayerEpisode] {
         var numbered: [(item: MediaItem, number: Int)] = []
         var missing: [MediaItem] = []

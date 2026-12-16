@@ -998,7 +998,7 @@ actor DailyImageCache {
 }
 
 /// 每日推荐的竖版海报（2:3 裁切铺满）。
-/// v3 P4 曾删掉它改用 `AmbientArtwork` 的 16:9 居中版式，但竖海报在横卡里
+/// v3 曾删掉它改用 `AmbientArtwork` 的 16:9 居中版式，但竖海报在横卡里
 /// 两侧只剩糊图（用户 2026-12-01 报「图片铺不满」），恢复成裁切铺满。
 struct DailyPoster: View {
     @EnvironmentObject private var state: AppState

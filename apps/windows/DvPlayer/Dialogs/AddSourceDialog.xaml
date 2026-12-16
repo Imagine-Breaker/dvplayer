@@ -59,7 +59,7 @@
             CornerRadius="16">
       <Border.Effect>
         <!-- 投影调到与线路选择器 LinePopup 同级（0.35）：原来 0.55 纯黑太重，
-             在深色页面上压出一圈生硬黑边（item 274）。 -->
+             在深色页面上压出一圈生硬黑边。 -->
         <DropShadowEffect BlurRadius="26" ShadowDepth="0" Opacity="0.35" Color="#000000" />
       </Border.Effect>
 

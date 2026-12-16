@@ -689,7 +689,7 @@ private fun EpisodeCard(
  * 当前集（前面留一集，和横排卡片条同一约定），内部滚动。
  *
  * 每集的播放进度与「观看」页继续观看同源（核心 `records()`，见
- * [withEpisodeRecords]）：剧照底部一条细进度条；「已看」（口径 b：条目
+ * [withEpisodeRecords]）：剧照底部一条细进度条；「已看」（条目
  * 服务器标记或进度 ≥ 99.5%）在剧照右上角画 [WatchedBadge]，仅 records
  * 判定已看完（≥ 98%）且无角标时退化为灰字「已看完」。
  *
@@ -844,7 +844,7 @@ private fun EpisodeRecordRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.weight(1f))
-                // 角标（口径 b）优先；仅 records 判定已看完且无角标时退化为灰字。
+                // 角标优先；仅 records 判定已看完且无角标时退化为灰字。
                 if (record?.finished == true && !episode.watched) {
                     Text(
                         text = "已看完",

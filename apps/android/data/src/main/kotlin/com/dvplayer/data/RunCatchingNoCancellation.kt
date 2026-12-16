@@ -3,7 +3,7 @@ package com.dvplayer.data
 import kotlinx.coroutines.CancellationException
 
 /**
- * 不吞取消的 [runCatching]。契约（给评审和后人看）：
+ * 不吞取消的 [runCatching]。契约：
  *
  * - [CancellationException]（协程取消）**原样重抛**，不包进 [Result]：否则协程被取消时
  *   取消会被 runCatching 吞掉、当成一次「普通失败」，接着跑失败分支（写错误态 / 返回兜底值），

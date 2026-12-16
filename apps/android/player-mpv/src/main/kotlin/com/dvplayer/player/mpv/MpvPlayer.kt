@@ -77,7 +77,7 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
     @Volatile
     private var idlePolls = 0
 
-    // —— 缓存预算（item 164，见 setCacheBudget / maybeRefineCacheBudget）——
+    // —— 缓存预算（见 setCacheBudget / maybeRefineCacheBudget）——
 
     /** 「播放缓冲」MB 硬上限；0 = 没调过 setCacheBudget。 */
     @Volatile
@@ -355,7 +355,7 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
     }
 
     /**
-     * demuxer 缓存预算（item 164）。
+     * demuxer 缓存预算。
      *
      * 旧版只有一个「播放缓冲」MB：几百兆的小片会被一次性整文件拉进缓存。
      * 现在预算 = min(MB 硬上限, 估算码率 × 「缓存时长」分钟数)，由
@@ -753,7 +753,7 @@ class MpvPlayer(private val verbose: Boolean = false) : PlayerEngine {
                 listener?.onPlayerEvent(PlayerEvent.Tracks(tracks))
             }
             checkStartup(state, tracks)
-            // 缓存预算运行时精化（item 164）：起播后按 file-size / duration 的真实码率再算一次。
+            // 缓存预算运行时精化：起播后按 file-size / duration 的真实码率再算一次。
             maybeRefineCacheBudget()
             // 网络源的 DV profile 只有打开文件后才报得出来（本地文件起播前已探）。
             // 这段以前漏了调用：P5 的软解兜底和 DV 的 SDR 呈现对网络源都没生效。

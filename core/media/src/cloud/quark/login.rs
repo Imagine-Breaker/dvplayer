@@ -115,7 +115,7 @@ impl LoginSession {
 
 /// 核心侧登录会话状态；`Debug` 不打印 Cookie / token / ticket。
 ///
-/// 评审 #13：token / request_id / service_ticket 用 `Zeroizing` 包装
+/// token / request_id / service_ticket 用 `Zeroizing` 包装
 /// （与 sync 侧入参的 zeroize 惯例一致），Drop 时清零——此前只有 `Credential`
 /// 的值清零，这三个明文副本与 `cookie_snapshot` 的临时副本会残留。
 pub(crate) struct LoginState {
@@ -247,7 +247,7 @@ impl Quark {
         }
 
         // 回退：能列出根目录就说明 Cookie 仍然有效。
-        // 评审 #7：列出成功即视为已登录；凭据缺 `__uid`/`b-user-id` 等账号
+        // 列出成功即视为已登录；凭据缺 `__uid`/`b-user-id` 等账号
         // 字段时账号字段降级为空——列表接口刚刚成功，不能再报「账号接口与
         // 列表接口都不可用」。
         self.list_dir("0", 1, 1, super::QuarkSort::UpdatedAt, false, super::EntryFilter::All)?;
@@ -754,7 +754,7 @@ mod tests {
         let session = client.start_qr().unwrap();
         std::thread::sleep(Duration::from_millis(10));
         assert_eq!(client.poll_qr(&session.session).unwrap().status, QrStatus::Expired);
-        // 评审 #12 分诊记录：TTL 过期的会话在 poll 时即被主动删除
+        // TTL 过期的会话在 poll 时即被主动删除
         // （take_session_state 先移除、过期分支不回填），session_count
         // 直接钉住；后面的 exchange INVALID_ARGUMENT 是同一事实的间接证据。
         assert_eq!(client.session_count(), 0);
@@ -930,7 +930,7 @@ mod tests {
 
     #[test]
     fn check_login_fallback_accepts_cookie_without_account_fields() {
-        // 评审 #7：列出成功即视为已登录。合法 Cookie 缺 `__uid`/`b-user-id`
+        // 列出成功即视为已登录。合法 Cookie 缺 `__uid`/`b-user-id`
         // 时不得判校验失败，也不能在列表接口刚成功时报「账号接口与列表接口
         // 都不可用」；账号字段降级为空。
         let server = MockServer::start(vec![
@@ -1077,7 +1077,7 @@ mod tests {
     #[test]
     fn qr_session_debug_never_prints_token_or_session() {
         // QrSession 的 url 带扫码 token、session 能驱动 qr_poll / qr_cancel：
-        // Debug 不得输出（评审 #6，对齐 Credential / LoginState 的脱敏约定）。
+        // Debug 不得输出（对齐 Credential / LoginState 的脱敏约定）。
         let session = QrSession {
             session: "SESS-SECRET-1".to_owned(),
             url: "https://su.quark.cn/4_eMHBJ?token=TOKEN-SECRET-2".to_owned(),
@@ -1093,7 +1093,7 @@ mod tests {
 
     #[test]
     fn login_state_debug_never_prints_secrets() {
-        // 评审 #13：token / request_id / service_ticket 用 Zeroizing 包装、
+        // token / request_id / service_ticket 用 Zeroizing 包装、
         // cookie_snapshot 的临时副本同口径清零；Debug 契约保持不输出任何
         // 明文（对齐 Credential / QrSession 的脱敏约定）。
         let state = LoginState {

@@ -149,7 +149,7 @@ struct LibrariesPage: View {
     /// 详情关掉后 +1：让库网格重拉已加载页（进度 / 收藏会变），筛选和滚动不动。
     @State private var browseRefresh = 0
     /// 详情关掉后 +1（与 browseRefresh 同处）：重拉各库第一页、只替换首页行的
-    /// items，让首页行角标跟着标记 / 取消更新（技术方案 §4.4-4 / D7）；
+    /// items，让首页行角标跟着标记 / 取消更新；
     /// hero / 滚动位置 / 继续观看不动。
     @State private var sectionsRefresh = 0
     /// 截图巡检：`DVPLAYER_HERO_HOVER=1` 强制显示横幅左右箭头（平时只在悬停时出现）。
@@ -289,7 +289,7 @@ struct LibrariesPage: View {
             await load()
         }
         // 从详情页返回（sectionsRefresh 递增）：重拉各库第一页、只替换首页行的
-        // items，角标跟着标记 / 取消更新（技术方案 §4.4-4 / D7）。
+        // items，角标跟着标记 / 取消更新。
         // 首次出现（token 0）跳过——初次加载归上面的 load() 管。
         .task(id: sectionsRefresh) {
             guard sectionsRefresh > 0 else { return }
@@ -1198,7 +1198,7 @@ struct LibrariesPage: View {
                 Caption(text: "这个库里还没有条目。", size: 12.5)
             } else {
                 HorizontalRow(items: section.items, itemWidth: 176) { item in
-                    // 首页每库行开「已看」角标（技术方案 §4.4-2 / D6）。
+                    // 首页每库行开「已看」角标。
                     PosterCard(item: item, width: 160, showsWatchedBadge: true) {
                         open(item)
                     }
@@ -1352,7 +1352,7 @@ struct LibrariesPage: View {
     }
 
     /// 从详情页返回：重拉各库第一页，只替换首页行的 items（hero / 滚动位置 /
-    /// 继续观看不动；技术方案 §4.4-4 / D7）。取法与 load() 同款：addedQuery +
+    /// 继续观看不动）。取法与 load() 同款：addedQuery +
     /// 各库并发（核心列表闸门限 2 路）；单库失败保留该库旧数据。
     private func refreshSections() async {
         guard let core = state.core, !sections.isEmpty else { return }

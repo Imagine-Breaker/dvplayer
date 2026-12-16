@@ -97,7 +97,7 @@ class DvPlayerAndroidApplicationConventionPlugin : Plugin<Project> {
     }
 
     /**
-     * 打包前校验 native 库新旧（bug 211/213，飞牛每库计数与桌面端不一致）。
+     * 打包前校验 native 库新旧（飞牛每库计数与桌面端不一致）。
      *
      * jniLibs 不进仓库、gradle 也不编 Rust：改了 core/ 之后忘了重跑
      * scripts/android/build-native.sh，修复前的旧核心会被原样打进 APK，
@@ -156,7 +156,7 @@ class DvPlayerAndroidApplicationConventionPlugin : Plugin<Project> {
                 if (problems.isNotEmpty()) {
                     throw GradleException(
                         buildString {
-                            appendLine("native 库过旧或缺失，原样打包会出带旧核心的 APK（bug 211/213）：")
+                            appendLine("native 库过旧或缺失，原样打包会出带旧核心的 APK：")
                             problems.forEach { appendLine("  - $it") }
                             appendLine()
                             appendLine("处置：重跑 scripts/android/build-native.sh（改了 mpv 再跑 build-mpv.sh --stage）后重新打包。")

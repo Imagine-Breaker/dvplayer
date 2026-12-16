@@ -133,7 +133,7 @@ class EpisodeRecordsTest {
 
     @Test
     fun `挂记录不丢已看标记`() {
-        // 「已看」角标读 PlayerEpisode.watched（口径 b，调用方用 isItemWatched
+        // 「已看」角标读 PlayerEpisode.watched（调用方用 isItemWatched
         // 算好）；withEpisodeRecords 走 copy，挂记录时不能丢。
         val episodes = listOf(episode("src:e-1", current = true).copy(watched = true))
         val mapped = withEpisodeRecords(episodes, listOf(record("src:e-1", positionSeconds = 600)))

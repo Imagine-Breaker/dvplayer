@@ -17,7 +17,7 @@ use crate::cloud::{json_scalar, json_str, now_secs, CloudError, CloudErrorKind, 
 
 const AUTH_COOKIES: [&str; 3] = ["__pus", "__puus", "ctoken"];
 
-/// 单个 Cookie 键或值的字节长度上限（评审 #11：此前键值长度无界）。
+/// 单个 Cookie 键或值的字节长度上限（此前键值长度无界）。
 ///
 /// 口径：Cookie 键值最终以 HTTP 头发出，取仓内 iptv 自定义头值同款
 /// 4096 字节上限（`iptv/mod.rs` 的 `custom_headers`），也与 RFC 6265
@@ -161,7 +161,7 @@ impl Credential {
                 .retain(|(key, _)| !key.eq_ignore_ascii_case(name));
             return self.fields.len() != before;
         }
-        // 评审 #11：响应轮换来的键值同样受长度上限约束；超限跳过。
+        // 响应轮换来的键值同样受长度上限约束；超限跳过。
         if !field_within_limit(name, &value) {
             return false;
         }
@@ -689,7 +689,7 @@ mod tests {
 
     #[test]
     fn oversized_cookie_fields_are_skipped() {
-        // 评审 #11：键值长度上限。超限条目按非法键的既有口径跳过；
+        // 键值长度上限。超限条目按非法键的既有口径跳过；
         // 全部超限时由 Credential::parse 的既有校验失败兜底，不新造错误类型。
         let oversized = "x".repeat(MAX_COOKIE_FIELD_BYTES + 1);
         let fields = parse_cookie_string(&format!("__puus={oversized}; ctoken=two"));
@@ -711,7 +711,7 @@ mod tests {
 
     #[test]
     fn oversized_set_cookie_merge_is_skipped() {
-        // 评审 #11：响应 Set-Cookie 合并同口径受限；超限条目跳过
+        // 响应 Set-Cookie 合并同口径受限；超限条目跳过
         // （返回无变化），既有字段不被覆盖。
         let oversized = "x".repeat(MAX_COOKIE_FIELD_BYTES + 1);
         let mut credential = Credential::parse("__puus=old; __pus=keep").unwrap();
