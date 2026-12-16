@@ -51,7 +51,7 @@ jobs:
   # 不打包。装 Rust 核心 dll 也不是必须的（DvPlayer.csproj 只警告缺失），
   # 所以这一段几分钟内就能出结果。
   shell-check:
-    name: WPF 编译 + CollageTests
+    name: WPF 编译 + 纯逻辑测试
     if: github.event_name == 'pull_request'
     runs-on: windows-2025
     timeout-minutes: 30
@@ -86,12 +86,19 @@ jobs:
           dotnet build apps\windows\DvPlayer.Windows\DvPlayer.Windows.csproj -c Release
           if ($LASTEXITCODE -ne 0) { throw 'DvPlayer.Windows 编译失败' }
 
-      - name: 跑 CollageTests
+      - name: 跑全部纯逻辑测试
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          dotnet run --project apps\windows\DvPlayer.CollageTests -c Release
-          if ($LASTEXITCODE -ne 0) { throw 'CollageTests 失败' }
+          # 四个 xUnit 工程以前只有 CollageTests 进 CI，另外三个只在本机手动跑。
+          # 全部跑完再汇总失败，别让第一个挂掉掩盖后面的问题。
+          $failed = @()
+          foreach ($p in @('DvPlayer.CollageTests','DvPlayer.EpisodeMergeTests','DvPlayer.HomeLibraryTests','DvPlayer.TrackTests')) {
+            Write-Host "=== $p ==="
+            dotnet run --project "apps\windows\$p" -c Release
+            if ($LASTEXITCODE -ne 0) { $failed += $p }
+          }
+          if ($failed.Count -gt 0) { throw "测试失败: $($failed -join ', ')" }
 
   build:
     name: Windows x64

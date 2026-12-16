@@ -296,6 +296,28 @@ jobs:
             ./apps/macos/packaging/build-release.sh
           fi
 
+      - name: 跑 Swift 单测
+        # DvCoreTests / DvPlayerTests 以前只在本地跑，CI 只编译不测试。
+        # 必须排在打包之后：mpv_bridge.h 里的 prefix 绝对路径由 build.sh 在
+        # 打包时改写，直接 swift test 会报 'mpv/client.h' file not found。
+        run: |
+          set -euo pipefail
+          cd apps/macos/DvPlayer
+          swift test
+
+      - name: 播放链路回归（无显示器）
+        run: |
+          set -euo pipefail
+          # 用合成样片断言元数据识别（primaries / transfer）。
+          # 生成样片需要带 libx265 的 ffmpeg；runner 没装就跳过并提示，
+          # 不让「工具缺失」伪装成「播放回归失败」。
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx265; then
+            echo "::notice::缺少带 libx265 的 ffmpeg，跳过播放链路回归"
+            exit 0
+          fi
+          ./tests/playback/gen-samples.sh
+          ./tests/playback/check-playback.sh
+
       - name: 检查产物架构
         run: |
           set -euo pipefail

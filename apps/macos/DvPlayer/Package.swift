@@ -54,7 +54,14 @@ let package = Package(
         .testTarget(
             name: "DvPlayerTests",
             dependencies: ["DvPlayer"],
-            path: "Tests/DvPlayerTests"
+            path: "Tests/DvPlayerTests",
+            // 测试包会加载 prefix 里的 libmpv，而 libmpv 又通过 @rpath 找
+            // lcms2 / fontconfig 等依赖。app 的 rpath 指向 Frameworks，
+            // 测试进程没有那层目录，必须显式指到 prefix/lib，
+            // 否则 swift test 在 dlopen 阶段就崩（DYLD_LIBRARY_PATH 会被 SIP 剥掉）。
+            linkerSettings: [
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "\(repo)/prefix/lib"]),
+            ]
         ),
     ],
     swiftLanguageModes: [.v5]
