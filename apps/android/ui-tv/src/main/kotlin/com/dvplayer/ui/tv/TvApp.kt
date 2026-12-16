@@ -66,17 +66,17 @@ import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.R
 
-/** 侧边抽屉的导航项，镜像手机端五个页签（docs/M2-ANDROID.md §10）。 */
-private val TvTabs = listOf("首页", "观看", "发现", "搜索", "设置")
+/** 侧边抽屉的导航项，镜像手机端六个页签（docs/M2-ANDROID.md §10）：直播紧随首页，与手机同 index 语义。 */
+private val TvTabs = listOf("首页", "直播", "观看", "发现", "搜索", "设置")
 
 /** 抽屉 / 路由用的设置页页签下标（与 [TvTabs] 对齐）。 */
-private const val TvTabSettings = 4
+private const val TvTabSettings = 5
 
 /** 左右安全边：真机看 48dp 偏宽，收到 32dp（仍留 overscan 余量）。 */
 internal val TvSafeEdge = 32.dp
 
 /**
- * TV 端入口：侧边导航抽屉 + 五个页面（导航改遥控器菜单键弹出抽屉，无常驻顶栏）。
+ * TV 端入口：侧边导航抽屉 + 六个页面（导航改遥控器菜单键弹出抽屉，无常驻顶栏）。
  *
  * 顶栏（含 logo / 页签 / 源入口）撤掉：导航改为按遥控器的菜单键从侧边弹出
  * 抽屉；遥控器设置键进应用内设置页（路由口径见 [tvNavKeyFor]）。首页左上角
@@ -201,9 +201,10 @@ internal fun TvRoot(
                     .padding(horizontal = TvSafeEdge, vertical = TvSafeEdge),
             ) {
                 when (tab) {
-                    1 -> TvWatchScreen(sourcePrefs, onPlayItem, onOpenDetail)
-                    2 -> TvDiscoverScreen(discoverPrefs, discoverStore, onOpenDetail)
-                    3 -> TvSearchScreen(searchPrefs, onOpenDetail)
+                    1 -> TvLiveScreen()
+                    2 -> TvWatchScreen(sourcePrefs, onPlayItem, onOpenDetail)
+                    3 -> TvDiscoverScreen(discoverPrefs, discoverStore, onOpenDetail)
+                    4 -> TvSearchScreen(searchPrefs, onOpenDetail)
                     else -> TvSettingsScreen(
                         repo = repo,
                         playback = playback,
@@ -246,7 +247,7 @@ internal fun TvRoot(
                 onClick = openSettingsPage,
             )
         }
-        // 侧边导航抽屉：菜单键弹出，含品牌标 + 五个页签 + 源管理入口。
+        // 侧边导航抽屉：菜单键弹出，含品牌标 + 六个页签 + 源管理入口。
         TvNavDrawer(
             open = drawerOpen,
             selected = tab,
@@ -318,7 +319,7 @@ private fun TvHomeSourceChip(
 }
 
 /**
- * 侧边导航抽屉：菜单键弹出。品牌标 + 五个页签 + 源管理；选中态玻璃填充，
+ * 侧边导航抽屉：菜单键弹出。品牌标 + 六个页签 + 源管理；选中态玻璃填充，
  * 焦点态 2dp 主色环。抽屉打开时焦点落第一项，BACK / 点蒙层收起。
  */
 @Composable
