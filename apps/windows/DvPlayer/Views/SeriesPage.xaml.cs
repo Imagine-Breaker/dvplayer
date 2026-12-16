@@ -261,6 +261,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
             RatingText.Foreground = White(0xFF);
             MetaText.Foreground = White(0xE6);
             OverviewText.Foreground = White(0xEB);
+            GenreText.Foreground = White(0xF2);
         }
         else
         {
@@ -275,6 +276,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
             RatingText.SetResourceReference(TextBlock.ForegroundProperty, "AccentInkBrush");
             MetaText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
             OverviewText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            GenreText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
         }
 
         BuildTags();
@@ -1722,7 +1724,8 @@ public partial class SeriesPage : Page, ITopBarScrollAware
     /// <summary>
     /// genre 行：点分隔、TMDB 英文名映射中文（和库页风格 chips 共用
     /// <see cref="LibrariesPage.GenreLabel"/>）；源没给 genres 时整行收起，
-    /// 不留空行 / 占位。前景色跟技术徽标同一套（图上白字 / 页底弱化色）。
+    /// 不留空行 / 占位。前景色不在这里管：由 SetHeroInk 按有无背景图统一
+    /// 上墨（图上白字 / 页底弱化色），技术徽标同一套。
     /// </summary>
     private void UpdateGenreLine()
     {
@@ -1731,14 +1734,6 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         {
             GenreText.Text = string.Join(" · ", genres.Select(LibrariesPage.GenreLabel));
             GenreText.Visibility = Visibility.Visible;
-            if (_heroOnImage)
-            {
-                GenreText.Foreground = White(0xF2);
-            }
-            else
-            {
-                GenreText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-            }
         }
         else
         {
@@ -1973,7 +1968,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         Trace.Write($"version select id={row.ItemId} source={row.SourceId} label={row.Label}");
     }
 
-    /// <summary>版本按钮 / 当前版本提示：只有一个可用资源时不制造空菜单。</summary>
+    /// <summary>版本按钮显隐 / 使能：只有一个可用资源时不制造空菜单。</summary>
     private void UpdateVersionUi()
     {
         var rows = _versionTargetId is { Length: > 0 } target && target == VersionTargetId
@@ -1982,21 +1977,6 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         var available = rows.Count(row => row.Available);
         VersionButton.Visibility = available > 1 ? Visibility.Visible : Visibility.Collapsed;
         VersionButton.IsEnabled = available > 1;
-
-        var playId = PlayItemId;
-        var chosen = playId is null ? null : rows.FirstOrDefault(row => row.ItemId == playId);
-        if (chosen is null)
-        {
-            VersionStatusText.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        var label = string.IsNullOrWhiteSpace(chosen.Label) ? chosen.Resolution : chosen.Label;
-        VersionStatusText.Text = string.IsNullOrWhiteSpace(label)
-            ? $"当前：{chosen.SourceName}"
-            : $"当前：{chosen.SourceName} · {label}";
-        VersionStatusText.Visibility = Visibility.Visible;
-        VersionButton.ToolTip = VersionStatusText.Text;
     }
 
     private void OnVersionClick(object sender, RoutedEventArgs e)

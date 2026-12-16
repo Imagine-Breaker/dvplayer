@@ -137,8 +137,6 @@
                              Margin="8,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
               </Button>
-              <TextBlock x:Name="VersionStatusText" Style="{StaticResource Caption}" Margin="10,0,0,0"
-                         VerticalAlignment="Center" Visibility="Collapsed" />
               <Button x:Name="FavoriteButton" Style="{StaticResource HeroActionButton}"
                       Click="OnFavoriteClick">
                 <StackPanel Orientation="Horizontal">
