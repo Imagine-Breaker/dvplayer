@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
 import com.dvplayer.design.DvGlyph
@@ -25,7 +26,9 @@ import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.data.DiscoverPrefs
 import com.dvplayer.data.discover.DiscoverApi
+import com.dvplayer.ui.phone.ui.SecretRevealToggle
 import com.dvplayer.ui.phone.ui.SoftButton
+import com.dvplayer.ui.phone.ui.rememberSecretReveal
 import kotlinx.coroutines.launch
 
 /** 发现页的外部服务设置：TMDB Key / 代理、MoviePilot 地址 / Token。 */
@@ -42,13 +45,13 @@ fun DiscoverSettingsCard(prefs: DiscoverPrefs) {
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
         Text("发现页的数据源", style = DvType.CardTitle, color = p.text)
         Text(
-            "TMDB Key 留空就只显示豆瓣；代理只给 TMDB 用。",
+            "TMDB Key 未填写就只显示豆瓣；代理只给 TMDB 用。",
             style = DvType.Micro,
             color = p.faint,
             modifier = Modifier.padding(top = 3.dp),
         )
 
-        SettingsField("TMDB API Key（v3）", key) { key = it }
+        SettingsField("TMDB API Key（v3）", key, isSecret = true) { key = it }
         SettingsField("TMDB 代理（可留空）", proxy) { proxy = it }
         SettingsField("MoviePilot 地址", url) { url = it }
         SettingsField("MoviePilot API Token", token, isSecret = true) { token = it }
@@ -87,6 +90,8 @@ fun DiscoverSettingsCard(prefs: DiscoverPrefs) {
  * Material3 默认正文是 16sp，放在设置卡片里会明显比旁边的文字大一号。
  *
  * 设置页里所有输入框（发现、同步）共用这一份，别再各自套 Material 的。
+ * [isSecret] 为 true 时按密文回显并带眼睛切换：默认脱敏，点眼睛在脱敏 / 明文
+ * 间切换显示，值本身不变（见 [com.dvplayer.ui.phone.ui.SecretRevealToggle]）。
  */
 @Composable
 internal fun SettingsField(
@@ -96,16 +101,28 @@ internal fun SettingsField(
     onChange: (String) -> Unit,
 ) {
     val p = DvTheme.palette
+    val (revealed, toggleReveal) = rememberSecretReveal()
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         singleLine = true,
         label = { Text(label, style = DvType.Micro, color = p.faint) },
         textStyle = DvType.Caption.copy(color = p.text),
-        visualTransformation = if (isSecret) {
+        visualTransformation = if (isSecret && !revealed) {
             PasswordVisualTransformation()
         } else {
-            androidx.compose.ui.text.input.VisualTransformation.None
+            VisualTransformation.None
+        },
+        trailingIcon = if (isSecret) {
+            {
+                SecretRevealToggle(
+                    revealed = revealed,
+                    onToggle = toggleReveal,
+                    tint = p.faint,
+                )
+            }
+        } else {
+            null
         },
         shape = androidx.compose.foundation.shape.RoundedCornerShape(9.dp),
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),

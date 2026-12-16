@@ -79,6 +79,8 @@ import com.dvplayer.data.LibraryCollageStyle
 import com.dvplayer.data.lockedSourceKind
 import com.dvplayer.ui.phone.data.SourceKindCatalog
 import com.dvplayer.ui.phone.ui.DvPill
+import com.dvplayer.ui.phone.ui.SecretRevealToggle
+import com.dvplayer.ui.phone.ui.rememberSecretReveal
 import com.dvplayer.ui.phone.screens.cloud.CloudLoginPanel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -93,8 +95,8 @@ import java.util.UUID
  * 收起动画走完才回调 [onDismiss] / [onConfirm]，所以关闭过程也是连贯的。
  *
  * [initial] 不为空就是编辑：名称、种类、地址、用户名预填，`id` / `dataDir` / `proxy`
- * 原样保留，密码留空表示不改（配置里那份不动）。留空不能等同于「把密码清掉」，
- * 否则改个名字就把密码弄丢了。
+ * 原样保留。密码以脱敏形态回显已存值（点眼睛可查明文），不动它即沿用原凭据；
+ * 保存时框内为空按「不修改」处理、沿用配置里那份，避免把密码误清掉。
  *
  * 密码还是走 [SourceConfig.password]（明文进 SharedPreferences）——这是现有契约，
  * 核心的 emby 适配器从配置里读。SMB / WebDAV 的凭据才走 Keystore 加密的
@@ -162,7 +164,9 @@ fun AddSourceSheet(
     // `paths`（和桌面一致：单目录只写 base，paths 留空）。
     var moreDirs by remember { mutableStateOf(initial?.paths?.drop(1).orEmpty()) }
     var userName by remember { mutableStateOf(initial?.username.orEmpty()) }
-    var pass by remember { mutableStateOf("") }
+    // 编辑时回显已存密码（框内脱敏、点眼睛可看明文）；新增时为空。保存语义见
+    // submit()：不动它 / 清空都沿用原密码，填了新值才覆盖。
+    var pass by remember { mutableStateOf(initial?.password.orEmpty()) }
     var proxy by remember { mutableStateOf(initial?.proxy.orEmpty()) }
     // 默认沿用旧行为：接受自签名证书（mpv 的 tls-verify=no）。只有 https 源才显示。
     var allowSelfSigned by remember { mutableStateOf(initial?.allowSelfSigned ?: true) }
@@ -331,7 +335,8 @@ fun AddSourceSheet(
                 // 单目录只写 base（paths 为空），多目录才把全部路径存下来。
                 paths = if (dirs.size > 1) dirs else emptyList(),
                 username = if (isCloud) "" else userName.trim(),
-                // 编辑时留空 = 沿用旧密码，而不是把密码清空。
+                // 密码框已脱敏回显原值：不动它保存即沿用原凭据；框内被清空也按
+                // 「不修改」处理（沿用旧密码），只有真正填了新值才覆盖。
                 password = if (isCloud) "" else if (editing && pass.isEmpty()) initial!!.password else pass,
                 dataDir = initial?.dataDir.orEmpty(),
                 proxy = proxy.trim(),
@@ -502,7 +507,7 @@ fun AddSourceSheet(
                         Text(
                             when {
                                 editing && isCloud -> "重新扫码可换账号；不改就沿用已保存的登录"
-                                editing -> "只改要改的，密码留空表示不修改"
+                                editing -> "只改要改的，密码不变则保持原样"
                                 // Plex 没有地址 / 密码可填：只有登录按钮。
                                 isPlex -> "登录 Plex 后自动带出服务器与线路"
                                 isCloud -> "扫码或粘贴 Cookie 登录网盘"
@@ -766,7 +771,7 @@ fun AddSourceSheet(
                                 "密码",
                                 pass,
                                 { pass = it },
-                                if (editing) "留空表示不修改" else "",
+                                if (editing) "不变则保持原样" else "",
                                 isSecret = true,
                             )
                         }
@@ -1367,6 +1372,10 @@ private fun plexServerLabel(server: PlexServer): String = buildString {
     if (server.lines.size > 1) append(" · ${server.lines.size} 条线路")
 }
 
+/**
+ * 「添加媒体源」表单的输入框。[isSecret] 为 true 时按密文回显并带眼睛切换：
+ * 默认脱敏，点眼睛在脱敏 / 明文间切换显示，值本身不变。
+ */
 @Composable
 private fun Field(
     label: String,
@@ -1376,6 +1385,7 @@ private fun Field(
     isSecret: Boolean = false,
 ) {
     val p = DvTheme.palette
+    val (revealed, toggleReveal) = rememberSecretReveal()
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
@@ -1383,7 +1393,22 @@ private fun Field(
         label = { Text(label, style = DvType.Micro, color = p.faint) },
         placeholder = { Text(placeholder, style = DvType.Caption, color = p.faint) },
         textStyle = DvType.Caption.copy(color = p.text),
-        visualTransformation = if (isSecret) PasswordVisualTransformation() else VisualTransformation.None,
+        visualTransformation = if (isSecret && !revealed) {
+            PasswordVisualTransformation()
+        } else {
+            VisualTransformation.None
+        },
+        trailingIcon = if (isSecret) {
+            {
+                SecretRevealToggle(
+                    revealed = revealed,
+                    onToggle = toggleReveal,
+                    tint = p.faint,
+                )
+            }
+        } else {
+            null
+        },
         shape = RoundedCornerShape(9.dp),
         modifier = Modifier.fillMaxWidth(),
     )

@@ -38,6 +38,12 @@ dependencies {
     // 渲染回归测试在 JVM 上真跑 android.graphics（见 src/test 的
     // LibraryCollageRenderTest），原 androidTest 版本已迁入。
     testImplementation(libs.robolectric)
+    // Compose UI 测试（createComposeRule / onNodeWithContentDescription / performClick），
+    // 跑在 Robolectric JVM 上，与 :ui-tv 同一套配置。
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    // 测试宿主 ComponentActivity 的 manifest（ui-test 官方要求 debugImplementation）。
+    debugImplementation(libs.compose.ui.test.manifest)
     androidTestImplementation(libs.junit)
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")

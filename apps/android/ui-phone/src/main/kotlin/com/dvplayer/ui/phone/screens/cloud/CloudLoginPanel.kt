@@ -34,7 +34,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.dvplayer.core.CloudAccount
 import com.dvplayer.core.CloudLogin
@@ -43,6 +43,9 @@ import com.dvplayer.core.CloudQr
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.clickableNoRipple
+import com.dvplayer.ui.phone.ui.FixedMaskVisualTransformation
+import com.dvplayer.ui.phone.ui.SecretRevealToggle
+import com.dvplayer.ui.phone.ui.rememberSecretReveal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.delay
@@ -82,6 +85,8 @@ fun CloudLoginPanel(
     var busy by remember(kind) { mutableStateOf(false) }
     var showCookie by remember(kind) { mutableStateOf(false) }
     var cookieText by remember(kind) { mutableStateOf("") }
+    // Cookie 是长凭据：默认固定遮罩，点眼睛切回明文核对；切换不改值。
+    val (cookieRevealed, toggleCookieReveal) = rememberSecretReveal()
 
     fun cancelSession() {
         val current = session ?: return
@@ -343,8 +348,20 @@ fun CloudLoginPanel(
             OutlinedTextField(
                 value = cookieText,
                 onValueChange = { cookieText = it },
-                // Cookie 是凭据：输入按密文显示，登录成功后清空。
-                visualTransformation = PasswordVisualTransformation(),
+                // Cookie 是长凭据：固定遮罩（不随长度打点、不泄字符数），登录成功后
+                // 清空。点眼睛切回明文核对，切换只改显示、不改值。
+                visualTransformation = if (cookieRevealed) {
+                    VisualTransformation.None
+                } else {
+                    FixedMaskVisualTransformation()
+                },
+                trailingIcon = {
+                    SecretRevealToggle(
+                        revealed = cookieRevealed,
+                        onToggle = toggleCookieReveal,
+                        tint = p.faint,
+                    )
+                },
                 label = { Text("Cookie", style = DvType.Micro) },
                 placeholder = {
                     Text(
