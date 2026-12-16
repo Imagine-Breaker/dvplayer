@@ -79,7 +79,13 @@ object ApkUpdater {
         try {
             val code = conn.responseCode
             if (code !in 200..299) throw IOException("下载失败：HTTP $code")
-            val total = conn.contentLengthLong.takeIf { it > 0 } ?: release.sizeBytes
+            // contentLengthLong 需要 API 24，老版本退回 Int 版 contentLength。
+            val headerLength = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                conn.contentLengthLong
+            } else {
+                conn.contentLength.toLong()
+            }
+            val total = headerLength.takeIf { it > 0 } ?: release.sizeBytes
             conn.inputStream.use { input ->
                 temp.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)

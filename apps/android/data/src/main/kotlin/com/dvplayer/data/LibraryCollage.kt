@@ -14,6 +14,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -1411,7 +1412,12 @@ object LibraryCollage {
     private fun coverTypeface(context: Context): Typeface {
         cachedTypeface?.let { return it }
         val resolved = runCatching {
-            context.resources.getFont(R.font.smiley_sans)
+            // Resources.getFont 需要 API 26，老版本直接给 null 走下面的默认粗体兜底。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.resources.getFont(R.font.smiley_sans)
+            } else {
+                null
+            }
         }.getOrNull() ?: Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         cachedTypeface = resolved
         return resolved
