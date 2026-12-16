@@ -80,6 +80,10 @@ jobs:
       # :data 的渲染回归（LibraryCollageRenderTest）走 Robolectric，首次
       # 运行会下载 android-all jar（约 190MB，落在 runner 的 ~/.m2）；CI 不设
       # 镜像、直连官方仓库（见文件顶部 env）。
+      #
+      # 这个 job 不构建 native 产物、也不打包 APK，jniLibs 里必然没有 .so，
+      # 加 -Pdvplayer.skipNativeCheck=true 跳过 checkNativeLibs 的新旧校验；
+      # apk / release job 照常构建 native 再打包，校验保持原样，不加该属性。
       - name: 纯 JVM 单测
         working-directory: apps/android
         run: |
@@ -93,6 +97,7 @@ jobs:
             :ui-tv:testDebugUnitTest \
             :app-tv:testDebugUnitTest \
             :app-phone:testDebugUnitTest \
+            -Pdvplayer.skipNativeCheck=true \
             --console=plain
 
       - name: 上传测试报告
