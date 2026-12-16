@@ -10,7 +10,7 @@ namespace DvPlayer.Services;
 /// 共享核心（Rust）的 C ABI 绑定。所有业务逻辑在 core/media 里，
 /// 这里只做 JSON ↔ 强类型对象的转换。
 /// </summary>
-public sealed class MediaCore : IDisposable
+public sealed partial class MediaCore : IDisposable
 {
     private const string Lib = "dvplayer_media";
 
@@ -499,21 +499,6 @@ public sealed class MediaCore : IDisposable
     {
         var payload = JsonSerializer.Serialize(new { query, sources, libraries, offset, limit });
         return Read(dv_hub_discover(_handle, payload), root => root.Deserialize<DiscoveryDto>(Json)!);
-    }
-
-    public ApiResult<List<ItemSourceDto>> ItemSources(string itemId, bool currentOnly = false)
-    {
-        currentOnly |= AppServices.Instance.Settings.DisableCrossSource;
-        var ptr = currentOnly ? dv_hub_current_versions(_handle, itemId) : dv_hub_item_sources(_handle, itemId);
-        var result = Read(ptr, root => root.Deserialize<List<ItemSourceDto>>(Json) ?? new());
-        if (!currentOnly && result.Ok && result.Data is { Count: > 0 } rows &&
-            AppServices.Instance.Connections.Any(c => c.Kind is "plex" or "emby" or "jellyfin" or "fnos"))
-        {
-            var detail = ItemDetail(itemId);
-            if (detail.Ok && detail.Data is { Kind: "movie" } movie)
-                VersionCache.IncludeOffline(InstanceId, movie, rows);
-        }
-        return result;
     }
 
     /// <summary>
