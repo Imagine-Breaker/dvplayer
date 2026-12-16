@@ -222,8 +222,21 @@ impl Catalog {
         let rows = self.rows(lookup(query), libraries, offset, limit, false)?;
         Ok(rows
             .iter()
-            .map(|row| self.item(source_id, row, watched))
+            .map(|row| self.list_item(source_id, row, watched))
             .collect())
+    }
+
+    fn list_item(&self, source_id: &str, row: &Row, watched: &[(String, Watched)]) -> MediaItem {
+        let mut item = self.item(source_id, row, watched);
+        if is_episode(row) {
+            item.title = row
+                .series
+                .as_ref()
+                .map(|series| series.title.clone())
+                .unwrap_or_else(|| row.title.clone());
+            item.poster_path = self.poster_path(row, false);
+        }
+        item
     }
 
     fn item(&self, source_id: &str, row: &Row, watched: &[(String, Watched)]) -> MediaItem {
@@ -236,7 +249,11 @@ impl Catalog {
             row.tmdb
         };
         let title = if episode {
-            series.map(|s| s.title.clone()).unwrap_or_else(|| row.title.clone())
+            meta.episode_title.clone().unwrap_or_else(|| {
+                series
+                    .map(|s| s.title.clone())
+                    .unwrap_or_else(|| row.title.clone())
+            })
         } else {
             row.title.clone()
         };
@@ -253,7 +270,7 @@ impl Catalog {
             title,
             kind: kind(row),
             source_id: source_id.to_owned(),
-            poster_path: self.poster_path(row),
+            poster_path: self.poster_path(row, true),
             parent_id: parent,
             parent_title: if episode { series.map(|s| s.title.clone()) } else { None },
             year: row.year.or_else(|| year_of(&row.name)),
@@ -458,7 +475,7 @@ impl Catalog {
             kind: kind(row),
             original_title: meta.original_title.clone(),
             overview: meta.overview.clone(),
-            poster_path: self.poster_path(row),
+            poster_path: self.poster_path(row, false),
             backdrop_path: self.backdrop_path(row),
             logo_path: None,
             rating: meta.rating,
@@ -537,7 +554,7 @@ impl Catalog {
                 season_number: row.season,
                 episode_number: row.episode,
                 poster_path: self
-                    .poster_path(&row)
+                    .poster_path(&row, true)
                     .or_else(|| entry.poster.clone()),
                 backdrop_path: self.backdrop_path(&row),
                 position_seconds: entry.position,
@@ -649,8 +666,37 @@ impl Catalog {
         }
     }
 
-    fn poster_path(&self, row: &Row) -> Option<String> {
-        (!row.poster.trim().is_empty()).then(|| art_key(row.asset, &row.poster, false))
+    /// 单集剧照原文（没有时回退剧集海报）。
+    pub(crate) fn art_still(&self, asset: i64) -> Option<String> {
+        let (still, poster): (Option<String>, String) = self
+            .db
+            .query_row(
+                "SELECT nullif(json_extract(c.details,'$.still'),''),
+                        coalesce(nullif(c.poster,''),m.poster)
+                 FROM member m JOIN root r ON m.root=r.id
+                 LEFT JOIN catalog_meta c ON c.asset=m.asset AND c.lib=r.lib
+                 WHERE r.source=?1 AND m.asset=?2
+                 ORDER BY m.missing,m.root LIMIT 1",
+                params![self.source, asset],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()?;
+        still.or_else(|| (!poster.is_empty()).then_some(poster))
+    }
+
+    fn poster_path(&self, row: &Row, prefer_still: bool) -> Option<String> {
+        let still = if prefer_still && is_episode(row) {
+            meta(&row.details).still
+        } else {
+            None
+        };
+        if let Some(still) = still.as_deref().map(str::trim).filter(|still| !still.is_empty()) {
+            return Some(format!("catalog-still/{}", row.asset));
+        }
+        let raw = row.poster.as_str().trim();
+        (!raw.is_empty()).then(|| art_key(row.asset, raw, false))
     }
 
     fn backdrop_path(&self, row: &Row) -> Option<String> {
@@ -711,6 +757,8 @@ struct Meta {
     rating: Option<f64>,
     runtime: Option<u64>,
     backdrop: Option<String>,
+    still: Option<String>,
+    episode_title: Option<String>,
     year: Option<i32>,
     genres: Vec<String>,
 }
@@ -727,6 +775,12 @@ fn meta(text: &str) -> Meta {
         rating: value["rating"].as_f64().filter(|rating| *rating > 0.0),
         runtime: value["runtime"].as_u64().filter(|seconds| *seconds > 0),
         backdrop: value["backdrop"].as_str().map(str::to_owned),
+        still: value["still"].as_str().map(str::to_owned),
+        episode_title: value["episodeTitle"]
+            .as_str()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .map(str::to_owned),
         year: value["year"].as_i64().map(|year| year as i32),
         genres: value["genres"]
             .as_array()

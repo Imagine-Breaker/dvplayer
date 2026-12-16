@@ -97,15 +97,21 @@ impl TmdbClient {
         });
         Ok(posters)
     }
-    pub(crate) fn still(
+    pub(crate) fn episode_meta(
         &self,
         id: i64,
         season: i32,
         episode: i32,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<(Option<String>, Option<String>), String> {
         let data =
             self.catalog_json(&format!("tv/{id}/season/{season}/episode/{episode}"), true)?;
-        Ok(data["still_path"].as_str().map(str::to_owned))
+        let still = data["still_path"].as_str().map(str::to_owned);
+        let title = data["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned);
+        Ok((still, title))
     }
     pub(crate) fn details_cached(
         &self,
@@ -155,27 +161,36 @@ impl TmdbClient {
         }
     }
 
-    pub(crate) fn still_cached(
+    pub(crate) fn episode_cached(
         &self,
         cache: &TmdbCache,
         id: i64,
         season: i32,
         episode: i32,
         fresh: bool,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<(Option<String>, Option<String>), String> {
         let key = store::still_key(id, season, episode, &self.language);
+        let cached = |data: &Value| {
+            (
+                data["stillPath"].as_str().map(str::to_owned),
+                data["name"].as_str().map(str::to_owned),
+            )
+        };
         if !fresh {
             if let Some(data) = cache.get(&key, store::DETAIL_TTL) {
-                return Ok(data["stillPath"].as_str().map(str::to_owned));
+                // 旧缓存里没有分集标题，当作未命中重取一次。
+                if data.get("name").is_some() {
+                    return Ok(cached(&data));
+                }
             }
         }
-        match self.still(id, season, episode) {
-            Ok(still) => {
-                cache.put(&key, &json!({"stillPath": still}));
-                Ok(still)
+        match self.episode_meta(id, season, episode) {
+            Ok((still, name)) => {
+                cache.put(&key, &json!({"stillPath": still, "name": name}));
+                Ok((still, name))
             }
             Err(err) => match cache.stale(&key) {
-                Some(data) => Ok(data["stillPath"].as_str().map(str::to_owned)),
+                Some(data) => Ok(cached(&data)),
                 None => Err(err),
             },
         }

@@ -1,8 +1,10 @@
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using DvPlayer.Controls;
 using DvPlayer.Services;
 using static DvPlayer.Views.CloudCatalog;
@@ -22,11 +24,18 @@ internal sealed class CatalogBrowseView : DockPanel
     private readonly PosterGrid _wall = new() { MinCardWidth = 175 };
     private readonly TextBlock _title = Label("媒体库", 21, "TextBrush", true);
     private readonly TextBlock _status = Faint("正在读取…", 12.5);
+    private readonly TextBlock _scanStatus = Faint("", 12.5);
+    private readonly IndeterminateBar _scanProgress = new() { Margin = new Thickness(0, 8, 0, 0) };
+    private readonly StackPanel _scanPanel = new() { Visibility = Visibility.Collapsed };
+    private readonly DispatcherTimer _scanTimer = new() { Interval = TimeSpan.FromMilliseconds(1200) };
     private readonly Button _more;
     private int _version;
     private int _offset;
     private bool _loading;
     private bool _moreAvailable;
+    private bool _scanning;
+    private bool _scanInitialized;
+    private string _scanKey = "";
 
     public CatalogBrowseView(long id, Action back, Action<long> manage, Action<string> openDetail, string? title = null)
     {
@@ -55,10 +64,13 @@ internal sealed class CatalogBrowseView : DockPanel
         SetDock(header, Dock.Top);
         Children.Add(header);
 
-        var statusRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-        statusRow.Children.Add(_status);
-        SetDock(statusRow, Dock.Top);
-        Children.Add(statusRow);
+        _scanPanel.Children.Add(_scanStatus);
+        _scanPanel.Children.Add(_scanProgress);
+        var statusArea = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+        statusArea.Children.Add(_status);
+        statusArea.Children.Add(_scanPanel);
+        SetDock(statusArea, Dock.Top);
+        Children.Add(statusArea);
 
         _more = ActionButton("加载更多", () => Load(false), true);
         _more.HorizontalAlignment = HorizontalAlignment.Center;
@@ -72,7 +84,70 @@ internal sealed class CatalogBrowseView : DockPanel
         };
         Children.Add(scroll);
 
-        Loaded += async (_, _) => await Load(true);
+        Loaded += async (_, _) =>
+        {
+            await Load(true);
+            await RefreshScanStatus();
+        };
+        _scanTimer.Tick += async (_, _) => await RefreshScanStatus();
+        Unloaded += (_, _) =>
+        {
+            _scanTimer.Stop();
+            _scanProgress.Active = false;
+        };
+    }
+
+    private async Task RefreshScanStatus()
+    {
+        try
+        {
+            var info = await Call(new { op = "status", id = _id });
+            if (!IsLoaded) return;
+            var running = info.GetProperty("running").GetBoolean();
+            var message = info.Text("message");
+            var files = info.GetProperty("files").GetInt32();
+            var scraped = info.TryGetProperty("scraped", out var sv) && sv.ValueKind == JsonValueKind.Number ? sv.GetInt64() : 0;
+
+            var first = !_scanInitialized;
+            var key = running + "|" + message + "|" + files + "|" + scraped;
+            var changed = !first && key != _scanKey;
+            var stopped = !first && _scanning && !running;
+            _scanInitialized = true;
+            _scanKey = key;
+            _scanning = running;
+
+            if (running)
+            {
+                _status.Visibility = Visibility.Collapsed;
+                _scanPanel.Visibility = Visibility.Visible;
+                _scanStatus.Text = ScanText(true, message, files, scraped);
+                _scanProgress.Active = true;
+                if (!_scanTimer.IsEnabled) _scanTimer.Start();
+            }
+            else
+            {
+                _scanProgress.Active = false;
+                _scanPanel.Visibility = Visibility.Collapsed;
+                _status.Visibility = Visibility.Visible;
+                _scanTimer.Stop();
+            }
+
+            if (changed || stopped)
+            {
+                await Load(true);
+                if (stopped && _wall.Items.Count == 0 && !string.IsNullOrWhiteSpace(message) && message != "扫描完成")
+                {
+                    _status.Text = message;
+                }
+            }
+        }
+        catch
+        {
+            _scanTimer.Stop();
+            _scanProgress.Active = false;
+            _scanPanel.Visibility = Visibility.Collapsed;
+            _status.Visibility = Visibility.Visible;
+        }
     }
 
     private async Task Load(bool reset)

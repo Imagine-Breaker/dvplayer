@@ -24,6 +24,17 @@ public class ServerGrid : Panel
         nameof(Gap), typeof(double), typeof(ServerGrid),
         new PropertyMetadata(16d, OnLayoutChanged));
 
+    /// <summary>固定卡片宽度；0 表示按列宽均分、随窗口拉伸。</summary>
+    public static readonly DependencyProperty FixedCardWidthProperty = DependencyProperty.Register(
+        nameof(FixedCardWidth), typeof(double), typeof(ServerGrid),
+        new PropertyMetadata(0d, OnLayoutChanged));
+
+    public double FixedCardWidth
+    {
+        get => (double)GetValue(FixedCardWidthProperty);
+        set => SetValue(FixedCardWidthProperty, value);
+    }
+
     public double MinCardWidth
     {
         get => (double)GetValue(MinCardWidthProperty);
@@ -158,7 +169,9 @@ public class ServerGrid : Panel
         }
 
         var columns = Math.Max(1, (int)Math.Floor((available + gap) / (min + gap)));
-        var width = (available - gap * (columns - 1)) / columns;
+        var width = FixedCardWidth > 0
+            ? FixedCardWidth
+            : (available - gap * (columns - 1)) / columns;
         return (columns, Math.Max(0, width));
     }
 }

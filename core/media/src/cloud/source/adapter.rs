@@ -171,6 +171,15 @@ impl CloudSource {
 
     fn catalog_image(&self, asset: i64, backdrop: bool) -> Option<ImageSource> {
         let path = self.catalog()?.art(asset, backdrop)?;
+        self.art_source(path)
+    }
+
+    fn catalog_still(&self, asset: i64) -> Option<ImageSource> {
+        let path = self.catalog()?.art_still(asset)?;
+        self.art_source(path)
+    }
+
+    fn art_source(&self, path: String) -> Option<ImageSource> {
         if path.starts_with("http://") || path.starts_with("https://") {
             return Some(ImageSource {
                 url: path,
@@ -893,6 +902,17 @@ impl MediaSource for CloudSource {
     }
 
     fn image_source(&self, path: &str) -> Result<ImageSource> {
+        if let Some(rest) = path.strip_prefix("catalog-still/") {
+            if let Ok(asset) = rest.parse::<i64>() {
+                if let Some(source) = self.catalog_still(asset) {
+                    return Ok(source);
+                }
+                if let Some(source) = self.catalog_image(asset, false) {
+                    return Ok(source);
+                }
+            }
+            return Err(MediaError::Other("索引里没有这张图片".into()));
+        }
         if let Some((asset, backdrop)) = art_asset(path) {
             if let Some(source) = self.catalog_image(asset, backdrop) {
                 return Ok(source);

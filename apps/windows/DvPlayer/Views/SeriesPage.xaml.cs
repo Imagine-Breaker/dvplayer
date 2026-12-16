@@ -3853,12 +3853,16 @@ public partial class SeriesPage : Page, ITopBarScrollAware
     private static string EpisodeTitle(MediaItemDto item, int number)
     {
         var raw = (item.Title ?? string.Empty).Trim();
-        if (raw.Length == 0)
+        if (raw.Length == 0 || MediaText.LooksLikeFileName(raw))
         {
             return $"第 {number} 集";
         }
-
-        return MediaText.LooksLikeFileName(raw) ? $"第 {number} 集" : MediaText.TrimExtension(raw);
+        if (!string.IsNullOrWhiteSpace(item.ParentTitle) &&
+            string.Equals(raw, item.ParentTitle.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return $"第 {number} 集";
+        }
+        return MediaText.TrimExtension(raw);
     }
 
     /// <summary>「1 小时 38 分钟」这种长时长，详情页顶部用。</summary>
