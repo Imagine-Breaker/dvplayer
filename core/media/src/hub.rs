@@ -22,6 +22,8 @@ use crate::models::{
 };
 use crate::sources::{create, MediaSource, SourceConfig};
 
+mod discovery;
+
 /// 分隔符：源的 id 来自配置（guid / uuid），不会含冒号。
 const SEP: char = ':';
 
@@ -33,7 +35,7 @@ pub struct MediaHub {
     /// 媒体信息长缓存：轨道清单不会变，重进同一部片不用再问服务器。
     infos: Mutex<HashMap<String, (Instant, MediaInfo)>>,
     /// 搜索结果短缓存：详情页「资源」每次都要按标题搜一遍（飞牛约 1 秒）。
-    searches: Mutex<HashMap<String, (Instant, SearchResult)>>,
+    searches: Mutex<HashMap<(String, String), (Instant, Vec<MediaItem>)>>,
 }
 
 const DETAIL_TTL: Duration = Duration::from_secs(60);
@@ -73,6 +75,7 @@ const RETRY_BACKOFF: Duration = Duration::from_millis(500);
 struct Entry {
     id: String,
     source: Box<dyn MediaSource>,
+    offline: bool,
 }
 
 /// 并行建连的一个结果。界面用它显示每个源连没连上、花了多久。
@@ -83,6 +86,7 @@ pub struct SourceConnect {
     pub name: String,
     pub kind: String,
     pub ok: bool,
+    pub offline_index: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// 建连（含登录）耗时，毫秒。
@@ -111,6 +115,7 @@ fn login_one(config: SourceConfig) -> LoginOutcome {
     let bases = config.line_candidates();
     let mut last_error: Option<String> = None;
     let mut success: Option<(SourceConfig, Box<dyn MediaSource>)> = None;
+    let mut offline_index = false;
 
     for base in &bases {
         let mut attempt = config.clone();
@@ -121,7 +126,13 @@ fn login_one(config: SourceConfig) -> LoginOutcome {
                     success = Some((attempt, source));
                     break;
                 }
-                Err(err) => last_error = Some(err.to_string()),
+                Err(err) => {
+                    offline_index = cfg!(windows) && matches!(config.kind.as_str(), "p115" | "quark")
+                        && matches!(&err, MediaError::Other(s) if s.starts_with("NETWORK_UNAVAILABLE:") || s.starts_with("TIMEOUT:"))
+                        && crate::catalog::offline_index(&config);
+                    last_error = Some(err.to_string());
+                    if offline_index { break; }
+                }
             },
             None => {
                 last_error = Some(format!("不支持的源类型：{}", config.kind));
@@ -159,6 +170,7 @@ fn login_one(config: SourceConfig) -> LoginOutcome {
     };
     let info = match &result {
         Ok(_) => SourceConnect {
+            offline_index: false,
             id: config.id.clone(),
             name,
             kind: config.kind.clone(),
@@ -169,6 +181,7 @@ fn login_one(config: SourceConfig) -> LoginOutcome {
             base,
         },
         Err(error) => SourceConnect {
+            offline_index,
             id: config.id.clone(),
             name: config.name.clone(),
             kind: config.kind.clone(),
@@ -219,6 +232,7 @@ where
         for (index, config, handle) in handles {
             if handle.join().is_err() && slots[index].is_none() {
                 let info = SourceConnect {
+                    offline_index: false,
                     id: config.id.clone(),
                     name: config.name.clone(),
                     kind: config.kind.clone(),
@@ -382,16 +396,28 @@ impl MediaHub {
         self.replace_entry(id, source);
     }
 
+    pub(crate) fn push_offline_index(&mut self, id: &str, source: Box<dyn MediaSource>) {
+        self.replace_entry(id, source);
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+            entry.offline = true;
+        }
+    }
+
     /// 同 id 的源替换旧的，而不是再挂一份。
     ///
     /// 改配置、重连、加第二个源之后重新 `addMany`，同一个源都会被再交一次；
     /// 如果直接 push，`libraries()` 就会返回重复的库 id，界面列表的 key 直接撞车。
     fn replace_entry(&mut self, id: &str, source: Box<dyn MediaSource>) {
+        self.invalidate_all_details();
+        self.invalidate_searches();
+        if let Ok(mut infos) = self.infos.lock() { infos.clear(); }
         if let Some(slot) = self.entries.iter_mut().find(|e| e.id == id) {
             slot.source = source;
+            slot.offline = false;
         } else {
             self.entries.push(Entry {
                 id: id.to_string(),
+                offline: false,
                 source,
             });
         }
@@ -444,6 +470,7 @@ impl MediaHub {
             for (index, config, handle) in handles {
                 if handle.join().is_err() && slots[index].is_none() {
                     let info = SourceConnect {
+                        offline_index: false,
                         id: config.id,
                         name: config.name,
                         kind: config.kind,
@@ -571,27 +598,31 @@ impl MediaHub {
         entry.source.genres(raw)
     }
 
-    /// 跨源关键词搜索：各源并发，按「标题 + 年份 + 类型（剧再比集数）」去重，
+    // 服务端响应短缓存；云盘每次查本地索引，匹配修改无需等缓存过期。
+    fn search_entry(&self, entry: &Entry, query: &str) -> Result<Vec<MediaItem>> {
+        if entry.cloud() || query.trim().is_empty() { return entry.source.search(query); }
+        let key = (entry.id.clone(), query.trim().to_lowercase());
+        if let Ok(map) = self.searches.lock() {
+            if let Some((_, hits)) = map.get(&key).filter(|(at, _)| at.elapsed() < SEARCH_TTL) {
+                return Ok(hits.clone());
+            }
+        }
+        let hits = entry.source.search(query)?;
+        if hits.len() <= 500 {
+            if let Ok(mut map) = self.searches.lock() {
+                if map.len() >= CACHE_LIMIT { map.clear(); }
+                map.insert(key, (Instant::now(), hits.clone()));
+            }
+        }
+        Ok(hits)
+    }
+
+    /// 跨源关键词搜索：各源并发，只按无冲突的外部作品标识去重，
     /// 同一部片只留一条，其余来源挂在 `sources` 里供界面切换。
     ///
     /// 选主源：有进度 > 用户设的源顺序（`entries` 顺序）> 分辨率。
     /// 某个源失败只进 `failed`，不影响其它源；全失败才返回错误。
     pub fn search(&self, query: &str) -> Result<SearchResult> {
-        let key = query.trim().to_lowercase();
-        if !key.is_empty() {
-            if let Ok(mut map) = self.searches.lock() {
-                match map.get(&key) {
-                    Some((at, value)) if at.elapsed() < SEARCH_TTL => {
-                        return Ok(value.clone());
-                    }
-                    Some(_) => {
-                        map.remove(&key);
-                    }
-                    None => {}
-                }
-            }
-        }
-
         let mut failed = Vec::new();
         let mut groups: Vec<Group> = Vec::new();
 
@@ -605,18 +636,14 @@ impl MediaHub {
             })
             .collect();
 
-        let results = std::thread::scope(|scope| {
-            let handles: Vec<_> = self
-                .entries
-                .iter()
-                .map(|entry| scope.spawn(move || entry.source.search(query)))
-                .collect();
-
-            handles
-                .into_iter()
-                .map(|handle| handle.join())
-                .collect::<Vec<_>>()
-        });
+        let mut results = Vec::with_capacity(self.entries.len());
+        for batch in self.entries.chunks(COLLECT_CONCURRENCY) {
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = batch.iter()
+                    .map(|entry| scope.spawn(move || self.search_entry(entry, query))).collect();
+                results.extend(handles.into_iter().map(|h| h.join()));
+            });
+        }
 
         for (joined, (priority, source_id, source_name)) in results.into_iter().zip(labels) {
             match joined {
@@ -676,18 +703,7 @@ impl MediaHub {
             .take(120)
             .collect();
 
-        let result = SearchResult { items, failed };
-        // 有源失败时不缓存：源抖一下不该让详情「资源」少一行整整两分钟。
-        if !key.is_empty() && result.failed.is_empty() {
-            if let Ok(mut map) = self.searches.lock() {
-                if map.len() >= CACHE_LIMIT {
-                    map.clear();
-                }
-                map.insert(key, (Instant::now(), result.clone()));
-            }
-        }
-
-        Ok(result)
+        Ok(SearchResult { items, failed })
     }
 
     pub fn children(
@@ -704,11 +720,12 @@ impl MediaHub {
     }
 
     pub fn detail(&self, item_id: &str) -> Result<MediaDetail> {
-        if let Some(hit) = self.cached_detail(item_id) {
-            return Ok(hit);
-        }
-
         let (entry, raw) = self.route(item_id)?;
+        if !entry.cloud() {
+            if let Some(hit) = self.cached_detail(item_id) {
+                return Ok(hit);
+            }
+        }
         let mut detail = entry.source.detail(raw)?;
 
         detail.id = qualify(&entry.id, &detail.id);
@@ -719,130 +736,15 @@ impl MediaHub {
         detail.parent_id = qualify_opt(&entry.id, detail.parent_id);
         detail.single_child_id = qualify_opt(&entry.id, detail.single_child_id);
 
-        self.store_detail(item_id, &detail);
+        if !entry.cloud() {
+            self.store_detail(item_id, &detail);
+        }
         Ok(detail)
     }
 
-    /// 详情页「资源」列表：同一部片在所有源里的条目。
-    ///
-    /// 从搜索页之外的入口（媒体库、记录、播放页下一集）进详情时，界面手里只有
-    /// 一个条目 id；这里用详情标题各源再搜一遍，按搜索去重的同一套规则归组，
-    /// 把同一部片的其它源找出来。排序同搜索：有进度 > 源顺序 > 分辨率。
+    /// 当前资源始终保留。其他条目必须有一致的外部作品身份。
     pub fn item_sources(&self, item_id: &str) -> Result<Vec<ItemSource>> {
-        let (entry, raw) = self.route(item_id)?;
-        // 详情页刚取过一次：走短缓存，不再问服务器（id 已是带前缀的）。
-        let detail = self.detail(item_id)?;
-
-        // 单集 / 单季不进「资源」：那是一部剧内部的层级，不是同一部片的另一个源。
-        if matches!(detail.kind, MediaKind::Episode | MediaKind::Season) {
-            return Ok(Vec::new());
-        }
-
-        // 只连了一个源：没有「同一部片的另一个源」，不用按标题搜一遍
-        // （飞牛一次约 1 秒）。但这一行仍要列出来——用户要一眼看到这部片
-        // 在哪个库（两端 UI 都按「单源也显示」写的）。进度用播放源现算：
-        // 飞牛和详情页共用 10 秒缓存，这里通常直接命中。
-        if self.entries.len() <= 1 {
-            // 已看完的条目：飞牛标已看后会把续播点 ts 清零，live_progress 会算成 0，
-            // 但这一行要按 is_watched 显示成看完——详情页顶部按钮也读 is_watched，
-            // 不然「资源」卡显示「未看」、顶部却显示「标记为未观看」，自相矛盾。
-            let progress = if detail.is_watched == Some(true) {
-                1.0
-            } else {
-                live_progress(entry.source.as_ref(), raw).unwrap_or(0.0)
-            };
-            return Ok(vec![ItemSource {
-                item_id: detail.id.clone(),
-                source_id: entry.id.clone(),
-                source_name: entry.source.name().to_string(),
-                resolution: detail.resolution.clone(),
-                progress,
-            }]);
-        }
-
-        let key = GroupKey {
-            title: crate::text::normalize_key(&detail.title),
-            year: detail
-                .release_date
-                .as_deref()
-                .and_then(crate::text::year_of),
-            kind: group_kind(detail.kind),
-            episodes: detail.episode_count.or(detail.local_episode_count),
-        };
-
-        let mut rows: Vec<(usize, ItemSource)> = Vec::new();
-
-        // 先放各源搜到的那一条（带真实进度）。一个源只留一条：搜索里已经把
-        // 同源的剧 / 季合并了，这里再按 source_id 兜一层，资源列表不会出现
-        // 同一个服务器两次。
-        if let Ok(found) = self.search(&detail.title) {
-            for item in found.items {
-                if !key.matches(&GroupKey::of(&item)) {
-                    continue;
-                }
-                for source in item.sources {
-                    if rows.iter().any(|(_, row)| row.source_id == source.source_id) {
-                        continue;
-                    }
-                    let priority = self
-                        .entries
-                        .iter()
-                        .position(|e| e.id == source.source_id)
-                        .unwrap_or(usize::MAX);
-                    rows.push((priority, source));
-                }
-            }
-        }
-
-        // 当前详情所在的源用详情自己的 id：同一部剧的季 / 另一条重复条目
-        // 不能顶掉用户正在看的这一条。
-        let own_id = detail.id.clone();
-        let own_progress = rows
-            .iter()
-            .find(|(_, row)| row.item_id == own_id)
-            .map(|(_, row)| row.progress)
-            .unwrap_or(0.0);
-        rows.retain(|(_, row)| row.source_id != entry.id);
-
-        // 搜索里的进度按「列表接口给的片长」算；飞牛的短剧 / 没刮削的条目
-        // 在那里片长是 0，于是进度恒为 0——单源分支却是用播放源现算的，
-        // 两条分支的口径必须一致，否则同一个源在一源 / 多源时显示「看过 4%」
-        // 和「未看」两种结果。搜索说没看过时，再用播放源核一次。
-        // 已看完的同单源分支：以 is_watched 为准，别被清零的 ts 骗成「未看」。
-        let own_progress = if detail.is_watched == Some(true) {
-            1.0
-        } else if own_progress > 0.0 {
-            own_progress
-        } else {
-            live_progress(entry.source.as_ref(), raw).unwrap_or(0.0)
-        };
-
-        let priority = self
-            .entries
-            .iter()
-            .position(|e| e.id == entry.id)
-            .unwrap_or(0);
-        rows.push((
-            priority,
-            ItemSource {
-                item_id: own_id,
-                source_id: entry.id.clone(),
-                source_name: entry.source.name().to_string(),
-                resolution: detail.resolution.clone(),
-                progress: own_progress,
-            },
-        ));
-
-        rows.sort_by(|a, b| {
-            let a_watched = a.1.progress > 0.0;
-            let b_watched = b.1.progress > 0.0;
-            b_watched
-                .cmp(&a_watched)
-                .then(a.0.cmp(&b.0))
-                .then(resolution_rank(&b.1.resolution).cmp(&resolution_rank(&a.1.resolution)))
-        });
-
-        Ok(rows.into_iter().map(|(_, row)| row).collect())
+        self.discover_versions(item_id)
     }
 
     /// 详情页「媒体信息」。条目 id 可能带源前缀，这里去掉再交给适配器。
@@ -862,6 +764,9 @@ impl MediaHub {
         let (entry, raw) = self.route(item_id)?;
 
         // 轨道清单 30 分钟内不变：命中就只取播放源（续播点每次都要新的）。
+        if entry.cloud() {
+            return Ok(crate::models::MediaBundle { info: None, play: None });
+        }
         let cached_info = self.cached_info(item_id);
         let mut bundle = if cached_info.is_some() {
             crate::models::MediaBundle {
@@ -915,6 +820,7 @@ impl MediaHub {
 
     pub fn play_source(&self, item_id: &str) -> Result<PlaySource> {
         let (entry, raw) = self.route(item_id)?;
+        if entry.offline { return Err(MediaError::Other("网盘离线，请重新连接后播放".into())); }
         let mut play = entry.source.play_source(raw)?;
 
         play.item_id = qualify(&entry.id, &play.item_id);
@@ -1257,7 +1163,9 @@ fn split(qualified: &str) -> Result<(&str, &str)> {
 fn qualify_items(source_id: &str, items: &mut [MediaItem]) {
     for item in items {
         item.id = qualify(source_id, &item.id);
+        item.source_id = source_id.to_owned();
         item.parent_id = qualify_opt(source_id, item.parent_id.take());
+        item.single_child_id = qualify_opt(source_id, item.single_child_id.take());
         item.poster_path = qualify_opt(source_id, item.poster_path.take());
         item.backdrop_path = qualify_opt(source_id, item.backdrop_path.take());
     }
@@ -1274,9 +1182,10 @@ struct Candidate {
     priority: usize,
 }
 
-/// 去重键：标题归一 + 年份 + 类型 + 剧集数。
 struct GroupKey {
-    title: String,
+    id: String,
+    tmdb: Option<u64>,
+    imdb: Option<String>,
     year: Option<i32>,
     kind: MediaKind,
     episodes: Option<i32>,
@@ -1284,49 +1193,35 @@ struct GroupKey {
 
 impl GroupKey {
     fn of(item: &MediaItem) -> Self {
-        Self {
-            title: crate::text::normalize_key(&item.title),
-            year: item.year,
-            kind: group_kind(item.kind),
-            episodes: item.episode_count.or(item.local_episode_count),
-        }
+        Self::new(&item.id, item.kind, &item.tmdb_id, &item.imdb_id, item.year, item.episode_count)
     }
 
-    /// 年份 / 集数只有两边都给了且不同才算不同片；缺一边就按同一部合并。
+    fn new(id: &str, kind: MediaKind, tmdb: &Option<String>, imdb: &Option<String>,
+           year: Option<i32>, episodes: Option<i32>) -> Self {
+        let tmdb = tmdb.as_deref().and_then(|s| s.parse::<u64>().ok()).filter(|v| *v != 0);
+        let imdb = imdb.as_ref().filter(|s| s.strip_prefix("tt").is_some_and(|n|
+            n.len() >= 7 && n.bytes().all(|b| b.is_ascii_digit()))).cloned();
+        Self { id: id.into(), kind, tmdb, imdb, year, episodes }
+    }
+
     fn matches(&self, other: &Self) -> bool {
-        self.title == other.title
-            && self.kind == other.kind
-            && compatible(self.year, other.year)
+        if self.kind != other.kind { return false; }
+        compatible(self.year, other.year)
             && compatible(self.episodes, other.episodes)
+            && compatible(self.tmdb, other.tmdb)
+            && compatible(self.imdb.as_deref(), other.imdb.as_deref())
+            && ((!self.id.is_empty() && self.id == other.id)
+                || (matches!(self.kind, MediaKind::Movie | MediaKind::Series)
+                    && ((self.tmdb.is_some() && self.tmdb == other.tmdb)
+                        || (self.imdb.is_some() && self.imdb == other.imdb))))
     }
 
-    /// 作为「组键」比较时用：缺的一边先用候选补齐，再判断。
-    /// 以前年份缺失等于永远匹配，先到的无年份条目会把同名的不同年份电影全吞进来；
-    /// 补齐后，后面遇到明确不同年份的片子会新开一组。
-    ///
-    /// 判完才写回：`position(|g| g.key.absorb(&key))` 会对沿途每个分组都试一遍，
-    /// 失败也把候选的年份/集数留在组键上，后面本该合并的条目就会新开一组（结果重复）。
     fn absorb(&mut self, other: &Self) -> bool {
-        if self.title != other.title || self.kind != other.kind {
-            return false;
-        }
-
-        let year = if self.year.is_none() { other.year } else { self.year };
-        if !compatible(year, other.year) {
-            return false;
-        }
-
-        let episodes = if self.episodes.is_none() {
-            other.episodes
-        } else {
-            self.episodes
-        };
-        if !compatible(episodes, other.episodes) {
-            return false;
-        }
-
-        self.year = year;
-        self.episodes = episodes;
+        if !self.matches(other) { return false; }
+        self.year = self.year.or(other.year);
+        self.episodes = self.episodes.or(other.episodes);
+        self.tmdb = self.tmdb.or(other.tmdb);
+        if self.imdb.is_none() { self.imdb.clone_from(&other.imdb); }
         true
     }
 }
@@ -1353,17 +1248,7 @@ fn live_progress(source: &dyn MediaSource, raw_id: &str) -> Option<f64> {
     )
 }
 
-/// 电影 / 视频文件 / 未知都算「电影」；剧 / 季 / 集都算「剧」。
-/// 不同源对同一部片的叫法不一样（Emby 给 Movie，本地文件给 Video），不归一就合不起来。
-fn group_kind(kind: MediaKind) -> MediaKind {
-    match kind {
-        MediaKind::Movie | MediaKind::Video | MediaKind::Unknown => MediaKind::Movie,
-        MediaKind::Series | MediaKind::Season | MediaKind::Episode => MediaKind::Series,
-        other => other,
-    }
-}
-
-/// 命中一集时按父级展示成一部剧（搜索页不该出现同一部剧的十几集）。
+/// 没有明确父级的单集不能凭剧名提升或合并。
 fn promote_episode(item: &mut MediaItem) {
     if !matches!(item.kind, MediaKind::Episode | MediaKind::Season) {
         return;
@@ -1446,13 +1331,10 @@ impl Group {
     }
 
     fn push(&mut self, candidate: Candidate) {
-        // 同一个源可能把同一部片给了多次：飞牛的搜索会同时返回剧和它的季
-        // （两条 id 不同，标题 / 年份 / 集数都一样）。一个源只能算一个来源，
-        // 否则界面会显示「2 源」，资源列表里同一个服务器出现两次。
         if let Some(existing) = self
             .candidates
             .iter_mut()
-            .find(|existing| existing.source_id == candidate.source_id)
+            .find(|existing| existing.item.id == candidate.item.id)
         {
             if preferred(&candidate, existing) {
                 *existing = candidate;
@@ -1486,6 +1368,8 @@ impl Group {
         let sources = std::iter::once(&primary)
             .chain(self.candidates.iter())
             .map(|candidate| ItemSource {
+                available: true,
+                label: None,
                 item_id: candidate.item.id.clone(),
                 source_id: candidate.source_id.clone(),
                 source_name: candidate.source_name.clone(),
@@ -1708,7 +1592,9 @@ mod tests {
 
     fn key(title: &str, year: Option<i32>, episodes: Option<i32>) -> GroupKey {
         GroupKey {
-            title: crate::text::normalize_key(title),
+            id: title.to_owned() + &format!("{year:?}{episodes:?}"),
+            tmdb: Some(77),
+            imdb: None,
             year,
             kind: MediaKind::Series,
             episodes,
@@ -1923,7 +1809,7 @@ mod tests {
 
     impl MediaSource for Mock {
         fn kind(&self) -> &'static str {
-            "mock"
+            "fnos"
         }
 
         fn name(&self) -> &str {
@@ -2005,7 +1891,7 @@ mod tests {
                 backdrop_path: Some("/b.webp".into()),
                 logo_path: None,
                 rating: None,
-                release_date: None,
+                release_date: hit.and_then(|h| h.year.map(|y| format!("{y}-01-01"))),
                 runtime_seconds: None,
                 season_count: None,
                 local_season_count: None,
@@ -2024,8 +1910,8 @@ mod tests {
                 } else {
                     self.is_watched
                 },
-                tmdb_id: None,
-                imdb_id: None,
+                tmdb_id: hit.and_then(|h| h.tmdb_id.clone()),
+                imdb_id: hit.and_then(|h| h.imdb_id.clone()),
                 genres: Vec::new(),
             })
         }
@@ -2111,6 +1997,8 @@ mod tests {
                 id: id.to_string(),
                 title: format!("{}-{id}", self.tag),
                 kind: crate::models::MediaKind::Video,
+                tmdb_id: None,
+                imdb_id: None,
                 source_id: self.tag.to_string(),
                 poster_path: Some("/x.webp".into()),
                 parent_id: Some(parent.to_string()),
@@ -2151,6 +2039,8 @@ mod tests {
             title: title.to_string(),
             kind,
             source_id: tag.to_string(),
+            tmdb_id: Some("157336".into()),
+            imdb_id: None,
             poster_path: None,
             parent_id: None,
             parent_title: None,
@@ -2281,7 +2171,8 @@ mod tests {
         );
         season.local_episode_count = Some(69);
 
-        // 季先到也一样：同一个源只能留一条，而且留剧而不是季。
+        // 季的明确父级与同一来源的剧条目重复。
+        season.parent_id = Some("s1".into());
         let hub = hub_with(vec![season, series], vec![]);
         let result = hub.search("赘婿无双").unwrap();
 
@@ -2314,6 +2205,7 @@ mod tests {
         );
         season.local_episode_count = Some(69);
 
+        season.parent_id = Some("s1".into());
         let hub = hub_with(vec![series, season], vec![]);
         let rows = hub.item_sources("a:s1").unwrap();
 
@@ -2336,6 +2228,49 @@ mod tests {
         assert_eq!(rows[1].source_name, "b");
     }
 
+    #[test]
+    fn work_identity_requires_a_shared_namespace_and_no_conflicts() {
+        let mut a = hit("a","1","同名",MediaKind::Movie,Some(2024),0.0);
+        let mut b = hit("b","2","同名",MediaKind::Movie,Some(2024),0.0);
+        b.tmdb_id=None;
+        assert!(!GroupKey::of(&a).matches(&GroupKey::of(&b)));
+        a.imdb_id=Some("tt1234567".into());
+        b.imdb_id=a.imdb_id.clone();
+        assert!(GroupKey::of(&a).matches(&GroupKey::of(&b)));
+        b.tmdb_id=Some("9".into());
+        assert!(!GroupKey::of(&a).matches(&GroupKey::of(&b)));
+        b.tmdb_id=a.tmdb_id.clone();
+        b.kind=MediaKind::Series;
+        assert!(!GroupKey::of(&a).matches(&GroupKey::of(&b)));
+        a.kind=MediaKind::Episode;
+        b.kind=MediaKind::Episode;
+        assert!(!GroupKey::of(&a).matches(&GroupKey::of(&b)));
+    }
+
+    #[test]
+    fn specials_and_unknown_seasons_do_not_match_regular_episodes() {
+        let mut e=hit("a","special","特别篇",MediaKind::Episode,None,0.0);
+        e.episode_number=Some(1);
+        assert_eq!(discovery::episode_coordinates(&e),None);
+        e.season_number=Some(0);
+        assert_eq!(discovery::episode_coordinates(&e),Some((0,1)));
+        e.season_number=Some(3);
+        e.episode_number=Some(4);
+        assert_eq!(discovery::episode_coordinates(&e),Some((3,4)));
+    }
+
+    #[test]
+    fn discovery_never_broadens_unavailable_or_selected_scopes() {
+        let hub = hub_with(vec![hit("a","1","A",MediaKind::Movie,None,0.0)],
+            vec![hit("b","1","B",MediaKind::Movie,None,0.0)]);
+        let result=|source:&str| serde_json::to_value(hub.discover(&serde_json::json!({
+            "sources":[source],"libraries":[],"query":"A","offset":0,"limit":20
+        }).to_string()).unwrap()).unwrap();
+        assert_eq!(result("a")["items"][0]["sources"].as_array().unwrap().len(),1);
+        assert_eq!(result("b")["items"][0]["id"],"b:1");
+        assert_eq!(result("deleted")["items"],serde_json::json!([]));
+        assert!(!result("deleted")["errors"].as_array().unwrap().is_empty());
+    }
     #[test]
     fn item_sources_still_has_the_entry_when_search_misses_it() {
         let hub = hub_with(

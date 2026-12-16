@@ -9,6 +9,8 @@ pub mod fnos;
 pub mod jellyfin;
 pub mod local;
 pub mod plex;
+/// 版本 / 分段路由：条目 id 后追加不透明选择器（见模块文档）。
+pub(crate) mod routing;
 
 pub use emby::EmbySource;
 pub use fnos::FnOsSource;
@@ -183,6 +185,21 @@ pub trait MediaSource: Send + Sync {
 
     /// 关键词搜索。返回的是平铺的条目（可能是集/文件），由上层按父级归并。
     fn search(&self, query: &str) -> Result<Vec<MediaItem>>;
+
+    /// 限定一个已有库；不支持时不能退回全源查询。
+    fn search_library(&self, _library_id: &str, _query: &str, _page: i32, _page_size: i32) -> Result<Paged<MediaItem>> {
+        Err(MediaError::Other("此来源不支持按库搜索".into()))
+    }
+
+    /// 网盘索引查询，不调用远程文件搜索或播放解析。
+    fn indexed_items(&self, _query: &str, _libraries: &[i64], _offset: usize, _limit: usize) -> Result<Vec<MediaItem>> {
+        Err(MediaError::Other("此来源没有本地媒体索引".into()))
+    }
+
+    /// 同一条目下可单独选择的版本；没有独立版本时沿用原始条目。
+    fn versions(&self, _item_id: &str) -> Result<Vec<crate::models::ItemSource>> {
+        Ok(Vec::new())
+    }
 
     /// 收藏 / 取消收藏。不支持这个概念的源返回错误。
     fn set_favorite(&self, _item_id: &str, _favorite: bool) -> Result<()> {

@@ -325,7 +325,7 @@ fn parse_dir_page(
         .ok_or_else(|| provider_changed("115 列表响应不是对象"))?;
     let items: &[Value] = match map.get("data").or_else(|| map.get("files")) {
         Some(Value::Array(items)) => items.as_slice(),
-        Some(Value::Null) | None => &[],
+        Some(Value::Null) | None => return Err(provider_changed("115 列表响应缺少 data")),
         _ => return Err(provider_changed("115 列表响应 data 不是数组")),
     };
     let count = json_u64(map.get("count"));

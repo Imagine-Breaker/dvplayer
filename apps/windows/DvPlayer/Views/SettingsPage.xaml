@@ -241,8 +241,8 @@
 
           <Border Style="{StaticResource PanelCard}">
             <StackPanel>
-              <TextBlock Text="每日推荐" Style="{StaticResource SectionTitle}" FontSize="16" />
-              <TextBlock Text="打开应用时取 TMDB 和豆瓣的热门。媒体源里有的点开直接进详情，没有的可以一键推到 MoviePilot 订阅。"
+              <TextBlock Text="刮削设置" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="网盘媒体库与每日推荐共用 TMDB 连接。只在启用联网刮削时发送片名、年份或作品 ID。"
                          FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                          TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="18" />
 
@@ -260,6 +260,18 @@
                          FontSize="11.5" Foreground="{DynamicResource FaintBrush}"
                          Margin="0,6,0,0" TextWrapping="Wrap" />
 
+              <WrapPanel Margin="0,14,0,0">
+                <Button Content="测试 TMDB 连接" Style="{StaticResource GhostButton}" Click="TestScraper" />
+                <Button Content="自动刮削与图片偏好" Style="{StaticResource GhostButton}" Margin="10,0,0,0" Click="EditScraper" />
+                <TextBlock x:Name="ScrapeStatus" Style="{StaticResource Caption}" Margin="12,0,0,0" VerticalAlignment="Center"/>
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource PanelCard}">
+            <StackPanel>
+              <TextBlock Text="每日推荐" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="打开应用时取 TMDB 和豆瓣的热门。媒体源里有的点开直接进详情，没有的可以一键推到 MoviePilot 订阅。"
+                         FontSize="12.5" Foreground="{DynamicResource FaintBrush}" TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="18" />
               <TextBlock Text="MoviePilot 地址" Style="{StaticResource FieldLabel}" />
               <TextBox x:Name="MoviePilotUrlBox" Style="{StaticResource Input}"
                        TextChanged="OnSettingTextChanged" />

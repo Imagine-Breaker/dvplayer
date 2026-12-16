@@ -411,7 +411,7 @@ public partial class RecordsPage : Page
 
         UpdateStatusText();
 
-        _ = Task.WhenAll(all.Select(x => x.Card).Select(c => c.ApplyPosterAsync(c.PosterPath)));
+        _ = Task.WhenAll(all.Select(x => x.Card.ApplyPosterAsync(x.Record.BackdropPath, x.Record.PosterPath)));
     }
 
     private void UpdateStatusText()

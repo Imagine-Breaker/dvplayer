@@ -57,6 +57,91 @@ public partial class SourcesPage : Page
     private Dictionary<string, SourceCountsDto> _stats = new(StringComparer.Ordinal);
     /// <summary>卡片数据的代际：源列表变了之后，旧的后台结果直接丢掉。</summary>
     private int _cardDataGeneration;
+    private sealed record DriveProfile(string Account, string Membership, ImageSource? Avatar,
+        string Capacity, double Fraction, string Warning);
+    private readonly Dictionary<string, (SourceConfig Owner, DriveProfile Profile)> _profiles = new();
+    private readonly Dictionary<SourceConfig, Task<DriveProfile>> _loadingProfiles = new();
+    private bool _refreshProfiles;
+
+    private static async Task<DriveProfile> FetchProfileAsync(SourceConfig source, bool refresh)
+    {
+        var data = await CloudCatalog.Call(new { op = "profile", source = source.Id, refresh }).ConfigureAwait(false);
+        return ParseProfile(data, source.Kind);
+    }
+
+    private static DriveProfile ParseProfile(JsonElement data, string kind)
+    {
+        string Field(string key) => data.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? "" : "";
+        string FormatSpace(ulong size) => size >= 1UL << 40
+            ? $"{size / (double)(1UL << 40):0.##} TB" : $"{size / (double)(1UL << 30):0.##} GB";
+        var display = Field("name");
+        var uid = Field("userId");
+        if (display.Contains('*') && uid.Length > 0) display = uid;
+        if (uid.Length > 0 && uid != display) display = $"{display} · {uid}".TrimStart(' ', '·');
+        var provider = kind == "p115" ? "115 网盘" : "夸克网盘";
+        var member = Field("membership");
+        if (member.Length == 0 && data.TryGetProperty("vip", out var vip) && vip.ValueKind == JsonValueKind.True)
+            member = "VIP 会员";
+        var capacity = "";
+        double fraction = 0;
+        if (data.TryGetProperty("used", out var u) && u.ValueKind == JsonValueKind.Number && u.TryGetUInt64(out var used) &&
+            data.TryGetProperty("total", out var t) && t.ValueKind == JsonValueKind.Number && t.TryGetUInt64(out var total) && total > 0)
+        {
+            capacity = $"{FormatSpace(used)} / {FormatSpace(total)}";
+            fraction = Math.Min(1, (double)used / total);
+        }
+        BitmapImage? avatar = null;
+        var warning = Field("warning");
+        if (Field("avatar") is { Length: > 0 } encoded)
+        {
+            try
+            {
+                using var stream = new MemoryStream(Convert.FromBase64String(encoded));
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.DecodePixelWidth = 96;
+                image.StreamSource = stream;
+                image.EndInit();
+                image.Freeze();
+                avatar = image;
+            }
+            catch (Exception e) when (e is FormatException or IOException or NotSupportedException or ArgumentException)
+            {
+                warning = "头像无法显示";
+            }
+        }
+        return new(display, member, avatar, capacity, fraction, warning);
+    }
+
+    private async Task LoadProfilesAsync(List<SourceConfig> sources, int generation)
+    {
+        var refresh = _refreshProfiles;
+        _refreshProfiles = false;
+        foreach (var source in sources)
+        {
+            if (generation != _cardDataGeneration) return;
+            if (!_loadingProfiles.TryGetValue(source, out var pending))
+                _loadingProfiles[source] = pending = FetchProfileAsync(source, refresh);
+            try
+            {
+                var profile = await pending;
+                if (generation != _cardDataGeneration) return;
+                _profiles[source.Id] = (source, profile);
+            }
+            catch (InvalidOperationException)
+            {
+                if (generation != _cardDataGeneration) return;
+                _profiles[source.Id] = (source, new(AddressSummary(source), "", null, "", 0, "账号资料暂时无法刷新"));
+            }
+            finally
+            {
+                if (_loadingProfiles.GetValueOrDefault(source) == pending) _loadingProfiles.Remove(source);
+            }
+            RefreshSources();
+        }
+    }
 
     /// <summary>进行中的 Plex 登录会话；null 表示没在登录。</summary>
     private string? _plexSession;
@@ -888,6 +973,8 @@ public partial class SourcesPage : Page
         var sources = services.Settings.Sources;
         var connections = services.Connections;
 
+        foreach (var pair in _profiles.ToArray())
+            if (!sources.Contains(pair.Value.Owner)) _profiles.Remove(pair.Key);
         var items = new List<object>();
         var media = sources.Where(s => HttpKinds.Contains(s.Kind)).ToList();
         var storage = sources.Where(s => !HttpKinds.Contains(s.Kind)).ToList();
@@ -910,8 +997,8 @@ public partial class SourcesPage : Page
         StatusText.Text = sources.Count == 0
             ? ""
             : ok == sources.Count
-                ? $"{sources.Count} 个服务器 · 全部已连接"
-                : $"{sources.Count} 个服务器 · {ok} 个已连接";
+                ? $"{sources.Count} 个来源 · 全部已连接"
+                : $"{sources.Count} 个来源 · {ok} 个已连接";
     }
 
     /// <summary>只有走 HTTP 的服务器有线路；挂载类源的 Base 是路径，不能切。</summary>
@@ -933,7 +1020,10 @@ public partial class SourcesPage : Page
               !string.IsNullOrWhiteSpace(custom)
                 ? custom
                 : ShortAddress(source.Base);
-        var subtitle = http ? lineName : AddressSummary(source);
+        var profile = _profiles.TryGetValue(source.Id, out var cachedProfile) && cachedProfile.Owner == source
+            ? cachedProfile.Profile : null;
+        var subtitle = http ? lineName
+            : profile is { Account.Length: > 0 } ? profile.Account : AddressSummary(source);
 
         var countsText = _stats.TryGetValue(source.Id, out var counts) ? counts.DisplayText : null;
         string? hint = null;
@@ -946,6 +1036,7 @@ public partial class SourcesPage : Page
             hint = "连接失败：" + (connection.Error ?? "未知错误");
         }
 
+        if (hint == null && profile?.Warning is { Length: > 0 } warning) hint = warning;
         var scrape = _scrapeStates.GetValueOrDefault(source.Id);
         var scrapeText = scrape.Busy ? "刮削中…" : scrape.Text;
         return new SourceCard
@@ -953,6 +1044,10 @@ public partial class SourcesPage : Page
             Id = source.Id,
             Name = source.Name,
             IconPath = SourceIcons.Pack(source.Kind),
+            Membership = profile?.Membership ?? "",
+            Avatar = profile?.Avatar,
+            Capacity = profile?.Capacity ?? "",
+            Fraction = profile?.Fraction ?? 0,
             ScrapeVisibility = source.Kind == "strm" ? Visibility.Visible : Visibility.Collapsed,
             Base = subtitle,
             BaseTip = http ? source.Base : subtitle,
@@ -1041,6 +1136,8 @@ public partial class SourcesPage : Page
             return;
         }
 
+        _ = LoadProfilesAsync(sources.Where(s => (s.Kind is "p115" or "quark") &&
+            !string.IsNullOrEmpty(s.Credential) && connections.Any(c => c.Id == s.Id && c.Ok)).ToList(), generation);
         var targets = sources
             .Where(source => HttpKinds.Contains(source.Kind) &&
                              connections.FirstOrDefault(c => c.Id == source.Id) is { Ok: true })
@@ -1776,7 +1873,8 @@ public partial class SourcesPage : Page
 
     private async void OnReconnectClick(object sender, RoutedEventArgs e)
     {
-        await ReconnectAsync("已重新连接全部服务器。");
+        _refreshProfiles = true;
+        await ReconnectAsync("已重新连接全部来源。");
     }
 
     /// <summary>
@@ -2504,6 +2602,14 @@ public partial class SourcesPage : Page
         public string Id { get; init; } = "";
         public string Name { get; init; } = "";
         public string IconPath { get; init; } = "";
+        public ImageSource? Avatar { get; init; }
+        public Visibility AvatarVisibility => Avatar == null ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility IconVisibility => Avatar == null ? Visibility.Visible : Visibility.Collapsed;
+        public string Membership { get; init; } = "";
+        public string Capacity { get; init; } = "";
+        public double Fraction { get; init; }
+        public string Percent => $"{Fraction:P0}";
+        public Visibility CapacityVisibility => Capacity.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         /// <summary>STRM 库才显示「刮削并缓存」。</summary>
         public Visibility ScrapeVisibility { get; init; } = Visibility.Collapsed;
         /// <summary>单线路 / 本地源的副标题。</summary>

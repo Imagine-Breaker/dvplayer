@@ -126,10 +126,12 @@ public sealed class AppServices
     {
         Core?.Dispose();
         Core = null;
+        DetailCache.Reset();
 
         var configs = Settings.Sources.ToList();
         if (configs.Count == 0)
         {
+            VersionCache.Bind(0, configs);
             Connections = Array.Empty<SourceConnection>();
             return (false, "还没有配置媒体源");
         }
@@ -152,6 +154,7 @@ public sealed class AppServices
         // hub 一建好就交给界面：核心那边「谁连完谁先挂」，先连上的源可以立刻
         // 出首页，不用等最慢的那个（慢源可能几十秒才超时）。还没出结果的源在
         // Connections 里是 Connecting，页面按「正在连接」显示，不会画成空首页。
+        VersionCache.Bind(core.InstanceId, configs);
         Core = core;
 
         // 每个源先以「正在连接」出现在列表里，之后谁先连完谁先变状态，
@@ -240,7 +243,7 @@ public sealed class AppServices
                         dto.Name,
                         dto.Kind,
                         dto.Ok,
-                        dto.Ok ? null : dto.Error ?? "连接失败",
+                        dto.OfflineIndex ? "网盘离线，仅可浏览本机索引" : dto.Ok ? null : dto.Error ?? "连接失败",
                         dto.LatencyMs,
                         dto.Ok ? DateTime.Now : null,
                         Ms: dto.Ms));
@@ -313,7 +316,7 @@ public sealed class AppServices
             }
         }
 
-        if (!results.Any(r => r.Ok))
+        if (!results.Any(r => r.Ok) && batch.Data?.Any(r => r.OfflineIndex) != true)
         {
             // 一个都没连上：提前交出去的那个句柄要先摘掉，不能再让页面拿到。
             Core = null;

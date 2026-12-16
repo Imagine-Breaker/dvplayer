@@ -248,7 +248,7 @@ public static class PosterLoader
 
         var scale = Math.Clamp(DpiScale, 0.5, 4);
         var pixels = Math.Max(1, (int)Math.Round(width * scale));
-        var key = $"{cacheScope}:{pixels}:{posterPath}";
+        var key = $"{core?.InstanceId}:{cacheScope}:{pixels}:{posterPath}";
 
         lock (Gate)
         {

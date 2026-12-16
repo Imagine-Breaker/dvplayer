@@ -12,7 +12,10 @@ use super::cache::{CachedScrape, FileKind, ScrapeCache};
 use crate::text::normalize_key;
 
 const API_ROOT: &str = "https://api.themoviedb.org/3";
-const IMAGE_ROOT: &str = "https://image.tmdb.org/t/p/w500";
+const IMAGE_ROOT: &str = "https://image.tmdb.org/t/p";
+mod catalog;
+mod store;
+pub(crate) use store::{Art, TmdbCache};
 const MAX_API_BYTES: usize = 2 * 1024 * 1024;
 const MAX_POSTER_BYTES: u64 = 8 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(8);
@@ -45,9 +48,9 @@ impl TmdbClient {
                 builder = builder.proxy(proxy);
             }
         }
-        let http = builder.build().unwrap_or_else(|_| {
-            reqwest::blocking::Client::new()
-        });
+        let http = builder
+            .build()
+            .unwrap_or_else(|_| reqwest::blocking::Client::new());
         Self {
             api_key: api_key.to_owned(),
             language: language.to_owned(),
@@ -104,8 +107,23 @@ impl TmdbClient {
     }
 
     fn search(&self, title: &str, year: Option<i32>, is_tv: bool) -> Result<Option<Match>, String> {
+        Ok(pick(
+            self.search_items(title, year, is_tv)?,
+            title,
+            year,
+            is_tv,
+        ))
+    }
+
+    fn search_items(
+        &self,
+        title: &str,
+        year: Option<i32>,
+        is_tv: bool,
+    ) -> Result<Vec<SearchItem>, String> {
         let path = if is_tv { "search/tv" } else { "search/movie" };
-        let mut url = reqwest::Url::parse(&format!("{API_ROOT}/{path}")).map_err(|_| "TMDB 地址".to_owned())?;
+        let mut url = reqwest::Url::parse(&format!("{API_ROOT}/{path}"))
+            .map_err(|_| "TMDB 地址".to_owned())?;
         {
             let mut query = url.query_pairs_mut();
             query.append_pair("api_key", &self.api_key);
@@ -122,7 +140,7 @@ impl TmdbClient {
         let body = self.get(&url)?;
         let parsed: SearchResponse =
             serde_json::from_slice(&body).map_err(|_| "TMDB 返回格式不正确".to_owned())?;
-        Ok(pick(parsed.results, title, year, is_tv))
+        Ok(parsed.results)
     }
 
     fn get(&self, url: &reqwest::Url) -> Result<Vec<u8>, String> {
@@ -141,7 +159,18 @@ impl TmdbClient {
     }
 
     fn download_poster(&self, path: &str) -> Result<Option<(Vec<u8>, &'static str)>, String> {
-        let url = reqwest::Url::parse(&format!("{IMAGE_ROOT}{path}"))
+        self.download_image(path, "w500")
+    }
+
+    fn download_image(
+        &self,
+        path: &str,
+        size: &str,
+    ) -> Result<Option<(Vec<u8>, &'static str)>, String> {
+        if !catalog::safe_image(path, size) {
+            return Err("TMDB 图片路径或规格无效".into());
+        }
+        let url = reqwest::Url::parse(&format!("{IMAGE_ROOT}/{size}{path}"))
             .map_err(|_| "TMDB 图片地址".to_owned())?;
         let response = self
             .http
@@ -162,7 +191,13 @@ impl TmdbClient {
             _ => "jpg",
         };
         let bytes = read_limited(response, MAX_POSTER_BYTES as usize)?;
-        Ok((!bytes.is_empty()).then_some((bytes, ext)))
+        if !bytes.starts_with(&[0xff, 0xd8, 0xff])
+            && !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+            && !(bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
+        {
+            return Err("TMDB 图片格式无效".into());
+        }
+        Ok(Some((bytes, ext)))
     }
 }
 
@@ -258,12 +293,16 @@ fn pick(items: Vec<SearchItem>, title: &str, year: Option<i32>, is_tv: bool) -> 
             rating: item.vote_average.filter(|rating| *rating > 0.0),
             poster_path: item.poster_path,
         };
-        if best.as_ref().is_none_or(|(best_score, _)| score > *best_score) {
+        if best
+            .as_ref()
+            .is_none_or(|(best_score, _)| score > *best_score)
+        {
             best = Some((score, matched));
         }
     }
     // 完全不像的结果不要硬贴（避免把「未知文件」配到热门片上）。
-    best.filter(|(score, _)| *score >= 5).map(|(_, found)| found)
+    best.filter(|(score, _)| *score >= 5)
+        .map(|(_, found)| found)
 }
 
 #[cfg(test)]

@@ -133,7 +133,7 @@ public static class MediaText
 
         if (record.EpisodeNumber is > 0)
         {
-            parts.Add(record.SeasonNumber is > 0
+            parts.Add(record.SeasonNumber is >= 0
                 ? $"S{record.SeasonNumber:00}E{record.EpisodeNumber:00}"
                 : $"E{record.EpisodeNumber:00}");
         }
@@ -141,9 +141,10 @@ public static class MediaText
         var progress = record.DurationSeconds <= 0
             ? 0
             : Math.Clamp((double)record.PositionSeconds / record.DurationSeconds, 0, 1);
-        parts.Add(progress >= 0.98 || record.DurationSeconds <= 0
-            ? "已看完"
-            : $"还剩 {Duration(record.DurationSeconds - record.PositionSeconds)}");
+        if (record.DurationSeconds <= 0)
+            parts.Add(record.PositionSeconds > 0 ? $"已看到 {Duration(record.PositionSeconds)}" : "时长未知");
+        else
+            parts.Add(progress >= 0.98 ? "已看完" : $"还剩 {Duration(record.DurationSeconds - record.PositionSeconds)}");
 
         return string.Join(" · ", parts);
     }

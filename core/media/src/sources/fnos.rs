@@ -776,6 +776,13 @@ impl FnOsSource {
 
         MediaItem {
             id: d.guid,
+            tmdb_id: matches!(kind, MediaKind::Movie | MediaKind::Series)
+                .then(|| d.trim_id.as_deref().and_then(tmdb_from_trim))
+                .flatten(),
+            imdb_id: matches!(kind, MediaKind::Movie | MediaKind::Series)
+                .then(|| d.imdb_id.clone())
+                .flatten()
+                .filter(|s| !s.is_empty()),
             title: d.title,
             kind,
             source_id: self.id.clone(),
@@ -1852,6 +1859,12 @@ struct ItemDto {
     season_number: Option<i32>,
     #[serde(default)]
     episode_number: Option<i32>,
+    /// IMDb id（`tt3190722`），刮削过的 Movie / TV 才有。
+    #[serde(default)]
+    imdb_id: Option<String>,
+    /// 飞牛的 TMDB id：`tm<数字>`（电影）或 `tt<数字>`（剧集）。
+    #[serde(default)]
+    trim_id: Option<String>,
 }
 
 /// 列表和详情里的 `media_stream`。

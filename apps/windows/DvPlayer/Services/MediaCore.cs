@@ -10,7 +10,7 @@ namespace DvPlayer.Services;
 /// 共享核心（Rust）的 C ABI 绑定。所有业务逻辑在 core/media 里，
 /// 这里只做 JSON ↔ 强类型对象的转换。
 /// </summary>
-public sealed class MediaCore : IDisposable
+public sealed partial class MediaCore : IDisposable
 {
     private const string Lib = "dvplayer_media";
 
@@ -495,14 +495,10 @@ public sealed class MediaCore : IDisposable
         return Read(ptr, root => root.Deserialize<PlaySourceDto>(Json)!);
     }
 
-    /// <summary>
-    /// 详情页「资源」：同一部片在各源的条目。核心按详情标题跨源找回，
-    /// 去重规则和搜索一样；第一项是最佳来源。
-    /// </summary>
-    public ApiResult<List<ItemSourceDto>> ItemSources(string itemId)
+    public ApiResult<DiscoveryDto> Discover(string query, string[] sources, string[] libraries, int offset, int limit)
     {
-        var ptr = dv_hub_item_sources(_handle, itemId);
-        return Read(ptr, root => root.Deserialize<List<ItemSourceDto>>(Json) ?? new());
+        var payload = JsonSerializer.Serialize(new { query, sources, libraries, offset, limit });
+        return Read(dv_hub_discover(_handle, payload), root => root.Deserialize<DiscoveryDto>(Json)!);
     }
 
     /// <summary>
@@ -832,6 +828,10 @@ public sealed class MediaCore : IDisposable
     private static extern IntPtr dv_cloud_login_cancel(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string session);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr dv_hub_discover(
+        HubHandle handle, [MarshalAs(UnmanagedType.LPUTF8Str)] string payload);
+
     [DllImport(Lib, EntryPoint = "dv_hub_search", CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr dv_hub_search(
         HubHandle handle,
@@ -849,6 +849,11 @@ public sealed class MediaCore : IDisposable
 
     [DllImport(Lib, EntryPoint = "dv_hub_people", CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr dv_hub_people(
+        HubHandle handle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string itemId);
+
+    [DllImport(Lib, EntryPoint = "dv_hub_current_versions", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr dv_hub_current_versions(
         HubHandle handle,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string itemId);
 
@@ -913,6 +918,12 @@ public sealed class MediaCore : IDisposable
     public static string ScrapeRun(string payload) => TakeString(dv_scrape_run(payload));
 
     public static string ScrapeSource(string payload) => TakeString(dv_scrape_source(payload));
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr dv_catalog_call(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string payload);
+
+    internal static string CatalogCall(string payload) => TakeString(dv_catalog_call(payload));
 
     public static string ScrapeSync(string payload) => TakeString(dv_scrape_sync(payload));
 
@@ -1002,7 +1013,8 @@ public sealed record SourceConnectDto(
     long Ms,
     long? LatencyMs,
     /// <summary>这次真正连上的线路（多线路源自动换过之后就是新线路）。</summary>
-    string? Base = null);
+    string? Base = null,
+    bool OfflineIndex = false);
 
 public sealed record MediaLibraryDto(
     string Id,
@@ -1061,7 +1073,9 @@ public sealed record MediaItemDto(
     string? BackdropPath,
     string? SingleChildId,
     /// <summary>同一部片在各源的条目；聚合搜索填，其它地方是空数组。</summary>
-    List<ItemSourceDto>? Sources = null);
+    List<ItemSourceDto>? Sources = null,
+    string? TmdbId = null,
+    string? ImdbId = null);
 
 /// <summary>同一部片在某个源里的条目（搜索结果的多来源）。</summary>
 public sealed record ItemSourceDto(
@@ -1069,7 +1083,11 @@ public sealed record ItemSourceDto(
     string SourceId,
     string SourceName,
     string? Resolution,
-    double Progress);
+    double Progress,
+    string? Label = null,
+    bool Available = true);
+
+public sealed record DiscoveryDto(List<MediaItemDto> Items, int Total, List<string> Errors, bool More);
 
 /// <summary>搜索时没有响应的源。</summary>
 public sealed record SourceFailureDto(

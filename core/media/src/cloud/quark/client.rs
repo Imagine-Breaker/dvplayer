@@ -322,9 +322,10 @@ fn parse_dir_page(
         .get("data")
         .and_then(Value::as_object)
         .ok_or_else(|| provider_changed("夸克列表响应缺少 data"))?;
-    let list = data.get("list").and_then(Value::as_array);
-    let raw_count = list.map(Vec::len).unwrap_or(0);
-    let total = value
+    let list = data.get("list").and_then(Value::as_array)
+        .ok_or_else(|| provider_changed("夸克列表响应缺少 list"))?;
+    let raw_count = list.len();
+    let reported = value
         .get("metadata")
         .and_then(|metadata| json_u64(metadata.get("_total")))
         .or_else(|| json_u64(data.get("_total")))
@@ -332,23 +333,19 @@ fn parse_dir_page(
             value
                 .get("metadata")
                 .and_then(|metadata| json_u64(metadata.get("total")))
-        })
-        .unwrap_or(raw_count as u64);
+        });
+    let total = reported.unwrap_or(raw_count as u64);
     let mut entries = Vec::new();
-    if let Some(list) = list {
-        for item in list {
-            if let Some(entry) = parse_entry(item, fid) {
-                if filter.matches(entry.is_dir) {
-                    entries.push(entry);
-                }
-            }
+    for item in list {
+        let entry = parse_entry(item, fid).ok_or_else(|| provider_changed("夸克列表条目不完整"))?;
+        if filter.matches(entry.is_dir) {
+            entries.push(entry);
         }
     }
     let consumed = u64::from(page) * u64::from(size);
-    let has_more = if total > 0 {
-        consumed < total
-    } else {
-        raw_count as u32 == size
+    let has_more = match reported {
+        Some(n) if n > 0 => consumed < n,
+        _ => raw_count as u32 == size,
     };
     Ok(DirPage {
         total,

@@ -74,6 +74,9 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
     /// <summary>最近一次首页数据；改名 / 排序后就地重建 sections，不再拉网络。</summary>
     private List<LibrarySnapshot> _lastSnapshots = new();
     private List<LibraryCardItem> _libraryCards = new();
+    private List<LibraryCardItem> _serverLibraryCards = new();
+    private List<LibraryCardItem> _cloudLibraryCards = new();
+    private readonly Dictionary<string, List<(string? Kind, string? Poster, string? Backdrop)>> _cloudArtworks = new();
     /// <summary>库内网格是从「我的媒体」点进来的：返回时回库卡清单，不回首页。</summary>
     private bool _browseFromMyMedia;
     /// <summary>管理面板拖拽排序。</summary>
@@ -284,6 +287,15 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
         ThemeService.Changed += OnThemeChanged;
 
         Trace("OnLoaded");
+        var lastSource = AppServices.Instance.Settings.Sources
+            .FirstOrDefault(s => s.Id == AppServices.Instance.Settings.LastSourceId);
+        var cloudHome = lastSource is { Kind: "p115" or "quark" };
+        if (!_initialScopeOpened)
+            OpenSourceHome(AppServices.Instance.Settings.LastSourceId);
+        if (CatalogHost.Content != null) return;
+        // 网盘账号首页由 RouteSourceHomeAsync 按范围刷新；其他入口补全局自建库区。
+        if (!cloudHome || lastSource is null)
+            _ = RefreshCatalogHomeAsync();
 
         var signature = ConnectionSignature();
 
@@ -562,20 +574,30 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
             return;
         }
 
+        var scopedCloud = _catalogScope is not null && AppServices.Instance.Settings.Sources
+            .Any(s => s.Id == _catalogScope && s.Kind is ("p115" or "quark"));
         _heroTimer.Stop();
         _heroPool.Clear();
         _heroStepped = false;
 
         // 先用上次的数据把首屏铺满（海报有磁盘缓存，秒开），再去拉实时数据。
-        _snapshot = ReadSnapshot(sourceId);
+        // 网盘账号首页不使用服务器快照；服务器快照也按当前来源过滤，避免
+        // 旧页面写下的跨源 Hero / 库 / 记录在切换来源时串进来。
+        _snapshot = scopedCloud ? null : ReadSnapshot(sourceId);
         if (_snapshot is not null)
         {
-            ApplySnapshot(_snapshot);
+            ApplySnapshot(_snapshot, sourceId);
             Trace("缓存首屏");
         }
 
         var librariesResult = await Task.Run(core.Libraries).ConfigureAwait(true);
         Trace($"libraries: {librariesResult.Data?.Count ?? 0} 个");
+        if (version != _loadVersion || !IsVisible)
+        {
+            Services.Trace.Write(
+                $"home core stale libraries v={version} cur={_loadVersion} visible={IsVisible}");
+            return;
+        }
         if (!librariesResult.Ok || librariesResult.Data is null)
         {
             Services.Trace.Write(
@@ -592,15 +614,12 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
             return;
         }
 
-        _libraries = librariesResult.Data;
+        _libraries = librariesResult.Data.Where(l => l.Category != "cloud").ToList();
         if (sourceOk)
         {
-            var mine = _libraries.Where(l => l.SourceId == sourceId).ToList();
-            if (mine.Count > 0)
-            {
-                _libraries = mine;
-            }
+            _libraries = _libraries.Where(l => l.SourceId == sourceId).ToList();
         }
+        SetCloudHomeChrome(scopedCloud);
 
         RefreshResolvedLibraries();
         LibrariesCount.Text = $"{_libraries.Count}";
@@ -614,7 +633,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
         // nas 的飞牛库会跟飞牛源显示不一样。
         var addedQuery = new ListQuery { Sort = "added", Descending = true };
         var recordsTask = Task.Run(core.Records);
-        var pages = await Task.WhenAll(_visibleLibraries.Select(library => Task.Run(() =>
+        var pages = await Task.WhenAll(_visibleLibraries.Where(l => l.Category != "cloud").Select(library => Task.Run(() =>
         {
             var page = core.Items(library.Id, 1, PreviewPerLibrary, addedQuery);
             return (Library: library, Page: page);
@@ -629,7 +648,8 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
 
         Trace("items 全部回来");
 
-        _libraryCards = BuildLibraryCards(_resolvedLibraries.Where(r => !r.Hidden));
+        _serverLibraryCards = BuildLibraryCards(_resolvedLibraries.Where(r => !r.Hidden));
+        RebuildHomeLibraryCards();
 
         var snapshots = pages
             .Where(p => p.Page.Ok && p.Page.Data is not null)
@@ -649,14 +669,13 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
         // 库首页下载失败时以前完全静默，界面看起来像「这个库是空的」。
         var failed = pages.Where(p => !p.Page.Ok).ToList();
 
-        // 缓存里已经有详情版的 Hero 就先留着，别退回列表海报再闪一下。
-        if (_heroPool.Count == 0)
+        // 缓存里已经有详情版的 Hero 就先留着，别退回列表海报再闪一下；
+        // 当前来源没有可展示的服务器库时必须清空，不能把旧来源 Hero 留下来。
+        if (_heroPool.Count == 0 || (_libraries.Count == 0 && snapshots.Count == 0))
         {
             ApplyHeroPool(null, snapshots);
         }
 
-        LibraryCards.ItemsSource = _libraryCards;
-        SyncMyMediaCards();
         ApplySections(sections);
         StatusText.Text = failed.Count switch
         {
@@ -712,7 +731,10 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
             .Select(a => a.ApplyPosterAsync(a.Path))).ConfigureAwait(true);
         Trace("首屏海报下载完成");
 
-        WriteSnapshot(sourceId, snapshots, _heroPool, recordsResult.Data);
+        var snapshotRecords = recordsResult.Ok && recordsResult.Data is not null
+            ? (sourceOk ? recordsResult.Data.Where(r => r.SourceId == sourceId).ToList() : recordsResult.Data)
+            : null;
+        WriteSnapshot(sourceId, snapshots, _heroPool, snapshotRecords);
     }
 
     // —— 首页媒体库配置（顺序 / 别名 / 隐藏）——
@@ -772,11 +794,9 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
     private void ApplyHomeLibraryConfig()
     {
         RefreshResolvedLibraries();
-        LibrariesCount.Text = $"{_libraries.Count}";
-        _libraryCards = BuildLibraryCards(_resolvedLibraries.Where(r => !r.Hidden));
+        _serverLibraryCards = BuildLibraryCards(_resolvedLibraries.Where(r => !r.Hidden));
+        RebuildHomeLibraryCards();
         _ = ApplyLibraryArtworkAsync(_artworkPages);
-        LibraryCards.ItemsSource = _libraryCards;
-        SyncMyMediaCards();
         var visibleIds = _visibleLibraries.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
         var pages = _lastSnapshots.Where(p => visibleIds.Contains(p.Library.Id)).ToList();
         ApplySections(BuildSections(pages, _resolvedLibraries));
@@ -788,6 +808,17 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
         ?? sourceId;
 
     // —— 首页数据装配（缓存和实时共用）——
+
+    private void RebuildHomeLibraryCards()
+    {
+        _libraryCards = _serverLibraryCards.Concat(_cloudLibraryCards).ToList();
+        LibraryCards.ItemsSource = _libraryCards;
+        SyncMyMediaCards();
+        LibrariesCount.Text = $"{_libraryCards.Count}";
+        MyMediaMoreButton.Visibility = _libraryCards.Count > 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
 
     private List<LibraryCardItem> BuildLibraryCards(IEnumerable<ResolvedHomeLibrary> libraries)
     {
@@ -822,7 +853,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
         }).ToList();
     }
 
-    private IReadOnlyList<LibrarySnapshot> _artworkPages = Array.Empty<LibrarySnapshot>();
+    private List<LibrarySnapshot> _artworkPages = new();
     /// <summary>图片 / 拼贴缓存作用域：只跟核心实例与源 / 拼贴配置走，不含连接
     /// 状态（见 <see cref="ArtworkScopeSignature"/>）。同一轮加载内稳定，配置或
     /// 核心实例变了才换。</summary>
@@ -921,11 +952,15 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
                 {
                     if (options.Enabled)
                     {
-                        var items = pages.FirstOrDefault(page => page.Library.Id == card.Id)?.Items
-                                    ?? new List<MediaItemDto>();
                         var needs = LibraryCollageOptions.ArtworkNeeds(options.Style);
-                        var candidates = items.Select(item =>
-                            ((string?)item.Kind, item.PosterPath, item.BackdropPath)).ToList();
+                        var candidates = card.Id.StartsWith("catalog:", StringComparison.Ordinal)
+                            ? (_cloudArtworks.TryGetValue(card.Id, out var cloudWorks)
+                                ? cloudWorks
+                                : new List<(string? Kind, string? Poster, string? Backdrop)>())
+                            : (pages.FirstOrDefault(page => page.Library.Id == card.Id)?.Items
+                                    ?? new List<MediaItemDto>())
+                                .Select(item =>
+                                    ((string?)item.Kind, item.PosterPath, item.BackdropPath)).ToList();
                         var posters = LibraryCollagePolicy.SelectPosters(candidates,
                             Math.Max(1, needs.Posters));
                         var backdrops = LibraryCollagePolicy.SelectBackdrops(candidates,
@@ -1234,17 +1269,34 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
     }
 
     /// <summary>把上次的首页贴上去，不等网络。</summary>
-    private void ApplySnapshot(HomeSnapshot snapshot)
+    private void ApplySnapshot(HomeSnapshot snapshot, string? expectedSource)
     {
-        if (snapshot.Pages.Count == 0)
+        var allSource = string.IsNullOrEmpty(expectedSource) || expectedSource == MainWindow.ScopeAll;
+        var pages = snapshot.Pages
+            .Where(p => p.Library.Category != "cloud" &&
+                        (allSource || p.Library.SourceId == expectedSource))
+            .ToList();
+        var heroes = snapshot.Heroes
+            .Where(hero => allSource || LibrarySourceOf(hero.Id) == expectedSource)
+            .ToList();
+
+        if (pages.Count == 0)
         {
+            _lastSnapshots.Clear();
+            _artworkPages.Clear();
+            RefreshResolvedLibraries();
+            _serverLibraryCards = BuildLibraryCards(_resolvedLibraries.Where(r => !r.Hidden));
+            RebuildHomeLibraryCards();
+            ApplySections(new List<LibrarySection>());
+            ApplyHeroPool(null, pages);
+            ApplyRecords(snapshot.Records, expectedSource, sourceOk: !allSource && expectedSource is not null);
             return;
         }
 
         // 当前列表里有、快照里没有的库（典型：刚取消隐藏、还没进过快照的）
         // 先留着——直接整份覆盖的话，计数和库卡会先缩回去、实时数据到了
         // 再弹回来，肉眼就是一次闪变。
-        var merged = snapshot.Pages.Select(p => p.Library).ToList();
+        var merged = pages.Select(p => p.Library).ToList();
         var mergedIds = merged.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var library in _libraries)
         {
@@ -1255,18 +1307,13 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
         }
 
         _libraries = merged;
-        _lastSnapshots = snapshot.Pages;
+        _lastSnapshots = pages;
         RefreshResolvedLibraries();
-        LibrariesCount.Text = $"{_libraries.Count}";
-        MyMediaMoreButton.Visibility = _libraries.Count > 0
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        _libraryCards = BuildLibraryCards(_resolvedLibraries.Where(r => !r.Hidden));
-        LibraryCards.ItemsSource = _libraryCards;
-        SyncMyMediaCards();
-        _artworkPages = snapshot.Pages;
+        _serverLibraryCards = BuildLibraryCards(_resolvedLibraries.Where(r => !r.Hidden));
+        RebuildHomeLibraryCards();
+        _artworkPages = pages;
         _ = ApplyLibraryArtworkAsync(_artworkPages);
-        ApplySections(BuildSections(snapshot.Pages, _resolvedLibraries));
+        ApplySections(BuildSections(pages, _resolvedLibraries));
         StatusText.Text = "";
 
         // 用户在重载前已经翻到某帧：按 id 找回那一帧，别拉回第一张。
@@ -1274,14 +1321,14 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
             ? _heroPool[Math.Clamp(_heroIndex, 0, _heroPool.Count - 1)].Id
             : null;
 
-        ApplyHeroPool(snapshot.Heroes, snapshot.Pages);
+        ApplyHeroPool(heroes, pages);
         if (_heroPool.Count > 0)
         {
             var index = keepId is null ? 0 : _heroPool.FindIndex(h => h.Id == keepId);
             _ = ShowHeroAsync(index < 0 ? 0 : index);
         }
 
-        ApplyRecords(snapshot.Records, snapshot.SourceId, sourceOk: true);
+        ApplyRecords(snapshot.Records, expectedSource, sourceOk: !allSource && expectedSource is not null);
     }
 
     // —— 首页快照 ——
@@ -1316,6 +1363,12 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
 
             var snapshot = System.Text.Json.JsonSerializer.Deserialize<HomeSnapshot>(
                 File.ReadAllText(file), SnapshotJson);
+            // 快照文件名按来源隔离还不够：旧版本曾经把整个跨源页面写进
+            // 单源文件。来源字段对不上就直接丢弃，别把别人的 Hero 画出来。
+            if (snapshot is null || !string.Equals(snapshot.SourceId ?? "", sourceId ?? "", StringComparison.Ordinal))
+            {
+                return null;
+            }
 
             // Hero 快照里 `posterPath` / `backdropPath` 的语义在 2026-12-01 改过：
             // 以前两者都存横版图（海报卡还没出现），现在海报卡只认 poster。
@@ -2300,7 +2353,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
     private void UpdateTopBar()
     {
         if (BrowseRoot.Visibility == Visibility.Visible ||
-            MyMediaRoot.Visibility == Visibility.Visible)
+            MyMediaRoot.Visibility == Visibility.Visible || CatalogHost.Visibility == Visibility.Visible)
         {
             TopBar.Visibility = Visibility.Collapsed;
             // 库内网格 / 我的媒体清单模式没有 hero（只管 hero 概览）：
@@ -2324,10 +2377,15 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
     /// <summary>回到媒体首页（点侧栏的服务器项时用）。</summary>
     public void SelectMediaTab()
     {
+        bool leavingCatalog = CatalogHost.Content != null;
+        CatalogHost.Content = null;
+        CatalogHost.Visibility = Visibility.Collapsed;
         BrowseRoot.Visibility = Visibility.Collapsed;
         MyMediaRoot.Visibility = Visibility.Collapsed;
         OverviewPanel.Visibility = Visibility.Visible;
         UpdateTopBar();
+        if (leavingCatalog && (!_loaded || _loadedSignature != ConnectionSignature()))
+            _overviewTask = LoadOverviewAsync();
 
         if (_heroPool.Count > 1)
         {
@@ -2339,6 +2397,13 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
     {
         if (sender is FrameworkElement { Tag: string id })
         {
+            if (id.StartsWith("catalog:", StringComparison.Ordinal) &&
+                long.TryParse(id["catalog:".Length..], out var libraryId))
+            {
+                var title = _libraryCards.FirstOrDefault(card => card.Id == id)?.Title;
+                OpenCatalogLibrary(libraryId, title);
+                return;
+            }
             await ShowLibraryAsync(id).ConfigureAwait(true);
         }
     }
@@ -2688,6 +2753,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
     private async void OnLibraryShuffleClick(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string libraryId } btn) return;
+        if (libraryId.StartsWith("catalog:", StringComparison.Ordinal)) return;
         if (_shuffleBusy) return;
         _shuffleBusy = true;
         btn.IsEnabled = false;
@@ -2796,6 +2862,16 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
         var library = _libraries.FirstOrDefault(l => l.Id == libraryId);
         if (library is null)
         {
+            return;
+        }
+
+        if (library.Category == "cloud")
+        {
+            var source = AppServices.Instance.Settings.Sources.FirstOrDefault(s => s.Id == library.SourceId);
+            if (source is not null)
+                OpenCloudBrowser(CloudCatalog.Root(source));
+            else
+                FlashStatus("网盘账号不可用，请重新连接");
             return;
         }
 
@@ -3333,7 +3409,7 @@ public partial class LibrariesPage : Page, ITopBarScrollAware
             return;
         }
 
-        var libraries = _visibleLibraries;
+        var libraries = _visibleLibraries.Where(l => l.Category != "cloud").ToList();
         if (libraries.Count == 0)
         {
             return;

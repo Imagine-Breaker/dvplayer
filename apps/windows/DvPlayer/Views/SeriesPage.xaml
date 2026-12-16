@@ -128,6 +128,17 @@
                 </StackPanel>
               </Button>
 
+              <Button x:Name="VersionButton" Style="{StaticResource HeroActionButton}"
+                      Click="OnVersionClick" Visibility="Collapsed" ToolTip="选择版本">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="&#xE8B7;" FontFamily="{StaticResource IconFont}" FontSize="14"
+                             VerticalAlignment="Center" />
+                  <TextBlock Text="选择版本" FontSize="13.5"
+                             Margin="8,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <TextBlock x:Name="VersionStatusText" Style="{StaticResource Caption}" Margin="10,0,0,0"
+                         VerticalAlignment="Center" Visibility="Collapsed" />
               <Button x:Name="FavoriteButton" Style="{StaticResource HeroActionButton}"
                       Click="OnFavoriteClick">
                 <StackPanel Orientation="Horizontal">
@@ -382,6 +393,7 @@
                   <Border Width="250" Margin="0,0,14,4" Padding="16,13" CornerRadius="10"
                           Cursor="Hand" Background="{DynamicResource SurfaceTranslucentBrush}"
                           BorderBrush="{Binding BorderBrush}" BorderThickness="{Binding BorderThickness}"
+                          ToolTip="{Binding ToolTip}"
                           Tag="{Binding Id}" MouseLeftButtonUp="OnSourceClick">
                     <StackPanel>
                       <StackPanel Orientation="Horizontal">
@@ -402,6 +414,13 @@
                                 Visibility="{Binding ResolutionVisibility}">
                           <TextBlock Text="{Binding Resolution}" FontSize="11.5"
                                      Foreground="{DynamicResource MutedBrush}" />
+                        </Border>
+                        <Border Background="{DynamicResource ChipBrush}" CornerRadius="5"
+                                Padding="7,2" Margin="6,0,0,0" VerticalAlignment="Center"
+                                Visibility="{Binding LabelVisibility}">
+                          <TextBlock Text="{Binding Label}" FontSize="11.5"
+                                     Foreground="{DynamicResource MutedBrush}"
+                                     MaxWidth="210" TextTrimming="CharacterEllipsis" />
                         </Border>
                         <TextBlock Text="{Binding Progress}" FontSize="11.5"
                                    Foreground="{DynamicResource FaintBrush}"

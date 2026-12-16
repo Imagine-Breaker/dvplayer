@@ -52,7 +52,7 @@ public static class NextEpisodePrefetch
     /// <returns>是否真的发起了这次预取（已在缓存 / 在途 / 退避中返回 false）。</returns>
     public static bool Prefetch(string itemId)
     {
-        if (string.IsNullOrEmpty(itemId))
+        if (string.IsNullOrEmpty(itemId) || VersionPrefs.IsCloudItem(itemId))
         {
             return false;
         }

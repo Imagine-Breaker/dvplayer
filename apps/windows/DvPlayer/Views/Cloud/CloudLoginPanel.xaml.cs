@@ -242,7 +242,9 @@ public partial class CloudLoginPanel : UserControl
         _credential = credential;
         if (account is not null)
         {
-            var display = string.IsNullOrEmpty(account.UserName) ? account.UserId : account.UserName;
+            var display = string.IsNullOrEmpty(account.UserName) ||
+                (account.UserName.Contains('*') && !string.IsNullOrEmpty(account.UserId))
+                ? account.UserId : account.UserName;
             if (!string.IsNullOrEmpty(display))
             {
                 _account = display;

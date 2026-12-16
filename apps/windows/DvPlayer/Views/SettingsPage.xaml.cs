@@ -18,6 +18,8 @@ namespace DvPlayer.Views;
 public partial class SettingsPage : Page
 {
     private bool _ready;
+    /// <summary>PasswordBox 离开页面时会被 WPF 清空；保存用用户最后输入的快照。</summary>
+    private readonly Dictionary<PasswordBox, string> _passwordValues = new();
 
     /// <summary>字幕样式滑杆正在按设置回填：别把回填当成用户改动。</summary>
     private bool _syncingSubtitleStyle;
@@ -162,16 +164,16 @@ public partial class SettingsPage : Page
         RefreshDanmakuSettings();
         TraktEnabledSwitch.IsChecked = settings.TraktEnabled ?? true;
         TraktIdBox.Text = settings.TraktClientId ?? "";
-        TraktSecretBox.Password = settings.TraktClientSecret ?? "";
-        SubtitleKeyBox.Password = settings.OpenSubtitlesApiKey ?? "";
+        SetPassword(TraktSecretBox, settings.TraktClientSecret ?? "");
+        SetPassword(SubtitleKeyBox, settings.OpenSubtitlesApiKey ?? "");
         SubtitleUserBox.Text = settings.OpenSubtitlesUsername ?? "";
-        SubtitlePassBox.Password = settings.OpenSubtitlesPassword ?? "";
+        SetPassword(SubtitlePassBox, settings.OpenSubtitlesPassword ?? "");
         SubtitleLangBox.Text = settings.SubtitleLanguages ?? "";
-        TmdbKeyBox.Password = settings.TmdbApiKey ?? "";
+        SetPassword(TmdbKeyBox, settings.TmdbApiKey ?? "");
         TmdbProxyBox.Text = settings.TmdbProxy ?? "";
         GithubProxyBox.Text = settings.GithubProxy ?? "";
         MoviePilotUrlBox.Text = settings.MoviePilotUrl ?? "";
-        MoviePilotTokenBox.Password = settings.MoviePilotToken ?? "";
+        SetPassword(MoviePilotTokenBox, settings.MoviePilotToken ?? "");
         SubtitleLangBox.ToolTip = "默认 zh-cn,zh-tw,en";
 
         BuildAccentRow();
@@ -1620,7 +1622,34 @@ public partial class SettingsPage : Page
     /// <summary>弹幕 / 字幕的文本框：边输入边写回 settings.json，不依赖配色或分段切换。</summary>
     private void OnSettingTextChanged(object sender, TextChangedEventArgs e) => ScheduleExtraSave();
 
-    private void OnSettingPasswordChanged(object sender, RoutedEventArgs e) => ScheduleExtraSave();
+    private void SetPassword(PasswordBox box, string value)
+    {
+        box.Password = value;
+        _passwordValues[box] = value;
+    }
+
+    private string PasswordValue(PasswordBox box) =>
+        _passwordValues.TryGetValue(box, out var value) ? value : box.Password;
+
+    private void OnSettingPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_ready)
+        {
+            return;
+        }
+        if (sender is PasswordBox box)
+        {
+            // Frame 切换页面时先清空 PasswordBox 再触发 Unloaded。无焦点时把非空值
+            // 清成空串是离开页面的行为，用户清空时控件仍有焦点。
+            if (box.Password.Length == 0 && !box.IsKeyboardFocused &&
+                _passwordValues.TryGetValue(box, out var previous) && previous.Length > 0)
+            {
+                return;
+            }
+            _passwordValues[box] = box.Password;
+        }
+        ScheduleExtraSave();
+    }
 
     /// <summary>
     /// 输入时每个字符都写盘太频繁（而且写的是明文密码）：
@@ -1646,18 +1675,18 @@ public partial class SettingsPage : Page
 
         var settings = AppServices.Instance.Settings;
         var oldTmdbKey = settings.TmdbApiKey ?? "";
-        settings.OpenSubtitlesApiKey = NullIfEmpty(SubtitleKeyBox.Password);
+        settings.OpenSubtitlesApiKey = NullIfEmpty(PasswordValue(SubtitleKeyBox));
         settings.OpenSubtitlesUsername = NullIfEmpty(SubtitleUserBox.Text);
-        settings.OpenSubtitlesPassword = NullIfEmpty(SubtitlePassBox.Password);
+        settings.OpenSubtitlesPassword = NullIfEmpty(PasswordValue(SubtitlePassBox));
         settings.SubtitleLanguages = NullIfEmpty(SubtitleLangBox.Text);
         settings.TraktClientId = NullIfEmpty(TraktIdBox.Text);
-        settings.TraktClientSecret = NullIfEmpty(TraktSecretBox.Password);
-        settings.TmdbApiKey = NullIfEmpty(TmdbKeyBox.Password);
+        settings.TraktClientSecret = NullIfEmpty(PasswordValue(TraktSecretBox));
+        settings.TmdbApiKey = NullIfEmpty(PasswordValue(TmdbKeyBox));
         settings.TmdbProxy = NullIfEmpty(TmdbProxyBox.Text);
         // 代理清空 = 直连，要存空串；存 null 下次加载会被默认代理补回来。
         settings.GithubProxy = GithubProxyBox.Text.Trim();
         settings.MoviePilotUrl = NullIfEmpty(MoviePilotUrlBox.Text);
-        settings.MoviePilotToken = NullIfEmpty(MoviePilotTokenBox.Password);
+        settings.MoviePilotToken = NullIfEmpty(PasswordValue(MoviePilotTokenBox));
         settings.Save();
 
         // Key 填上 / 清空后重抓一次：当天缓存里可能只有豆瓣，
@@ -1670,6 +1699,22 @@ public partial class SettingsPage : Page
         RefreshExtrasHints();
         RefreshTraktState();
         StatusText.Text = "已保存";
+    }
+
+    private void EditScraper(object sender, RoutedEventArgs e) => ScrapePreferencesDialog.Global(this);
+
+    private async void TestScraper(object sender, RoutedEventArgs e)
+    {
+        var button = (Button)sender;
+        button.IsEnabled = false;
+        ScrapeStatus.Text = "连接中…";
+        try
+        {
+            await CloudCatalog.Call(new { op = "testTmdb", key = TmdbKeyBox.Password.Trim(), proxy = TmdbProxyBox.Text.Trim() });
+            ScrapeStatus.Text = "TMDB 连接成功";
+        }
+        catch (Exception ex) { ScrapeStatus.Text = ex.Message; }
+        finally { button.IsEnabled = true; }
     }
 
     /// <summary>MoviePilot 连通性自检：只发一个只读请求，不会真的订阅。</summary>

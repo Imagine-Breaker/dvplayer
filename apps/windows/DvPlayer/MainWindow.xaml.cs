@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -500,6 +501,53 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
+        // --cloud-check：远程只读核对账号资料、首页、标准库浏览与详情资源接口。
+        if (Environment.GetCommandLineArgs().Contains("--cloud-check") &&
+            AppServices.Instance.Core is { } checkCore)
+        {
+            try
+            {
+                var cloud = AppServices.Instance.Settings.Sources
+                    .FirstOrDefault(s => s.Kind is "p115" or "quark");
+                if (cloud is not null)
+                {
+                    var profile = await CloudCatalog.Call(new { op = "profile", source = cloud.Id });
+                    string P(string key) => profile.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+                    string Raw(string key) => profile.TryGetProperty(key, out var v) ? v.GetRawText() : "";
+                    var hasAvatar = P("avatar").Length > 0;
+                    Trace.Write($"cloud-check profile kind={cloud.Kind} name={P("name")} userId={P("userId")} vip={Raw("vip")} member={P("membership")} avatar={hasAvatar} used={Raw("used")} total={Raw("total")} warning={P("warning")} debug={Raw("_debugKeys")} type={Raw("_debugType")}");
+                }
+                var home = await CloudCatalog.Call(new { op = "home" });
+                var libraries = home.TryGetProperty("libraries", out var libs) && libs.ValueKind == JsonValueKind.Array
+                    ? libs.EnumerateArray().ToList() : new List<JsonElement>();
+                Trace.Write($"cloud-check home libraries={libraries.Count}");
+                if (libraries.Count > 0)
+                {
+                    var id = libraries[0].GetProperty("id").GetInt64();
+                    var title = libraries[0].TryGetProperty("name", out var n) ? n.GetString() : "";
+                    var list = await CloudCatalog.Call(new { op = "list", id, browse = true, offset = 0, limit = 20 });
+                    var count = list.TryGetProperty("items", out var rows) && rows.ValueKind == JsonValueKind.Array ? rows.GetArrayLength() : 0;
+                    Trace.Write($"cloud-check list id={id} title={title} items={count}");
+                    var found = await Task.Run(() => checkCore.Discover("", Array.Empty<string>(), new[] { "catalog:" + id }, 0, 20));
+                    Trace.Write($"cloud-check discover ok={found.Ok} items={found.Data?.Items.Count ?? 0} more={found.Data?.More} err={found.Error ?? ""}");
+                    if (found.Data?.Items.FirstOrDefault() is { } item)
+                    {
+                        Trace.Write($"cloud-check item id={item.Id} kind={item.Kind} title={item.Title} poster={!string.IsNullOrEmpty(item.PosterPath)} tmdb={item.TmdbId}");
+                        var detail = await Task.Run(() => checkCore.ItemDetail(item.Id));
+                        var source = await Task.Run(() => checkCore.ItemSources(item.Id, true));
+                        ApiResult<ImageSourceDto>? image = string.IsNullOrWhiteSpace(item.PosterPath) ? null : checkCore.ImageSource(item.PosterPath, 320);
+                        Trace.Write($"cloud-check detail ok={detail.Ok} kind={detail.Data?.Kind} title={detail.Data?.Title} sources={source.Data?.Count ?? 0} sourceErr={source.Error ?? ""} image={image?.Ok} imageErr={image?.Error ?? ""}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.Write("cloud-check failed: " + ex.Message);
+            }
+            Close();
+            return;
+        }
+
         // --search-test <关键词>：打印聚合搜索的条目 / 来源，以及详情页「资源」
         // 列表的行数。同一部片在同一个源里有多条（剧 + 季）时应该只算一个来源。
         if (ArgumentAfter("--search-test") is { Length: > 0 } searchQuery &&
@@ -909,10 +957,165 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
+        if (ArgumentAfter("--cloud-shot") is { Length: > 0 } cloudShotDir)
+        {
+            await CaptureCloudTourAsync(cloudShotDir);
+            Application.Current.Shutdown();
+            return;
+        }
+
+        if (ArgumentAfter("--cloud-dialogs-shot") is { Length: > 0 } cloudDialogDir)
+        {
+            await CaptureCloudDialogsAsync(cloudDialogDir);
+            Application.Current.Shutdown();
+            return;
+        }
+
+        if (ArgumentAfter("--cloud-detail-shot") is { Length: > 0 } cloudDetailDir)
+        {
+            await CaptureCloudDetailAsync(cloudDetailDir);
+            Application.Current.Shutdown();
+            return;
+        }
+
+        if (ArgumentAfter("--source-popup-shot") is { Length: > 0 } popupShotDir)
+        {
+            await CaptureSourcePopupAsync(popupShotDir);
+            Application.Current.Shutdown();
+            return;
+        }
+
         if (shotDir is not null)
         {
             await CaptureTourAsync(shotDir);
         }
+    }
+
+    private async Task CaptureCloudTourAsync(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        // 远程会话断开时 DWM 不再出帧，软件渲染保证 RenderTargetBitmap 仍能取到内容。
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        await Task.Delay(600);
+        SelectNav("sources");
+        await Task.Delay(4500);
+        UiCapture.Save((FrameworkElement)Content, Path.Combine(dir, "sources.png"));
+        SelectNav("libraries");
+        await Task.Delay(4500);
+        if (ContentFrame.Content is not LibrariesPage page)
+        {
+            Trace.Write("cloud shot: libraries page not ready");
+            return;
+        }
+        UiCapture.Save((FrameworkElement)Content, Path.Combine(dir, "cloud-home.png"));
+        if (page.OpenCloudBrowserForShot())
+        {
+            await Task.Delay(3000);
+            UiCapture.Save((FrameworkElement)Content, Path.Combine(dir, "cloud-explorer.png"));
+            if (page.CurrentCloudExplorer is { } explorer)
+            {
+                explorer.ShowSelectionForShot();
+                await Task.Delay(600);
+                UiCapture.Save((FrameworkElement)Content, Path.Combine(dir, "cloud-explorer-select.png"));
+            }
+        }
+        if (!await page.OpenFirstCloudLibraryForShotAsync())
+        {
+            Trace.Write("cloud shot: no cloud library");
+            return;
+        }
+        await Task.Delay(1500);
+        UiCapture.Save((FrameworkElement)Content, Path.Combine(dir, "cloud-library.png"));
+        if (!await page.OpenFirstCloudLibraryManagerForShotAsync())
+        {
+            Trace.Write("cloud shot: no cloud library manager");
+            return;
+        }
+        UiCapture.Save((FrameworkElement)Content, Path.Combine(dir, "cloud-manager.png"));
+        if (page.CurrentCloudLibrary is { } view)
+        {
+            await view.SetFilterForShotAsync("unmatched", "all", null);
+            UiCapture.Save((FrameworkElement)Content, Path.Combine(dir, "cloud-library-unmatched.png"));
+            await view.SetFilterForShotAsync("failed", "all", null);
+            UiCapture.Save((FrameworkElement)Content, Path.Combine(dir, "cloud-library-failed.png"));
+            await view.SetFilterForShotAsync("noPoster", "movie", null);
+            UiCapture.Save((FrameworkElement)Content, Path.Combine(dir, "cloud-library-noposter.png"));
+            await view.SetFilterForShotAsync("all", "all", "zzzzzz-no-such-movie-zzzz");
+            UiCapture.Save((FrameworkElement)Content, Path.Combine(dir, "cloud-library-empty.png"));
+            await view.SetFilterForShotAsync("all", "all", null);
+            await view.OpenMatchForShotAsync(false, Path.Combine(dir, "cloud-match.png"), false, null);
+            await view.OpenMatchForShotAsync(false, Path.Combine(dir, "cloud-match-results.png"), true, null);
+            await view.OpenMatchForShotAsync(false, Path.Combine(dir, "cloud-match-empty.png"), true, "zzzzzzzz-no-such-movie-zzzz");
+            await view.OpenMatchForShotAsync(true, Path.Combine(dir, "cloud-match-posters.png"), false, "12405");
+            WindowState = WindowState.Normal;
+            Width = 1100;
+            Height = 760;
+            await Task.Delay(900);
+            UiCapture.Save((FrameworkElement)Content, Path.Combine(dir, "cloud-library-narrow.png"));
+            Width = 1440;
+            Height = 900;
+            await Task.Delay(700);
+            await page.ShowScrapePrefsForShotAsync(Path.Combine(dir, "cloud-prefs.png"));
+            ScrapePreferencesDialog.GlobalForShot(this, Path.Combine(dir, "cloud-prefs-global.png"));
+            await view.OpenScrapeForShotAsync(Path.Combine(dir, "cloud-scrape.png"));
+            await page.ShowCreateDialogForShotAsync(Path.Combine(dir, "cloud-create.png"));
+        }
+    }
+
+    private async Task CaptureSourcePopupAsync(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        SelectNav("libraries");
+        await Task.Delay(4500);
+        var source = AppServices.Instance.Settings.Sources
+            .FirstOrDefault(s => s.Kind is "p115" or "quark");
+        if (source is null)
+        {
+            Trace.Write("source popup shot: no cloud source");
+            return;
+        }
+        await ShowSourceDrillAsync(source);
+        SourcePopup.IsOpen = true;
+        await Task.Delay(900);
+        if (SourcePopup.Child is FrameworkElement child)
+            UiCapture.Save(child, Path.Combine(dir, "source-popup.png"));
+    }
+
+    private async Task CaptureCloudDetailAsync(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        SelectNav("libraries");
+        await Task.Delay(4500);
+        if (ContentFrame.Content is LibrariesPage page && await page.OpenFirstCloudDetailForShotAsync())
+        {
+            await Task.Delay(1200);
+            UiCapture.Save((FrameworkElement)Content, Path.Combine(dir, "cloud-detail.png"));
+        }
+        else
+        {
+            Trace.Write("cloud detail shot: detail not ready");
+        }
+    }
+
+    private async Task CaptureCloudDialogsAsync(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        SelectNav("libraries");
+        await Task.Delay(4500);
+        if (ContentFrame.Content is not LibrariesPage page ||
+            !await page.OpenFirstCloudLibraryManagerForShotAsync())
+        {
+            Trace.Write("cloud dialogs shot: manager not ready");
+            return;
+        }
+        await page.ShowScrapePrefsForShotAsync(Path.Combine(dir, "cloud-prefs.png"));
+        ScrapePreferencesDialog.GlobalForShot(this, Path.Combine(dir, "cloud-prefs-global.png"));
+        if (page.CurrentCloudLibrary is { } view)
+            await view.OpenScrapeForShotAsync(Path.Combine(dir, "cloud-scrape.png"));
+        await page.ShowCreateDialogForShotAsync(Path.Combine(dir, "cloud-create.png"));
     }
 
     /// <summary>
@@ -4060,7 +4263,7 @@ public partial class MainWindow : FluentWindow
         {
             if (settings.LastSourceId == ScopeAll && ContentFrame.Content is LibrariesPage allPage)
             {
-                allPage.SelectMediaTab();
+                allPage.OpenSourceHome(ScopeAll);
                 SelectHomeNav();
                 RefreshSourceNav(null);
                 return;
@@ -4080,7 +4283,7 @@ public partial class MainWindow : FluentWindow
         // 已经在看这个源了：也许停在「收藏」或库内网格，回到媒体首页就行。
         if (settings.LastSourceId == id && ContentFrame.Content is LibrariesPage page)
         {
-            page.SelectMediaTab();
+            page.OpenSourceHome(id);
             // 点了已经打开的源：选中态也要补上，别只在鼠标悬停时好看。
             SelectHomeNav();
             RefreshSourceNav(id);
@@ -4818,18 +5021,155 @@ public partial class MainWindow : FluentWindow
     {
         // 弹层和浮出面板的服务器列表用同一份数据（含状态点）。
         SourcePopupList.ItemsSource = SourceNav.ItemsSource;
+        SourcePopupDrill.Visibility = Visibility.Collapsed;
+        SourcePopupRoot.Visibility = Visibility.Visible;
         SourcePopup.IsOpen = true;
     }
 
-    private void OnSourcePopupItemClick(object sender, MouseButtonEventArgs e)
+    private async void OnSourcePopupItemClick(object sender, MouseButtonEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: string id })
         {
             return;
         }
 
+        var source = AppServices.Instance.Settings.Sources.FirstOrDefault(s => s.Id == id);
+        if (source is { Kind: "p115" or "quark" })
+        {
+            await ShowSourceDrillAsync(source);
+            return;
+        }
+
         SourcePopup.IsOpen = false;
         OpenSource(id);
+    }
+
+    /// <summary>网盘来源先下钻到账号 / 库 / 快捷目录，避免来源入口直接落到管理工作台。</summary>
+    private async Task ShowSourceDrillAsync(SourceConfig source)
+    {
+        SourcePopupDrill.Children.Clear();
+        SourcePopupRoot.Visibility = Visibility.Collapsed;
+        SourcePopupDrill.Visibility = Visibility.Visible;
+
+        System.Windows.Controls.Button Row(string glyph, string label, string? hint = null)
+        {
+            var panel = new StackPanel { Orientation = Orientation.Horizontal };
+            panel.Children.Add(new System.Windows.Controls.TextBlock
+            {
+                Text = glyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 14,
+                Width = 20, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                Foreground = (Brush)FindResource("MutedBrush"),
+            });
+            var texts = new StackPanel { Margin = new Thickness(8, 0, 0, 0) };
+            texts.Children.Add(new System.Windows.Controls.TextBlock
+            {
+                Text = label, FontSize = 13.5, Foreground = (Brush)FindResource("TextBrush"),
+                TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = label,
+            });
+            if (!string.IsNullOrWhiteSpace(hint))
+                texts.Children.Add(new System.Windows.Controls.TextBlock
+                {
+                    Text = hint, FontSize = 11, Foreground = (Brush)FindResource("FaintBrush"),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                });
+            panel.Children.Add(texts);
+            var button = new System.Windows.Controls.Button
+            {
+                Content = panel,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(10, 6, 10, 6),
+                Style = (Style)FindResource("PopupRowButton"),
+            };
+            return button;
+        }
+
+        AddDrillRow("返回全部来源", "\uE72B", () =>
+        {
+            SourcePopupDrill.Visibility = Visibility.Collapsed;
+            SourcePopupRoot.Visibility = Visibility.Visible;
+        });
+        AddDrillRow(source.Name + " · 整个账号", "\uE774", () =>
+        {
+            SourcePopup.IsOpen = false;
+            OpenCloudDestination(source.Id, null, null);
+        });
+
+        try
+        {
+            var (libraries, shortcuts) = await ScopeCatalog.CloudEntriesAsync(source.Id);
+            foreach (var library in libraries)
+            {
+                var id = library.LibraryId.StartsWith("catalog:", StringComparison.Ordinal) &&
+                         long.TryParse(library.LibraryId["catalog:".Length..], out var number)
+                    ? number : 0;
+                if (id <= 0) continue;
+                var journal = library.Title;
+                var button = Row("\uE8B7", journal, "媒体库");
+                var title = journal;
+                button.Click += (_, _) =>
+                {
+                    SourcePopup.IsOpen = false;
+                    OpenCloudDestination(source.Id, id, null, title);
+                };
+                SourcePopupDrill.Children.Add(button);
+            }
+            foreach (var shortcut in shortcuts)
+            {
+                var node = shortcut.Node;
+                var button = Row("\uE8B7", shortcut.Title, "快捷文件夹");
+                button.Click += (_, _) =>
+                {
+                    SourcePopup.IsOpen = false;
+                    OpenCloudDestination(source.Id, null, node);
+                };
+                SourcePopupDrill.Children.Add(button);
+            }
+            if (libraries.Count == 0 && shortcuts.Count == 0)
+            {
+                SourcePopupDrill.Children.Add(new System.Windows.Controls.TextBlock
+                {
+                    Text = "还没有媒体库或快捷文件夹", FontSize = 12,
+                    Foreground = (Brush)FindResource("FaintBrush"), Margin = new Thickness(10, 6, 10, 6),
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace.Write("source drill failed: " + ex.Message);
+            SourcePopupDrill.Children.Add(new System.Windows.Controls.TextBlock
+            {
+                Text = "暂时无法读取账号目录，仍可进入账号首页", FontSize = 12,
+                Foreground = (Brush)FindResource("FaintBrush"), Margin = new Thickness(10, 6, 10, 6),
+            });
+        }
+
+        void AddDrillRow(string label, string glyph, Action click)
+        {
+            var button = Row(glyph, label);
+            button.Click += (_, _) => click();
+            SourcePopupDrill.Children.Add(button);
+        }
+    }
+
+    private void OpenCloudDestination(string sourceId, long? libraryId, JsonElement? node, string? libraryTitle = null)
+    {
+        var settings = AppServices.Instance.Settings;
+        settings.LastSourceId = sourceId;
+        settings.Save();
+        SelectHomeNav();
+        if (ContentFrame.Content is not LibrariesPage page)
+        {
+            ContentFrame.Navigate(CreateLibrariesPage());
+            if (ContentFrame.Content is not LibrariesPage created) return;
+            page = created;
+        }
+        RefreshSourceNav(sourceId);
+        if (libraryId is long id)
+            page.OpenCatalogLibraryFromNav(sourceId, id, libraryTitle);
+        else if (node is JsonElement shortcut)
+            page.OpenCloudNodeFromNav(sourceId, shortcut);
+        else
+            page.OpenCatalogSourceHome(sourceId);
     }
 
     /// <summary>顶栏胶囊的文字和状态点：跟着 LastSourceId 走，与服务器列表同源。</summary>

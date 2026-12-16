@@ -223,6 +223,8 @@ fn decode(bytes: &[u8]) -> String {
 
 /// 只认本地存在、且在库根内的图片；远程 URL 不下载。
 fn resolve_image(dir: &Path, base: &Path, text: &str) -> Option<PathBuf> {
+    // 网盘 NFO 只有文本上下文，不能拿其中的路径访问设备或网络共享。
+    if base.as_os_str().is_empty() { return None; }
     let text = text.trim();
     if text.is_empty() || text.starts_with("http://") || text.starts_with("https://") {
         return None;

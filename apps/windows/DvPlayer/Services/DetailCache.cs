@@ -41,6 +41,7 @@ public static class DetailCache
 
     public static DetailSnapshot? Get(string id)
     {
+        if (IsIndexed(id)) return null;
         lock (Gate)
         {
             if (!Items.TryGetValue(id, out var snapshot))
@@ -63,6 +64,7 @@ public static class DetailCache
 
     public static void Put(string id, DetailSnapshot snapshot)
     {
+        if (IsIndexed(id)) return;
         lock (Gate)
         {
             Items[id] = snapshot;
@@ -74,6 +76,22 @@ public static class DetailCache
             {
                 Remove(Order.First!.Value);
             }
+        }
+    }
+
+    // 云盘二次打开直接查本机索引；不得让人工纠错和账号切换等两分钟才生效。
+    private static bool IsIndexed(string id)
+    {
+        var suffix = id.AsSpan(id.IndexOf(':') + 1);
+        return suffix.StartsWith("c:") || suffix.StartsWith("s:") || suffix.StartsWith("f:");
+    }
+
+    internal static void Reset()
+    {
+        lock (Gate)
+        {
+            Items.Clear();
+            Order.Clear();
         }
     }
 

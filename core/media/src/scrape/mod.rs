@@ -9,7 +9,6 @@ pub mod name;
 pub mod nfo;
 pub mod tmdb;
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use cache::{CacheStats, CachedScrape, FileKind, ScrapeCache};
@@ -381,6 +380,7 @@ pub fn apply_sync_section(data_dir: &Path, section: &serde_json::Value) -> (usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::io::Write;
 
     fn write(path: &Path, bytes: &[u8]) {
