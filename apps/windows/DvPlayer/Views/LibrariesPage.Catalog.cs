@@ -121,6 +121,24 @@ internal static class CloudCatalog
     internal static TextBlock Muted(string text, double size = 12.5) => Label(text, size, "MutedBrush");
     internal static TextBlock Faint(string text, double size = 12) => Label(text, size, "FaintBrush");
 
+    internal static string ScanText(bool running, string message, int files, long scraped)
+    {
+        if (!running)
+        {
+            return string.IsNullOrWhiteSpace(message) ? "就绪" : message;
+        }
+        if (message == "正在停止")
+        {
+            return message;
+        }
+        if (message == "正在刮削" || scraped > 0)
+        {
+            return $"正在刮削… · 已处理 {scraped:N0} 项";
+        }
+        var line = string.IsNullOrWhiteSpace(message) || message == "等待或扫描中" ? "正在扫描目录…" : message;
+        return files > 0 ? $"{line} · 已发现 {files:N0} 个视频" : line;
+    }
+
     internal static TextBlock SectionText(string text)
     {
         var label = Label(text, 15, "TextBrush", true);

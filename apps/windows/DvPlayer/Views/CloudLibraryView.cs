@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using DvPlayer.Controls;
 using DvPlayer.Dialogs;
 using DvPlayer.Services;
 using static DvPlayer.Views.CloudCatalog;
@@ -18,6 +19,8 @@ internal sealed class CloudLibraryView : DockPanel
 {
     private const double CardWidth = 160;
     private const double PosterHeight = 240;
+    private const double EpisodeCardWidth = 220;
+    private const double EpisodeHeight = 124;
     private const int Limit = 60;
     private static readonly string[] Modes = ["auto", "movie", "tv", "anime", "home"];
     private static readonly (string Key, string Label)[] TypeOptions =
@@ -427,6 +430,7 @@ internal sealed class CloudLibraryView : DockPanel
     private readonly StackPanel _header = new();
     private readonly TextBlock _scanIcon = Symbol("", 13);
     private readonly TextBlock _scanStatus = Muted("", 12.5);
+    private readonly IndeterminateBar _scanProgress = new() { Margin = new Thickness(0, 8, 0, 0) };
     private readonly Button _cancel;
     private readonly Button _rootsButton;
     private readonly Border _rootsBox;
@@ -580,6 +584,7 @@ internal sealed class CloudLibraryView : DockPanel
         Grid.SetColumn(statusRow, 1);
         metaRow.Children.Add(statusRow);
         _header.Children.Add(metaRow);
+        _header.Children.Add(_scanProgress);
 
         _header.Children.Add(_rootsBox);
 
@@ -706,7 +711,7 @@ internal sealed class CloudLibraryView : DockPanel
             try { await Reload(); }
             catch (Exception ex) { SetScanStatus("", ex.Message, "DangerBrush", "\uE783"); }
         };
-        Unloaded += (_, _) => { _timer.Stop(); _searchTimer.Stop(); _loaded = false; };
+        Unloaded += (_, _) => { _timer.Stop(); _searchTimer.Stop(); _scanProgress.Active = false; _loaded = false; };
     }
 
     private bool Confirm(string prompt, string confirmText = "确定") => ConfirmDialog.Ask(Window.GetWindow(this), "媒体库", prompt, confirmText);
@@ -842,6 +847,7 @@ internal sealed class CloudLibraryView : DockPanel
 
     private void SetScanStatus(string glyph, string text, string brush, string fallbackGlyph)
     {
+        _scanProgress.Active = false;
         _scanIcon.Visibility = Visibility.Visible;
         _scanIcon.Text = string.IsNullOrEmpty(glyph) ? fallbackGlyph : glyph;
         _scanIcon.SetResourceReference(TextBlock.ForegroundProperty, brush);
@@ -851,46 +857,37 @@ internal sealed class CloudLibraryView : DockPanel
 
     private void RenderScanStatus(JsonElement info, bool running, string message, long scraped)
     {
-        string text;
-        string glyph;
-        string brush;
-        if (running)
-        {
-            text = string.IsNullOrWhiteSpace(message) ? "正在处理…" : message;
-            if (scraped >= 0) text += $" · 已处理 {scraped} 项";
-            glyph = "\uE895";
-            brush = "MutedBrush";
-        }
-        else
-        {
-            text = string.IsNullOrWhiteSpace(message) ? "就绪" : message;
-            if (message.Contains("失败") || message.Contains("异常") || message.Contains("取消") || message.Contains("错误"))
-            {
-                glyph = "\uE783";
-                brush = "DangerBrush";
-            }
-            else if (!string.IsNullOrWhiteSpace(message))
-            {
-                glyph = CheckGlyph;
-                brush = "SuccessBrush";
-            }
-            else
-            {
-                glyph = "";
-                brush = "FaintBrush";
-            }
-        }
-        var parts = new List<string> { text };
         var dirs = info.GetProperty("dirs").GetInt32();
         var files = info.GetProperty("files").GetInt32();
+        var text = ScanText(running, message, files, scraped);
+        var parts = new List<string> { text };
         if (dirs > 0) parts.Add($"{dirs} 个目录");
         if (files > 0) parts.Add($"{files} 个视频");
         _scanStatus.Text = text;
         _scanStatus.ToolTip = string.Join(" · ", parts);
-        _scanStatus.SetResourceReference(TextBlock.ForegroundProperty, brush == "DangerBrush" ? "DangerBrush" : "MutedBrush");
+        _scanStatus.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+        _scanProgress.Active = running;
+
+        string glyph;
+        if (running)
+        {
+            glyph = "\uE895";
+        }
+        else if (string.IsNullOrWhiteSpace(message))
+        {
+            glyph = "";
+        }
+        else if (message.Contains("失败") || message.Contains("异常") || message.Contains("取消") || message.Contains("错误"))
+        {
+            glyph = "\uE783";
+        }
+        else
+        {
+            glyph = CheckGlyph;
+        }
         _scanIcon.Text = glyph;
         _scanIcon.Visibility = glyph.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        _scanIcon.SetResourceReference(TextBlock.ForegroundProperty, brush);
+        _scanIcon.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
     }
 
     private void UpdateCounts(JsonElement counts)
@@ -1090,8 +1087,10 @@ internal sealed class CloudLibraryView : DockPanel
         _posters.Children.Clear();
         for (int i = 0; i < 10; i++)
         {
-            var card = new StackPanel { Width = CardWidth, Margin = new Thickness(0, 0, 18, 24) };
-            var cover = new Border { Width = CardWidth, Height = PosterHeight, CornerRadius = new CornerRadius(8), Child = Placeholder("movie", null, false, 36, dim: true) };
+            var cardWidth = _series == null ? CardWidth : EpisodeCardWidth;
+            var coverHeight = _series == null ? PosterHeight : EpisodeHeight;
+            var card = new StackPanel { Width = cardWidth, Margin = new Thickness(0, 0, 18, 24) };
+            var cover = new Border { Width = cardWidth, Height = coverHeight, CornerRadius = new CornerRadius(8), Child = Placeholder("movie", null, false, 36, dim: true) };
             cover.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
             ClipRounded(cover, 8);
             card.Children.Add(cover);
@@ -1183,6 +1182,19 @@ internal sealed class CloudLibraryView : DockPanel
         var count = row.GetProperty("count").GetInt64();
         int? year = row.GetProperty("year").ValueKind == JsonValueKind.Number && row.GetProperty("year").TryGetInt32(out var y) ? y : null;
         var details = row.GetProperty("details");
+        if (_series != null)
+        {
+            if (details.TryGetProperty("episodeTitle", out var episodeTitle) &&
+                episodeTitle.ValueKind == JsonValueKind.String &&
+                !string.IsNullOrWhiteSpace(episodeTitle.GetString()))
+            {
+                title = episodeTitle.GetString()!;
+            }
+            else if (row.TryGetProperty("episode", out var episodeNo) && episodeNo.ValueKind == JsonValueKind.Number)
+            {
+                title = $"第 {episodeNo.GetInt32()} 集";
+            }
+        }
         // 低读只存身份：先把卡片画出来，资料和图片在后台补。
         var asset = row.GetProperty("asset").GetInt64();
         if (!missing
@@ -1206,7 +1218,9 @@ internal sealed class CloudLibraryView : DockPanel
         var hasPoster = !string.IsNullOrWhiteSpace(posterPath);
 
         // 封面：固定 2:3 尺寸，占位/加载/失败状态不会让网格跳动。
-        var cover = new Border { Width = CardWidth, Height = PosterHeight, CornerRadius = new CornerRadius(8) };
+        var cardWidth = _series == null ? CardWidth : EpisodeCardWidth;
+        var coverHeight = _series == null ? PosterHeight : EpisodeHeight;
+        var cover = new Border { Width = cardWidth, Height = coverHeight, CornerRadius = new CornerRadius(8) };
         cover.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
         ClipRounded(cover, 8);
         var coverGrid = new Grid();
@@ -1225,7 +1239,7 @@ internal sealed class CloudLibraryView : DockPanel
             coverGrid.Children.Add(Placeholder(pending ? "unknown" : kind, caption, false, 40));
         }
 
-        var body = new StackPanel { Width = CardWidth };
+        var body = new StackPanel { Width = cardWidth };
         body.Children.Add(cover);
         var titleText = Label(title, 14, "TextBrush", true);
         titleText.Margin = new Thickness(1, 10, 1, 0);
@@ -1328,7 +1342,7 @@ internal sealed class CloudLibraryView : DockPanel
             menu.IsOpen = true;
         };
 
-        var root = new Grid { Width = CardWidth, Margin = new Thickness(0, 0, 18, 24) };
+        var root = new Grid { Width = cardWidth, Margin = new Thickness(0, 0, 18, 24) };
         root.Children.Add(main);
         root.Children.Add(action);
         void ShowAction() => action.Opacity = 1;

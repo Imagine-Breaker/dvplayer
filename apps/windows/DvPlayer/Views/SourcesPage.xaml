@@ -8,7 +8,7 @@
 
   <Page.Resources>
     <DataTemplate x:Key="SourceCardTemplate">
-      <Border CornerRadius="12" Padding="16" Cursor="Hand"
+      <Border CornerRadius="12" Padding="16" MinHeight="150" Cursor="Hand"
               BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1">
         <Border.Style>
           <Style TargetType="Border">
@@ -179,7 +179,7 @@
                       LostMouseCapture="OnSourceGridLostCapture">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
-              <controls:ServerGrid MinCardWidth="300" />
+              <controls:ServerGrid MinCardWidth="300" FixedCardWidth="300" />
             </ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplateSelector>
@@ -200,8 +200,9 @@
 
           <!-- 拖动时跟着鼠标走的卡片快照（不吃鼠标事件） -->
           <Canvas x:Name="DragLayer" IsHitTestVisible="False" ClipToBounds="False">
-            <Border x:Name="DragGhost" Visibility="Collapsed" CornerRadius="12"
-                    Opacity="0.92" />
+            <Border x:Name="DropTarget" Visibility="Collapsed" CornerRadius="12"
+                    BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1.5"
+                    Background="Transparent" />
           </Canvas>
         </Grid>
         <!-- 空态：没有源时给一个明确的入口 -->
