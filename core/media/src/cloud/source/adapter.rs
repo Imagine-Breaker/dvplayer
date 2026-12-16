@@ -857,6 +857,9 @@ impl MediaSource for CloudSource {
             .or_else(|| decode_node(item_id).ok().map(|node| clean_title(node.name())));
         self.progress
             .put(key, position.max(0) as u64, duration.max(0) as u64, title);
+        if let Some(brief) = brief.as_ref().filter(|brief| brief.legacy_id != key) {
+            self.progress.remove(&brief.legacy_id);
+        }
         Ok(())
     }
 
@@ -875,7 +878,7 @@ impl MediaSource for CloudSource {
         if let Some(brief) = self.catalog_brief(item_id) {
             let encoded = encode_file(&brief.raw, &brief.name);
             let mut play = self.playable(&encoded)?;
-            let progress = self.progress.get(&brief.item_id);
+            let progress = self.progress.get_first(&[&brief.item_id, &brief.legacy_id]);
             play.item_id = brief.item_id;
             play.title = brief.title;
             play.position_seconds = progress.position;
@@ -1246,5 +1249,75 @@ mod tests {
         assert!(server.requests()[1].path.contains("_size=60"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn catalog_play_source_falls_back_to_legacy_progress_and_migrates_it() {
+        use crate::cloud::quark::{Credential, Quark, QuarkEndpoints, QuarkOptions};
+        use crate::cloud::test_http::{MockServer, Reply};
+        use rusqlite::Connection;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Connection::open(dir.path().join("cloud-library.sqlite3")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE catalog_account(source TEXT PRIMARY KEY, owner TEXT NOT NULL);",
+        )
+        .unwrap();
+        crate::catalog::init_schema_for_test(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO catalog_account VALUES('src','p115:hash');
+             INSERT INTO library VALUES(1,'电影','auto',1,1,'[]');
+             INSERT INTO root VALUES(1,1,'src','dro','{}');
+             INSERT INTO asset VALUES(10,'src','f1','{\"name\":\"流浪地球 (2019) 2160p.mkv\"}');
+             INSERT INTO member(root,asset,title,kind,season,episode,series,parent,poster,details,added,seen,missing,online)
+             VALUES(1,10,'流浪地球','movie',NULL,NULL,NULL,'dro','','{}',5,5,0,0);",
+        )
+        .unwrap();
+
+        let link = r#"{"status":200,"code":0,"data":[{"fid":"f1","download_url":"https://cdn.quark.cn/file?sign=abc"}]}"#;
+        let server = MockServer::start(vec![Reply::json(200, link), Reply::json(200, link)]);
+        let options = QuarkOptions {
+            endpoints: QuarkEndpoints {
+                uop: server.base().to_owned(),
+                pan: server.base().to_owned(),
+                drive: server.base().to_owned(),
+            },
+            ..QuarkOptions::default()
+        };
+        let quark =
+            Quark::with_credential(Credential::parse("__puus=old").unwrap(), options).unwrap();
+        let mut source = CloudSource::test_new(
+            CloudKind::Quark,
+            Client::Quark(quark),
+            dir.path().to_str().unwrap(),
+        );
+        source.id = "src".to_owned();
+        source.catalog_owner = Some("p115:hash".to_owned());
+
+        let catalog = source.catalog().unwrap();
+        let legacy = catalog
+            .progress_keys("c:10")
+            .into_iter()
+            .find(|key| key.starts_with("f:"))
+            .unwrap();
+        source.progress.put(&legacy, 600, 7200, None);
+
+        let play = source.play_source("c:10").unwrap();
+        assert_eq!(play.item_id, "c:10");
+        assert_eq!(play.position_seconds, 600);
+        assert_eq!(play.duration_seconds, 7200);
+
+        source.report_progress("c:10", 630, 7200).unwrap();
+        assert_eq!(
+            source
+                .progress
+                .entries()
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect::<Vec<_>>(),
+            vec!["c:10".to_owned()]
+        );
+        let play = source.play_source("c:10").unwrap();
+        assert_eq!(play.position_seconds, 630);
     }
 }

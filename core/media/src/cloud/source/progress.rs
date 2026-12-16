@@ -88,6 +88,14 @@ impl ProgressStore {
         self.load().items.get(item_id).cloned().unwrap_or_default()
     }
 
+    /// 按顺序取第一条存在的进度；用于稳定 id 与旧文件 id 并存的记录。
+    pub fn get_first(&self, keys: &[&str]) -> ProgressEntry {
+        let progress = self.load();
+        keys.iter()
+            .find_map(|key| progress.items.get(*key).cloned())
+            .unwrap_or_default()
+    }
+
     pub fn put(&self, item_id: &str, position: u64, duration: u64, title: Option<String>) {
         let _guard = self
             .gate
