@@ -1,0 +1,96 @@
+package com.dvplayer.ui.tv
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * TvConfirmDialog / TvInputDialog 的按钮点击、输入回填与取消试点。
+ *
+ * 用 Activity 规则：两个弹层都有 BackHandler（BACK 取消是输入弹层唯一的
+ * 取消通路），BackHandler 挂在 Activity 的 OnBackPressedDispatcher 上。
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w1280dp-h720dp")
+class TvDialogsUiTest {
+
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun `confirm dialog buttons drive callbacks`() {
+        var dismissed = 0
+        var confirmed = 0
+        compose.setContent {
+            TvConfirmDialog(
+                title = "删除源",
+                message = "删除后需要重新添加",
+                confirmText = "删除",
+                onConfirm = { confirmed++ },
+                onDismiss = { dismissed++ },
+            )
+        }
+        compose.onNodeWithText("删除源").assertExists()
+        compose.onNodeWithText("删除后需要重新添加").assertExists()
+        compose.onNodeWithText("删除").performClick()
+        assertEquals(1, confirmed)
+        compose.onNodeWithText("取消").performClick()
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun `input dialog echoes draft and confirms typed value`() {
+        var saved: String? = null
+        compose.setContent {
+            TvInputDialog(title = "改名称", initial = "ab", onConfirm = { saved = it }, onDismiss = {})
+        }
+        compose.onNodeWithText("改名称").assertExists()
+        // 草稿实时回显。
+        compose.onNodeWithText("ab").assertExists()
+        compose.onNodeWithText("c").performClick()
+        compose.onNodeWithText("abc").assertExists()
+        compose.onNodeWithText("完成").performClick()
+        assertEquals("abc", saved)
+    }
+
+    @Test
+    fun `input dialog shows placeholder when empty and masks secret`() {
+        compose.setContent {
+            TvInputDialog(title = "密码", initial = "", onConfirm = {}, onDismiss = {}, secret = true)
+        }
+        // 空草稿给占位保证输入框「在」。
+        compose.onNodeWithText("在这里输入…").assertExists()
+        compose.onNodeWithText("p").performClick()
+        // secret 回显 • 掩码，占位撤下。
+        compose.onNodeWithText("•").assertExists()
+        compose.onNodeWithText("在这里输入…").assertDoesNotExist()
+    }
+
+    @Test
+    fun `input dialog back dismisses without saving`() {
+        var saved: String? = null
+        var dismissed = 0
+        compose.setContent {
+            TvInputDialog(
+                title = "改名称",
+                initial = "ab",
+                onConfirm = { saved = it },
+                onDismiss = { dismissed++ },
+            )
+        }
+        compose.onNodeWithText("ab").assertExists()
+        compose.activity.onBackPressedDispatcher.onBackPressed()
+        assertEquals(1, dismissed)
+        assertNull(saved)
+    }
+}

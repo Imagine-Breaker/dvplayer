@@ -34,6 +34,10 @@ compose-foundation = { module = "androidx.compose.foundation:foundation" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
 compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
+# Compose UI 测试（createComposeRule / pressKey / onNodeWithText）；版本走 BOM。
+compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+# 测试用 ComponentActivity 的 manifest（createComposeRule 起宿主用）。
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 

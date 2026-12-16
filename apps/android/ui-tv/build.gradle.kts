@@ -30,6 +30,12 @@ dependencies {
     // 「发现」设置字段等要读 SharedPreferences 的逻辑走 Robolectric 真实现
     // （:data 同款模式，android-all jar 同一构建内共享缓存）。
     testImplementation(libs.robolectric)
+    // Compose UI 测试（createComposeRule / pressKey / onNodeWithText），
+    // 跑在 Robolectric JVM 上，随 :ui-tv:testDebugUnitTest 进 CI。
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    // 测试宿主 ComponentActivity 的 manifest（ui-test 官方要求 debugImplementation）。
+    debugImplementation(libs.compose.ui.test.manifest)
 }
 
 tasks.withType<Test>().configureEach {
