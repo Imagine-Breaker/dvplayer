@@ -98,8 +98,32 @@ fun TvSourceFormDialog(
     var localDir by remember { mutableStateOf(initial?.base.orEmpty()) }
     var onlineScrape by remember { mutableStateOf(initial?.onlineScrape ?: false) }
 
+    // 备用线路（多 line）：保存语义与手机侧同口径（见 TvBackupLines.kt）。
+    // 编辑已有源时默认收起，不被旧线路撑长表单（同手机侧摘要卡约定）；
+    // 草稿以旧别名种子（lineNames 以 URL 为键，同手机侧 lineDraftOf 的口径）。
+    var lineDrafts by remember {
+        mutableStateOf(
+            initial?.let { cfg ->
+                cfg.lines.map { tvLineDraftOf(it, cfg.lineNames[it].orEmpty()) }
+            }.orEmpty(),
+        )
+    }
+    // 主线路别名：TV 不提供主线路别名输入框（需求限于备用线路），隐藏态由旧
+    // 配置种子（同手机侧 mainLineName 的种子口径），保存时按 base 重新键控，
+    // 免得 TV 编辑把手机侧写进来的 primary 别名丢掉。
+    var mainLineName by remember {
+        mutableStateOf(initial?.let { cfg -> cfg.lineNames[cfg.base] }.orEmpty())
+    }
+    var linesExpanded by remember { mutableStateOf(false) }
+    // 边沿触发的线路区焦点落点请求（见 [TvLineFocus]）。
+    var lineFocusRequest by remember { mutableStateOf<TvLineFocus?>(null) }
+
     // 键盘编辑态：非空时卡片整体换成「字段预览 + 键盘」。
     var editingField by remember { mutableStateOf<TvSourceField?>(null) }
+    // 正在用键盘编辑地址的备用线路 id：非空时同样整卡换成键盘视图。
+    var editingLine by remember { mutableStateOf<String?>(null) }
+    // 正在用键盘编辑别名的备用线路 id（中文层）：与地址编辑互斥。
+    var editingLineName by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
     // 目录浏览器（本地源「选择文件夹」的主路径），叠在表单弹层上。
     var browsingDirs by remember { mutableStateOf(false) }
@@ -122,10 +146,15 @@ fun TvSourceFormDialog(
     // 本地目录走 TV 的可读性校验（checkLocalDir）。
     val addressError = if (isLocal) null else SourceAddress.validate(host, portText)
     val nameError = if (name.isNotBlank() || usesServerName) null else "名称不能为空"
+    // 备用线路逐条校验（同一套 SourceAddress.validate）：任何一条不合法就拦提交。
+    val lineErrors = remember(lineDrafts) { tvLineErrors(lineDrafts) }
+    val lineErrorText = lineErrors.mapIndexedNotNull { index, error ->
+        error?.let { "备用线路 ${index + 1}：$it" }
+    }.firstOrNull()
     val submitError = if (isLocal) {
         checkLocalDir(localDir) ?: nameError
     } else {
-        addressError ?: nameError
+        addressError ?: nameError ?: lineErrorText
     }
 
     // 初始焦点落第一个字段（编辑与新增的字段序不同）。
@@ -150,7 +179,41 @@ fun TvSourceFormDialog(
         formError = null
     }
 
+    /** 进屏幕键盘编辑某条备用线路的地址（键盘视图与字段编辑共用一套 draft）。 */
+    fun openLineEdit(lineId: String) {
+        if (testing) return
+        val line = lineDrafts.firstOrNull { it.id == lineId } ?: return
+        draft = line.address
+        editingLine = lineId
+        formError = null
+    }
+
+    /** 进屏幕键盘编辑某条备用线路的别名（中文层；留空 = 核心默认名）。 */
+    fun openLineName(lineId: String) {
+        if (testing) return
+        val line = lineDrafts.firstOrNull { it.id == lineId } ?: return
+        draft = line.name
+        editingLineName = lineId
+        formError = null
+    }
+
     fun commitField() {
+        // 备用线路地址：写回对应草稿，焦点还给它（边沿触发，见 TvLineFocus）。
+        val lineId = editingLine
+        if (lineId != null) {
+            lineDrafts = lineDrafts.map { if (it.id == lineId) it.copy(address = draft) else it }
+            lineFocusRequest = TvLineFocus(lineId, TvLineFocusElement.Address)
+            editingLine = null
+            return
+        }
+        // 备用线路别名：同一套回写口径，焦点还回别名栏。
+        val nameLineId = editingLineName
+        if (nameLineId != null) {
+            lineDrafts = lineDrafts.map { if (it.id == nameLineId) it.copy(name = draft) else it }
+            lineFocusRequest = TvLineFocus(nameLineId, TvLineFocusElement.Name)
+            editingLineName = null
+            return
+        }
         val field = editingField ?: return
         when (field) {
             TvSourceField.Name -> name = draft
@@ -165,11 +228,49 @@ fun TvSourceFormDialog(
         editingField = null
     }
 
+    /**
+     * 线路卡的上移 / 下移 / 删除。操作后焦点跟随被移动的行（同 TvBackupLines
+     * 的约定）：移动后落在被移动行的动作键上——移到了首 / 尾、原动作键不可用
+     * 时落同行另一个动作键；删除后落顶进原位那条的地址栏，列表删空落「＋ 添加
+     * 线路」，不留悬空焦点。
+     */
+    fun handleLineAction(lineId: String, action: TvLineAction) {
+        val index = lineDrafts.indexOfFirst { it.id == lineId }
+        if (index < 0) return
+        when (action) {
+            TvLineAction.Up -> {
+                if (index == 0) return
+                lineDrafts = tvMoveItem(lineDrafts, index, index - 1)
+                val element =
+                    if (index - 1 == 0) TvLineFocusElement.Down else TvLineFocusElement.Up
+                lineFocusRequest = TvLineFocus(lineId, element)
+            }
+            TvLineAction.Down -> {
+                if (index == lineDrafts.lastIndex) return
+                lineDrafts = tvMoveItem(lineDrafts, index, index + 1)
+                val element =
+                    if (index + 1 == lineDrafts.lastIndex) TvLineFocusElement.Up else TvLineFocusElement.Down
+                lineFocusRequest = TvLineFocus(lineId, element)
+            }
+            TvLineAction.Remove -> {
+                lineDrafts = lineDrafts.filterNot { it.id == lineId }
+                val next = lineDrafts.getOrNull(index) ?: lineDrafts.getOrNull(lineDrafts.lastIndex)
+                lineFocusRequest = if (next != null) {
+                    TvLineFocus(next.id, TvLineFocusElement.Address)
+                } else {
+                    TvLineFocus(null, TvLineFocusElement.Add)
+                }
+            }
+        }
+    }
+
     fun submit() {
         if (testing) return
         val error = submitError
         if (error != null) {
             formError = error
+            // 有非法线路时把备用线路区展开，让用户看到就地红字（收起态只看得到条数）。
+            if (!isLocal && lineErrors.any { it != null }) linesExpanded = true
             return
         }
         val savedKind = lockedSourceKind(initial, kind)
@@ -177,6 +278,9 @@ fun TvSourceFormDialog(
         // 测连失败后再提交时复用上次落盘的 id（见 [submitSourceId]），
         // upsert 变更新不重复加源。
         val id = submitSourceId(savedId, initial?.id)
+        // 新建时端口留空按类型补默认端口；编辑不补，免得把老配置
+        //（80 / 443 反代）改成别的端口（同手机侧；主地址与备用线路同一份）。
+        val fallbackPort = if (editing) null else SourceAddress.defaultPort(savedKind)
         val base = if (savedLocal) {
             localDir.trim()
         } else {
@@ -184,10 +288,15 @@ fun TvSourceFormDialog(
                 scheme = scheme,
                 host = host,
                 portText = portText,
-                // 新建时端口留空按类型补默认端口；编辑不补，免得把老配置
-                //（80 / 443 反代）改成别的端口（同手机侧）。
-                fallbackPort = if (editing) null else SourceAddress.defaultPort(savedKind),
+                fallbackPort = fallbackPort,
             )
+        }
+        // 备用线路：与手机侧同一份保存语义（拼 URL → 去空行 → 去与主线路
+        // 重复 → 去重，见 [tvLineUrls]）。
+        val savedLines = if (savedLocal) {
+            emptyList()
+        } else {
+            tvLineUrls(lineDrafts, base, fallbackPort)
         }
         val saved = SourceConfig(
             id = id,
@@ -203,10 +312,14 @@ fun TvSourceFormDialog(
             dataDir = initial?.dataDir.orEmpty(),
             proxy = proxy.trim(),
             allowSelfSigned = allowSelfSigned,
-            // TV 表单不做备用线路：编辑时原样保留已有线路（只剔掉与新
-            // base 重复的），新增为空。
-            lines = if (savedLocal) emptyList() else initial?.lines.orEmpty().filter { it != base },
-            lineNames = if (savedLocal) emptyMap() else initial?.lineNames.orEmpty(),
+            lines = savedLines,
+            // 别名以 URL 为键重建（同手机侧 buildMap）：草稿带着旧别名种子，
+            // 「按 URL 保留、被删丢弃」由种子 + 重建继承；空别名不写。
+            lineNames = if (savedLocal) {
+                emptyMap()
+            } else {
+                tvLineNames(mainLineName, lineDrafts, base, fallbackPort)
+            },
             onlineScrape = savedKind == "strm" && onlineScrape,
             credential = initial?.credential.orEmpty(),
             account = initial?.account.orEmpty(),
@@ -234,12 +347,23 @@ fun TvSourceFormDialog(
         }
     }
 
-    // BACK：键盘开着先收键盘；测试连接中不撤（reconnect 绑在弹层的 scope 上）。
+    // BACK：键盘开着先收键盘（字段 / 线路地址 / 线路别名）；测试连接中不撤
+    //（reconnect 绑在弹层的 scope 上）。
     BackHandler(enabled = !testing) {
+        val lineId = editingLine
+        val nameLineId = editingLineName
         when {
             editingField != null -> {
                 pendingFocus = editingField
                 editingField = null
+            }
+            lineId != null -> {
+                lineFocusRequest = TvLineFocus(lineId, TvLineFocusElement.Address)
+                editingLine = null
+            }
+            nameLineId != null -> {
+                lineFocusRequest = TvLineFocus(nameLineId, TvLineFocusElement.Name)
+                editingLineName = null
             }
             else -> onDismiss()
         }
@@ -247,7 +371,9 @@ fun TvSourceFormDialog(
 
     DialogShell {
         val field = editingField
-        if (field == null) {
+        val lineId = editingLine
+        val nameLineId = editingLineName
+        if (field == null && lineId == null && nameLineId == null) {
             // ------------------------------------------------------------ 表单
             Column(
                 Modifier
@@ -391,6 +517,48 @@ fun TvSourceFormDialog(
                             focused = pendingFocus == TvSourceField.Port && editingField == null,
                             onClick = { openField(TvSourceField.Port) },
                         )
+                        // 备用线路：默认收起成摘要卡，OK 展开逐条编辑（同手机侧
+                        // 摘要卡约定）；本地源没有线路，这块不出现在本地分支。
+                        TvBackupLinesSection(
+                            lines = lineDrafts,
+                            errors = lineErrors,
+                            expanded = linesExpanded,
+                            portHint = SourceAddress.portHint(kind),
+                            focusRequest = lineFocusRequest,
+                            onFocusRequestConsumed = { lineFocusRequest = null },
+                            onExpand = {
+                                if (lineDrafts.isEmpty()) {
+                                    // 同手机侧：没有线路时摘要卡 OK 直接添加一条并展开。
+                                    val added = tvNewLineDraft()
+                                    lineDrafts = lineDrafts + added
+                                    linesExpanded = true
+                                    lineFocusRequest =
+                                        TvLineFocus(added.id, TvLineFocusElement.Address)
+                                } else {
+                                    linesExpanded = true
+                                    lineFocusRequest = TvLineFocus(
+                                        lineDrafts.first().id,
+                                        TvLineFocusElement.Address,
+                                    )
+                                }
+                            },
+                            onCollapse = {
+                                linesExpanded = false
+                                lineFocusRequest =
+                                    TvLineFocus(null, TvLineFocusElement.Summary)
+                            },
+                            onEditAddress = ::openLineEdit,
+                            onEditName = ::openLineName,
+                            onAction = { actionLineId, action ->
+                                handleLineAction(actionLineId, action)
+                            },
+                            onAdd = {
+                                val added = tvNewLineDraft()
+                                lineDrafts = lineDrafts + added
+                                lineFocusRequest =
+                                    TvLineFocus(added.id, TvLineFocusElement.Address)
+                            },
+                        )
                         TvFormRow(
                             label = "用户名",
                             value = userName,
@@ -461,11 +629,19 @@ fun TvSourceFormDialog(
                 }
             }
         } else {
-            // ------------------------------------------------------------ 键盘
+            // -------------------------------------------- 键盘（表单字段 / 线路地址 / 线路别名）
+            val secret = field?.secret == true
+            val lineIndex = when {
+                lineId != null -> lineDrafts.indexOfFirst { it.id == lineId }
+                nameLineId != null -> lineDrafts.indexOfFirst { it.id == nameLineId }
+                else -> -1
+            }
             Column(Modifier.widthIn(max = 760.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        field.label,
+                        field?.label
+                            ?: "备用线路 ${lineIndex + 1} · " +
+                                if (nameLineId != null) "别名" else "地址",
                         color = palette.text,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -474,9 +650,9 @@ fun TvSourceFormDialog(
                     Text(
                         // 打字内容实时回显在这里：空串也给出占位，保证显示条始终可见。
                         when {
-                            field.secret && draft.isNotEmpty() -> "•".repeat(draft.length.coerceAtMost(24))
-                            draft.isEmpty() && !field.secret -> "在这里输入…"
-                            field.secret -> ""
+                            secret && draft.isNotEmpty() -> "•".repeat(draft.length.coerceAtMost(24))
+                            draft.isEmpty() && !secret -> "在这里输入…"
+                            secret -> ""
                             else -> draft
                         },
                         color = if (draft.isEmpty()) palette.faint else palette.text,
@@ -488,11 +664,13 @@ fun TvSourceFormDialog(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    when (field) {
-                        TvSourceField.Port -> "只收数字；留空用该类型的默认端口"
-                        TvSourceField.Password -> if (editing) "留空直接「完成」表示不修改密码" else ""
-                        TvSourceField.Dir -> "手动输入只在浏览器找不到路径时用"
-                        else -> ""
+                    when {
+                        field == TvSourceField.Port -> "只收数字；留空用该类型的默认端口"
+                        field == TvSourceField.Password && editing -> "留空直接「完成」表示不修改密码"
+                        field == TvSourceField.Dir -> "手动输入只在浏览器找不到路径时用"
+                        nameLineId != null -> "别名（留空用核心默认名）"
+                        field != null -> ""
+                        else -> "主机、主机:端口 或完整 URL；不写协议按 http"
                     },
                     color = palette.faint,
                     fontSize = 11.5.sp,
@@ -508,8 +686,18 @@ fun TvSourceFormDialog(
                     onBackspace = { draft = draft.dropLast(1) },
                     onClear = { draft = "" },
                     onSearch = { commitField() },
-                    symbols = field.symbols,
-                    chinese = field.chinese,
+                    // 别名开中文层（拼音候选）、不开符号层；线路地址与主地址
+                    // 同配置（`. : /` 打得出端口和 URL）。
+                    symbols = when {
+                        nameLineId != null -> false
+                        field != null -> field.symbols
+                        else -> true
+                    },
+                    chinese = when {
+                        nameLineId != null -> true
+                        field != null -> field.chinese
+                        else -> false
+                    },
                     confirmLabel = "完成",
                 )
             }
