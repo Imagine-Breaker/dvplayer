@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import com.dvplayer.core.MediaItem
 import com.dvplayer.core.PlayRecord
+import com.dvplayer.core.SourceConfig
 import com.dvplayer.data.TvSourcePrefs
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvSkeleton
@@ -104,22 +105,18 @@ fun TvWatchScreen(
     }
 
     // 当前源（手动切源）非空时只列该源的记录 / 收藏；id 不在配置里（源被删）
-    // 退回全部。records / favorites 本身是 hub 级跨源的，过滤在客户端做、不用重拉。
-    val activeId = sourcePrefs.activeSourceId.takeIf { id -> repo.configs.any { it.id == id } }
+    // 退回全部。三段逻辑都是纯函数（scopedSourceId / filterBySource /
+    // continueViewOf），单测钉住口径。
+    val activeId = scopedSourceId(sourcePrefs.activeSourceId, repo.configs)
     val scoped = remember(records, activeId) {
-        if (activeId == null) records else records.filter { it.sourceId == activeId }
+        filterBySource(records, activeId) { it.sourceId }
     }
     val scopedFavorites = remember(favorites, activeId) {
-        if (activeId == null) favorites else favorites.filter { it.sourceId == activeId }
+        filterBySource(favorites, activeId) { it.sourceId }
     }
     // 继续观看：有进度且没看到尾的；观看历史：全部记录（核心已按最近排序）；
     // 收藏：全部收藏条目（核心排序，与手机侧观看页收藏档同源）。
-    val continueRecords = remember(scoped) {
-        scoped.filter {
-            it.positionSeconds > 0 &&
-                (it.durationSeconds == 0L || it.progress < 0.97)
-        }
-    }
+    val continueRecords = remember(scoped) { continueViewOf(scoped) }
     // 记录视图（继续观看 / 观看历史）的列表；收藏视图不走它——条目类型不同。
     val shown = if (view == WatchView.HISTORY) scoped else continueRecords
 
@@ -324,7 +321,7 @@ private fun WatchSkeleton(poster: Boolean = false) {
 // 回退 + clockLabel（「还剩 24:15」），TV 用原标题 + remainingLabel（「剩 3 分钟」）。
 
 /** 继续观看卡的标题：「剧名 · 第 N 集」；季集号由副标题负责，不重复。 */
-private fun recordTitle(record: PlayRecord): String {
+internal fun recordTitle(record: PlayRecord): String {
     val series = record.seriesTitle?.trim().orEmpty()
     val episode = record.episodeNumber?.takeIf { it > 0 }
     if (series.isNotEmpty() && episode != null) return "$series · 第 $episode 集"
@@ -333,7 +330,7 @@ private fun recordTitle(record: PlayRecord): String {
 }
 
 /** 副标题：`S05E01 · 剩 24 分钟` / `已看完`；剩余时间永远显示。 */
-private fun recordSub(record: PlayRecord): String {
+internal fun recordSub(record: PlayRecord): String {
     val parts = mutableListOf<String>()
     val episode = record.episodeNumber?.takeIf { it > 0 }
     if (episode != null) {
@@ -348,3 +345,35 @@ private fun recordSub(record: PlayRecord): String {
     }
     return parts.joinToString(" · ")
 }
+
+// ------------------------------------------------------------------ 三视图分类与按源过滤
+
+/**
+ * 当前源（手动切源，[TvSourcePrefs]）的生效 id：activeId 还在配置里才生效；
+ * 空、或源被删（id 不在 configs 里）退回 null = 全部源（跨源聚合）。
+ */
+internal fun scopedSourceId(activeId: String, configs: List<SourceConfig>): String? =
+    activeId.takeIf { id -> configs.any { it.id == id } }
+
+/**
+ * 记录 / 收藏按当前源过滤：activeId 为 null 全量放行；否则只留
+ * sourceIdOf 命中的条目。records / favorites 本身是 hub 级跨源的，
+ * 过滤在客户端做、不用重拉。
+ */
+internal fun <T> filterBySource(
+    items: List<T>,
+    activeId: String?,
+    sourceIdOf: (T) -> String,
+): List<T> =
+    if (activeId == null) items else items.filter { sourceIdOf(it) == activeId }
+
+/**
+ * 继续观看视图：有进度且没看到尾的（0.97 阈值）；时长未知（0）按没看完
+ * 处理。观看历史视图不走这个过滤（全部记录，核心已按最近排序）；收藏
+ * 视图条目类型不同，也不走。
+ */
+internal fun continueViewOf(records: List<PlayRecord>): List<PlayRecord> =
+    records.filter {
+        it.positionSeconds > 0 &&
+            (it.durationSeconds == 0L || it.progress < 0.97)
+    }

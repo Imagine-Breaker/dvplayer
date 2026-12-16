@@ -145,78 +145,11 @@ class TvPlaybackActivity : ComponentActivity() {
     }
 
     /**
-     * TV 遥控器的物理键路由（[wrapWindowKeys] 的拦截器）：返回 true = 该键被
-     * 消费、不进默认分发链；false = 放行进默认链（View 树 / Compose 焦点系统 /
-     * OnBackPressedDispatcher）。抽屉关着时全部吃掉，开着时放给焦点系统。
+     * TV 遥控器的物理键路由（[wrapWindowKeys] 的拦截器）：判定本体在
+     * [routeTvKey]（纯函数，单测钉住键语义），这里只把平台事件的值递进去。
      */
-    private fun handleTvKey(event: KeyEvent): Boolean {
-        if (event.action != KeyEvent.ACTION_DOWN) return false
-        ui.controlsTick++
-        val session = sessionRef
-        when (event.keyCode) {
-            KeyEvent.KEYCODE_MENU -> {
-                ui.infoOpen = !ui.infoOpen
-                return true
-            }
-
-            KeyEvent.KEYCODE_DPAD_CENTER -> {
-                // 焦点在控制条 / 面板里时 OK 是「激活胶囊 / 选轨」，交给 Compose 焦点系统。
-                if (ui.drawerOpen || ui.trackPanel != null || ui.barFocused || session == null) {
-                    return false
-                }
-                if (session.error.value != null) session.retry() else session.togglePause()
-                return true
-            }
-
-            KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (ui.drawerOpen || ui.trackPanel != null) return false
-                // 控制条里再按一次 ↓：开选集抽屉；没有选集就不开，别弹空壳。
-                // 第一下 ↓ 的 requestFocus 是异步的：连按两下时第二下可能还落在
-                // 「焦点请求中」，把 focusBarRequested 也当「已在条内」，
-                // 不然快速双击永远只算第一下、抽屉永远不开。
-                if (ui.barFocused || ui.focusBarRequested) {
-                    if (ui.episodesAvailable) ui.drawerOpen = true
-                    return true
-                }
-                // 把焦点送进控制条：屏幕等胶囊组合完再真正 requestFocus。
-                ui.focusBarRequested = true
-                return true
-            }
-
-            KeyEvent.KEYCODE_DPAD_UP -> {
-                // 抽屉优先：抽屉从控制条里打开时 barFocused 还挂着 true，
-                // 先判抽屉，不然第一下 ↑ 只清了 barFocused、抽屉收不起来。
-                if (ui.drawerOpen) {
-                    // 收抽屉后焦点回控制条，别悬空。
-                    ui.drawerOpen = false
-                    ui.barFocused = false
-                    ui.focusBarRequested = true
-                } else if (ui.trackPanel != null) {
-                    // 收面板后焦点回控制条，别悬空。
-                    ui.trackPanel = null
-                    ui.barFocused = false
-                    ui.focusBarRequested = true
-                } else if (ui.barFocused) {
-                    ui.barFocused = false
-                } else {
-                    session?.cycleAudio()
-                }
-                return true
-            }
-
-            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (ui.drawerOpen || ui.trackPanel != null || ui.barFocused || session == null) {
-                    return false
-                }
-                val delta = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -10_000L else 10_000L
-                val target = (session.state.value.positionMs + delta).coerceAtLeast(0)
-                session.seekTo(target)
-                ui.seekHint = if (delta < 0) "快退 10s" else "快进 10s"
-                return true
-            }
-        }
-        return false
-    }
+    private fun handleTvKey(event: KeyEvent): Boolean =
+        routeTvKey(event.action, event.keyCode, ui, sessionRef)
 
     private fun goFullscreen() {
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -526,7 +459,7 @@ private fun ReadyPlayback(
 }
 
 /** 帧率标签：整数显整数，否则保留到三位小数（23.976fps / 29.97fps）。 */
-private fun fpsLabel(fps: Double): String =
+internal fun fpsLabel(fps: Double): String =
     if (fps % 1.0 == 0.0) "${fps.toLong()}fps"
     else "%.3f".format(fps).trimEnd('0').trimEnd('.') + "fps"
 
@@ -700,7 +633,7 @@ private suspend fun loadEpisodes(repo: DvRepository, detail: MediaDetail?): Epis
 }
 
 /** 集列表 → 抽屉卡：过滤可播、按集号排、标当前集、挂观看进度。 */
-private fun mapEpisodes(
+internal fun mapEpisodes(
     list: List<MediaItem>,
     currentId: String,
     records: List<PlayRecord> = emptyList(),

@@ -1,5 +1,6 @@
 package com.dvplayer.ui.tv
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,5 +70,30 @@ class TvPlaybackTextTest {
         val text = noVideoExplanation(TvSpec(kernel = "mpv", resolution = "  ", dynamicRange = null, note = null), "  ")
         assertFalse(text.contains("（"))
         assertTrue(text.contains("没有出画面"))
+    }
+
+    // ------------------------------------------------------------ 进度条时钟
+
+    @Test
+    fun `clockLabel 不到一小时按两位分秒报`() {
+        assertEquals("00:00", clockLabel(0))
+        assertEquals("00:59", clockLabel(59_000))
+        assertEquals("01:05", clockLabel(65_000))
+        assertEquals("59:59", clockLabel(3_599_000))
+    }
+
+    @Test
+    fun `clockLabel 过一小时按小时加两位分秒报`() {
+        assertEquals("1:00:00", clockLabel(3_600_000))
+        assertEquals("1:01:01", clockLabel(3_661_000))
+        assertEquals("9:59:59", clockLabel(35_999_000))
+        assertEquals("100:00:00", clockLabel(360_000_000))
+    }
+
+    @Test
+    fun `clockLabel 不足一秒与负值按现口径钉住`() {
+        // 不足一秒截断为 00:00；负值（理论上不出现）按整数除法的原样格式化。
+        assertEquals("00:00", clockLabel(999))
+        assertEquals("00:-1", clockLabel(-1_000))
     }
 }

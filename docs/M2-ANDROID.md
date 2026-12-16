@@ -1476,14 +1476,22 @@ Android 的纯函数，`ImageDecodeTest` 3 条覆盖「取能覆盖显示宽度�
 
 | 模块 | 覆盖 |
 | --- | --- |
-| `:player` | 路由顺序（非本地 → 原盘 → DV → HDR10+）、帧率匹配（整数倍 / 25p / 23.976）、DV 配置记录解析、续播与回退、切内核 |
-| `:core` | HTTP Range 解析（后缀 / 越界 / 416）、凭据作用域与脱敏 |
+| `:player` | 路由顺序（非本地 → 原盘 → DV → HDR10+）、帧率匹配（整数倍 / 25p / 23.976）、DV 配置记录解析、续播与回退、切内核、缓存预算与淘汰 |
+| `:core` | HTTP Range 解析（后缀 / 越界 / 416）、凭据作用域与脱敏、Plex 登录、弹幕设置、字幕样式、NFS 目录 |
 | `:player-media3` | `.sup` 分段切分（90kHz→us、截断段、垃圾字节） |
-| `:ui-phone` | 音轨 / 字幕标签、源地址解析、更新检查（挑版本、挑 ABI、比版本号）、更新对话框的正文行解析；17 款封面风格的渲染回归（Robolectric） |
+| `:data` | 数据层：源地址 / 名称 / 类型与源移动、轨道标签、播放偏好与事件、播完计数、续播、播放标题、图像解码、首页推荐、亲子批次、搜索偏好、发现 API、更新检查与 APK 安装、Plex 兜底；17 款封面风格的渲染回归（Robolectric） |
+| `:design` | 主题色对比度（7 预设 × 深浅全过 4.5:1） |
+| `:ui-phone` | 弹幕解析 / 匹配 / 导入、DLNA 投屏、播放手势与亮度、剧集区间与跳过标记、首页库与线路别名、详情动作行 / 季 / 选集、源进度与已看标记、氛围取色、时长文案 |
+| `:ui-tv` | TV 纯逻辑：拼音输入、备份线路、源表单校验与目录列举、键盘层、键路由、氛围取色、详情 / 观看 / 播放页文案与集映射 |
+| `:app-tv` | 播放页黑屏看门狗与起播 stall 软解兜底、遥控器键路由、帧率标签与选集映射 |
+| `:app-phone` | 播放进度记录 |
 
 ```bash
 ./gradlew :player:testDebugUnitTest :core:testDebugUnitTest \
-          :player-media3:testDebugUnitTest :ui-phone:testDebugUnitTest
+          :player-media3:testDebugUnitTest :data:testDebugUnitTest \
+          :design:testDebugUnitTest :ui-phone:testDebugUnitTest \
+          :ui-tv:testDebugUnitTest :app-tv:testDebugUnitTest \
+          :app-phone:testDebugUnitTest
 ```
 
 为了让这些逻辑脱离平台跑，拆了四处：
@@ -1492,7 +1500,7 @@ Android 的纯函数，`ImageDecodeTest` 3 条覆盖「取能覆盖显示宽度�
 - `parseByteRange(header, size)`：桥接的 Range 解析独立成 `ByteRange`。
 - `SupSections.split`：`.sup` 只做字节切分，不构造 `Cue`。
 
-`:ui-phone` 的渲染回归（`LibraryCollageRenderTest`，17 款封面风格 × 素材量
+`:data` 的渲染回归（`LibraryCollageRenderTest`，17 款封面风格 × 素材量
 smoke + 取色通道断言）原为 androidTest，需要设备、进不了 CI；现用 Robolectric
 在 JVM 上真跑 `android.graphics`（native runtime），随 `testDebugUnitTest`
 进 CI。固定模拟 SDK 35（模拟 36+ 需要 Java 21，本项目是 JDK 17）。
@@ -1501,7 +1509,7 @@ smoke + 取色通道断言）原为 androidTest，需要设备、进不了 CI；
 
 | job | 内容 |
 | --- | --- |
-| `unit-test` | JDK 17 + SDK 36，跑上面四个模块的单测 |
+| `unit-test` | JDK 17 + SDK 36，跑上面九个模块的单测 |
 | `apk` | 装 NDK r28 + Rust + `cargo-ndk`、还原/编译 libmpv（arm64 + armeabi-v7a 两架构）、编双架构核心、编 `:app-phone` + `:app-tv`、`check-apk.sh` 校验 APK（打标签时跳过） |
 | `release` | 只在 `android-phone-v*` / `android-tv-v*` 上跑：签名后出对应端的发版 APK，附到同名 Release |
 

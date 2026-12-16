@@ -331,7 +331,7 @@ fun TvCloudLogin(
     }
 }
 
-private fun CloudAccount.display(): String =
+internal fun CloudAccount.display(): String =
     userName.ifBlank { userId }
 
 /**

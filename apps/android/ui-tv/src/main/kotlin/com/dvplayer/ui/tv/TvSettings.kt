@@ -785,7 +785,7 @@ private fun TvUpdateDialog(
 }
 
 /** 更新弹层用的体积文案。 */
-private fun sizeLabel(bytes: Long): String = when {
+internal fun sizeLabel(bytes: Long): String = when {
     bytes >= 1024L * 1024 * 1024 -> "%.1f GB".format(bytes / (1024.0 * 1024 * 1024))
     bytes >= 1024L * 1024 -> "%.0f MB".format(bytes / (1024.0 * 1024))
     else -> "${bytes / 1024} KB"
@@ -794,7 +794,7 @@ private fun sizeLabel(bytes: Long): String = when {
 // ------------------------------------------------------------------ 发现设置
 
 /** 「发现」组字段：标题、是否要符号层（地址 / 代理 / Token 要 `. : /`）、是否 secret。 */
-private enum class TvDiscoverField(val title: String, val symbols: Boolean, val secret: Boolean) {
+internal enum class TvDiscoverField(val title: String, val symbols: Boolean, val secret: Boolean) {
     TmdbKey("TMDB API Key", symbols = false, secret = false),
     TmdbProxy("TMDB 代理", symbols = true, secret = false),
     PilotUrl("MoviePilot 地址", symbols = true, secret = false),
@@ -802,7 +802,7 @@ private enum class TvDiscoverField(val title: String, val symbols: Boolean, val 
 }
 
 /** 字段当前值：输入弹层的初始草稿（编辑一半退出重进不丢）。 */
-private fun discoverInitial(field: TvDiscoverField, prefs: DiscoverPrefs): String = when (field) {
+internal fun discoverInitial(field: TvDiscoverField, prefs: DiscoverPrefs): String = when (field) {
     TvDiscoverField.TmdbKey -> prefs.tmdbApiKey
     TvDiscoverField.TmdbProxy -> prefs.tmdbProxy
     TvDiscoverField.PilotUrl -> prefs.moviePilotUrl

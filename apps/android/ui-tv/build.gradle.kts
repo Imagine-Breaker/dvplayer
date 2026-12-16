@@ -5,6 +5,11 @@ plugins {
 
 android {
     namespace = "com.dvplayer.ui.tv"
+
+    testOptions {
+        // Robolectric 测试需要合并后的资源（与 :data 同款配置）。
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
@@ -22,4 +27,17 @@ dependencies {
 
     // 源管理的纯逻辑（本地目录校验、类型口径）在 JVM 上直接测。
     testImplementation(libs.junit)
+    // 「发现」设置字段等要读 SharedPreferences 的逻辑走 Robolectric 真实现
+    // （:data 同款模式，android-all jar 同一构建内共享缓存）。
+    testImplementation(libs.robolectric)
+}
+
+tasks.withType<Test>().configureEach {
+    // Robolectric 运行时才下载 android-all jar（约 200MB，缓存进 ~/.m2）。
+    // 开发机直连 Maven Central 太慢，按 settings.gradle.kts 的同一约定走
+    // 阿里云镜像；CI 上 DVPLAYER_MAVEN_MIRROR 为空，直连官方仓库。
+    val mirror = System.getenv("DVPLAYER_MAVEN_MIRROR")?.trim()?.trimEnd('/')
+    if (!mirror.isNullOrEmpty()) {
+        systemProperty("robolectric.dependency.repo.url", "$mirror/central")
+    }
 }

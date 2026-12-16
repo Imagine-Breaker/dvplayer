@@ -55,7 +55,7 @@ class TvPlaybackSession(
     private val onStallFallback: (() -> Unit)? = null,
     /** 本会话是否软解兜底重建实例（[com.dvplayer.player.mpv.MpvPlayer.forceSoftDecode]）。 */
     private val forceSoftDecode: Boolean = false,
-) : AutoCloseable {
+) : AutoCloseable, TvPlaybackControls {
 
     private companion object {
         const val TAG = "DvTvPlayback"
@@ -123,6 +123,12 @@ class TvPlaybackSession(
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
+
+    /** [TvPlaybackControls] 的实现：当前错误文案，null = 没有错误。 */
+    override val errorText: String? get() = _error.value
+
+    /** [TvPlaybackControls] 的实现：当前播放位置。 */
+    override val positionMs: Long get() = _state.value.positionMs
 
     val engine: PlayerEngine = when (engineId) {
         // TV 骨架暂未接「缓存时长」设置：固定 512MB 预算（等价旧行为）。
@@ -266,7 +272,7 @@ class TvPlaybackSession(
 
     fun detach() = postCommand { engine.detach() }
 
-    fun seekTo(positionMs: Long) {
+    override fun seekTo(positionMs: Long) {
         val wasEnded = _state.value.ended
         postCommand {
             engine.seekTo(positionMs)
@@ -274,10 +280,10 @@ class TvPlaybackSession(
         }
     }
 
-    fun togglePause() = postCommand { engine.togglePause() }
+    override fun togglePause() = postCommand { engine.togglePause() }
 
     /** 失败后重试：清错误、重开同一地址，从上次位置续上。 */
-    fun retry() {
+    override fun retry() {
         if (_error.value == null) return
         _error.value = null
         pendingSeekMs = lastPositionMs
@@ -288,7 +294,7 @@ class TvPlaybackSession(
     }
 
     /** 音轨循环切换（↑ 键）；返回是否有多于一条音轨。 */
-    fun cycleAudio(): Boolean {
+    override fun cycleAudio(): Boolean {
         val audios = _state.value.audios
         if (audios.size < 2) return false
         // 从当前选中轨推下一条：面板选轨（selectTrack 直达引擎）不走这里，

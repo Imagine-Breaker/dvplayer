@@ -769,7 +769,7 @@ internal fun personRoleLabel(person: Person): String? =
     person.role?.takeIf { it.isNotBlank() } ?: person.job?.takeIf { it.isNotBlank() }
 
 /** 元信息一行：评分 · 年份 · 时长 · 分辨率 · HDR · 季集 · 状态，缺哪项跳哪项。 */
-private fun detailMeta(d: MediaDetail): String = listOfNotNull(
+internal fun detailMeta(d: MediaDetail): String = listOfNotNull(
     d.rating?.takeIf { it > 0 }?.let { "★ ${"%.1f".format(it)}" },
     d.releaseDate?.take(4)?.takeIf { it.isNotBlank() },
     d.runtimeSeconds?.takeIf { it > 0 }?.let(::runtimeLabel),
@@ -780,7 +780,7 @@ private fun detailMeta(d: MediaDetail): String = listOfNotNull(
     d.status?.takeIf { it.isNotBlank() },
 ).joinToString(" · ")
 
-private fun runtimeLabel(seconds: Long): String = when {
+internal fun runtimeLabel(seconds: Long): String = when {
     seconds < 3600 -> "${seconds / 60} 分钟"
     else -> buildString {
         append(seconds / 3600).append(" 小时")
@@ -790,7 +790,7 @@ private fun runtimeLabel(seconds: Long): String = when {
 }
 
 /** kind 是核心保留字符串（Models.kt），新类型不炸：兜底原样展示。 */
-private fun kindLabel(kind: String): String = when (kind) {
+internal fun kindLabel(kind: String): String = when (kind) {
     "movie" -> "电影"
     "series", "season", "episode" -> "剧集"
     "video" -> "视频"

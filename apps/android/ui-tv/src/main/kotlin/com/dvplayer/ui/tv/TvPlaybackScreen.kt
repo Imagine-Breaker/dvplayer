@@ -474,7 +474,7 @@ private fun infoRow(label: String, value: String) {
     }
 }
 
-private fun clockLabel(ms: Long): String {
+internal fun clockLabel(ms: Long): String {
     val total = ms / 1000
     val h = total / 3600
     val m = (total % 3600) / 60
