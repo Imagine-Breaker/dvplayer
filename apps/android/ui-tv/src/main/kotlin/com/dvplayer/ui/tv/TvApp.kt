@@ -103,12 +103,7 @@ fun TvApp(onOpenDetail: (String) -> Unit, onPlayItem: (String) -> Unit) {
     val playback = remember { PlaybackPrefs(context) }
     val searchPrefs = remember { SearchPrefs(context) }
     androidx.compose.runtime.LaunchedEffect(Unit) { repo.connect() }
-    // 连接就绪后拉一次聚合 feed；行内是流式填充，不等最慢的源。
-    // 源被添加 / 删除后（sourcesRevision 变了）重拉一轮，首页不用等下次启动；
-    // 手动切源（activeSourceId 变了）同样重拉，首页立刻换成新源的数据。
-    androidx.compose.runtime.LaunchedEffect(repo.ready, repo.sourcesRevision, sourcePrefs.activeSourceId) {
-        if (repo.ready) feed.load()
-    }
+    TvHomeFeedEffect(repo, sourcePrefs, feed)
     DvTheme(darkTheme = true, accent = appearance.accentBase) {
         CompositionLocalProvider(LocalDvRepo provides repo) {
             TvRoot(
@@ -123,6 +118,39 @@ fun TvApp(onOpenDetail: (String) -> Unit, onPlayItem: (String) -> Unit) {
                 onPlayItem,
             )
         }
+    }
+}
+
+/**
+ * 首页聚合 feed 的重拉接线：ready / 源修订 / 连接状态 / 当前源任一变化就重拉一轮。
+ *
+ * `internal`：竞态回归测试直接组 fake 仓库 + feed 调它（与 [TvRoot] 同口径），
+ * 不必经 [TvApp] 的整包装配。
+ *
+ * [DvRepository.connecting] 与 [DvRepository.reconnecting] 也在 keys 里：源被
+ * 删除后的整表重连是异步的，sourcesRevision 变化立刻触发的那次重拉会撞上正在
+ * 重建的空 hub（records 返回空、行卡在「暂无内容」），而重连结束后 ready /
+ * sourcesRevision / activeSourceId 都不再变化、没有任何触发点再拉一轮——行卡死
+ * 到下次启动。重连开始 / 结束各触发一次重拉后，结束的那次打在重建完成的 hub
+ * 上，行自愈。添加源的单源重连（reconnecting）是同一断点、同一修法。
+ */
+@Composable
+internal fun TvHomeFeedEffect(
+    repo: DvRepository,
+    sourcePrefs: TvSourcePrefs,
+    feed: HomeFeed,
+) {
+    // 连接就绪后拉一次聚合 feed；行内是流式填充，不等最慢的源。
+    // 源被添加 / 删除后（sourcesRevision 变了）重拉一轮，首页不用等下次启动；
+    // 手动切源（activeSourceId 变了）同样重拉，首页立刻换成新源的数据。
+    androidx.compose.runtime.LaunchedEffect(
+        repo.ready,
+        repo.sourcesRevision,
+        repo.connecting,
+        repo.reconnecting,
+        sourcePrefs.activeSourceId,
+    ) {
+        if (repo.ready) feed.load()
     }
 }
 

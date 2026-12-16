@@ -182,4 +182,18 @@ class FakeDvRepo(context: Context) : DvRepository(context) {
     fun makeReady() {
         runCatching { runBlocking { connect() } }
     }
+
+    /**
+     * 模拟 connect() 的 connecting 起止（JVM 上真 connect 绑核心 hub 跑不出
+     * 可观察的中间态）。首页 feed 的重拉接线盯着 connecting / reconnecting，
+     * 竞态回归测试用它钉「重连结束后再拉一轮」的时序。
+     */
+    fun simulateConnecting(active: Boolean) {
+        connecting = active
+    }
+
+    /** 模拟 reconnect() 的 reconnecting 起止，语义同 [simulateConnecting]。 */
+    fun simulateReconnecting(ids: Set<String>) {
+        reconnecting = ids
+    }
 }

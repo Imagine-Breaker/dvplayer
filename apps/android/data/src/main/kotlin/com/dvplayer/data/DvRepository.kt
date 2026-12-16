@@ -58,7 +58,10 @@ import androidx.compose.runtime.setValue
  * [items] / [detail] / [itemSources] / [people] / [personWorks] /
  * [setFavorite] / [setWatched] / [reconnect]）标 `open`：UI 模块的
  * Robolectric 测试用测试侧子类替换这些取数口（核心 JNI 在 JVM 上不可用），
- * 可见性之外零行为变化。
+ * 可见性之外零行为变化。连接状态 [connecting] / [reconnecting] 的 setter
+ * 开为 `protected` 是同一注入口径：JVM 上 connect / reconnect 绑核心 hub
+ * 跑不起来，测试替身要能直接模拟它们的起止（TV 首页 feed 的重拉接线
+ * 盯这两个状态决定重连结束后再拉一轮）。
  */
 open class DvRepository(context: Context) {
 
@@ -82,12 +85,13 @@ open class DvRepository(context: Context) {
     var counts by mutableStateOf<Map<String, Long>>(emptyMap())
         private set
 
+    /** 整表连接进行中（[connect] 的起止）；setter 开 `protected` 供测试替身模拟。 */
     var connecting by mutableStateOf(false)
-        private set
+        protected set
 
-    /** 正在单独重连的源；卡片据此显示「重连中」。 */
+    /** 正在单独重连的源；卡片据此显示「重连中」。setter 同 [connecting] 开 `protected`。 */
     var reconnecting by mutableStateOf<Set<String>>(emptySet())
-        private set
+        protected set
 
     /**
      * 「已看状态变化」事件次数（每成功一次 +1）：[setWatched] 标记成功，
