@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -217,9 +218,10 @@ fun TvConfirmDialog(
  *
  * 与源表单的键盘编辑态同一套惯例（不拉 IME、焦点自动落键盘首键）：
  * 弹层宽度按键盘三行最宽（数字行 763dp）给到 800dp，键不被裁。
- * [secret] 只影响回显（• 替代字符），不影响存储；[symbols] 开符号层
- * （地址 / 代理 / Token 这类要 `. : /` 的字段用）；[chinese] 开屏上
- * 拼音候选层（目前调用方都是 ASCII 字段，默认关）。
+ * [secret] 只影响回显（• 替代字符），不影响存储；草稿有内容时回显框
+ * 右侧给眼睛切换目标（DPAD 可达、OK 切明文 / 脱敏），切换只改显示；
+ * [symbols] 开符号层（地址 / 代理 / Token 这类要 `. : /` 的字段用）；
+ * [chinese] 开屏上拼音候选层（目前调用方都是 ASCII 字段，默认关）。
  */
 @Composable
 fun TvInputDialog(
@@ -234,6 +236,8 @@ fun TvInputDialog(
 ) {
     val palette = DvTheme.palette
     var draft by remember { mutableStateOf(initial) }
+    // 敏感草稿的明文切换态：只影响回显，不改草稿。
+    var revealed by remember { mutableStateOf(false) }
     BackHandler(enabled = true) { onDismiss() }
     DialogShell {
         Column(Modifier.widthIn(max = 800.dp)) {
@@ -246,17 +250,28 @@ fun TvInputDialog(
                     .background(palette.surfaceAlt, RoundedCornerShape(10.dp))
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
-                Text(
-                    text = when {
-                        draft.isEmpty() -> "在这里输入…"
-                        secret -> "•".repeat(draft.length)
-                        else -> draft
-                    },
-                    color = if (draft.isEmpty()) palette.faint else palette.text,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = when {
+                            draft.isEmpty() -> "在这里输入…"
+                            secret -> tvSecretEcho(draft, revealed)
+                            else -> draft
+                        },
+                        color = if (draft.isEmpty()) palette.faint else palette.text,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    // 敏感草稿有内容时给眼睛切换目标（没内容没有可切换的东西）。
+                    if (secret && draft.isNotEmpty()) {
+                        Spacer(Modifier.width(8.dp))
+                        TvSecretEyeToggle(
+                            revealed = revealed,
+                            onToggle = { revealed = !revealed },
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(16.dp))
             TvKeyboard(

@@ -3,8 +3,10 @@ package com.dvplayer.ui.tv
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.dvplayer.core.SourceConfig
 import com.dvplayer.data.DvRepository
 import org.junit.Rule
 import org.junit.Test
@@ -72,5 +74,59 @@ class TvSourceFormDialogUiTest {
         compose.onNodeWithText("允许自签名证书").assertExists()
         compose.onNodeWithText("http").performClick()
         compose.onNodeWithText("允许自签名证书").assertDoesNotExist()
+    }
+
+    // ------------------------------------------------------------ 密码脱敏回显
+
+    private fun renderEditForm(password: String) {
+        val repo = DvRepository(RuntimeEnvironment.getApplication())
+        compose.setContent {
+            CompositionLocalProvider(LocalDvRepo provides repo) {
+                TvSourceFormDialog(
+                    initial = SourceConfig(
+                        id = "s1",
+                        name = "客厅",
+                        kind = "emby",
+                        base = "http://192.168.1.10:8096",
+                        password = password,
+                    ),
+                    presetKind = null,
+                    onDismiss = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `edit form echoes the stored password masked and the eye reveals it`() {
+        renderEditForm("oldpass")
+        // 已存密码脱敏回显（非空白）：按实际长度 7 个圆点。
+        compose.onNodeWithText("•".repeat(7)).assertExists()
+        compose.onNodeWithText("留空表示不修改").assertDoesNotExist()
+        // 眼睛切换：明文 ↔ 脱敏，只影响显示。
+        compose.onNodeWithContentDescription("显示明文").performClick()
+        compose.onNodeWithText("oldpass").assertExists()
+        compose.onNodeWithContentDescription("隐藏明文").performClick()
+        compose.onNodeWithText("oldpass").assertDoesNotExist()
+        compose.onNodeWithText("•".repeat(7)).assertExists()
+    }
+
+    @Test
+    fun `password keyboard masks the draft and the eye reveals it`() {
+        renderEditForm("oldpass")
+        // 点密码值框进键盘：草稿空 = 不修改，旧密码不回填进草稿。
+        compose.onNodeWithText("•".repeat(7)).performClick()
+        compose.onNodeWithText("不改动直接「完成」，保持原密码").assertExists()
+        compose.onNodeWithContentDescription("显示明文").assertDoesNotExist()
+        // 敲入草稿：回显打点，有内容即给眼睛切换目标。
+        compose.onNodeWithText("x").performClick()
+        compose.onNodeWithText("y").performClick()
+        compose.onNodeWithText("••").assertExists()
+        compose.onNodeWithContentDescription("显示明文").assertExists()
+        compose.onNodeWithContentDescription("显示明文").performClick()
+        compose.onNodeWithText("xy").assertExists()
+        compose.onNodeWithContentDescription("隐藏明文").performClick()
+        compose.onNodeWithText("••").assertExists()
+        compose.onNodeWithText("xy").assertDoesNotExist()
     }
 }

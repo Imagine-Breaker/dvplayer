@@ -2,6 +2,7 @@ package com.dvplayer.ui.tv
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
@@ -74,6 +75,34 @@ class TvDialogsUiTest {
         // secret 回显 • 掩码，占位撤下。
         compose.onNodeWithText("•").assertExists()
         compose.onNodeWithText("在这里输入…").assertDoesNotExist()
+        // 草稿有内容即给眼睛切换目标。
+        compose.onNodeWithContentDescription("显示明文").assertExists()
+    }
+
+    @Test
+    fun `secret input dialog echoes the saved value masked and reveals on toggle`() {
+        // 设置页 Token 的口径：已存值作为初始草稿，打开即脱敏回显（非空白）。
+        var saved: String? = null
+        compose.setContent {
+            TvInputDialog(
+                title = "MoviePilot API Token",
+                initial = "tok123",
+                onConfirm = { saved = it },
+                onDismiss = {},
+                secret = true,
+            )
+        }
+        compose.onNodeWithText("••••••").assertExists()
+        // 眼睛切换：明文 ↔ 脱敏，只影响回显。
+        compose.onNodeWithContentDescription("显示明文").performClick()
+        compose.onNodeWithText("tok123").assertExists()
+        compose.onNodeWithText("••••••").assertDoesNotExist()
+        compose.onNodeWithContentDescription("隐藏明文").performClick()
+        compose.onNodeWithText("tok123").assertDoesNotExist()
+        compose.onNodeWithText("••••••").assertExists()
+        // 切换不改草稿值：确认时存的仍是原值。
+        compose.onNodeWithText("完成").performClick()
+        assertEquals("tok123", saved)
     }
 
     @Test

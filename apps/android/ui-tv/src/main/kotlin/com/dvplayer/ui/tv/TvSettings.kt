@@ -802,7 +802,9 @@ internal fun sizeLabel(bytes: Long): String = when {
 
 /** 「发现」组字段：标题、是否要符号层（地址 / 代理 / Token 要 `. : /`）、是否 secret。 */
 internal enum class TvDiscoverField(val title: String, val symbols: Boolean, val secret: Boolean) {
-    TmdbKey("TMDB API Key", symbols = false, secret = false),
+    // TMDB Key 按敏感字段对待（同手机侧 DiscoverSettingsCard 的 isSecret 口径）：
+    // 弹层里已存值脱敏回显 + 眼睛切换，不明文预填。
+    TmdbKey("TMDB API Key", symbols = false, secret = true),
     TmdbProxy("TMDB 代理", symbols = true, secret = false),
     PilotUrl("MoviePilot 地址", symbols = true, secret = false),
     PilotToken("MoviePilot API Token", symbols = true, secret = true),

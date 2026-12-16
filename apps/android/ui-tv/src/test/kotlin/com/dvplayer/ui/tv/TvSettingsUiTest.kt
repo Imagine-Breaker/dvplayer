@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -226,6 +227,22 @@ class TvSettingsUiTest : TvScreenTestBase() {
         assertEquals("abc", discoverPrefs.tmdbApiKey)
         compose.onNodeWithText("已填").assertExists()
         compose.onNodeWithText("在这里输入…").assertDoesNotExist()
+    }
+
+    @Test
+    fun `tmdb key dialog echoes the saved value masked and the eye reveals it`() {
+        // TMDB Key 是敏感字段：弹层预填已存值但脱敏回显（非空白、非明文），
+        // 眼睛切换明文 ↔ 脱敏，只影响回显。
+        discoverPrefs.saveTmdb("key123", "")
+        renderSettings()
+        compose.onNodeWithText("TMDB API Key").performClick()
+        compose.onNodeWithText("•".repeat(6)).assertExists()
+        compose.onNodeWithText("key123").assertDoesNotExist()
+        compose.onNodeWithContentDescription("显示明文").performClick()
+        compose.onNodeWithText("key123").assertExists()
+        compose.onNodeWithContentDescription("隐藏明文").performClick()
+        compose.onNodeWithText("key123").assertDoesNotExist()
+        compose.onNodeWithText("•".repeat(6)).assertExists()
     }
 
     // ------------------------------------------------------------ 播放

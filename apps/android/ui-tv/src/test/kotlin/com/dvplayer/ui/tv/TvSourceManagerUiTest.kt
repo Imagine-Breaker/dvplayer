@@ -5,6 +5,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.dvplayer.core.SourceConfig
 import com.dvplayer.core.SourceConnection
 import com.dvplayer.design.DvTheme
@@ -134,6 +135,60 @@ class TvSourceManagerUiTest : TvScreenTestBase() {
         compose.onNodeWithText("添加并连接").performClick()
         compose.onNodeWithText("目录不能为空").assertExists()
         assertTrue("校验拦截不应落盘", repo.configs.isEmpty())
+    }
+
+    // ------------------------------------------------------------ 密码保存契约
+
+    /** 带密码的 emby 源：编辑表单脱敏回显与保存语义的用例底座。 */
+    private fun seedPasswordSource(): SourceConfig {
+        val cfg = SourceConfig(
+            id = "s1",
+            name = "客厅",
+            kind = "emby",
+            base = "http://192.168.1.10:8096",
+            password = "oldpass",
+        )
+        repo.addSource(cfg)
+        return repo.configs.single()
+    }
+
+    @Test
+    fun `edit form echoes the stored password masked and saving untouched keeps it`() {
+        val cfg = seedPasswordSource()
+        manager.form = TvSourceFormTarget(cfg, null)
+        renderDialogs()
+        // 已存密码脱敏回显（非空白）：7 个圆点，不是空白也不是旧占位。
+        compose.onNodeWithText("•".repeat(7)).assertExists()
+        repo.reconnectResult = SourceConnection(id = "s1", name = "客厅", kind = "emby", ok = true)
+        compose.onNodeWithText("保存").performClick()
+        settle()
+        assertNull(manager.form)
+        // 回显后未编辑即保存 = 沿用原凭据（留空草稿的保存语义不变）。
+        assertEquals("oldpass", repo.configs.single().password)
+    }
+
+    @Test
+    fun `edit form overwrites the stored password when a new one is typed`() {
+        val cfg = seedPasswordSource()
+        manager.form = TvSourceFormTarget(cfg, null)
+        renderDialogs()
+        // 编辑表单字段列在卡片限高内滚动（同真机口径），密码行在折叠线下：
+        // 先滚进可视区再点，否则命中的是被裁剪的零边界节点。
+        compose.onNodeWithText("•".repeat(7)).performScrollTo()
+        // 进密码键盘敲新值（草稿从空开始，旧密码不回填）。
+        compose.onNodeWithText("•".repeat(7)).performClick()
+        compose.onNodeWithText("n").performClick()
+        compose.onNodeWithText("e").performClick()
+        compose.onNodeWithText("w").performClick()
+        compose.onNodeWithText("完成").performClick()
+        // 新密码脱敏回显（旧的 7 点撤下）。
+        compose.onNodeWithText("•".repeat(3)).assertExists()
+        compose.onNodeWithText("•".repeat(7)).assertDoesNotExist()
+        repo.reconnectResult = SourceConnection(id = "s1", name = "客厅", kind = "emby", ok = true)
+        compose.onNodeWithText("保存").performClick()
+        settle()
+        // 编辑后保存 = 新值覆盖。
+        assertEquals("new", repo.configs.single().password)
     }
 
     // ------------------------------------------------------------ 动作菜单

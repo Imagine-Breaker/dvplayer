@@ -60,7 +60,8 @@ import kotlinx.coroutines.launch
  * 提交 = 校验 → 落盘（[com.dvplayer.data.DvRepository.addSource]）→ 当场
  * 测连（[com.dvplayer.data.DvRepository.reconnect]，同手机侧「添加并连接」
  * 的语义）：连上直接收弹层，源列表的状态点 / 库指标 / 延迟已经刷好；连不上
- * 留在弹层里给出人话错误，改完可再提交。编辑时密码留空 = 不改密码。
+ * 留在弹层里给出人话错误，改完可再提交。编辑时已存密码脱敏回显（眼睛按钮
+ * 可切明文）；密码草稿留空 = 不改密码，回显后不动它保存即沿用原凭据。
  *
  * 网盘源（115 / 夸克）走云盘分支：没有地址 / 账号字段，内嵌 [TvCloudLogin]
  * 扫码登录，提交条件 = 名称非空且 credential 非空；编辑态只给
@@ -112,6 +113,8 @@ fun TvSourceFormDialog(
     var portText by remember { mutableStateOf(initialParts?.port?.toString().orEmpty()) }
     var userName by remember { mutableStateOf(initial?.username.orEmpty()) }
     var pass by remember { mutableStateOf("") }
+    // 密码行的明文切换态：只影响回显，不改 pass（保存契约见 submit）。
+    var passRevealed by remember { mutableStateOf(false) }
     var proxy by remember { mutableStateOf(initial?.proxy.orEmpty()) }
     var allowSelfSigned by remember { mutableStateOf(initial?.allowSelfSigned ?: true) }
     var localDir by remember { mutableStateOf(initial?.base.orEmpty()) }
@@ -432,7 +435,7 @@ fun TvSourceFormDialog(
                         )
                         Text(
                             when {
-                                editing -> "只改要改的，密码留空表示不修改"
+                                editing -> "只改要改的，密码不变则保持原样"
                                 isLocal -> "本地目录直接读文件系统，不需要账号"
                                 isCloud -> "TV 出二维码，用手机的 115 / 夸克 App 扫码授权"
                                 kind == "plex" -> "填 Plex 服务器地址与令牌"
@@ -649,9 +652,13 @@ fun TvSourceFormDialog(
                         )
                         TvFormRow(
                             label = if (kind == "plex") "Plex 令牌" else "密码",
-                            value = pass,
-                            placeholder = if (editing) "留空表示不修改" else "",
+                            // 已存密码脱敏回显（非空白）；pass 是编辑草稿，
+                            // 空 = 不动它（保存时沿用原密码，见 submit 契约）。
+                            value = pass.ifEmpty { initial?.password.orEmpty() },
+                            placeholder = if (editing) "未填写" else "",
                             isSecret = true,
+                            revealed = passRevealed,
+                            onToggleReveal = { passRevealed = !passRevealed },
                             focusRequester = focusFor(TvSourceField.Password),
                             focused = pendingFocus == TvSourceField.Password && editingField == null,
                             onClick = { openField(TvSourceField.Password) },
@@ -712,6 +719,9 @@ fun TvSourceFormDialog(
         } else {
             // -------------------------------------------- 键盘（表单字段 / 线路地址 / 线路别名）
             val secret = field?.secret == true
+            // 敏感字段草稿的明文切换态：只影响这里的回显，不改草稿值；
+            // 换字段（remember 键变化）即复位。
+            var secretRevealed by remember(field) { mutableStateOf(false) }
             val lineIndex = when {
                 lineId != null -> lineDrafts.indexOfFirst { it.id == lineId }
                 nameLineId != null -> lineDrafts.indexOfFirst { it.id == nameLineId }
@@ -731,9 +741,8 @@ fun TvSourceFormDialog(
                     Text(
                         // 打字内容实时回显在这里：空串也给出占位，保证显示条始终可见。
                         when {
-                            secret && draft.isNotEmpty() -> "•".repeat(draft.length.coerceAtMost(24))
-                            draft.isEmpty() && !secret -> "在这里输入…"
-                            secret -> ""
+                            secret -> tvSecretEcho(draft, secretRevealed, maxDots = 24)
+                            draft.isEmpty() -> "在这里输入…"
                             else -> draft
                         },
                         color = if (draft.isEmpty()) palette.faint else palette.text,
@@ -742,12 +751,20 @@ fun TvSourceFormDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    // 敏感草稿有内容时给眼睛切换目标（DPAD 可达、OK 切明文）。
+                    if (secret && draft.isNotEmpty()) {
+                        Spacer(Modifier.width(8.dp))
+                        TvSecretEyeToggle(
+                            revealed = secretRevealed,
+                            onToggle = { secretRevealed = !secretRevealed },
+                        )
+                    }
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     when {
                         field == TvSourceField.Port -> "只收数字；留空用该类型的默认端口"
-                        field == TvSourceField.Password && editing -> "留空直接「完成」表示不修改密码"
+                        field == TvSourceField.Password && editing -> "不改动直接「完成」，保持原密码"
                         field == TvSourceField.Dir -> "手动输入只在浏览器找不到路径时用"
                         nameLineId != null -> "别名（留空用核心默认名）"
                         field != null -> ""
@@ -934,6 +951,9 @@ private fun TvCloudSourceEditDialog(
  * 表单里的可输入行：标签 + 值框。值框是焦点目标（OK 进键盘），焦点环
  * 2dp 主色；[focused] 为真时把焦点要过来（初始焦点 / 键盘收起后还焦点）。
  * 非 Lazy 容器不会自动把聚焦项滚进可视区，这里手动 bring。
+ *
+ * 敏感行（[isSecret]）的值按 [tvSecretEcho] 打点回显；[onToggleReveal]
+ * 非空且有值时在框右侧给出眼睛切换目标（DPAD 可达、OK 切明文 / 脱敏）。
  */
 @Composable
 private fun TvFormRow(
@@ -943,6 +963,8 @@ private fun TvFormRow(
     focusRequester: FocusRequester,
     focused: Boolean,
     isSecret: Boolean = false,
+    revealed: Boolean = false,
+    onToggleReveal: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val palette = DvTheme.palette
@@ -983,7 +1005,7 @@ private fun TvFormRow(
             Text(
                 when {
                     showPlaceholder -> placeholder
-                    isSecret -> "•".repeat(value.length.coerceAtMost(32))
+                    isSecret -> tvSecretEcho(value, revealed)
                     else -> value
                 },
                 color = if (showPlaceholder || value.isEmpty()) palette.faint else palette.text,
@@ -991,6 +1013,11 @@ private fun TvFormRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        // 敏感行的明文切换：只在有值时出现（没值没有可切换的东西）。
+        if (isSecret && onToggleReveal != null && value.isNotEmpty()) {
+            Spacer(Modifier.width(8.dp))
+            TvSecretEyeToggle(revealed = revealed, onToggle = onToggleReveal)
         }
     }
 }
