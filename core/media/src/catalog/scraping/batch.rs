@@ -237,7 +237,12 @@ impl Batch<'_> {
             }
             if kind == "tv" {
                 if let (Some(s), Some(e)) = (row.season, row.episode) {
-                    if let Some(path) = client.still_cached(&self.tmdb, id, s, e, fresh)? {
+                    let (still, episode_title) =
+                        client.episode_cached(&self.tmdb, id, s, e, fresh)?;
+                    if let Some(title) = episode_title {
+                        info["episodeTitle"] = json!(title);
+                    }
+                    if let Some(path) = still {
                         let size = text(&self.prefs["stillSize"], "w300");
                         info["still"] = json!(client.image_cached(
                             &self.cache,
