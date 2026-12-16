@@ -39,7 +39,9 @@ import com.dvplayer.design.DvTheme
  * 每个键都是焦点目标：方向键移焦、OK 落键；焦点环 2dp 主色永不隐藏
  * （搜索键是主色填充，焦点环改用白色才看得见，是唯一例外）。
  *
- * 只出小写字母与数字：搜索词大小写不敏感（服务端归一）。
+ * 字母层默认小写 + 数字行；功能行的「ABC / abc」键粘性切换字母层大小写
+ * （凭据类输入要能打出混合大小写）。大小写键只在字母层出现：中文层的
+ * 字母是拼音、本就该小写（进中文层时大小写复位），符号层没有字母、不受影响。
  *
  * [symbols] 给地址 / 目录 / 凭据类输入加一层符号开关（功能行的「符号」键）：
  * 打开后字母三行换成常用符号行（`. : / - _ @ # +`），再按回「字母」。
@@ -79,6 +81,10 @@ fun TvKeyboard(
     androidx.compose.runtime.LaunchedEffect(symbols) {
         symbolMode = resetSymbolMode(symbols, symbolMode)
     }
+    // 字母层大小写开关（功能行「ABC / abc」键粘性切换）：只在字母层生效，
+    // 切中文层时复位（拼音本就该小写），符号层与它互不干涉。
+    // 口径钉在纯函数 [toggleCaseLayer]（有单测钉住）。
+    var capsMode by remember { mutableStateOf(false) }
     // 中文层开关与拼音缓冲：只在 [chinese] 场景出现；中文态的键路由见下。
     var chineseMode by remember { mutableStateOf(false) }
     var pinyin by remember { mutableStateOf("") }
@@ -116,7 +122,8 @@ fun TvKeyboard(
     /** 字母 / 数字 / 符号键：中文层下单字母进拼音缓冲，其余键直入目标文本。 */
     fun typeKey(key: String) {
         if (isPinyinLetter(chineseMode, key)) {
-            pinyin += key
+            // 拼音缓冲恒小写：大小写层漏进来的大写字母也转小写再进缓冲。
+            pinyin += key.lowercase()
             candidatePage = 0
         } else {
             // 数字等键与未上屏的拼音冲突：先落第一个候选再输入本键（见 [pendingCommit]）。
@@ -155,6 +162,10 @@ fun TvKeyboard(
         if (pendingCommit(chineseMode, pinyin.isNotEmpty())) commitPending() else onType(" ")
     }
 
+    /** 字母行按大小写开关出两套键；大小写只改字母层，符号行 / 数字行不受影响。 */
+    fun letters(keys: List<String>): List<String> =
+        if (capsMode) keys.map { it.uppercase() } else keys
+
     Column(
         modifier,
         verticalArrangement = Arrangement.Center,
@@ -180,7 +191,7 @@ fun TvKeyboard(
             )
         } else {
             TvKeyRow(
-                keys = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
+                keys = letters(listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")),
                 width = keyWidth,
                 height = keyHeight,
                 gap = gap,
@@ -188,7 +199,7 @@ fun TvKeyboard(
             )
             Spacer(Modifier.height(gap))
             TvKeyRow(
-                keys = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
+                keys = letters(listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")),
                 width = keyWidth,
                 height = keyHeight,
                 gap = gap,
@@ -206,7 +217,7 @@ fun TvKeyboard(
             // 最后一行字母 + 退格：退格加宽一档，遥控器上误触少。
             Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
                 TvKeyRow(
-                    keys = listOf("z", "x", "c", "v", "b", "n", "m"),
+                    keys = letters(listOf("z", "x", "c", "v", "b", "n", "m")),
                     width = keyWidth,
                     height = keyHeight,
                     gap = gap,
@@ -242,15 +253,30 @@ fun TvKeyboard(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
             if (!symbolMode) {
-                // 中文字段的功能行多了「中」键，空格收窄一档给位（英文字段原宽不动）。
+                // 空格宽度给大小写键让位：中文字段且大小写键在（英文态）最窄一档，
+                // 其余 240（原英文字段 280 让出 40 给大小写键；中文态大小写键不出现，
+                // 维持原 240）。功能行合计不超数字行 763dp。
                 TvKey(
                     label = "空格",
-                    width = if (chinese) 240.dp else 280.dp,
+                    width = when {
+                        !chineseMode && chinese -> 170.dp
+                        else -> 240.dp
+                    },
                     height = keyHeight,
                     onClick = ::spaceKey,
                 )
             }
             TvKey(label = "清空", width = 130.dp, height = keyHeight, onClick = ::clearKey)
+            if (!chineseMode) {
+                // 大小写切换键：标签是「按下后得到的形态」（同 符号/字母 键口径）。
+                // 中文层不渲染——字母是拼音、本就该小写（口径见 [toggleCaseLayer]）。
+                TvKey(
+                    label = if (capsMode) "abc" else "ABC",
+                    width = 80.dp,
+                    height = keyHeight,
+                    onClick = { capsMode = toggleCaseLayer(chineseMode, capsMode) },
+                )
+            }
             if (chinese) {
                 TvKey(
                     label = if (chineseMode) "英" else "中",
@@ -263,6 +289,8 @@ fun TvKeyboard(
                         symbolMode = nextSymbol
                         pinyin = ""
                         candidatePage = 0
+                        // 进中文层复位大小写：拼音恒小写，别把大写层带进去。
+                        if (nextChinese) capsMode = false
                     },
                 )
             }

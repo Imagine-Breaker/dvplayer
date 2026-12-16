@@ -153,6 +153,15 @@ class TvPinyinInputTest {
     }
 
     @Test
+    fun `中文层下大写字母也进缓冲`() {
+        // 双保险口径：大小写层若漏进中文层（状态未复位的边界），大写字母
+        // 也按拼音处理（缓冲落小写），不让它绕过拼音直入目标文本。
+        assertTrue(isPinyinLetter(chineseOn = true, key = "A"))
+        assertTrue(isPinyinLetter(chineseOn = true, key = "Z"))
+        assertFalse(isPinyinLetter(chineseOn = false, key = "A"))
+    }
+
+    @Test
     fun `中键切换与符号层互斥`() {
         // 开中文：中文层开、符号层必关。
         assertEquals(true to false, toggleChineseLayer(chinese = true, chineseOn = false, symbolOn = true))

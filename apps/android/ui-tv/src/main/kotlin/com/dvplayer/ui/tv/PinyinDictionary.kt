@@ -143,6 +143,15 @@ internal fun resetChineseMode(chinese: Boolean, chineseOn: Boolean): Boolean =
     if (chinese) chineseOn else false
 
 /**
+ * 大小写切换键口径：非中文态下翻转字母层大小写（字母层渲染大写 / 小写两套键）。
+ * 中文态恒不翻转——中文层的字母是拼音、本就该小写，大小写键在中文态不渲染
+ * （调用方按 [chineseOn] 双保险：即便被调到也维持原状）。
+ * 符号层不受大小写影响：符号行没有字母，[toggleSymbolMode] 与这里互不干涉。
+ */
+internal fun toggleCaseLayer(chineseOn: Boolean, capsOn: Boolean): Boolean =
+    if (chineseOn) capsOn else !capsOn
+
+/**
  * 退格口径：中文层且拼音缓冲非空 → 退格删缓冲（还没上屏的拼音）；
  * 否则删目标文本（现有语义）。
  */
@@ -156,6 +165,10 @@ internal fun backspaceHitsBuffer(chineseOn: Boolean, bufferNotEmpty: Boolean): B
 internal fun pendingCommit(chineseOn: Boolean, bufferNotEmpty: Boolean): Boolean =
     chineseOn && bufferNotEmpty
 
-/** 字母键路由：中文层下的单字母（a-z）进拼音缓冲；数字等其余键直入目标文本。 */
+/**
+ * 字母键路由：中文层下的单字母进拼音缓冲；数字等其余键直入目标文本。
+ * 大小写不敏感——拼音本就小写，大写键漏进中文层（如大小写层状态未复位的
+ * 边界）也照进缓冲，由调用方落缓冲时转小写；不让大写字母绕过拼音直入文本。
+ */
 internal fun isPinyinLetter(chineseOn: Boolean, key: String): Boolean =
-    chineseOn && key.length == 1 && key[0] in 'a'..'z'
+    chineseOn && key.length == 1 && key[0].lowercaseChar() in 'a'..'z'

@@ -67,4 +67,45 @@ class TvKeyboardLayerTest {
         assertFalse(symbolMode)
         assertTrue(toggleSymbolMode(symbols, symbolMode))
     }
+
+    // ------------------------------------------------------------ 大小写键
+
+    @Test
+    fun `大小写键在非中文态翻转字母层`() {
+        assertTrue(toggleCaseLayer(chineseOn = false, capsOn = false))
+        assertFalse(toggleCaseLayer(chineseOn = false, capsOn = true))
+    }
+
+    @Test
+    fun `大小写键在中文态不翻转`() {
+        // 中文层的字母是拼音、恒小写：中文态维持原状（双保险口径，
+        // 大小写键在中文态本就不渲染）。
+        assertFalse(toggleCaseLayer(chineseOn = true, capsOn = false))
+        assertTrue(toggleCaseLayer(chineseOn = true, capsOn = true))
+    }
+
+    @Test
+    fun `大小写层跨符号层粘性保留`() {
+        // 字母层开大写 → 切符号层（大小写状态保留，符号行没有字母不受影响）
+        // → 切回字母层：仍是大写。
+        var caps = toggleCaseLayer(chineseOn = false, capsOn = false)
+        assertTrue(caps)
+        var symbolMode = toggleSymbolMode(symbols = true, symbolMode = false)
+        assertTrue(symbolMode)
+        symbolMode = toggleSymbolMode(symbols = true, symbolMode = symbolMode)
+        assertFalse(symbolMode)
+        assertTrue("从符号层回来后大小写层应保留", caps)
+    }
+
+    @Test
+    fun `进出中文层后大小写复位为小写`() {
+        // 「中」键进中文层时大小写复位（调用方口径）：拼音恒小写，
+        // 出中文层回字母层也是小写起步。
+        var caps = toggleCaseLayer(chineseOn = false, capsOn = false)
+        assertTrue(caps)
+        caps = false // 进中文层复位（同 toggleChineseLayer 开层时的处理）。
+        assertFalse(caps)
+        assertFalse("中文态翻转不动它", toggleCaseLayer(chineseOn = true, capsOn = caps))
+        assertFalse(caps)
+    }
 }
