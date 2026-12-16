@@ -20,6 +20,11 @@ use std::time::Duration;
 
 type Res<T> = Result<T, String>;
 
+#[cfg(test)]
+pub(crate) fn init_schema_for_test(db: &Connection) -> Res<()> {
+    store::init(db)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Node {
