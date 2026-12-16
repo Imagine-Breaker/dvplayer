@@ -25,7 +25,8 @@ use crate::models::{
 };
 use crate::sources::{
     client_device, client_version, iso8601_to_unix, job_label, language_label,
-    login_error_context, redirect_note, subtitle_extension, MediaSource,
+    login_error_context, login_parse_failure_note, redirect_note, response_content_type,
+    subtitle_extension, MediaSource,
 };
 use crate::sources::routing;
 
@@ -150,6 +151,8 @@ impl EmbySource {
         // https 时，POST 会被改写成 GET，服务端回的就是「账号不对」。
         let status = response.status();
         let final_url = response.url().as_str().to_string();
+        // Content-Type 要在 read_body 消费响应之前取，解析失败的报错用它说明响应形态。
+        let content_type = response_content_type(&response);
 
         let text = match self.read_body(response) {
             Ok(text) => text,
@@ -164,15 +167,20 @@ impl EmbySource {
             }
         };
 
-        let parsed: LoginDto = serde_json::from_str(&text).map_err(|e| MediaError::Api {
-            code: 0,
-            msg: format!(
+        let parsed: LoginDto = serde_json::from_str(&text).map_err(|e| {
+            // 关键诊断（Content-Type、体长度、网页提示）排在体摘录之前：
+            // FFI 出口限长 200 字符，排最后的摘录先被截断，诊断信息才不会被吃掉。
+            let mut msg = format!(
                 "{} 登录返回无法解析（HTTP {}）：{e}｜{}{}",
                 self.label,
                 status.as_u16(),
-                truncate(&text, 160),
-                redirect_note(&url, &final_url)
-            ),
+                login_parse_failure_note(content_type.as_deref(), &text),
+                redirect_note(&url, &final_url),
+            );
+            if !text.is_empty() {
+                msg.push_str(&format!("｜{}", truncate(&text, 160)));
+            }
+            MediaError::Api { code: 0, msg }
         })?;
 
         if parsed.access_token.is_empty() {

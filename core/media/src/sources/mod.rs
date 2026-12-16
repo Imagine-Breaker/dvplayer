@@ -581,6 +581,35 @@ pub(crate) fn redirect_note(requested: &str, final_url: &str) -> String {
     format!("；请求被重定向到 {final_url}，POST 可能被改成了 GET（地址如果是 http，试试 https）")
 }
 
+/// 取响应头的 Content-Type MIME（去掉 `; charset=…` 这类参数）。
+/// 没有该头、或头值不是合法 UTF-8 时返回 None。
+pub(crate) fn response_content_type(response: &reqwest::blocking::Response) -> Option<String> {
+    let raw = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)?
+        .to_str()
+        .ok()?;
+    let mime = raw.split(';').next()?.trim();
+    (!mime.is_empty()).then(|| mime.to_string())
+}
+
+/// 登录响应 JSON 解析失败时，说明「服务器到底回了什么」：Content-Type 与体字节数；
+/// 回的是网页时再追加一句可操作的提示。
+///
+/// 只作提示、不作拒绝：有反代会给 JSON 接口错标 text/html，解析成不成功只看体本身，
+/// Content-Type 不影响成功路径。调用方把这条 note 排在响应体摘录**之前**——
+/// FFI 出口对错误文本限长 200 字符，排最后的摘录先被截断，诊断信息才不会被吃掉。
+pub(crate) fn login_parse_failure_note(content_type: Option<&str>, body: &str) -> String {
+    let mut note = match content_type {
+        Some(ct) => format!("响应为 {ct}（{} 字节）", body.len()),
+        None => format!("响应无 Content-Type（{} 字节）", body.len()),
+    };
+    if matches!(content_type, Some(ct) if ct.starts_with("text/html")) {
+        note.push_str("；服务器返回的是网页：地址可能指向反代面板/登录页/防护页，请核对地址、端口与 /emby 前缀");
+    }
+    note
+}
+
 /// Emby / Jellyfin 的 `DateCreated`（ISO 8601）→ unix 秒。
 ///
 /// 形如 `2024-05-01T12:34:56.0000000Z` 或 `2024-05-01T20:34:56+08:00`；
@@ -1100,5 +1129,111 @@ mod proxy_tests {
             request.contains("user-agent: dvplayer/"),
             "请求没带 User-Agent：{request}"
         );
+    }
+
+    /// 起一个只回一次固定响应的 mock 服务器，返回它的地址与服务线程句柄。
+    fn serve_response_once(response: Vec<u8>) -> (String, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            read_http_request(&mut socket);
+            socket.write_all(&response).unwrap();
+            socket.flush().unwrap();
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    fn http_response(content_type: &str, body: &[u8]) -> Vec<u8> {
+        let mut out = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn emby_config(base: &str) -> SourceConfig {
+        SourceConfig {
+            id: "s1".into(),
+            name: "测试源".into(),
+            kind: "emby".into(),
+            base: base.into(),
+            username: "tester".into(),
+            password: "secret".into(),
+            ..SourceConfig::default()
+        }
+    }
+
+    #[test]
+    fn parse_failure_note_names_html_response() {
+        let note = login_parse_failure_note(Some("text/html"), "<html>…</html>");
+        assert!(note.contains("text/html"), "缺 Content-Type：{note}");
+        assert!(note.contains(&format!("{} 字节", "<html>…</html>".len())), "缺体长度：{note}");
+        assert!(note.contains("服务器返回的是网页"), "缺网页提示：{note}");
+        assert!(note.contains("/emby"), "缺地址核对提示：{note}");
+    }
+
+    #[test]
+    fn parse_failure_note_json_content_type_has_no_page_hint() {
+        let note = login_parse_failure_note(Some("application/json"), "Error processing request.");
+        assert!(note.contains("application/json"), "缺 Content-Type：{note}");
+        assert!(note.contains(&format!("{} 字节", "Error processing request.".len())), "缺体长度：{note}");
+        assert!(!note.contains("服务器返回的是网页"), "非网页响应不该带网页提示：{note}");
+    }
+
+    #[test]
+    fn parse_failure_note_without_content_type() {
+        let note = login_parse_failure_note(None, "");
+        assert!(note.contains("响应无 Content-Type"), "实际：{note}");
+        assert!(note.contains("0 字节"), "实际：{note}");
+        assert!(!note.contains("服务器返回的是网页"), "实际：{note}");
+    }
+
+    /// 解析失败 + text/html：报错带 Content-Type、体长度与网页提示，
+    /// 且这些关键信息在 FFI 出口 200 字符限长后仍然完整（截断安全）。
+    #[test]
+    fn emby_login_html_response_error_is_actionable() {
+        let body = b"<!DOCTYPE html><html><body>reverse proxy panel</body></html>";
+        let (base, server) = serve_response_once(http_response("text/html; charset=utf-8", body));
+        let mut source = create(&emby_config(&base)).expect("emby 源应能创建");
+        let error = source.login().unwrap_err().to_string();
+        server.join().unwrap();
+
+        assert!(error.contains("登录返回无法解析"), "报错基线格式变了：{error}");
+        assert!(error.contains("text/html"), "缺 Content-Type：{error}");
+        assert!(error.contains(&format!("{} 字节", body.len())), "缺体长度：{error}");
+        assert!(error.contains("服务器返回的是网页"), "缺网页提示：{error}");
+
+        // 截断安全：FFI 出口清洗（限长 200）后关键信息仍在，先被截的只能是尾部摘录。
+        let sanitized = crate::error::sanitize_error_text(&error);
+        assert!(sanitized.contains("text/html"), "清洗后缺 Content-Type：{sanitized}");
+        assert!(sanitized.contains("服务器返回的是网页"), "清洗后缺网页提示：{sanitized}");
+    }
+
+    /// Content-Type 是 application/json 但体不是 JSON：报错带 CT，不带网页提示。
+    #[test]
+    fn emby_login_json_content_type_non_json_body() {
+        let body = b"Error processing request.";
+        let (base, server) = serve_response_once(http_response("application/json", body));
+        let mut source = create(&emby_config(&base)).expect("emby 源应能创建");
+        let error = source.login().unwrap_err().to_string();
+        server.join().unwrap();
+
+        assert!(error.contains("application/json"), "缺 Content-Type：{error}");
+        assert!(error.contains(&format!("{} 字节", body.len())), "缺体长度：{error}");
+        assert!(!error.contains("服务器返回的是网页"), "非网页响应不该带网页提示：{error}");
+    }
+
+    /// 红线：Content-Type 只作提示不作拒绝。反代把 JSON 接口错标 text/html 时，
+    /// 体是合法 JSON 就照常登录成功，成功路径与 Content-Type 无关。
+    #[test]
+    fn emby_login_success_ignores_content_type() {
+        let body = br#"{"AccessToken":"tok123","User":{"Id":"user1","Name":"tester"}}"#;
+        let (base, server) = serve_response_once(http_response("text/html", body));
+        let mut source = create(&emby_config(&base)).expect("emby 源应能创建");
+        source.login().expect("体是合法 JSON 就应照常成功，与 Content-Type 无关");
+        server.join().unwrap();
     }
 }
