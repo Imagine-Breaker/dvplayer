@@ -56,6 +56,8 @@ public partial class PlayWindow : Window
     private const int ReportEverySeconds = 10;
 
     private double? _startSeconds;
+    /// <summary>上报地板：服务端续播点只增不减，从头看 / 回退不洗掉大位置。</summary>
+    private readonly PlaybackReportFloor _reportFloor = new();
     private readonly IMpvEngine _mpv = MpvBackend.Create();
 
     private readonly DispatcherTimer _ticker = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -576,7 +578,8 @@ public partial class PlayWindow : Window
     /// 取地址慢的时候用户也能马上看到反馈，不会以为没点上而连点开出一堆播放器。
     /// 失败时关掉窗口，在主窗口提示，不抛异常。
     /// </summary>
-    /// <param name="startSeconds">0 = 重头看；null = 按服务器给的续播点。</param>
+    /// <param name="startSeconds">null = 按服务器给的续播点（受「从上次位置继续」开关门控）；
+    /// 0 = 重头看；&gt;0 = 显式起播点（「继续观看」类续播入口传记录位置，不受开关门控）。</param>
     /// <param name="playlist">剧集的选集列表；电影传 null（可以之后再补）。</param>
     /// <param name="hintTitle">播放源还没解析出来时，加载页先显示的名字。</param>
     public static async Task<PlayWindow?> OpenAsync(
@@ -1085,6 +1088,9 @@ public partial class PlayWindow : Window
         _current = source;
         _itemId = source.ItemId;
         _startSeconds = startSeconds;
+        // 上报地板：重置为起播这一刻的服务端位置。本次会话的上报不会低于它——
+        // 从头看 / 回退后关窗，不会把更大的已有续播点洗成小位置。
+        _reportFloor.Reset(source.PositionSeconds);
         _eof = false;
         _started = false;
 
@@ -3435,6 +3441,18 @@ public partial class PlayWindow : Window
         if (_itemId.StartsWith("file:", StringComparison.Ordinal))
         {
             return;
+        }
+
+        // 服务端续播点只增不减（取较晚者）：本次播放位置低于地板（起播那一刻的
+        // 服务端位置）时就报地板本身——从头看 / 回退后关窗，不会把更大的已有
+        // 续播点洗成小位置（丢失不可逆）。「移除记录 / 标记未看」走各自的核心
+        // 接口，不受这里影响。
+        var clamped = _reportFloor.Clamp(position);
+        if (clamped != position)
+        {
+            Trace.Write($"report clamp item={_itemId[..Math.Min(8, _itemId.Length)]} " +
+                        $"raw={position:F0} floor={clamped:F0}");
+            position = clamped;
         }
 
         // 媒体库里的本地条目：进度仍然写核心，只是影片本身要走原盘流程。
@@ -7233,6 +7251,8 @@ public partial class PlayWindow : Window
         _ipc = null;
         _current = source;
         _itemId = itemId;
+        // 切集 = 新条目：上报地板重置为新集起播这一刻的服务端位置。
+        _reportFloor.Reset(source.PositionSeconds);
         _position = 0;
         _duration = 0;
         _bufferedPosition = 0;

@@ -643,10 +643,14 @@ public partial class MainWindow : FluentWindow
         }
 
         // --play-record [序号]：从观看记录续播，验证选集列表真的拼出来了。
+        // 加 --play-from-start：同一条记录改走「重头看」路径（显式 0 起播），
+        // 关窗后核对记录里的旧位置没被本次小位置洗掉（上报地板巡检）。
         if (ArgumentAfter("--play-record") is { Length: > 0 } recordArg &&
             ArgumentAfter("--play-shot") is { Length: > 0 } recordDir)
         {
-            await CaptureRecordAsync(recordArg, recordDir);
+            await CaptureRecordAsync(recordArg, recordDir,
+                fromStart: Environment.GetCommandLineArgs()
+                    .Contains("--play-from-start", StringComparer.Ordinal));
             Close();
             return;
         }
@@ -2260,8 +2264,10 @@ public partial class MainWindow : FluentWindow
     /// <summary>
     /// 续播巡检：拿观看记录里的第 N 条（默认第一条），走和「继续观看」一样的
     /// <see cref="Playlists.PlayRecordAsync"/>，再截整屏。
+    /// <paramref name="fromStart"/> 为真时改走「重头看」路径（显式 0 起播）：
+    /// 播几秒关窗后重读记录，核对旧位置没被本次小位置覆盖（上报地板巡检）。
     /// </summary>
-    private async Task CaptureRecordAsync(string arg, string dir)
+    private async Task CaptureRecordAsync(string arg, string dir, bool fromStart = false)
     {
         Directory.CreateDirectory(dir);
 
@@ -2282,7 +2288,14 @@ public partial class MainWindow : FluentWindow
 
         var record = records[index];
         Trace.Write($"--play-record item={record.ItemId} parent={record.ParentId} " +
-                    $"series={record.SeriesTitle} s={record.SeasonNumber} e={record.EpisodeNumber}");
+                    $"series={record.SeriesTitle} s={record.SeasonNumber} e={record.EpisodeNumber} " +
+                    $"pos={record.PositionSeconds} fromStart={fromStart}");
+
+        if (fromStart)
+        {
+            await CaptureRecordFromStartAsync(core, record);
+            return;
+        }
 
         PlayWindow? player;
 
@@ -2356,6 +2369,44 @@ public partial class MainWindow : FluentWindow
         }
 
         player.Close();
+    }
+
+    /// <summary>
+    /// 「重头看」巡检：同一条记录显式 0 起播（和详情页「重头看」同一条路），
+    /// 播一小段后关窗——关窗上报会把本次的小位置写回去，上报地板应把它夹在
+    /// 起播那一刻的服务端位置上。关窗后重读记录核对：旧位置不倒退。
+    /// </summary>
+    private async Task CaptureRecordFromStartAsync(MediaCore core, PlayRecordDto record)
+    {
+        var before = record.PositionSeconds;
+
+        // 显式 0 = 重头看；解析失败时 silentFailure 直接返回 null，不弹框。
+        var player = await PlayWindow.OpenAsync(
+            this, record.ItemId, 0, silentFailure: true).ConfigureAwait(true);
+        if (player is null)
+        {
+            Trace.Write("--play-from-start 开窗失败");
+            return;
+        }
+
+        // 播一小段就够：位置要明显小于旧位置，才能看出地板有没有接住。
+        var waitMs = int.TryParse(ArgumentAfter("--play-wait"), out var waitSeconds) && waitSeconds > 0
+            ? waitSeconds * 1000
+            : 8000;
+        await Task.Delay(waitMs);
+        Trace.Write("--play-from-start state " + player.DescribePlaybackState());
+
+        // 关窗：stopped 上报在这里同步发出（最多等 0.8 秒）。
+        player.Close();
+        await Task.Delay(1500);
+
+        // 重读记录：位置应仍不低于关窗前（被小位置覆盖即巡检失败）。
+        var reread = await Task.Run(() => core.Records()).ConfigureAwait(true);
+        var now = (reread.Data ?? new List<PlayRecordDto>())
+            .FirstOrDefault(item => item.ItemId == record.ItemId);
+        Trace.Write($"--play-from-start check item={record.ItemId} before={before} " +
+                    $"after={now?.PositionSeconds ?? -1} " +
+                    $"kept={(now is null || now.PositionSeconds >= before)}");
     }
 
     private static async Task<(List<PlayEpisode> Items, string? Title, bool Complete)?> BuildShotPlaylistAsync()

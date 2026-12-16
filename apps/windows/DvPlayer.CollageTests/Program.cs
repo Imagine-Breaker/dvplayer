@@ -1163,6 +1163,53 @@ var tests = new (string Name, Action Run)[]
         Require(!NetMount.MaskInlineCredentials("smb://alice:s3cret@host/share")
             .Contains("s3cret", StringComparison.Ordinal));
     }),
+    ("resume entry: explicit start ignores the switch", () =>
+    {
+        // 场景一：开关关 + 显式续播入口（记录位置当下传起播点）= 从记录位置起播，
+        // 不再被「从上次位置继续」门控归零。
+        Require(PlaybackStart.Resolve(Source(702, 781), 702, resumeEnabled: false) == 702);
+        Require(PlaybackStart.Resolve(Source(62, 133), 62, resumeEnabled: false) == 62);
+        // 片尾守卫对显式续播点保留：记录停在片尾（>= 时长-1）从头放。
+        Require(PlaybackStart.Resolve(Source(780, 781), 780, resumeEnabled: false) == 0);
+        Require(PlaybackStart.Resolve(Source(779, 781), 779, resumeEnabled: false) == 779);
+        // 开关开时显式续播同样从记录位置起（行为与开关无关）。
+        Require(PlaybackStart.Resolve(Source(702, 781), 702, resumeEnabled: true) == 702);
+    }),
+    ("resume entry: switch on keeps the gated behaviour", () =>
+    {
+        // 场景二：无显式起播点时照旧走「开关 + 5 秒阈值」，行为不变。
+        Require(PlaybackStart.Resolve(Source(702, 781), null, resumeEnabled: true) == 702);
+        Require(PlaybackStart.Resolve(Source(3, 781), null, resumeEnabled: true) == 0);
+        Require(PlaybackStart.Resolve(Source(702, 781), null, resumeEnabled: false) == 0);
+        // 片尾守卫照旧适用于兜底链。
+        Require(PlaybackStart.Resolve(Source(780, 781), null, resumeEnabled: true) == 0);
+        // 场景三（起播半）：「重头看」的 0 不被任何东西改写。
+        Require(PlaybackStart.Resolve(Source(702, 781), 0, resumeEnabled: false) == 0);
+        Require(PlaybackStart.Resolve(Source(702, 781), 0, resumeEnabled: true) == 0);
+    }),
+    ("report floor: server position only grows", () =>
+    {
+        var floor = new PlaybackReportFloor();
+
+        // 场景四：正常播放（新条目、地板 0）进度上报不受影响。
+        floor.Reset(0);
+        Require(floor.Clamp(4) == 4);
+        Require(floor.Clamp(14) == 14);
+        Require(floor.Clamp(24) == 24);
+
+        // 场景三（回写半）：从头看 / 小位置播放后关窗，不把更大的已有续播点洗小。
+        floor.Reset(702);
+        Require(floor.Clamp(4) == 702);
+        Require(floor.Clamp(3) == 702);
+        // 走过地板之后照实上报（正常进度不受影响）。
+        Require(floor.Clamp(750) == 750);
+        // 会话内回拉也不把地板拉低：只增不减。
+        Require(floor.Clamp(100) == 750);
+
+        // 切集 = 新条目：地板重置为新集的服务端位置。
+        floor.Reset(62);
+        Require(floor.Clamp(5) == 62);
+    }),
 };
 
 foreach (var (name, run) in tests)
@@ -1176,6 +1223,30 @@ static void Require(bool condition)
 {
     if (!condition) throw new InvalidOperationException("Assertion failed");
 }
+
+/// <summary>起播裁决测试用的最小播放源：只关心续播点与时长。</summary>
+static PlaySourceDto Source(long positionSeconds, long durationSeconds) => new(
+    ItemId: "src:item-1",
+    Title: "测试片",
+    Url: "https://example.invalid/v.mp4",
+    Headers: new List<HttpHeaderDto>(),
+    IsDirect: true,
+    Disc: false,
+    MediaGuid: string.Empty,
+    VideoGuid: null,
+    AudioGuid: null,
+    SubtitleGuid: null,
+    PositionSeconds: positionSeconds,
+    DurationSeconds: durationSeconds,
+    Overview: null,
+    PosterPath: null,
+    Resolution: null,
+    ColorRange: null,
+    DolbyVision: false,
+    VideoCodec: null,
+    AudioCodec: null,
+    AudioStreams: new List<AudioTrackDto>(),
+    SubtitleStreams: new List<SubtitleTrackDto>());
 
 /// <summary>只回一次请求的本地 HTTP mock，验证 URL 与请求头，不访问外网。</summary>
 sealed class MockDanmakuServer : IDisposable

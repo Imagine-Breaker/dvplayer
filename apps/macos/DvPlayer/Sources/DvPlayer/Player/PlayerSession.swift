@@ -437,6 +437,8 @@ final class PlayerSession: ObservableObject {
     private var lastReportAt = Date.distantPast
     /// 上一次上报的秒数：暂停时周期上报跳过没变的位置。
     private var lastReportedPosition: Double = -1
+    /// 上报地板：服务端续播点只增不减，从头看 / 回退不洗掉大位置（见 `PlaybackReportFloor`）。
+    private var reportFloor = PlaybackReportFloor()
     private var hideTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var reportTimer: Timer?
@@ -450,7 +452,6 @@ final class PlayerSession: ObservableObject {
     /// 这次加载是不是被 30 秒超时判过：首帧晚到时要把那条错误收掉。
     private var loadTimedOut = false
 
-    private static let resumeThreshold = 5.0
     private static let reportEvery: TimeInterval = 10
     /// 剧集快播完时预加载下一集（设置 → 播放）。
     private let prefetchEnabled: Bool
@@ -769,6 +770,8 @@ final class PlayerSession: ObservableObject {
         duration = local.duration
 
         let start = local.startSeconds ?? LocalProgressStore.get(local.itemId)
+        // 上报地板：本地播放以起播点为基线（本地进度文件就是它的「服务端位置」）。
+        reportFloor.reset(serverPositionSeconds: Int(start))
         launchStart = start
         launchAt = Date()
         loadingFloor = start
@@ -883,12 +886,15 @@ final class PlayerSession: ObservableObject {
             duration = Double(source.durationSeconds)
             title = displayTitle(source, itemId: itemId)
 
-            var start = startSeconds ?? resumePoint(for: source)
-            if startSeconds == nil, source.durationSeconds > 0,
-               start >= Double(source.durationSeconds) - 1 {
-                // 记录停在片尾：从头放，别一加载就 EOF。
-                start = 0
-            }
+            // 起播点裁决：显式起播点（「继续观看」入口传的记录位置 / 「重头看」
+            // 的 0）不受「从上次位置继续」开关门控；片尾守卫对所有起播点生效。
+            let start = ResumeGuard.resolveStart(
+                serverPositionSeconds: source.positionSeconds,
+                durationSeconds: source.durationSeconds,
+                startSeconds: startSeconds,
+                resumeEnabled: AppSettings.load().resumePlayback)
+            // 上报地板：重置为起播这一刻的服务端位置，本次会话的上报不会低于它。
+            reportFloor.reset(serverPositionSeconds: source.positionSeconds)
             launchStart = start
             launchAt = Date()
             loadingFloor = start
@@ -918,14 +924,6 @@ final class PlayerSession: ObservableObject {
             self.error = error.localizedDescription
             NSLog("[Play] source failed \(itemId): \(error.localizedDescription)")
         }
-    }
-
-    /// 续播点小于 5 秒就从头发；开关和 Windows 的「继续播放」一致。
-    private func resumePoint(for source: PlaySource) -> Double {
-        let enabled = AppSettings.load().resumePlayback
-        return enabled && Double(source.positionSeconds) >= Self.resumeThreshold
-            ? Double(source.positionSeconds)
-            : 0
     }
 
     func switchTo(itemId: String) {
@@ -2905,7 +2903,15 @@ final class PlayerSession: ObservableObject {
             : Double(source?.durationSeconds ?? Int(localSource?.duration ?? 0)))
         // 时长还没解析出来时不写记录：服务器会把它当成 0 秒的片子。
         guard total > 0 else { return nil }
-        let value = Int(seconds)
+        // 服务端续播点只增不减（取较晚者）：本次播放位置低于地板（起播那一刻的
+        // 服务端位置）时就报地板本身——从头看 / 回退后关窗，不会把更大的已有
+        // 续播点洗成小位置（丢失不可逆）。「移除记录 / 标记未看」走各自的核心
+        // 接口，不受这里影响。
+        let clamped = reportFloor.clamp(seconds)
+        let value = Int(clamped)
+        if clamped != seconds {
+            NSLog("[Play] report clamp \(item) raw=\(Int(seconds)) floor=\(value)")
+        }
         lastReportedPosition = seconds
 
         // 从媒体库点开的本地原盘：条目在核心里，进度回写核心。

@@ -12,6 +12,7 @@
     <Compile Include="../DvPlayer/Player/Danmaku.cs" Link="Danmaku.cs" />
     <Compile Include="../DvPlayer/Player/PlayerAspect.cs" Link="PlayerAspect.cs" />
     <Compile Include="../DvPlayer/Services/PlayRecordDto.cs" Link="PlayRecordDto.cs" />
+    <Compile Include="../DvPlayer/Services/PlaybackStart.cs" Link="PlaybackStart.cs" />
     <Compile Include="../DvPlayer/Services/HeroResumeMatch.cs" Link="HeroResumeMatch.cs" />
     <Compile Include="../DvPlayer/Services/SourceTypeLock.cs" Link="SourceTypeLock.cs" />
     <Compile Include="../DvPlayer/Services/MediaCore.cs" Link="MediaCore.cs" />

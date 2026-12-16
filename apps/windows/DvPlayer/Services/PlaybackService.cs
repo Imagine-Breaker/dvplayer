@@ -11,9 +11,6 @@ namespace DvPlayer.Services;
 /// </summary>
 public static class Playback
 {
-    /// <summary>续播点小于这个秒数就从头发（片头通常几十秒）。</summary>
-    private const long ResumeThresholdSeconds = 5;
-
     public static async Task<(PlaySourceDto? Source, string? Error)> ResolveAsync(string itemId)
     {
         var core = AppServices.Instance.Core;
@@ -30,23 +27,14 @@ public static class Playback
 
     /// <summary>
     /// 把统一的播放源翻译成 mpv 的启动参数。
-    /// <paramref name="startOverride"/> 非空时以它为准（详情页「重头看」传 0）。
+    /// <paramref name="startOverride"/> 非空时以它为准、不受「从上次位置继续」
+    /// 开关门控（详情页「重头看」传 0，显式续播入口传记录位置）。
+    /// 裁决规则（含片尾守卫）见 <see cref="PlaybackStart.Resolve"/>。
     /// </summary>
     public static MpvLaunch ToLaunch(PlaySourceDto source, double? startOverride = null)
     {
-        var resume = AppServices.Instance.Settings.ResumePlayback;
-        double start = startOverride
-            ?? (resume && source.PositionSeconds >= ResumeThresholdSeconds
-                ? source.PositionSeconds
-                : 0);
-
-        // 已经看完的（记录停在片尾）从头放：续播点正好是时长，
-        // mpv 一加载就 EOF，播完即关的片会当场关掉、剧集会立刻跳下一集。
-        if (startOverride is null && source.DurationSeconds > 0 &&
-            start >= source.DurationSeconds - 1)
-        {
-            start = 0;
-        }
+        var start = PlaybackStart.Resolve(
+            source, startOverride, AppServices.Instance.Settings.ResumePlayback);
 
         var headers = (source.Headers ?? new List<HttpHeaderDto>())
             .Select(h => new MpvHeader(h.Name, h.Value))

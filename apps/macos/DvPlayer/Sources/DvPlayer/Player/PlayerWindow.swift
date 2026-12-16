@@ -371,9 +371,11 @@ final class PlayerLauncher {
     }
 
     /// 从观看记录续播：先播记录本身，选集后台补。
+    /// 显式续播入口：记录位置作为显式起播点下传，不受「从上次位置继续」开关
+    /// 门控；片尾守卫保留在 PlayerSession（与 Windows / Android 同语义）。
     func play(record: PlayRecord) {
         play(itemId: record.itemId,
-             startSeconds: nil,
+             startSeconds: max(0, Double(record.positionSeconds)),
              seriesTitle: record.seriesTitle,
              hintTitle: recordHint(record))
 

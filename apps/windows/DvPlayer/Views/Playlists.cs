@@ -163,15 +163,20 @@ internal static class Playlists
     }
 
     /// <summary>
-    /// 从一条观看记录续播：单集记录会带上它所在那一季的选集，
+    /// 从一条观看记录续播：显式续播入口，把记录里的位置作为显式起播点下传，
+    /// 不受「从上次位置继续」开关门控（片尾守卫保留，见 <see cref="PlaybackStart"/>）。
+    /// 单集记录会带上它所在那一季的选集，
     /// 电影 / 单个视频没有父条目，就照原来的方式播。
     /// </summary>
     public static async Task<PlayWindow?> PlayRecordAsync(Window? owner, PlayRecordDto record)
     {
         var core = AppServices.Instance.Core;
+        // 记录位置就是用户上次停下的地方：直接作为起播点。记录为 0 的从头放。
+        var startSeconds = (double)Math.Max(0, record.PositionSeconds);
+
         if (core is null || !LooksLikeEpisode(record))
         {
-            return await PlayWindow.OpenAsync(owner, record.ItemId);
+            return await PlayWindow.OpenAsync(owner, record.ItemId, startSeconds);
         }
 
         // 选集只影响右侧面板，不该拖着开窗一起等：先把窗口和画面起来，
@@ -179,6 +184,7 @@ internal static class Playlists
         var window = await PlayWindow.OpenAsync(
             owner,
             record.ItemId,
+            startSeconds,
             hintTitle: RecordTitle(record),
             seriesTitle: string.IsNullOrWhiteSpace(record.SeriesTitle) ? null : record.SeriesTitle);
 
