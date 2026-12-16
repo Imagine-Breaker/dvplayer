@@ -217,15 +217,6 @@ internal fun parseLiveHeaders(raw: String?): List<HttpHeader> {
 
 /** 起播加载结果。 */
 private sealed interface Load {
-    /**
-     * 直播直链：绕过媒体库加载（无详情 / 选集 / 续播 / DV 探测），引擎固定
-     * MPV（同手机 LivePlayback 口径），startMs=0、allowSelfSigned。
-     */
-    data class Direct(
-        val title: String,
-        val play: PlaySource,
-        val proxy: String,
-    ) : Load
     data class Ready(
         val title: String,
         val sourceId: String,
@@ -301,9 +292,6 @@ private fun TvPlaybackRoute(
     }
 
     when (val current = loaded) {
-        // 直链分支在函数开头已提前返回，加载器永远不会产出它。
-        is Load.Direct -> Unit
-
         null -> LoadingNotice("正在连接媒体源…")
 
         is Load.Failed -> TvPlaybackScreen(
@@ -540,10 +528,11 @@ private fun ReadyPlayback(
 }
 
 /**
- * 直播直链播放层：绕过媒体库的精简版 [ReadyPlayback]——引擎固定 MPV、
- * startMs=0、不写续播不报进度（[TvPlaybackSession] 的 live 口径）、无选集
- * （↓ 不开抽屉）、不挂 stall 软解兜底（对齐手机，直播流不适用硬解活锁
- * 兜底的判定）。itemId 用 `live:$url` 占位，不进任何媒体库语义。
+ * 直播直链播放层：绕过媒体库的精简版 [ReadyPlayback]——无详情 / 选集 /
+ * 续播 / DV 探测，引擎固定 MPV（同手机 LivePlayback 口径）、startMs=0、
+ * allowSelfSigned、不写续播不报进度（[TvPlaybackSession] 的 live 口径）、
+ * 无选集（↓ 不开抽屉）、不挂 stall 软解兜底（对齐手机，直播流不适用硬解
+ * 活锁兜底的判定）。itemId 用 `live:$url` 占位，不进任何媒体库语义。
  */
 @Composable
 private fun DirectPlayback(
