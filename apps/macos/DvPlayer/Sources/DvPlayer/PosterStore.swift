@@ -72,8 +72,12 @@ actor PosterStore {
         }
 
         let task = Task<NSImage?, Never> { [directory] in
-            if persist, let disk = NSImage(contentsOf: directory.appendingPathComponent(Self.fileName(key))) {
-                return disk
+            if persist {
+                let url = directory.appendingPathComponent(Self.fileName(key))
+                if let data = try? Data(contentsOf: url),
+                   let image = NSImage(data: data) {
+                    return Self.predecoded(image, pixels: Self.pixelSize(of: data))
+                }
             }
 
             // 完整 URL（每日推荐的 TMDB 图）：不经核心寻址，直接下载，
@@ -123,7 +127,9 @@ actor PosterStore {
                         try? data.write(to: directory.appendingPathComponent(Self.fileName(key)),
                                         options: .atomic)
                     }
-                    return image
+                    // 后台解码（本任务不在主线程）：主线程首绘只剩贴图，
+                    // 冷缓存首屏 / 首滚不再叠一波 JPEG 解码突发。
+                    return Self.predecoded(image, pixels: Self.pixelSize(of: data))
                 } catch {
                     NSLog("[DvPlayer] 海报加载失败 \(path)：\(error.localizedDescription)")
                 }
@@ -170,6 +176,92 @@ actor PosterStore {
         let built = URLSession(configuration: configuration)
         sessions[address] = built
         return built
+    }
+
+    /// 后台预解码：把原图画进一块新的位图表示，JPEG / PNG 的解码在这一步
+    /// 完成（跑在取图任务里，不在主线程）。返回图的尺寸与原图一致，只是
+    /// 表示从「懒解码的数据」换成「已解码的位图」——主线程首绘直接贴图，
+    /// 冷缓存首滚不再叠一波解码突发（对齐 Windows PosterLoader 的
+    /// `BitmapCacheOption.OnLoad` 口径）。
+    ///
+    /// 像素尺寸必须由调用方从原始字节解析（见 `pixelSize(of:)`），不能问
+    /// `NSImage` 要：`representations` / `size` 一访问就把整张图惰性解码
+    /// 拉起来，等于白挪。也正因为不碰表示，动图等多表示文件原样返回。
+    static func predecoded(_ image: NSImage, pixels: CGSize?) -> NSImage {
+        guard let pixels, pixels.width >= 1, pixels.height >= 1,
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
+                                         pixelsWide: Int(pixels.width),
+                                         pixelsHigh: Int(pixels.height),
+                                         bitsPerSample: 8, samplesPerPixel: 4,
+                                         hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else {
+            return image
+        }
+
+        // 画进位图即完成源图解码。NSGraphicsContext.current 是线程局部的，
+        // 取图任务各自一条线程，互不干扰；用完还原。
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = context
+        image.draw(in: NSRect(origin: .zero, size: pixels))
+        NSGraphicsContext.current = previous
+
+        // 输出图的点数尺寸用像素尺寸：消费方都是 resizable + 显式 frame，
+        // 只看宽高比；不用 image.size 是因为带 DPI 元数据的 JPEG 会换算点数。
+        let out = NSImage(size: NSSize(width: pixels.width, height: pixels.height))
+        out.addRepresentation(rep)
+        return out
+    }
+
+    /// 从图片字节流解析像素尺寸（PNG IHDR / JPEG SOF 段），纯字节读取，
+    /// 不触发任何解码。识别不了的格式（动图等）返回 nil，调用方原样用图。
+    static func pixelSize(of data: Data) -> CGSize? {
+        // Data 切片 startIndex 未必是 0，必要时归一化，下面按绝对偏移读。
+        let d = data.startIndex == 0 ? data : Data(data)
+        // PNG：8 字节签名后第一个 chunk 是 IHDR，宽高 big-endian 在 16..24。
+        if d.count >= 24,
+           d[0] == 0x89, d[1] == 0x50, d[2] == 0x4E, d[3] == 0x47,
+           d[12] == 0x49, d[13] == 0x48, d[14] == 0x44, d[15] == 0x52 {
+            let w = UInt32(d[16]) << 24 | UInt32(d[17]) << 16
+                  | UInt32(d[18]) << 8 | UInt32(d[19])
+            let h = UInt32(d[20]) << 24 | UInt32(d[21]) << 16
+                  | UInt32(d[22]) << 8 | UInt32(d[23])
+            return CGSize(width: CGFloat(w), height: CGFloat(h))
+        }
+
+        // JPEG：SOI 之后逐段扫，SOF0..SOF15（除 C4 DHT / C8 JPG / CC DAC）
+        // 段里带高宽：段长(2) + 精度(1) + 高(2) + 宽(2)。
+        guard d.count >= 4, d[0] == 0xFF, d[1] == 0xD8 else { return nil }
+        let n = d.count
+        var i = 2
+        while i + 1 < n {
+            guard d[i] == 0xFF else { i += 1; continue }
+            // 段标记前可能有填充字节（连续 0xFF），先跳过。
+            var m = i + 1
+            while m + 1 < n, d[m] == 0xFF { m += 1 }
+            guard m + 1 < n else { break }
+            let marker = d[m]
+            // 无段长的独立标记：TEM、RST0..7、SOI、EOI。
+            if marker == 0x01 || (0xD0...0xD9).contains(marker) {
+                i = m + 1
+                continue
+            }
+            // SOS 之后是熵编码数据，没有段结构了；单帧 JPEG 的 SOF 必在 SOS 前。
+            if marker == 0xDA { break }
+            guard m + 2 < n else { break }
+            // 段结构：FF <marker> <len 2B> <payload>；len 含自身 2 字节。
+            let len = Int(d[m + 1]) << 8 | Int(d[m + 2])
+            if (0xC0...0xCF).contains(marker),
+               marker != 0xC4, marker != 0xC8, marker != 0xCC, m + 8 < n {
+                // SOF payload：精度(1) + 高(2) + 宽(2)，从 m+3 起。
+                let h = Int(d[m + 4]) << 8 | Int(d[m + 5])
+                let w = Int(d[m + 6]) << 8 | Int(d[m + 7])
+                return CGSize(width: CGFloat(w), height: CGFloat(h))
+            }
+            i = m + 1 + len
+        }
+        return nil
     }
 
     private static func fileName(_ path: String) -> String {

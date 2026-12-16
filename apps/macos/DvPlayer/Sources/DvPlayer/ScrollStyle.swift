@@ -1,6 +1,22 @@
 import SwiftUI
 import AppKit
 
+/// 视差偏移广播的门控判定（纯函数）：新偏移要不要广播给观察者。
+///
+/// 首页 hero 视差里，`offset >= cutoff`（cutoff = 横幅高度 + 内容块顶部间距）后
+/// 横幅已被不透明内容块完全盖住，偏移再变也不产生任何视觉变化；若继续广播，
+/// 视差子树每帧被标脏重估，白白拖慢滚动（暖缓存压测里 AG 重估占 busy 84%+）。
+/// 这里把「已盖住」区间的广播跳掉；已发布值或新值任一落回 cutoff 内（横幅重新
+/// 可见）就恢复广播，偏移继续跟踪——边界两侧渲染值连续，不会出现跳变。
+///
+/// `cutoff <= 0` 表示不门控（总是广播），未启用视差的页面保持原行为。
+enum ParallaxOffsetGate {
+    static func shouldPublish(newOffset: CGFloat, publishedOffset: CGFloat, cutoff: CGFloat) -> Bool {
+        guard cutoff > 0 else { return true }
+        return publishedOffset < cutoff || newOffset < cutoff
+    }
+}
+
 /// 页面滚动的度量：内容高度 / 滚动偏移由 SwiftUI 侧量出来，右侧自绘的条读它。
 ///
 /// 不用 `NSScrollView.documentView`：SwiftUI 的 `ScrollView` 里那个 view 的高度
@@ -11,6 +27,11 @@ final class ScrollMetrics: ObservableObject {
     @Published private(set) var offset: CGFloat = 0
     @Published private(set) var contentHeight: CGFloat = 0
     @Published private(set) var viewportHeight: CGFloat = 0
+
+    /// 视差门控阈值（见 `ParallaxOffsetGate`）：offset >= cutoff 后横幅被不透明
+    /// 内容完全盖住，偏移变化不再有视觉意义，就停发 offset，让视差子树退出每帧
+    /// 图重估。由宿主页面随横幅高度同步维护；<= 0（默认）不门控。
+    var parallaxCutoff: CGFloat = 0
 
     weak var scrollView: NSScrollView?
 
@@ -23,7 +44,12 @@ final class ScrollMetrics: ObservableObject {
     }
 
     func update(offset: CGFloat, content: CGFloat, viewport: CGFloat) {
-        if abs(offset - self.offset) > 0.5 { self.offset = offset }
+        if ParallaxOffsetGate.shouldPublish(newOffset: offset,
+                                            publishedOffset: self.offset,
+                                            cutoff: parallaxCutoff),
+           abs(offset - self.offset) > 0.5 {
+            self.offset = offset
+        }
         if abs(content - contentHeight) > 0.5 { contentHeight = content }
         if abs(viewport - viewportHeight) > 0.5 { viewportHeight = viewport }
     }
@@ -139,9 +165,6 @@ private struct PageScrollMetricsKey: PreferenceKey {
 /// 页面级滚动容器：原生 `ScrollView` + 透明底 + 自绘滚动条。
 struct PageScroll<Content: View>: View {
     var showsScroller = false
-    /// 只关心滚动偏移、不画自绘条的页面（首页 hero 视差）把它传进来。
-    /// 和 `showsScroller` 分开：不画条时不动本地 `metrics`，本页 body 不重建。
-    var observer: ScrollMetrics? = nil
     @ViewBuilder var content: Content
 
     // 用 @State 而不是 @StateObject：滚动只该让右侧那条重算，
@@ -159,10 +182,12 @@ struct PageScroll<Content: View>: View {
                     // 显式把内容宽度定成容器宽度，这条缝才没有。
                     .frame(width: outer.size.width, alignment: .topLeading)
                     .background {
-                        // 只有要画右侧自绘条时才量：详情页这类 `showsScroller == false`
-                        // 的页面以前也挂着一整套 GeometryReader + PreferenceKey，
-                        // 每次滚动都刷新 @Published 度量，白白拖慢滚动。
-                        if showsScroller || observer != nil {
+                        // 只有要画右侧自绘条时才量。以前不画条的页面（首页）也挂着
+                        // 一整套「全内容 GeometryReader 度量 + PreferenceKey 写回」，
+                        // 每帧一次全内容度量与偏好传播，是暖缓存压测里每帧管线的主
+                        // 成本（实测摘除后单程速率约 2 倍）；首页的滚动偏移改由
+                        // `ScrollOffsetDriver` 从 AppKit clip bounds 直喂。
+                        if showsScroller {
                             GeometryReader { inner in
                                 Color.clear.preference(
                                     key: PageScrollMetricsKey.self,
@@ -178,16 +203,13 @@ struct PageScroll<Content: View>: View {
             }
             .coordinateSpace(name: space)
             .onPreferenceChange(PageScrollMetricsKey.self) { report in
-                // 自绘条只在 showsScroller 时更新；视差页面只喂外部观察者，
-                // 别用本地 @State 把整个 ScrollView 的 body 拖进每帧重建。
+                // 自绘条只在 showsScroller 时更新；别用本地 @State 把整个 ScrollView
+                // 的 body 拖进每帧重建。
                 if showsScroller {
                     metrics.update(offset: report.offset,
                                    content: report.content,
                                    viewport: outer.size.height)
                 }
-                observer?.update(offset: report.offset,
-                                 content: report.content,
-                                 viewport: outer.size.height)
             }
         }
         .overlay(alignment: .trailing) {
@@ -196,6 +218,101 @@ struct PageScroll<Content: View>: View {
                     .padding(.trailing, 3)
                     .padding(.vertical, 4)
             }
+        }
+    }
+}
+
+/// AppKit 直喂桥：滚动视图 clip bounds 变化时把偏移喂给 `ScrollMetrics`，
+/// 替代「内层 GeometryReader 度量 + PreferenceKey 写回」链路（见 PageScroll 注释）。
+///
+/// 事件源用 `NSView.boundsDidChangeNotification`（clip bounds）：实测滚动内部路径
+/// 不触发 bounds 的 KVO，但这个通知每次滚动都发；不滚动时没有回调，不做每帧轮询。
+/// 视图要挂在滚动内容里面（祖先链才找得到 NSScrollView），首页挂在内容 VStack 上。
+struct ScrollOffsetDriver: NSViewRepresentable {
+    var scroll: ScrollMetrics
+
+    func makeNSView(context: Context) -> NSView {
+        let v = ScrollOffsetDriverView(frame: .zero)
+        v.scroll = scroll
+        return v
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        (nsView as? ScrollOffsetDriverView)?.scroll = scroll
+    }
+}
+
+final class ScrollOffsetDriverView: NSView {
+    weak var scroll: ScrollMetrics?
+    private weak var observedClip: NSView?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            detach()
+            return
+        }
+        // 视图层级是异步搭起来的（同 RowOffsetView 的做法）：等布局落定
+        // 再找滚动视图，找不到隔一拍重试。
+        DispatchQueue.main.async { [weak self] in self?.attach() }
+    }
+
+    private func attach(tries: Int = 0) {
+        guard window != nil else { return }
+        guard let clip = enclosingScrollView()?.contentView else {
+            if tries < 30 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    self?.attach(tries: tries + 1)
+                }
+            }
+            return
+        }
+        if observedClip !== clip {
+            detach()
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(boundsDidChange(_:)),
+                name: NSView.boundsDidChangeNotification, object: clip)
+            observedClip = clip
+        }
+        // 首次挂上就同步一次：offset / 内容高 / 视口高不能等第一次滚动才有值。
+        feed()
+    }
+
+    private func detach() {
+        if let clip = observedClip {
+            NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clip)
+            observedClip = nil
+        }
+    }
+
+    /// 向上找包着内容的滚动视图（桥挂在滚动内容里）。
+    func enclosingScrollView() -> NSScrollView? {
+        var node: NSView? = self
+        while let cur = node {
+            if let sv = cur as? NSScrollView { return sv }
+            node = cur.superview
+        }
+        return nil
+    }
+
+    @objc private func boundsDidChange(_ note: Notification) {
+        feed()
+    }
+
+    /// 把 clip bounds 换算成与旧 PreferenceKey 链路同口径的偏移喂给 metrics：
+    /// 下滚 s 像素 → clip bounds.origin.y == s（flipped 文档坐标），与
+    /// `-inner.frame(in: .named(space)).minY` 的旧值一致；内容高取 documentView 高。
+    func feed() {
+        guard let scroll, let scrollView = enclosingScrollView() else { return }
+        let clip = scrollView.contentView
+        scroll.update(offset: clip.bounds.origin.y,
+                      content: scrollView.documentView?.bounds.height ?? 0,
+                      viewport: clip.bounds.height)
+    }
+
+    deinit {
+        if let clip = observedClip {
+            NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clip)
         }
     }
 }

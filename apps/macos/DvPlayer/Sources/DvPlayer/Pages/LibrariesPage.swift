@@ -3,7 +3,7 @@ import SwiftUI
 import DvCore
 
 /// 一个媒体库的首页数据：库本身 + 第一页条目（用来铺横向行）。
-struct LibrarySection: Identifiable {
+struct LibrarySection: Identifiable, Equatable {
     let library: MediaLibrary
     /// 解析后的显示名（用户别名或清洗过的服务器原名）。
     let title: String
@@ -104,6 +104,74 @@ private struct ContentBackdrop: View {
     }
 }
 
+/// 首页「计算属性链」的缓存盒：继续观看过滤排序、库分组 / 别名、分区投影。
+///
+/// 这些以前是页面上的计算属性：滚动时 LazyVStack 不断物化行，内容闭包每
+/// 执行一遍就把整条链重跑一次（全量 sort + Dictionary 重建 + 库分组），
+/// 主线程被反复重估吃满。现在结果存这里，body 每次求值只比对一次输入
+/// 快照，输入没变直接复用；滚动期物化行只读缓存值。
+///
+/// 失效判据 = 全部依赖输入：观看记录、库列表、范围（scope）、首页库配置
+/// （顺序 / 别名 / 隐藏）、已加载的 sections——任何一样变了就整体重算，
+/// 不会留下陈旧数据。
+final class HomeDataCache {
+    // 输入快照（比对用；数组都是写时复制，存引用不复制内容）。
+    private var records: [PlayRecord] = []
+    private var libraries: [MediaLibrary] = []
+    private var scope: String?
+    private var homeLibraries: [String: [HomeLibraryEntry]] = [:]
+    private var sections: [LibrarySection] = []
+
+    // 缓存结果。
+    private(set) var continueRecords: [PlayRecord] = []
+    private(set) var rawLibraries: [MediaLibrary] = []
+    private(set) var visibleLibraries: [ResolvedHomeLibrary] = []
+    private(set) var renderedSections: [LibrarySection] = []
+    private(set) var duplicatedLibraryIds: Set<String> = []
+    /// 重算次数：只在输入变化时 +1（测试钉失效判据用）。
+    private(set) var revisions = 0
+
+    func refresh(records: [PlayRecord], libraries: [MediaLibrary], scope: String,
+                 homeLibraries: [String: [HomeLibraryEntry]],
+                 sections: [LibrarySection]) {
+        guard records != self.records || libraries != self.libraries
+            || scope != self.scope || homeLibraries != self.homeLibraries
+            || sections != self.sections else { return }
+        revisions += 1
+
+        self.records = records
+        self.libraries = libraries
+        self.scope = scope
+        self.homeLibraries = homeLibraries
+        self.sections = sections
+
+        let all = scope == AppState.scopeAll
+        let raw = all ? libraries : libraries.filter { $0.sourceId == scope }
+        let resolved = HomeLibraries.resolveGrouped(raw, config: homeLibraries)
+        let visible = resolved.filter { !$0.hidden }
+        let byId = Dictionary(sections.map { ($0.library.id, $0) },
+                              uniquingKeysWith: { first, _ in first })
+
+        self.rawLibraries = raw
+        self.visibleLibraries = visible
+        // 用当前配置投影已加载的 sections：面板里改完立刻生效，不用等网络
+        // 回来；新取消隐藏的库等重拉后再出现。
+        self.renderedSections = visible.compactMap { item in
+            guard let section = byId[item.id] else { return nil }
+            return LibrarySection(library: item.library, title: item.title,
+                                  items: section.items, total: section.total)
+        }
+        self.continueRecords = records
+            .filter { all || $0.sourceId == scope }
+            .filter { $0.durationSeconds <= 0
+                || Double($0.positionSeconds) < Double($0.durationSeconds) * 0.98 }
+            .sorted { ($0.lastPlayed ?? 0) > ($1.lastPlayed ?? 0) }
+            .prefix(20)
+            .map { $0 }
+        self.duplicatedLibraryIds = HomeLibraries.duplicatedIds(visible)
+    }
+}
+
 struct LibrariesPage: View {
     @EnvironmentObject private var state: AppState
     /// Hero 轮播氛围状态（ShellView 构造注入）：换帧时写入。
@@ -175,46 +243,29 @@ struct LibrariesPage: View {
     @State private var heroUpgradeTask: Task<Void, Never>?
     /// 页面滚动偏移。只喂 hero 视差那个子树，别让整页跟着每帧重建。
     @StateObject private var heroScroll = ScrollMetrics()
+    /// 首页数据缓存：继续观看 / 库分组 / 分区投影只在输入变化时重算
+    /// （见 HomeDataCache），滚动期物化行只读缓存。
+    @State private var homeData = HomeDataCache()
 
     // MARK: - 当前范围
 
     private var isAll: Bool { state.isAllScope }
 
+    // 下面几个都是缓存值（输入变化才重算，见 HomeDataCache）：以前是计算
+    // 属性，滚动期 LazyVStack 每物化一行就把整条链重跑一遍。
+
     /// 继续观看：源范围只显示当前源的记录（选了「飞牛影视」还混进 SMB 的记录
     /// 很怪，用户反馈）；「全部源」时才跨源聚合（§6.3，与 Windows 一致）。
-    private var continueRecords: [PlayRecord] {
-        state.records
-            .filter { isAll || $0.sourceId == state.scope }
-            .filter { $0.durationSeconds <= 0 || Double($0.positionSeconds) < Double($0.durationSeconds) * 0.98 }
-            .sorted { ($0.lastPlayed ?? 0) > ($1.lastPlayed ?? 0) }
-            .prefix(20)
-            .map { $0 }
-    }
+    private var continueRecords: [PlayRecord] { homeData.continueRecords }
 
     /// 当前范围的全量库（含已隐藏）；首页只渲染其中未隐藏的。
-    private var rawLibraries: [MediaLibrary] {
-        isAll ? state.libraries : state.libraries(of: state.scope)
-    }
+    private var rawLibraries: [MediaLibrary] { homeData.rawLibraries }
 
-    private var resolvedLibraries: [ResolvedHomeLibrary] {
-        HomeLibraries.resolveGrouped(rawLibraries, config: state.settings.homeLibraries)
-    }
-
-    private var visibleLibraries: [ResolvedHomeLibrary] {
-        resolvedLibraries.filter { !$0.hidden }
-    }
+    private var visibleLibraries: [ResolvedHomeLibrary] { homeData.visibleLibraries }
 
     /// 用当前配置（顺序 / 别名 / 隐藏）投影已加载的 sections：
     /// 面板里改完立刻生效，不用等网络回来；新取消隐藏的库等重拉后再出现。
-    private var renderedSections: [LibrarySection] {
-        let byId = Dictionary(sections.map { ($0.library.id, $0) },
-                              uniquingKeysWith: { first, _ in first })
-        return visibleLibraries.compactMap { item in
-            guard let section = byId[item.id] else { return nil }
-            return LibrarySection(library: item.library, title: item.title,
-                                  items: section.items, total: section.total)
-        }
-    }
+    private var renderedSections: [LibrarySection] { homeData.renderedSections }
 
     private var currentHero: HeroItem? {
         heroes.indices.contains(heroIndex) ? heroes[heroIndex] : heroes.first
@@ -251,6 +302,12 @@ struct LibrariesPage: View {
     }
 
     var body: some View {
+        // 输入变了才在同一帧重算缓存，没变直接复用；滚动期 LazyVStack 物化
+        // 只读缓存值，不再随物化反复重跑计算链（见 HomeDataCache）。
+        let _ = homeData.refresh(records: state.records, libraries: state.libraries,
+                                 scope: state.scope,
+                                 homeLibraries: state.settings.homeLibraries,
+                                 sections: sections)
         ZStack {
             if let target = browseTarget {
                 BrowseView(scopeId: target.id, title: target.title,
@@ -324,7 +381,7 @@ struct LibrariesPage: View {
     private var home: some View {
         GeometryReader { geo in
             let bannerHeight = heroHeight(geo.size.height)
-            PageScroll(observer: heroScroll) {
+            PageScroll {
                 VStack(alignment: .leading, spacing: 0) {
                     if !heroes.isEmpty, let hero = currentHero {
                         // 切帧时文字和图片由同一份 `heroArt` 驱动，整块直接换，
@@ -373,6 +430,20 @@ struct LibrariesPage: View {
                     .background(ContentBackdrop())
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // 滚动偏移直喂（方案 B）：首页不再挂「全内容 GeometryReader +
+                // PreferenceKey 写回」的度量链，改由 AppKit 桥监听 clip bounds
+                // 直接喂 ScrollMetrics（见 ScrollOffsetDriver）。挂在最外层 VStack
+                // 上——它在滚动内容里常驻，不随 LazyVStack 物化/回收而丢失。
+                .background(ScrollOffsetDriver(scroll: heroScroll))
+            }
+            // 视差门控阈值：横幅 + 内容块顶部间距就是「横幅被不透明 ContentBackdrop
+            // 完全盖住」的偏移点，过了它就停发滚动偏移，视差子树不再参与每帧图重估
+            // （见 ParallaxOffsetGate）。横幅高度只随视口高度变，这里跟着同步。
+            .onAppear {
+                heroScroll.parallaxCutoff = bannerHeight + Theme.sectionGap
+            }
+            .onChange(of: geo.size.height) { height in
+                heroScroll.parallaxCutoff = heroHeight(height) + Theme.sectionGap
             }
             .overlay(alignment: .center) {
                 // 已经有内容（比如「继续观看」）就别在页面中间再浮一个转圈：
@@ -965,9 +1036,7 @@ struct LibrariesPage: View {
     /// 库卡：首页一行和整页清单共用。默认是首页一行的 300×150，
     /// 清单传更小的 280×147。
     /// 当前可见范围里真的重名的库 id；单源范围里来源都一样，标了也没信息。
-    private var duplicatedLibraryIds: Set<String> {
-        HomeLibraries.duplicatedIds(visibleLibraries)
-    }
+    private var duplicatedLibraryIds: Set<String> { homeData.duplicatedLibraryIds }
 
     /// 卡片下方的来源名：只在重名时给值，其余留空占位。
     private func sourceLabel(for section: LibrarySection) -> String? {

@@ -75,35 +75,39 @@ final class RowWheelView: NSView {
 }
 
 /// 横向行「滚到第 N 项」：SwiftUI 的 `scrollTo` 在单元格刚插入时不可靠，
-/// 这里直接找到行自己的 NSScrollView 设横向偏移（选集快捷段 / 1-30、31-60 用）。
+/// 这里直接找到行自己的 NSScrollView 设横向偏移（选集快捷段 / 1-30、31-60；
+/// 横向行的箭头翻页也走这里——惰性行里未物化的项 `scrollTo(id)` 够不到）。
 struct RowJumpBridge: NSViewRepresentable {
     var targetX: CGFloat
     var token: Int
+    /// 箭头翻页要缓动；选集跳段照旧瞬时。
+    var animated: Bool = false
 
     func makeNSView(context: Context) -> NSView {
         RowJumpView(frame: .zero)
     }
 
     func updateNSView(_ view: NSView, context: Context) {
-        (view as? RowJumpView)?.apply(targetX: targetX, token: token)
+        (view as? RowJumpView)?.apply(targetX: targetX, token: token, animated: animated)
     }
 }
 
 final class RowJumpView: NSView {
     private var lastToken = Int.min
+    private var animTask: Task<Void, Never>?
 
-    func apply(targetX: CGFloat, token: Int) {
+    func apply(targetX: CGFloat, token: Int, animated: Bool) {
         guard token != lastToken else { return }
         lastToken = token
         guard token > 0 else { return }
 
         // 等这一轮布局落定，卡片进 HStack 后再算偏移。
         DispatchQueue.main.async { [weak self] in
-            self?.scroll(to: targetX)
+            self?.scroll(to: targetX, animated: animated)
         }
     }
 
-    private func scroll(to targetX: CGFloat) {
+    private func scroll(to targetX: CGFloat, animated: Bool) {
         guard let scroll = rowScroll, let document = scroll.documentView else {
             NSLog("[RowJump] no row scroll targetX=%.0f", targetX)
             return
@@ -111,8 +115,32 @@ final class RowJumpView: NSView {
 
         let maxX = max(0, document.bounds.width - scroll.contentView.bounds.width)
         let x = min(max(0, targetX), maxX)
-        scroll.contentView.scroll(to: NSPoint(x: x, y: scroll.contentView.bounds.origin.y))
-        scroll.reflectScrolledClipView(scroll.contentView)
+        animTask?.cancel()
+        guard animated, abs(x - scroll.contentView.bounds.origin.x) > 0.5 else {
+            scroll.contentView.scroll(to: NSPoint(x: x, y: scroll.contentView.bounds.origin.y))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            return
+        }
+
+        // 程序化滚动没有内置缓动：按 ~0.26s ease-out 插值偏移，
+        // 和原来箭头 `withAnimation { scrollTo }` 的手感一致。
+        let clip = scroll.contentView
+        let startY = clip.bounds.origin.x
+        let steps = 16
+        let stepNs = UInt64(0.26 * 1_000_000_000 / Double(steps))
+        animTask = Task { @MainActor in
+            for step in 1...steps {
+                if Task.isCancelled { return }
+                let t = Double(step) / Double(steps)
+                let eased = 1 - pow(1 - t, 3)
+                clip.scroll(to: NSPoint(x: startY + (x - startY) * eased,
+                                        y: clip.bounds.origin.y))
+                scroll.reflectScrolledClipView(clip)
+                if step < steps {
+                    try? await Task.sleep(nanoseconds: stepNs)
+                }
+            }
+        }
     }
 
     /// 背景视图和这一行的 `NSScrollView` 在同一个 SwiftUI 容器里，

@@ -559,8 +559,10 @@ struct EmptyState: View {
 /// 横向卡片行：触控板横滑 / 拖滚动，鼠标停上来才浮出左右箭头，
 /// 和 Windows 的 `HorizontalRow` 行为一致。
 ///
-/// 箭头按「整屏」翻，用 `ScrollViewReader` 滚到某一项的 `id`；
-/// 所以内容必须由这里喂进来（`items` + 闭包），不能直接塞 `ForEach`。
+/// 行内只物化视口里的卡（LazyHStack）：一行 12 张卡不再整行全量构建。
+/// 翻页 / 跳段因此不走 `scrollTo(id)`（惰性行里未物化的项够不到），
+/// 统一找行底的 NSScrollView 直接设偏移（见 RowJumpBridge），
+/// 项索引仍按等宽步长换算，翻页基准不变。
 struct HorizontalRow<Item: Identifiable, Content: View>: View {
     let items: [Item]
     /// 一项占的横向步长（卡宽 + 间距），用来算一屏能放几张。
@@ -573,50 +575,62 @@ struct HorizontalRow<Item: Identifiable, Content: View>: View {
 
     @State private var index = 0
     @State private var hovering = ProcessInfo.processInfo.environment["DVPLAYER_ARROWS"] == "1"
+    /// 箭头翻页的目标偏移 + 代号：和选集跳段同一套 NSScrollView 偏移机制。
+    @State private var arrowTargetX: CGFloat = 0
+    @State private var arrowToken = 0
+
+    /// 整行内容宽度：LazyHStack 只物化视口里的卡，滚动范围要显式定宽，
+    /// 不然滚不到最后一张（也是端点箭头显隐的判据）。
+    private var contentWidth: CGFloat {
+        guard !items.isEmpty else { return 0 }
+        return CGFloat(items.count) * max(itemWidth, 1) - spacing
+    }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: spacing) {
-                    ForEach(items) { item in
-                        content(item)
-                            .id(item.id)
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-            .background(RowWheelBridge())
-            .background(RowOffsetBridge { x, _ in
-                // move() 翻页仍以 index 为锚：从真实偏移同步，触控板滚之后
-                // 再点箭头就从当前位置接着翻，端点箭头也按真实位置显隐。
-                let step = max(itemWidth, 1)
-                index = min(max(0, Int((x + step / 2) / step)), max(0, items.count - 1))
-            })
-            .overlay {
-                GeometryReader { geo in
-                    let perPage = max(1, Int(geo.size.width / max(itemWidth, 1)))
-                    let scrollable = CGFloat(items.count) * itemWidth > geo.size.width + 1
-
-                    // 内容一屏放得下就不出箭头；箭头和整行垂直居中。
-                    HStack {
-                        if hovering && scrollable && index > 0 {
-                            arrow("chevron.left") { move(proxy, by: -perPage) }
-                        }
-                        Spacer()
-                        if hovering && scrollable && index < items.count - 1 {
-                            arrow("chevron.right") { move(proxy, by: perPage) }
-                        }
-                    }
-                    .padding(.horizontal, 2)
-                    .frame(width: geo.size.width, height: geo.size.height)
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: spacing) {
+                ForEach(items) { item in
+                    content(item)
+                        .id(item.id)
                 }
             }
-            .onHover { hovering = $0 }
-            .onChange(of: items.count) { _ in index = 0 }
-            // SwiftUI 的 scrollTo 在「卡片刚插进来」这一轮会静默失效，
-            // 选集跳段直接拿底下的 NSScrollView 定偏移。
-            .background(RowJumpBridge(targetX: jumpTargetX, token: jumpToken))
+            .frame(width: contentWidth, alignment: .leading)
+            .padding(.vertical, 2)
         }
+        .background(RowWheelBridge())
+        .background(RowOffsetBridge { x, _ in
+            // move() 翻页仍以 index 为锚：从真实偏移同步，触控板滚之后
+            // 再点箭头就从当前位置接着翻，端点箭头也按真实位置显隐。
+            let step = max(itemWidth, 1)
+            index = min(max(0, Int((x + step / 2) / step)), max(0, items.count - 1))
+        })
+        .overlay {
+            GeometryReader { geo in
+                let perPage = max(1, Int(geo.size.width / max(itemWidth, 1)))
+                let scrollable = contentWidth > geo.size.width + 1
+
+                // 内容一屏放得下就不出箭头；箭头和整行垂直居中。
+                HStack {
+                    if hovering && scrollable && index > 0 {
+                        arrow("chevron.left") { move(by: -perPage) }
+                    }
+                    Spacer()
+                    if hovering && scrollable && index < items.count - 1 {
+                        arrow("chevron.right") { move(by: perPage) }
+                    }
+                }
+                .padding(.horizontal, 2)
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+        }
+        .onHover { hovering = $0 }
+        .onChange(of: items.count) { _ in index = 0 }
+        // SwiftUI 的 scrollTo 在「卡片刚插进来」这一轮会静默失效，
+        // 选集跳段直接拿底下的 NSScrollView 定偏移。
+        .background(RowJumpBridge(targetX: jumpTargetX, token: jumpToken))
+        // 箭头翻页走同一机制，带缓动（原来是 scrollTo + 0.26s ease-out）。
+        .background(RowJumpBridge(targetX: arrowTargetX, token: arrowToken,
+                                  animated: true))
     }
 
     /// 跳段目标卡在行里的横向位置（按等宽步长算）。
@@ -626,14 +640,13 @@ struct HorizontalRow<Item: Identifiable, Content: View>: View {
         return CGFloat(index) * itemWidth
     }
 
-    private func move(_ proxy: ScrollViewProxy, by delta: Int) {
+    private func move(by delta: Int) {
         guard !items.isEmpty else { return }
         let target = min(max(0, index + delta), items.count - 1)
         guard target != index else { return }
         index = target
-        withAnimation(.easeOut(duration: 0.26)) {
-            proxy.scrollTo(items[target].id, anchor: .leading)
-        }
+        arrowTargetX = CGFloat(target) * max(itemWidth, 1)
+        arrowToken += 1
     }
 
     private func arrow(_ icon: String, action: @escaping () -> Void) -> some View {
