@@ -295,7 +295,8 @@ fun TvPlaybackScreen(
             }
         }
 
-        // 黑屏看门狗命中：解释原因，别让用户对着黑屏猜（B3 老设备降级）。
+        // 黑屏看门狗命中：解释原因，别让用户对着黑屏猜。文案按真实片源信息
+        // 组织（口径见 [noVideoExplanation]），不硬编码片种、不断言没证实的原因。
         // 选集抽屉开着时让位，别压在剧集卡上。
         if (state.noVideo && error == null && !ui.drawerOpen) {
             Box(
@@ -306,8 +307,7 @@ fun TvPlaybackScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    " Dolby Vision P5 4K 碟：这台设备的解码器显示不了画面，" +
-                        "换 1080p 片源或换支持 DV / 4K 的设备",
+                    noVideoExplanation(spec, state.videoCodec),
                     color = Color.White,
                     fontSize = 12.sp,
                     modifier = Modifier
@@ -480,6 +480,28 @@ private fun clockLabel(ms: Long): String {
     val m = (total % 3600) / 60
     val s = total % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
+
+/**
+ * 黑屏解释层文案：按真实片源信息（解码编码 / 分辨率 / 是否 Dolby Vision）组织，
+ * 不硬编码片种（旧文案写死「Dolby Vision P5 4K 碟」，HDR10 片源也对不上），
+ * 也不断言没证实的原因（旧文案断言「解码器显示不了画面」，实际可能只是出帧慢）。
+ *
+ * noVideo 的口径是「视频真的没出」（见 app-tv 的 TvPlaybackWatchdog，且画面
+ * 后到会撤回），所以文案如实陈述这个事实，再给出路；信息拿不到的部分不占位。
+ */
+internal fun noVideoExplanation(spec: TvSpec?, videoCodec: String?): String {
+    val facts = listOfNotNull(
+        videoCodec?.trim()?.takeIf { it.isNotEmpty() },
+        spec?.resolution?.trim()?.takeIf { it.isNotEmpty() },
+    ).joinToString(" · ")
+    val desc = if (facts.isEmpty()) "" else "（$facts）"
+    return if (spec?.dynamicRange == "Dolby Vision") {
+        "Dolby Vision 片源$desc：这台设备没有出画面。" +
+            "可换非 Dolby Vision 片源，或换支持 Dolby Vision 的设备。"
+    } else {
+        "这条片源没有出画面$desc。可换一条片源，或换支持该格式的设备。"
+    }
 }
 
 /**

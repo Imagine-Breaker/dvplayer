@@ -84,6 +84,6 @@ data class TvPlaybackState(
     val audios: List<TvTrack> = emptyList(),
     val subtitles: List<TvTrack> = emptyList(),
     val videoCodec: String? = null,
-    /** 起播 12s 后内核始终没出视频（黑屏看门狗），界面要解释原因。 */
+    /** 起播 8s 后内核仍没有真实出视频（黑屏看门狗），界面要解释原因；画面后到会撤回。 */
     val noVideo: Boolean = false,
 )

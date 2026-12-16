@@ -104,6 +104,16 @@ class TvPlaybackSession(
     /** Media3 出过视频尺寸 = 解码器出过帧；黑屏看门狗靠它判断。 */
     @Volatile private var videoSizeSeen = false
 
+    /**
+     * mpv 的真实出帧信号：视频输出（`vo-configured`）已创建并配置成功，且解码帧
+     * 尺寸已知（video-params，即 [MpvPlayer.videoSize]）。两者任一缺失都当
+     * 「视频还没出」：无视频轨 / 解码器没起来时两个信号都没有；vo=libmpv 的
+     * VO reconfig 恒成功，vo-configured=yes 即渲染链路已收到画面参数。
+     * 不再用「4K + 软解」猜不出画（真盒软解 4K 可以出画，只是不流畅）。
+     */
+    private fun mpvVideoOutputEstablished(mpv: MpvPlayer): Boolean =
+        mpv.getProperty("vo-configured")?.trim() == "yes" && mpv.videoSize() != null
+
     private val _state = MutableStateFlow(TvPlaybackState(positionMs = startPositionMs))
     val state: StateFlow<TvPlaybackState> = _state
 
@@ -122,23 +132,44 @@ class TvPlaybackSession(
             engine.setHttpHeaders(source.headers.map { it.name to it.value })
             engine.onVideoSize = { _, _ -> videoSizeSeen = true }
         }
-        // 黑屏看门狗：起播 8s 内核始终没出视频就置 noVideo，界面解释原因
-        // （B3 老设备降级：4K 碟在这类设备上两个内核都黑屏）。判定写日志，
-        // 事后能查。
+        // 黑屏看门狗：起播 8s 内核仍没有真实出视频就置 noVideo，界面解释原因。
+        // 判定基于真实出帧信号（Media3：onVideoSize；mpv：vo-configured + 帧尺寸，
+        // 口径见 [watchdogNoVideo]），不按「4K + 软解」猜——真盒实测软解 4K
+        // 可以出画（只是不流畅），猜错会盖出与事实不符的解释层。置起后继续观察：
+        // 画面后到（慢起播）就撤回解释层。判定与信号写日志，事后能查。
         reportScope.launch {
-            delay(8_000)
-            if (closed) return@launch
-            val noVideo = when (engine) {
-                // Media3：onVideoSize 没响过 = 解码器从没出帧。
-                is Media3Player -> _error.value == null && !videoSizeSeen
-                // mpv：4K 落到软解（硬解不可用 / DV P5 强制）——老设备软解 4K
-                // 不出画，有声无黑屏就靠这层说清。
-                is MpvPlayer -> engine.hardwareDecode() == false &&
-                    (mediaInfo?.video?.height ?: 0) >= 2160
-                else -> false
+            delay(TvPlaybackWatchdog.CHECK_DELAY_MS)
+            var followedMs = 0L
+            var logged = false
+            while (!closed) {
+                val established = when (engine) {
+                    // Media3：onVideoSize 响过 = 解码器出过帧。
+                    is Media3Player -> videoSizeSeen
+                    // mpv：视频输出配置成功 + 解码帧尺寸已知 = 出帧链路已建立。
+                    is MpvPlayer -> mpvVideoOutputEstablished(engine)
+                    else -> true
+                }
+                val noVideo = watchdogNoVideo(
+                    errorPresent = _error.value != null,
+                    sourceHasVideo = mediaInfo?.video != null,
+                    videoOutputEstablished = established,
+                )
+                if (!logged || noVideo != _state.value.noVideo) {
+                    Log.i(
+                        TAG,
+                        "黑屏看门狗：noVideo=$noVideo（engine=${engine.javaClass.simpleName}" +
+                            " · videoOutput=$established · error=${_error.value != null}" +
+                            " · sourceHasVideo=${mediaInfo?.video != null}）",
+                    )
+                    logged = true
+                }
+                if (noVideo != _state.value.noVideo) {
+                    _state.value = _state.value.copy(noVideo = noVideo)
+                }
+                if (!noVideo || followedMs >= TvPlaybackWatchdog.FOLLOW_LIMIT_MS) break
+                delay(TvPlaybackWatchdog.POLL_INTERVAL_MS)
+                followedMs += TvPlaybackWatchdog.POLL_INTERVAL_MS
             }
-            Log.i(TAG, "黑屏看门狗：noVideo=$noVideo（engine=${engine.javaClass.simpleName}）")
-            if (noVideo) _state.value = _state.value.copy(noVideo = true)
         }
         if (engine is MpvPlayer) {
             // 播完停最后一帧，别 unload 文件（同手机端）。
