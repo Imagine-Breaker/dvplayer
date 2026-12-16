@@ -123,4 +123,37 @@ class TvKeyboardUiTest {
         // 上屏后缓冲清空、候选行撤下。
         compose.onNodeWithText(expected).assertDoesNotExist()
     }
+
+    @Test
+    fun `candidate row pages through long pinyin results`() {
+        val typed = mutableListOf<String>()
+        compose.setContent {
+            TvKeyboard(
+                onType = { typed += it },
+                onBackspace = {},
+                onClear = {},
+                onSearch = {},
+                chinese = true,
+            )
+        }
+        // 找候选超过一页（页大小 8）的拼音前缀；词典变了就响亮失败，不静默跳过。
+        val prefix = listOf("yi", "shi", "ji", "wu", "yu").firstOrNull {
+            pinyinCandidates(it, PinyinIndex.BUILTIN).size > CANDIDATE_PAGE_SIZE
+        }
+        requireNotNull(prefix) { "内置词典没有超过一页候选的前缀，分页用例失效" }
+        val candidates = pinyinCandidates(prefix, PinyinIndex.BUILTIN)
+        val pageCount = candidatePageCount(candidates.size)
+        val pageOne = candidatePage(candidates, 0)
+        val pageTwo = candidatePage(candidates, 1)
+        clickKey("中")
+        prefix.forEach { clickKey(it.toString()) }
+        // 候选行行首页码键：「拼音 1/N」，第一页候选在组合里。
+        compose.onNodeWithText("$prefix 1/$pageCount").assertExists()
+        pageOne.forEach { compose.onNodeWithText(it).assertExists() }
+        // 翻页：页码翻到 2/N，第二页候选上、第一页候选撤下。
+        clickKey("$prefix 1/$pageCount")
+        compose.onNodeWithText("$prefix 2/$pageCount").assertExists()
+        pageTwo.forEach { compose.onNodeWithText(it).assertExists() }
+        pageOne.forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+    }
 }

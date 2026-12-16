@@ -53,8 +53,12 @@ import androidx.compose.runtime.setValue
  * 连接结果留在 [connections] 里，失败的源也保留，让源列表能显示「失败 + 重试」。
  *
  * 所有网络 / 解码方法都是 suspend，内部切到 IO。
+ *
+ * 类与取数方法（[search] / [records] / [favorites] / [bitmap] / [libraryOf] /
+ * [items] / [detail]）标 `open`：UI 模块的 Robolectric 测试用测试侧子类替换
+ * 这些取数口（核心 JNI 在 JVM 上不可用），可见性之外零行为变化。
  */
-class DvRepository(context: Context) {
+open class DvRepository(context: Context) {
 
     private val appContext = context.applicationContext
     private val store = SourceStore(appContext)
@@ -483,7 +487,7 @@ class DvRepository(context: Context) {
         sourcesRevision++
     }
 
-    fun libraryOf(sourceId: String): List<MediaLibrary> =
+    open fun libraryOf(sourceId: String): List<MediaLibrary> =
         libraries.filter { it.sourceId == sourceId }
 
     fun totalOf(sourceId: String): Long =
@@ -493,7 +497,7 @@ class DvRepository(context: Context) {
 
     // ---------------------------------------------------------------- 浏览
 
-    suspend fun items(
+    open suspend fun items(
         libraryId: String,
         page: Int = 1,
         pageSize: Int = 60,
@@ -513,7 +517,7 @@ class DvRepository(context: Context) {
         h.children(parentId, page, pageSize, query)
     }
 
-    suspend fun detail(itemId: String): MediaDetail = withContext(Dispatchers.IO) {
+    open suspend fun detail(itemId: String): MediaDetail = withContext(Dispatchers.IO) {
         val h = ensureHub() ?: throw CoreException("核心未加载")
         h.detail(itemId)
     }
@@ -553,7 +557,7 @@ class DvRepository(context: Context) {
         h.playSource(itemId)
     }
 
-    suspend fun search(query: String): SearchResult = withContext(Dispatchers.IO) {
+    open suspend fun search(query: String): SearchResult = withContext(Dispatchers.IO) {
         val h = ensureHub() ?: throw CoreException("核心未加载")
         h.search(query)
     }
@@ -568,12 +572,12 @@ class DvRepository(context: Context) {
         h.itemSources(itemId)
     }
 
-    suspend fun records(): List<PlayRecord> = withContext(Dispatchers.IO) {
+    open suspend fun records(): List<PlayRecord> = withContext(Dispatchers.IO) {
         val h = ensureHub() ?: throw CoreException("核心未加载")
         runCatching { h.records() }.getOrDefault(emptyList())
     }
 
-    suspend fun favorites(page: Int = 1, pageSize: Int = 60): Page<MediaItem> =
+    open suspend fun favorites(page: Int = 1, pageSize: Int = 60): Page<MediaItem> =
         withContext(Dispatchers.IO) {
             val h = ensureHub() ?: throw CoreException("核心未加载")
             h.favorites(page, pageSize)
@@ -705,7 +709,7 @@ class DvRepository(context: Context) {
      * 缓存键带上目标宽度：同一张图在 hero（大）和卡片（小）各留一份，
      * 避免小图被大图挤掉。
      */
-    suspend fun bitmap(path: String?, targetWidth: Int = 0, cacheNamespace: String = ""): Bitmap? {
+    open suspend fun bitmap(path: String?, targetWidth: Int = 0, cacheNamespace: String = ""): Bitmap? {
         val trimmed = path?.takeIf { it.isNotBlank() } ?: return null
         val key = imageCacheKey(trimmed, targetWidth).let {
             if (cacheNamespace.isEmpty()) it else "$cacheNamespace|$it"

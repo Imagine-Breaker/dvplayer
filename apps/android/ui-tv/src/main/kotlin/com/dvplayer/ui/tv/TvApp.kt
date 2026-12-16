@@ -126,8 +126,14 @@ fun TvApp(onOpenDetail: (String) -> Unit, onPlayItem: (String) -> Unit) {
     }
 }
 
+/**
+ * TV 根骨架：tab 路由 + 侧边抽屉 + 源胶囊 + BACK 两级语义。
+ *
+ * `internal`：骨架交互的 Robolectric 测试直接组 prefs / feed 调它，不必经
+ * [TvApp] 的整包装配（TvApp 只多一层 DvTheme / 建仓 / connect / feed 首拉）。
+ */
 @Composable
-private fun TvRoot(
+internal fun TvRoot(
     feed: HomeFeed,
     sourcePrefs: TvSourcePrefs,
     discoverPrefs: DiscoverPrefs,

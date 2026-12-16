@@ -201,9 +201,9 @@ class TvComposeKeySmokeTest {
 }
 
 /**
- * 计划 §2.1 的遗留疑点：[TvPlaybackUi] 里的 FocusRequester 与 mutableStateOf
- * 能否在纯 JVM（无 Robolectric）上实例化读写。能，则状态类可直接按纯 JVM
- * 单测口径测；不能，键路由类测试要吃状态快照。
+ * [TvPlaybackUi] 的纯 JVM 可行性（无 Robolectric）：FocusRequester 与
+ * mutableStateOf 能否实例化读写。能，则状态类可直接按纯 JVM 单测口径测；
+ * 不能，键路由类测试要吃状态快照。本文件即验证结论：能。
  */
 class TvPlaybackUiJvmTest {
     @Test

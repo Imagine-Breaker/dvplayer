@@ -1,0 +1,226 @@
+package com.dvplayer.ui.tv
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import com.dvplayer.data.AppearancePrefs
+import com.dvplayer.data.DiscoverPrefs
+import com.dvplayer.data.HomeFeed
+import com.dvplayer.data.PlaybackPrefs
+import com.dvplayer.data.SearchPrefs
+import com.dvplayer.data.TvSourcePrefs
+import com.dvplayer.data.discover.DiscoverStore
+import com.dvplayer.design.DvTheme
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * TV 根骨架的交互覆盖：tab 路由（抽屉项 / 源胶囊 / 设置键 / 无源引导）、
+ * 抽屉开合（菜单键 / 蒙层 / BACK）、BACK 两级语义、TvApp 整包冒烟。
+ *
+ * 菜单键 / 设置键经 [TvKeyHook] 直调——与 Activity window.callback 包装层
+ * 是同一条回调契约；抽屉补间动画（180ms 进 / 140ms 出）用 [advanceFrames]
+ * 走完再断言，避免动画中间态误判。设置页的组合会触发更新检查（网络），
+ * 整类走 [blockNetworkFast] 快速断网。
+ *
+ * 焦点相关点（抽屉首项落焦、设置键 focusTick 送焦进媒体源区块）不在
+ * Robolectric 断言范围（触摸模式 focusRequester 静默失败），需真盒验证。
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w1280dp-h720dp")
+class TvRootUiTest : TvScreenTestBase() {
+
+    @Before
+    fun setUp() {
+        clearTvTestState(context)
+        blockNetworkFast()
+    }
+
+    @org.junit.After
+    fun tearDown() {
+        unblockNetwork()
+    }
+
+    private fun renderRoot(
+        seed: (FakeDvRepo, TvSourcePrefs) -> Unit = { repo, _ -> repo.makeReady() },
+        onOpenDetail: (String) -> Unit = {},
+        onPlayItem: (String) -> Unit = {},
+    ) {
+        val repo = FakeDvRepo(context)
+        val sourcePrefs = TvSourcePrefs(context)
+        seed(repo, sourcePrefs)
+        val feed = HomeFeed(repo) { sourcePrefs.activeSourceId.ifBlank { null } }
+        compose.setContent {
+            CompositionLocalProvider(LocalDvRepo provides repo) {
+                DvTheme(darkTheme = true) {
+                    TvRoot(
+                        feed,
+                        sourcePrefs,
+                        DiscoverPrefs(context),
+                        DiscoverStore(context, repo),
+                        AppearancePrefs(context),
+                        PlaybackPrefs(context),
+                        SearchPrefs(context),
+                        onOpenDetail,
+                        onPlayItem,
+                    )
+                }
+            }
+        }
+        settle()
+    }
+
+    /** 菜单键弹抽屉：TvKeyHook 直调 + 进入动画走完。 */
+    private fun openDrawer() {
+        TvKeyHook.onMenuKey!!.invoke()
+        advanceFrames()
+    }
+
+    @Test
+    fun `menu key opens the nav drawer`() {
+        renderRoot()
+        // 首页基线：无源引导在。
+        compose.onNodeWithText("先添加一个媒体源，首页才会展示内容。").assertExists()
+        openDrawer()
+        compose.onNodeWithText("DVPlayer").assertExists()
+        compose.onNodeWithText("首页").assertExists()
+        compose.onNodeWithText("设置").assertExists()
+        compose.onNodeWithText("源管理").assertExists()
+        compose.onNodeWithText("菜单键开合抽屉").assertExists()
+        // 再按一次菜单键收起。
+        TvKeyHook.onMenuKey!!.invoke()
+        advanceFrames()
+        compose.onNodeWithText("DVPlayer").assertDoesNotExist()
+    }
+
+    @Test
+    fun `drawer item routes to the tab and closes the drawer`() {
+        renderRoot()
+        openDrawer()
+        compose.onNodeWithText("观看").performClick()
+        advanceFrames()
+        // 抽屉收起、观看页上屏、首页退场。
+        compose.onNodeWithText("DVPlayer").assertDoesNotExist()
+        compose.onNodeWithText("没有继续观看的内容").assertExists()
+        compose.onNodeWithText("先添加一个媒体源，首页才会展示内容。").assertDoesNotExist()
+    }
+
+    @Test
+    fun `drawer scrim click closes the drawer`() {
+        renderRoot()
+        openDrawer()
+        // 抽屉列只占左侧 208dp：右半屏的点落在蒙层上。
+        compose.onRoot().performTouchInput {
+            click(Offset(width * 0.8f, height * 0.5f))
+        }
+        advanceFrames()
+        compose.onNodeWithText("DVPlayer").assertDoesNotExist()
+        // 仍在首页。
+        compose.onNodeWithText("先添加一个媒体源，首页才会展示内容。").assertExists()
+    }
+
+    @Test
+    fun `back closes the drawer first without changing the tab`() {
+        renderRoot()
+        openDrawer()
+        compose.activity.onBackPressedDispatcher.onBackPressed()
+        advanceFrames()
+        // BACK 先收抽屉：抽屉没了、tab 没动。
+        compose.onNodeWithText("DVPlayer").assertDoesNotExist()
+        compose.onNodeWithText("先添加一个媒体源，首页才会展示内容。").assertExists()
+    }
+
+    @Test
+    fun `back from a non-home tab returns home`() {
+        renderRoot()
+        openDrawer()
+        compose.onNodeWithText("观看").performClick()
+        advanceFrames()
+        compose.onNodeWithText("没有继续观看的内容").assertExists()
+        // 第二级 BACK：非首页回首页。
+        compose.activity.onBackPressedDispatcher.onBackPressed()
+        advanceFrames()
+        compose.onNodeWithText("先添加一个媒体源，首页才会展示内容。").assertExists()
+        compose.onNodeWithText("没有继续观看的内容").assertDoesNotExist()
+    }
+
+    @Test
+    fun `settings key opens the settings page`() {
+        renderRoot()
+        TvKeyHook.onSettingsKey!!.invoke()
+        settle()
+        compose.onNodeWithText("媒体源").assertExists()
+        // 首页退场。
+        compose.onNodeWithText("先添加一个媒体源，首页才会展示内容。").assertDoesNotExist()
+    }
+
+    @Test
+    fun `source chip shows all sources and jumps to settings`() {
+        renderRoot()
+        // 无源 / 未选源：胶囊标「全部源」。
+        compose.onNodeWithText("全部源").assertExists()
+        compose.onNode(hasText("全部源") and hasClickAction()).performClick()
+        settle()
+        // 设置页也有「全部源 / 还没有源」字样，进页断言用设置页独有的区块标题。
+        compose.onNodeWithText("媒体源").assertExists()
+    }
+
+    @Test
+    fun `source chip shows the active source name`() {
+        renderRoot(seed = { repo, prefs ->
+            repo.seedSource("s1", "源一")
+            prefs.setActive("s1")
+        })
+        compose.onNodeWithText("源一").assertExists()
+        compose.onNodeWithText("全部源").assertDoesNotExist()
+    }
+
+    @Test
+    fun `no source guide button jumps to settings`() {
+        // 引导的条件是 ready 且无源：空配置 connect 提前返回置 ready。
+        renderRoot(seed = { repo, _ -> repo.makeReady() })
+        compose.onNodeWithText("还没有源").assertExists()
+        compose.onNodeWithText("先添加一个媒体源，首页才会展示内容。").assertExists()
+        compose.onNode(hasText("添加源") and hasClickAction()).performClick()
+        settle()
+        compose.onNodeWithText("媒体源").assertExists()
+    }
+
+    @Test
+    fun `drawer manage sources jumps to settings`() {
+        renderRoot()
+        openDrawer()
+        compose.onNodeWithText("源管理").performClick()
+        advanceFrames()
+        compose.onNodeWithText("媒体源").assertExists()
+        compose.onNodeWithText("DVPlayer").assertDoesNotExist()
+    }
+
+    @Test
+    fun `tv app smoke renders the home skeleton`() {
+        // 整包入口：自建真仓库（空配置），connect 与 feed 首拉都在后台线程，
+        // 收敛到引导上屏为止；全程不应炸（hub 的 JNI 失败被兜底吞掉）。
+        compose.setContent {
+            TvApp(onOpenDetail = {}, onPlayItem = {})
+        }
+        awaitUi {
+            compose.onAllNodes(hasText("还没有源")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("全部源").assertExists()
+        // 抽屉 hook 由 TvRoot 挂接：TvApp 链路下菜单键同样能弹抽屉。
+        TvKeyHook.onMenuKey!!.invoke()
+        advanceFrames()
+        compose.onNodeWithText("DVPlayer").assertExists()
+    }
+}
