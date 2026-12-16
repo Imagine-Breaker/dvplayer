@@ -661,8 +661,8 @@ struct SettingsPage: View {
 
                             VStack(alignment: .leading, spacing: 6) {
                                 FieldLabel(text: "API Key")
-                                InputField(placeholder: "OpenSubtitles API Key",
-                                           text: textBinding(\.openSubtitlesApiKey), secure: true)
+                                SecretInputField(placeholder: "OpenSubtitles API Key",
+                                                 text: textBinding(\.openSubtitlesApiKey))
                             }
 
                             HStack(alignment: .top, spacing: 12) {
@@ -673,8 +673,8 @@ struct SettingsPage: View {
                                 }
                                 VStack(alignment: .leading, spacing: 6) {
                                     FieldLabel(text: "密码（可选）")
-                                    InputField(placeholder: "密码",
-                                               text: textBinding(\.openSubtitlesPassword), secure: true)
+                                    SecretInputField(placeholder: "密码",
+                                                     text: textBinding(\.openSubtitlesPassword))
                                 }
                             }
 

@@ -122,22 +122,15 @@ struct CloudLoginPanel: View {
             }
 
             if showCookie {
-                // Cookie 是凭据：SecureField 掩码（macOS 没有多行密文输入，
-                // 单行密文框与应用里密码框同一套做法）；登录成功后清空。
-                SecureField(
-                    isP115 ? "粘贴包含 UID/CID/SEID 的整段 Cookie" : "粘贴包含 __puus 的整段 Cookie",
-                    text: $cookieText
-                )
-                .font(.system(size: 12, design: .monospaced))
-                .textFieldStyle(.plain)
-                .foregroundStyle(Theme.text)
-                // 20 + 上下内边距 7×2 = 34，与表单输入框紧凑档同高。
-                .frame(height: 20)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(Theme.surfaceHover, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8).stroke(Theme.hairline, lineWidth: 1)
+                // Cookie 是长凭据：固定脱敏（固定 12 圆点），不打完整长度的点；
+                // 眼睛图标切明文核对；登录成功后清空（macOS 没有多行密文输入，
+                // 单行框与应用里其它密码框同一套做法）。
+                SecretInputField(
+                    placeholder: isP115 ? "粘贴包含 UID/CID/SEID 的整段 Cookie" : "粘贴包含 __puus 的整段 Cookie",
+                    text: $cookieText,
+                    compact: true,
+                    fixedMask: true,
+                    monospaced: true
                 )
                 Button(busy ? "验证中…" : "用 Cookie 登录") {
                     begin(cookie: cookieText.trimmingCharacters(in: .whitespacesAndNewlines))

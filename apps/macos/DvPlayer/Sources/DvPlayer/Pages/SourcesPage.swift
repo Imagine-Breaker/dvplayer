@@ -846,8 +846,10 @@ struct SourcesPage: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         FieldLabel(text: passwordLabel)
-                        InputField(placeholder: isExisting ? "留空表示不修改" : passwordLabel,
-                                   text: $password, secure: true, compact: true)
+                        // 脱敏回显：编辑时已存密码以打点形态预填，眼睛图标切明文；
+                        // 未编辑即保存 = 写回原值，凭据不变（保存逻辑按绑定值判断）。
+                        SecretInputField(placeholder: isExisting ? "不变则保持原样" : passwordLabel,
+                                         text: $password, compact: true)
                     }
                 }
             }
@@ -1270,7 +1272,7 @@ struct SourcesPage: View {
             config.base = base.trimmingCharacters(in: .whitespaces)
         }
         config.username = username
-        // 编辑时密码框是空的：沿用原来的密码，别因为改个名字就把源改失联。
+        // 用户清空密码框时沿用原密码，别因为改个名字就把源改失联。
         if password.isEmpty,
            let old = state.settings.sources.first(where: { $0.id == config.id }) {
             config.password = old.password

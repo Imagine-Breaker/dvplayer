@@ -83,8 +83,8 @@ struct TraktSettingsCard: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     FieldLabel(text: "Client Secret")
-                    InputField(placeholder: "Trakt Client Secret",
-                               text: credentialBinding(\.traktClientSecret), secure: true)
+                    SecretInputField(placeholder: "Trakt Client Secret",
+                                     text: credentialBinding(\.traktClientSecret))
                 }
             }
 

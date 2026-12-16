@@ -42,19 +42,11 @@ struct SyncSettingsCard: View {
                     }
                     GridRow {
                         Text("密码").font(.system(size: 13)).foregroundStyle(Theme.muted)
-                        SecureField("WebDAV 密码", text: $password)
-                            .textFieldStyle(.plain)
-                            .padding(.horizontal, 10)
-                            .frame(height: 30)
-                            .background(Theme.surfaceHover, in: RoundedRectangle(cornerRadius: 8))
+                        SecretInputField(placeholder: "WebDAV 密码", text: $password)
                     }
                     GridRow {
                         Text("同步口令").font(.system(size: 13)).foregroundStyle(Theme.muted)
-                        SecureField("至少 8 位，所有设备一致", text: $passphrase)
-                            .textFieldStyle(.plain)
-                            .padding(.horizontal, 10)
-                            .frame(height: 30)
-                            .background(Theme.surfaceHover, in: RoundedRectangle(cornerRadius: 8))
+                        SecretInputField(placeholder: "至少 8 位，所有设备一致", text: $passphrase)
                     }
                 }
 

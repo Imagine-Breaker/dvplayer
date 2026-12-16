@@ -320,34 +320,29 @@ struct FieldLabel: View {
     }
 }
 
+/// 普通（非敏感）输入框。密钥 / 密码 / token / Cookie 一类输入走
+/// `SecretInputField`（脱敏回显 + 眼睛切换），不在这里加 secure 参数。
 struct InputField: View {
     let placeholder: String
     @Binding var text: String
-    var secure: Bool = false
     /// 紧凑档：整框固定 34px 高（与右键菜单项 / Plex 下拉 / 顶部搜索框同档）。
     /// 只在添加 / 编辑服务器表单里打开；缺省 false 保持原有尺寸（上下内边距 8），
     /// 不影响设置页等其它调用点。字号 13.5、圆角 9 两档一致。
     var compact: Bool = false
 
     var body: some View {
-        Group {
-            if secure {
-                SecureField(placeholder, text: $text)
-            } else {
-                TextField(placeholder, text: $text)
-            }
-        }
-        .textFieldStyle(.plain)
-        .font(.system(size: 13.5))
-        .foregroundStyle(Theme.text)
-        .padding(.horizontal, 11)
-        .padding(.vertical, compact ? 6 : 8)
-        .frame(height: compact ? 34 : nil)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusControl))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.radiusControl)
-                .stroke(Theme.line, lineWidth: 1)
-        )
+        TextField(placeholder, text: $text)
+            .textFieldStyle(.plain)
+            .font(.system(size: 13.5))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 11)
+            .padding(.vertical, compact ? 6 : 8)
+            .frame(height: compact ? 34 : nil)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusControl))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.radiusControl)
+                    .stroke(Theme.line, lineWidth: 1)
+            )
     }
 }
 

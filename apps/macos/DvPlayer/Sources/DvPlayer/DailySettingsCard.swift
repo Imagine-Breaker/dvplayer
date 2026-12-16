@@ -24,8 +24,8 @@ struct DailySettingsCard: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     FieldLabel(text: "TMDB API Key（可选）")
-                    InputField(placeholder: "留空则只显示豆瓣热门",
-                               text: tmdbBinding, secure: true)
+                    SecretInputField(placeholder: "留空则只显示豆瓣热门",
+                                     text: tmdbBinding)
                     Text("在 themoviedb.org 免费申请 v3 API Key。填了才会显示 TMDB 趋势榜。")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.faint)
@@ -51,8 +51,8 @@ struct DailySettingsCard: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     FieldLabel(text: "MoviePilot API Token")
-                    InputField(placeholder: "MoviePilot 设置 → API 里的 Token",
-                               text: binding(\.moviePilotToken), secure: true)
+                    SecretInputField(placeholder: "MoviePilot 设置 → API 里的 Token",
+                                     text: binding(\.moviePilotToken))
                 }
 
                 HStack(spacing: 10) {
