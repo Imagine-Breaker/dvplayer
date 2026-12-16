@@ -825,6 +825,99 @@ var tests = new (string Name, Action Run)[]
         episodeId = 101;
         Require(cache.ContainsKey(episodeId) && cache[episodeId].Count == 1);
     }),
+    // —— 开关弹幕 → 覆盖层状态（「关弹幕不停」回归）——
+    // 缺陷形态：窗口字段与覆盖层属性是两份状态，关闭路径只清了窗口字段、
+    // 漏清覆盖层属性，渲染层每显示帧照画旧排版。现在两份状态收拢成
+    // DanmakuDisplayState 单一来源，覆盖层属性经 Changed 投影（与
+    // PlayWindow.SyncDanmakuOverlay 相同的接线）；本用例用真实状态类 +
+    // 相同接线跑四条关闭路径，钉死「清空必达渲染层」。
+    ("danmaku off paths clear the overlay plan", () =>
+    {
+        var state = new DanmakuDisplayState();
+        // 与 PlayWindow 相同的接线：覆盖层只认自己的 Plan 属性，状态变化时投影过去。
+        DanmakuPlan? overlayPlan = null;
+        var refreshes = 0;
+        state.Changed += () => { overlayPlan = state.Plan; refreshes++; };
+
+        var plan = new DanmakuPlan(540, 3, 60,
+            new[] { new DanmakuPlanEvent(0, 10, 1, "弹幕", 0xFFFFFF, 25, 100, 200) },
+            1.0, 2, DanmakuFont.System);
+
+        // 挂上排版 = 弹幕在画：覆盖层属性与状态字段一致。
+        state.Attach(plan);
+        Require(ReferenceEquals(overlayPlan, plan) && state.HasPlan);
+
+        // 反例（修复前形态）：只清窗口字段、漏清覆盖层属性——渲染层读的是
+        // 覆盖层属性，旧排版会一直画下去（关弹幕不停）。修复后没有「只清
+        // 窗口字段」这条路：唯一出口 Clear() 必然同步投影到覆盖层。
+        // 四条关闭路径全部收拢到 Clear()：
+        // 1. SetDanmaku(false)——控制条按钮 / 窄窗菜单 / 弹幕面板开关；
+        // 2. ApplyDanmakuMasterState——设置页总开关关闭；
+        // 3. 起播重置；
+        // 4. 切集重置（本集开关恢复为开，但显示状态同样要清）。
+        void ClearAndAssert()
+        {
+            state.Clear();
+            Require(overlayPlan is null);
+            Require(state.Plan is null && !state.HasPlan);
+            Require(ReferenceEquals(overlayPlan, state.Plan));
+        }
+
+        state.Attach(plan);          // 路径 1：控制条按钮 / 面板开关（SetDanmaku(false)）
+        ClearAndAssert();
+
+        state.Attach(plan);          // 路径 2：总开关关闭
+        ClearAndAssert();
+
+        state.Attach(plan);          // 路径 3：起播重置
+        ClearAndAssert();
+
+        state.Attach(plan);          // 路径 4：切集重置（本集开关恢复为开，显示状态同样要清）
+        ClearAndAssert();
+
+        // 每次挂上 / 清空都同步投影并踢一帧重画：1 挂 + 4 路径 × (1 挂 + 1 清) = 9。
+        Require(refreshes == 9);
+    }),
+    ("danmaku re-enable reloads the overlay after clear", () =>
+    {
+        var state = new DanmakuDisplayState();
+        DanmakuPlan? overlayPlan = null;
+        state.Changed += () => overlayPlan = state.Plan;
+
+        var comments = new List<DanmakuComment>
+        {
+            new(1, 1, 25, 0xFFFFFF, "重开还在"),
+        };
+
+        // 开启 → 排版挂上，覆盖层跟着画。
+        var first = DanmakuAss.Plan(comments, new DanmakuSettings());
+        state.Attach(first);
+        Require(ReferenceEquals(overlayPlan, first) && state.HasPlan);
+
+        // 关闭 → 排版撤掉，渲染层不再画。
+        state.Clear();
+        Require(overlayPlan is null && !state.HasPlan);
+
+        // 重新开启 → 内存缓存重排再挂上（ReloadDanmakuAsync → AttachDanmaku 同构）。
+        var again = DanmakuAss.Plan(comments, new DanmakuSettings());
+        state.Attach(again);
+        Require(ReferenceEquals(overlayPlan, again) && state.HasPlan);
+        Require(again.Events.Count == first.Events.Count && again.Events.Count > 0);
+
+        // 挂 null 没有意义：直接拒绝，且拒绝后状态不动（防调用方误清）。
+        var threw = false;
+        try
+        {
+            state.Attach(null!);
+        }
+        catch (ArgumentNullException)
+        {
+            threw = true;
+        }
+
+        Require(threw);
+        Require(ReferenceEquals(overlayPlan, again) && state.HasPlan);
+    }),
     ("artwork scope is a pure function of core instance and config", () =>
     {
         // 冷启动各源陆续 c→ok / c→no：作用域指纹的输入里没有任何连接状态，

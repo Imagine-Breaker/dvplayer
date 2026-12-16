@@ -48,6 +48,45 @@ public sealed record DanmakuPlan(
     DanmakuFont Font);
 
 /// <summary>
+/// 弹幕显示状态的唯一来源：播放页覆盖层只画这份排版，窗口里不再另存第二份。
+///
+/// 曾经窗口字段与覆盖层属性是两份状态，关闭路径只清了窗口字段、漏清覆盖层
+/// 属性，渲染层照旧每帧画旧排版（「关弹幕不停」的根因）。收拢到这里之后
+/// 「挂上 / 清空」只有这一个入口，覆盖层属性由 PlayWindow 订阅 <see cref="Changed"/>
+/// 同步投影，任何路径都不可能只清一半。
+///
+/// 放在这里（而不是 PlayWindow 里）是为了 CollageTests 能钉开关链路的状态语义。
+/// </summary>
+public sealed class DanmakuDisplayState
+{
+    private DanmakuPlan? _plan;
+
+    /// <summary>当前排版；null = 不画弹幕。</summary>
+    public DanmakuPlan? Plan => _plan;
+
+    /// <summary>有没有排版（角标 / 状态文案用）。</summary>
+    public bool HasPlan => _plan is not null;
+
+    /// <summary>排版变化后通知：PlayWindow 借此同步覆盖层属性并踢一帧重画。</summary>
+    public event Action? Changed;
+
+    /// <summary>挂上排版（首次加载 / 重载换轨）。</summary>
+    public void Attach(DanmakuPlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        _plan = plan;
+        Changed?.Invoke();
+    }
+
+    /// <summary>清空排版（关弹幕 / 总开关关闭 / 起播重置 / 切集重置）。</summary>
+    public void Clear()
+    {
+        _plan = null;
+        Changed?.Invoke();
+    }
+}
+
+/// <summary>
 /// 一次位置采样：播放位置（秒）+ 采样那一刻的墙钟（毫秒）。
 ///
 /// 覆盖层用锚点外推出更细的时间：mpv 的位置上报只有几 Hz，直接按上报值画

@@ -286,8 +286,8 @@ public partial class PlayWindow : Window
     private DateTime? _sleepDeadline;
     private bool _sleepAtEof;
     private double? _pendingIntroSkip;
-    /// <summary>覆盖层排版结果：关弹幕 / 没加载时为 null，播放页直接按它画。</summary>
-    private DanmakuPlan? _danmakuPlan;
+    /// <summary>弹幕显示状态唯一来源：覆盖层属性由它投影，窗口不再另存排版副本。</summary>
+    private readonly DanmakuDisplayState _danmakuDisplay = new();
     /// <summary>弹幕覆盖层的位置采样（位置 + 墙钟锚点）。</summary>
     private DanmakuPositionSample _danmakuSample = new(0, 0, false, 1);
     private int _danmakuCount;
@@ -491,6 +491,8 @@ public partial class PlayWindow : Window
 
         InitializeComponent();
         _danmakuPanelReady = true;
+        // 覆盖层渲染只认自己的 Plan 属性：显示状态一变就同步投影并踢一帧重画。
+        _danmakuDisplay.Changed += SyncDanmakuOverlay;
 
         // 播放窗固定深色，但强调色跟设置走：按深色那套把当前主题色派生到本地资源。
         ThemeService.ApplyAccentTo(Resources);
@@ -2276,7 +2278,7 @@ public partial class PlayWindow : Window
         _launchAt = DateTime.UtcNow;
         _pendingIntroSkip = null;
         _danmakuCount = 0;
-        _danmakuPlan = null;
+        _danmakuDisplay.Clear();
         _danmakuSample = default;
         _danmakuEpisodeId = 0;
         _danmakuReloadTimer.Stop();
@@ -5230,7 +5232,7 @@ public partial class PlayWindow : Window
 
     // —— 画面比例 / 定时关闭 / 片头片尾 / 弹幕 / 在线字幕 ——
 
-    private bool DanmakuActive => DanmakuOn && _danmakuPlan is not null;
+    private bool DanmakuActive => DanmakuOn && _danmakuDisplay.HasPlan;
 
     /// <summary>标记按剧记；电影没有剧名，就用条目 id（只对这部片生效）。</summary>
     private void ResetMarkerKey()
@@ -5655,8 +5657,7 @@ public partial class PlayWindow : Window
             _danmakuReloadCts?.Cancel();
             _danmakuReloadTimer.Stop();
             // 覆盖层是纯 UI：关掉就把排版撤了，mpv 那边没有要拆的轨。
-            _danmakuPlan = null;
-            DanmakuOverlay.Refresh();
+            _danmakuDisplay.Clear();
         }
 
         ShowToast(DanmakuOn ? "弹幕：开" : "弹幕：关");
@@ -5674,8 +5675,7 @@ public partial class PlayWindow : Window
             _danmakuCts?.Cancel();
             _danmakuReloadCts?.Cancel();
             _danmakuReloadTimer.Stop();
-            _danmakuPlan = null;
-            DanmakuOverlay.Refresh();
+            _danmakuDisplay.Clear();
             SetDanmakuStatus(null);
             DanmakuPanel.Visibility = Visibility.Collapsed;
         }
@@ -6175,22 +6175,29 @@ public partial class PlayWindow : Window
     /// <summary>首次挂弹幕：把排版交给覆盖层，下一帧就画。</summary>
     private void AttachDanmaku(DanmakuPlan plan, int count)
     {
-        _danmakuPlan = plan;
+        _danmakuDisplay.Attach(plan);
         _danmakuCount = count;
-        DanmakuOverlay.Plan = plan;
-        DanmakuOverlay.Refresh();
         Trace.Write($"danmaku attached events={plan.Events.Count}");
     }
 
     /// <summary>区域变了：覆盖层直接换排版。</summary>
     private void SwapDanmakuTrack(DanmakuPlan plan)
     {
-        _danmakuPlan = plan;
-        DanmakuOverlay.Plan = plan;
-        DanmakuOverlay.Refresh();
+        _danmakuDisplay.Attach(plan);
 
         Trace.Write($"danmaku reloaded events={plan.Events.Count}");
         UpdateChips();
+    }
+
+    /// <summary>
+    /// 显示状态变化 → 覆盖层：覆盖层渲染只认它自己的 Plan 属性，这里把唯一
+    /// 状态源投影过去并踢一帧重画。窗口与覆盖层因此永远是同一份排版，
+    /// 不会再出现「只清了窗口字段、覆盖层照画旧排版」的关闭失效。
+    /// </summary>
+    private void SyncDanmakuOverlay()
+    {
+        DanmakuOverlay.Plan = _danmakuDisplay.Plan;
+        DanmakuOverlay.Refresh();
     }
 
     /// <summary>
@@ -7267,7 +7274,7 @@ public partial class PlayWindow : Window
         _mediaInfoLoaded = false;
         _sinceReport = 0;
         _pendingIntroSkip = null;
-        _danmakuPlan = null;
+        _danmakuDisplay.Clear();
         _danmakuSample = default;
         _danmakuCount = 0;
         // 切到下一集：本集开关恢复为开，实际显示仍看设置页总开关。
@@ -9361,7 +9368,7 @@ public partial class PlayWindow : Window
     {
         var intro = _markers.IntroEnd is { } i ? ((int)i).ToString() : "-";
         var outro = _markers.OutroStart is { } o ? ((int)o).ToString() : "-";
-        var danmaku = DanmakuActive ? $"覆盖层 {_danmakuPlan!.Events.Count} 条" : "-";
+        var danmaku = DanmakuActive ? $"覆盖层 {_danmakuDisplay.Plan!.Events.Count} 条" : "-";
         return $"aspect={_aspect.Key()} intro={intro} outro={outro} " +
                $"sleep={SleepLabel() ?? "-"} danmaku={danmaku} " +
                $"outroPrompt={SkipOutroButton.Visibility} pos={(int)_position} " +
