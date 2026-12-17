@@ -180,69 +180,15 @@ struct DetailPage: View {
 
     // MARK: - 背景
 
-    /// 详情页背景：**一张图**，顶部清晰、往下逐渐模糊。
-    ///
-    /// 关键是两层用同一份几何：清晰图和模糊图都按同一块区域做 aspect-fill，
-    /// 像素位置完全一致，mask 交叉淡化时不会有任何错位。
-    /// 以前是「460pt 的清晰图 + 整页的模糊图」，同一张图被裁成两个不同
-    /// 比例，交界线上下根本不是同一块画面 —— 渐变怎么调都能看出接缝。
+    /// 详情页背景：**一张图**，顶部清晰、往下逐渐模糊。铺图与换图逻辑在
+    /// `DetailBackdrop`：背景路径派生自「选中季 backdrop ?? 剧级现状」，
+    /// 路径变化时旧图保持到新图就绪再整层交叉淡化（详见那个类型）。
     ///
     /// `height` 由调用方给（视口高度）：这张图是**滚动内容的一部分**，
     /// 跟着页面上移，滚过去之后就露出页面底色。
     private func backdrop(height: CGFloat) -> some View {
-        GeometryReader { geo in
-            if let path = detail?.backdropPath ?? detail?.posterPath {
-                ZStack {
-                    PosterImage(path: path, title: detail?.title ?? "",
-                                maxWidth: 1600)
-                        .frame(width: geo.size.width, height: height)
-
-                    // 模糊层：同源、同尺寸；模糊图已经预生成并缓存（见 BlurredArtwork.swift）。
-                    BlurredPoster(path: path, title: detail?.title ?? "",
-                                  width: geo.size.width, height: height)
-                        .frame(width: geo.size.width, height: height)
-                        .mask(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0.26),
-                                    .init(color: .white.opacity(0.35), location: 0.42),
-                                    .init(color: .white.opacity(0.8), location: 0.55),
-                                    .init(color: .white, location: 0.68),
-                                ],
-                                startPoint: .top, endPoint: .bottom
-                            )
-                        )
-                }
-                .frame(width: geo.size.width, height: height, alignment: .top)
-                .overlay {
-                    // 顶部压一点给返回按钮，中段压一点给白字，整体仍然透亮。
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color.black.opacity(0.30), location: 0),
-                            .init(color: Color.black.opacity(0.12), location: 0.18),
-                            .init(color: Color.black.opacity(0.30), location: 0.48),
-                            .init(color: Color.black.opacity(0.42), location: 0.62),
-                            .init(color: Color.black.opacity(0.50), location: 1),
-                        ],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                    .frame(height: height)
-                }
-                // 底边淡到页面底色：图滚到尽头时不要切出一条硬边。
-                .mask(
-                    VStack(spacing: 0) {
-                        Rectangle().frame(height: max(height - 120, 0))
-                        LinearGradient(colors: [.white, .clear],
-                                       startPoint: .top, endPoint: .bottom)
-                            .frame(height: 120)
-                    }
-                )
-                .frame(width: geo.size.width, height: height, alignment: .top)
-                .clipped()
-            }
-        }
-        .frame(height: height)
-        .allowsHitTesting(false)
+        DetailBackdrop(path: backgroundPath, title: detail?.title ?? "",
+                       height: height)
     }
 
     // MARK: - 主体
@@ -450,6 +396,20 @@ struct DetailPage: View {
                 try? await Task.sleep(nanoseconds: 150_000_000)
             }
         }
+        // 自检：`DVPLAYER_PICK_SEASON=<季号[,季号...]>` 季列表到位后按季 chip
+        // 点击的同一条路依次切季（多个时间隔 150ms），验证切季背景跟随与快速
+        // 连点（与 Windows `PickSeasonForShot` 同用途）。
+        .task {
+            guard let raw = ProcessInfo.processInfo.environment["DVPLAYER_PICK_SEASON"] else { return }
+            let numbers = raw.split(separator: ",").compactMap { Int($0) }
+            for number in numbers {
+                guard let season = await waitForSeason(number: number) else { continue }
+                NSLog("[Detail] pick season S\(number)")
+                seasonId = season.id
+                Task { await loadEpisodes(season.id) }
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
         // 自检：`DVPLAYER_DOUBLE_TAP_EP=<集号>` 模拟双击集卡（双击间隔内点两次），
         // 验证「双击播放选中集」。配 `DVPLAYER_SHOT_PLAYER=1` 截播放窗。
         .task {
@@ -500,18 +460,27 @@ struct DetailPage: View {
 
     // MARK: - 顶部信息
 
-    /// 有没有能铺满的大图。没有时 header 直接压在页面底色上，
-    /// 白字会看不见——浅色外观下尤其明显（还没读完 / 条目没海报）。
-    private var hasBackdrop: Bool {
-        guard let detail else { return false }
-        return !((detail.backdropPath ?? detail.posterPath) ?? "").isEmpty
+    /// 背景路径（单一派生口径）：选中季的横版图 ?? 剧级现状（剧 backdrop ??
+    /// 海报兜底）。`backdrop` / `ambientArt` / `hasBackdrop` 都读它：wash 与
+    /// 背景永远同源；季没有横版图时派生结果就是剧级现状——背景不动，
+    /// wash 也不跳。网络首载、缓存命中重进、显式切季、初始季跟随四个入口
+    /// 都走这一条派生，不会出现两套口径。
+    private var backgroundPath: String? {
+        Self.backgroundPath(detail: detail, seasons: seasons, seasonId: seasonId)
     }
 
-    /// 整页氛围 wash 的取色源：和 `backdrop` 铺的是同一张图（横版图优先、
-    /// 海报兜底），主色也从它取——颜色跟着画面走，和首页 Hero 同一套机制。
+    /// 有没有能铺满的大图。没有时 header 直接压在页面底色上，
+    /// 白字会看不见——浅色外观下尤其明显（还没读完 / 条目没海报）。
+    /// 跟背景同一个派生：季有自己的横版图也算有图。
+    private var hasBackdrop: Bool {
+        !(backgroundPath ?? "").isEmpty
+    }
+
+    /// 整页氛围 wash 的取色源：和 `backdrop` 铺的是同一张图（选中季横版图 ??
+    /// 剧级现状），主色也从它取——颜色跟着画面走，和首页 Hero 同一套机制。
+    /// 背景不动（派生结果不变）时 wash 不跳。
     private var ambientArt: String? {
-        guard let detail else { return nil }
-        return detail.backdropPath ?? detail.posterPath
+        backgroundPath
     }
 
     private var heroInk: Color { hasBackdrop ? .white : Theme.text }
@@ -826,6 +795,18 @@ struct DetailPage: View {
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
         NSLog("[Detail] shot skipped: 没有 E\(number)")
+        return nil
+    }
+
+    /// 等季列表到位并找到指定季号的那一季；等不到（自检用）返回 nil。
+    private func waitForSeason(number: Int) async -> MediaItem? {
+        for _ in 0..<120 {
+            if let season = seasons.first(where: { $0.seasonNumber == number }) {
+                return season
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        NSLog("[Detail] shot skipped: 没有季 S\(number)")
         return nil
     }
 
@@ -2208,6 +2189,32 @@ struct DetailPage: View {
         return items.filter { seen.insert($0.id).inserted }
     }
 
+    /// 详情页背景派生（纯函数，单测钉住；与 Windows `DetailBackground.Resolve`
+    /// 同口径）：选中的季有自己的横版图（backdrop）才换季图；没有就保持剧级
+    /// 现状（剧 backdrop ?? 海报兜底）——与主流客户端一致，季从无横版图的源
+    /// （如 fnOS）天然保持剧级背景，无需特判。网络首载、缓存命中重进、显式
+    /// 切季、初始季跟随都从这里派生，单一口径。
+    static func backgroundPath(detail: MediaDetail?, seasons: [MediaItem],
+                               seasonId: String?) -> String? {
+        if let seasonId,
+           let season = seasons.first(where: { $0.id == seasonId }),
+           let backdrop = season.backdropPath,
+           !backdrop.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return backdrop
+        }
+        if let detail {
+            if let backdrop = detail.backdropPath,
+               !backdrop.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return backdrop
+            }
+            if let poster = detail.posterPath,
+               !poster.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return poster
+            }
+        }
+        return nil
+    }
+
     private func makeRows(_ items: [MediaItem], used: Set<Int> = []) -> [EpisodeRow] {
         var numbered: [(item: MediaItem, number: Int)] = []
         var missing: [MediaItem] = []
@@ -2240,6 +2247,242 @@ struct DetailPage: View {
         return numbered
             .sorted { $0.number < $1.number }
             .map { EpisodeRow(item: $0.item, number: $0.number) }
+    }
+}
+
+// MARK: - 详情页背景
+
+/// 详情页背景层：一张图，顶部清晰、往下逐渐模糊。
+///
+/// 关键是两层用同一份几何：清晰图和模糊图都按同一块区域做 aspect-fill，
+/// 像素位置完全一致，交叉淡化时不会有任何错位。以前是「460pt 的清晰图 +
+/// 整页的模糊图」，同一张图被裁成两个不同比例，交界线上下根本不是同一块
+/// 画面——渐变怎么调都能看出接缝。
+///
+/// 派生背景路径变化（切季 / 进入时初始季跟随）时的换图纪律：旧图保持到新
+/// 图就绪，再整层（清晰 + 模糊）交叉淡化——不用占位、不清空、不闪白。
+/// 快速连点季时晚到的旧季图由代号守卫丢弃（与 Windows `SeriesPage` 的
+/// `_heroImageSeq` + `DetailBackground` 同一模式）。首张图（没有旧图可
+/// 保持）或系统「减少动态效果」开启时直接切换。
+private struct DetailBackdrop: View {
+    /// 派生后的背景路径（选中季 backdrop ?? 剧级现状）；nil = 完全没图。
+    let path: String?
+    let title: String
+    /// 视口高度：这张图是滚动内容的一部分，跟着页面上移，滚过去后露出底色。
+    let height: CGFloat
+
+    @EnvironmentObject private var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// 落定层：最后完整上屏的一张。`settledImage` 是已加载好的清晰层图；
+    /// nil 表示还没落定——此时 PosterImage 自载（渐变占位 + 淡入，同旧版）。
+    @State private var settledPath: String?
+    @State private var settledImage: NSImage?
+    /// 淡入层：新图就绪后整层淡入（清晰 + 模糊同层、与落定层同几何）。
+    @State private var incomingPath: String?
+    @State private var incomingImage: NSImage?
+    /// 背景变更的代号：每次新请求递增；晚到的旧代号图直接丢弃（快速连点季用）。
+    @State private var backdropSeq = 0
+    /// 自检：`DVPLAYER_BG_FADE=<图A>,<图B>`——详情落定后驱动背景走
+    /// A→B→快速 A/B 往返，验证交叉淡化与晚到守卫（图地址可用本地 http，
+    /// 不依赖媒体服务器）。
+    @State private var shotPath: String?
+    /// 自检序列只跑一次（视图重建不重跑）。
+    @State private var fadeShotRan = false
+
+    /// 交叉淡化时长：与 Windows `HeroFadeMs`（500ms）同量级。
+    private static let fadeDuration = 0.5
+
+    /// 实际生效的路径：自检覆盖 > 派生结果。
+    private var effectivePath: String? { shotPath ?? path }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                if let settledPath {
+                    unit(path: settledPath, sharp: settledImage,
+                         width: geo.size.width)
+                } else if let path = effectivePath {
+                    unit(path: path, sharp: nil, width: geo.size.width)
+                }
+
+                if let incomingPath, let incomingImage, settledPath != nil {
+                    unit(path: incomingPath, sharp: incomingImage,
+                         width: geo.size.width)
+                        .transition(.opacity)
+                }
+            }
+            .task(id: effectivePath) { await apply(width: geo.size.width) }
+        }
+        .frame(height: height)
+        .allowsHitTesting(false)
+        .task { await runFadeShot() }
+    }
+
+    /// 一层背景：清晰图 + 同源模糊图 + 暗渐变压字 + 底边淡出。
+    /// `sharp` 是已加载好的清晰层图；nil 时 PosterImage 自载（渐变占位兜底）。
+    @ViewBuilder
+    private func unit(path: String, sharp: NSImage?, width: CGFloat) -> some View {
+        ZStack {
+            PosterImage(path: path, title: title, maxWidth: 1600,
+                        overrideImage: sharp)
+                .frame(width: width, height: height)
+
+            // 模糊层：同源、同尺寸；模糊图已经预生成并缓存（见 BlurredArtwork.swift）。
+            BlurredPoster(path: path, title: title, width: width, height: height)
+                .frame(width: width, height: height)
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.26),
+                            .init(color: .white.opacity(0.35), location: 0.42),
+                            .init(color: .white.opacity(0.8), location: 0.55),
+                            .init(color: .white, location: 0.68),
+                        ],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                )
+        }
+        .frame(width: width, height: height, alignment: .top)
+        .overlay {
+            // 顶部压一点给返回按钮，中段压一点给白字，整体仍然透亮。
+            LinearGradient(
+                stops: [
+                    .init(color: Color.black.opacity(0.30), location: 0),
+                    .init(color: Color.black.opacity(0.12), location: 0.18),
+                    .init(color: Color.black.opacity(0.30), location: 0.48),
+                    .init(color: Color.black.opacity(0.42), location: 0.62),
+                    .init(color: Color.black.opacity(0.50), location: 1),
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+            .frame(height: height)
+        }
+        // 底边淡到页面底色：图滚到尽头时不要切出一条硬边。
+        .mask(
+            VStack(spacing: 0) {
+                Rectangle().frame(height: max(height - 120, 0))
+                LinearGradient(colors: [.white, .clear],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 120)
+            }
+        )
+        .frame(width: width, height: height, alignment: .top)
+        .clipped()
+    }
+
+    /// 背景变更请求：派生结果与已落定的图相同 → 取消进行中的淡入（淡化中
+    /// 点回原季的形态），保持现状、不重载；其余情况接管——重置淡入层、递增
+    /// 代号、载新图，旧图保持到新图就绪再整层交叉淡化。快速连点季时晚到的
+    /// 旧季图由代号守卫丢弃，画面只认最新一次请求。
+    private func apply(width: CGFloat) async {
+        guard let path = effectivePath, !path.isEmpty else {
+            // 完全没图：两层都清掉（同旧版单层的「没图 = 没背景层」）。
+            backdropSeq &+= 1
+            settledPath = nil
+            settledImage = nil
+            incomingPath = nil
+            incomingImage = nil
+            return
+        }
+
+        if path == settledPath {
+            // 与已落定的图同路径：在途的淡入作废（晚到的图不上屏），
+            // 现状保持——不重载、不淡化、wash 也不跳。
+            if incomingPath != nil {
+                backdropSeq &+= 1
+                incomingPath = nil
+                incomingImage = nil
+            }
+            return
+        }
+
+        // 新请求接管：淡到一半的图不上屏，等新一轮淡化（同 Windows 的
+        // CancelHeroFade）。
+        backdropSeq &+= 1
+        let seq = backdropSeq
+        incomingPath = nil
+        incomingImage = nil
+
+        guard let core = state.core else { return }
+
+        // 清晰层宽度与 PosterImage 同口径（Retina 2 倍、上限 1600）：加载后
+        // 与展示层命中同一缓存条目；模糊层按 BlurredPoster 同参数预生成，
+        // 淡入层的模糊层直接命中缓存，淡化中不会垫清晰图。
+        let loadWidth = min(1600, max(120, Int(width * 2)))
+        async let sharpTask = PosterStore.shared.image(path: path, core: core,
+                                                       width: loadWidth)
+        async let blurTask = BlurredArt.image(path: path, core: core,
+                                              displayWidth: width, radius: 36)
+        let (sharp, _) = await (sharpTask, blurTask)
+
+        // 代号守卫：快速连点季时旧季的晚到图直接丢弃。
+        guard seq == backdropSeq else { return }
+
+        // 加载失败：旧图保持、不占「当前已上屏」的位置；淡入层已重置，
+        // 下次再派生出同路径还能重试（同 Windows 的 _heroImagePath 复位）。
+        guard let sharp else { return }
+
+        if settledPath == nil || reduceMotion {
+            // 首张图（没有旧图可保持）或「减少动态效果」开启：直接切换。
+            settledPath = path
+            settledImage = sharp
+            return
+        }
+
+        // 旧图保持到此刻：新图（清晰 + 模糊同层）插入后整层淡入；wash 由
+        // DetailPage 的 ambientArt 驱动（同一派生路径），同一时间轴过渡。
+        withAnimation(.easeInOut(duration: Self.fadeDuration)) {
+            incomingPath = path
+            incomingImage = sharp
+        }
+
+        try? await Task.sleep(nanoseconds: UInt64(Self.fadeDuration * 1_000_000_000))
+        // 淡化完成且代号没被接管：新图落回落定层、淡入层收起（落定层同一帧
+        // 换成同一张图，无视觉变化）。
+        guard seq == backdropSeq else { return }
+        settledPath = path
+        settledImage = sharp
+        incomingPath = nil
+        incomingImage = nil
+    }
+
+    /// 自检：`DVPLAYER_BG_FADE=<图A>,<图B>`——详情背景落定后驱动
+    /// A→B→快速 A/B 往返（淡入中途接管），验证交叉淡化与晚到守卫。
+    /// 环境变量缺省时完全不运行。
+    private func runFadeShot() async {
+        guard let raw = ProcessInfo.processInfo.environment["DVPLAYER_BG_FADE"] else { return }
+        // 视图重建会让 .task 再跑一遍：两条序列互相插队会污染自检证据，
+        // 只允许跑一次。
+        guard !fadeShotRan else { return }
+        fadeShotRan = true
+        let parts = raw.split(separator: ",")
+        guard parts.count >= 2 else { return }
+        let urlA = String(parts[0])
+        let urlB = String(parts[1])
+
+        // 视图重建会把旧任务取消；取消后必须立刻退出，否则旧序列继续跑、
+        // 和新序列互相插队（try? 会吞掉 Task.sleep 的取消异常）。
+        func step(_ ns: UInt64) async -> Bool {
+            if Task.isCancelled { return false }
+            do { try await Task.sleep(nanoseconds: ns); return true }
+            catch { return false }
+        }
+
+        // 等详情背景落定（最多 15 秒）：自检序列从「剧级图上屏」态起算。
+        for _ in 0..<30 where settledPath == nil {
+            guard await step(500_000_000) else { return }
+        }
+        guard await step(2_000_000_000) else { return }
+        shotPath = urlA
+        guard await step(3_000_000_000) else { return }
+        shotPath = urlB
+        guard await step(2_000_000_000) else { return }
+        // 快速往返：A 淡入中途切 B（接管，最终态必须是 B、不闪 A）。
+        shotPath = urlA
+        guard await step(300_000_000) else { return }
+        shotPath = urlB
+        NSLog("[Detail] bg fade shot done A=%@ B=%@", urlA, urlB)
     }
 }
 
