@@ -380,7 +380,7 @@ struct DetailPage: View {
         // 选中集跟「刚播的那集」走：续播挑选会跳过 ≥99.5% 的集，不跟着刚播
         // 的集，媒体信息会落回更旧的集（调查报告 §3 场景 A 的残留不一致）。
         .onReceive(NotificationCenter.default.publisher(for: .dvPlayerPlaybackClosed)) { note in
-            DetailCache.shared.drop(effectiveId)
+            dropCache()
             if let played = note.object as? String,
                episodes.contains(where: { $0.id == played }) {
                 selectedEpisodeId = played
@@ -1501,7 +1501,7 @@ struct DetailPage: View {
             do {
                 try await core.setFavorite(effectiveId, favorite: target)
                 self.detail = try? await core.detail(effectiveId)
-                DetailCache.shared.drop(effectiveId)
+                dropCache()
                 await state.refreshFavorites()
                 state.showToast(target ? "已加入收藏" : "已取消收藏")
             } catch {
@@ -1519,7 +1519,7 @@ struct DetailPage: View {
             do {
                 try await core.setWatched(effectiveId, watched: target)
                 self.detail = try? await core.detail(effectiveId)
-                DetailCache.shared.drop(effectiveId)
+                dropCache()
                 await state.refreshRecords()
                 // 标记已看后源卡口径要跟上（与 Android 两端 onSuccess
                 // 重取同口径）：core 的 itemSources 按 is_watched 兜底成看完，
@@ -1636,6 +1636,8 @@ struct DetailPage: View {
         }
 
         // 同一部片两分钟内回来，直接用上次的结果，不再等 /item/list。
+        // 键按入口 id 查：上溯后入口季 id 下也有一份快照（见 cacheKeys），
+        // 「继续观看」重进在这里直接命中剧终态，不再走网络 + 上溯。
         if let cached = DetailCache.shared.get(requestedId) {
             // 缓存里可能是「季」（上溯失败时写下的）：同样要上溯到整部剧。
             if let resolved = await resolveSeries(core, from: cached.detail, requestedId: requestedId) {
@@ -1680,10 +1682,10 @@ struct DetailPage: View {
             }
         }
 
+        let loaded: MediaDetail
         do {
-            let loaded = try await core.detail(requestedId)
+            loaded = try await core.detail(requestedId)
             guard version == loadVersion else { return }
-            detail = loaded
         } catch {
             guard version == loadVersion else { return }
             NSLog("[DvPlayer] detail \(requestedId) failed: \(error.localizedDescription)")
@@ -1694,13 +1696,19 @@ struct DetailPage: View {
         // 「继续观看」的记录只带季 id（飞牛只给 parent_guid），进到的是季详情：
         // 没有季切换条、不跨季合并，和从搜索点进剧集详情对不上。这里上溯到
         // 整部剧，并把这一季作为默认选中项，行为就和搜索进来一致了。
-        if let resolved = await resolveSeries(core, from: detail, requestedId: requestedId) {
+        // 详情先留在局部变量里、上溯定案后才赋 @State：季中间态一旦先上屏，
+        // 上溯完成又被剧详情覆盖，底图和整页氛围主色会先后闪换一次。
+        // Android DetailScreen（局部变量、onSuccess 一次性赋）与 Windows
+        // SeriesPage（先 TryResolveSeriesAsync、后 RenderHeader）都是这个顺序。
+        if let resolved = await resolveSeries(core, from: loaded, requestedId: requestedId) {
             guard version == loadVersion else { return }
             resolvedId = resolved.seriesId
             pendingSeasonId = resolved.seasonId
             await load()
             return
         }
+        guard version == loadVersion else { return }
+        detail = loaded
 
         // 演职人员对整部剧取，和 Windows 一致。
         let loadedPeople = (try? await core.people(requestedId)) ?? []
@@ -1768,18 +1776,46 @@ struct DetailPage: View {
             return nil
         }
 
-        // 单集的父级是季，要再上一层才是剧。
-        guard let parentDetail = try? await core.detail(parent) else { return nil }
-        let parentKind = parentDetail.kind.lowercased()
-        if parentKind == "season" {
-            guard let seriesId = parentDetail.parentId, !seriesId.isEmpty else { return nil }
-            NSLog("[Detail] up \(kind) \(parent) -> series \(seriesId)")
-            return (seriesId, kind == "episode" ? parent : nil)
+        // 单集的父级是季，要再上一层才是剧；父级查不到这趟不上溯。
+        let parentDetail = try? await core.detail(parent)
+        guard let target = Self.seriesResolution(kind: kind, detailId: detail.id,
+                                                 parentId: parent, requestedId: requestedId,
+                                                 parentKind: parentDetail?.kind,
+                                                 parentParentId: parentDetail?.parentId) else {
+            return nil
         }
-        if ["series", "tv", "folder"].contains(parentKind) {
+        let parentKind = (parentDetail?.kind ?? "").lowercased()
+        if parentKind == "season" {
+            NSLog("[Detail] up \(kind) \(parent) -> series \(target.seriesId)")
+        } else {
             NSLog("[Detail] up \(kind) -> \(parentKind) \(parent)")
-            // 季详情：上溯后选中原来那一季；单集直接挂剧时没有季。
-            return (parent, kind == "season" ? detail.id : nil)
+        }
+        return target
+    }
+
+    /// 上溯目标的纯判定（resolveSeries 的异步部分只负责查父级，判定在这里，可单测）。
+    /// 返回 `nil` 表示不用上溯：条目不是季 / 单集、没有父级、父级查不到，
+    /// 或父级不在剧集层级里。两种上溯：
+    /// - 父级是季（单集记录的常见形态）：再上一层到剧，seasonId = 那一季；
+    /// - 父级是 series / tv / folder（季记录的常见形态）：父级就是剧，
+    ///   seasonId = 条目自己的季 id（上溯后默认选中原来那一季）。
+    static func seriesResolution(kind: String,
+                                 detailId: String,
+                                 parentId: String?,
+                                 requestedId: String,
+                                 parentKind: String?,
+                                 parentParentId: String?) -> (seriesId: String, seasonId: String?)? {
+        let lowerKind = kind.lowercased()
+        guard lowerKind == "season" || lowerKind == "episode" else { return nil }
+        guard let parent = parentId, !parent.isEmpty, parent != requestedId else { return nil }
+        guard let parentKind else { return nil }
+        let lowerParentKind = parentKind.lowercased()
+        if lowerParentKind == "season" {
+            guard let seriesId = parentParentId, !seriesId.isEmpty else { return nil }
+            return (seriesId, lowerKind == "episode" ? parent : nil)
+        }
+        if ["series", "tv", "folder"].contains(lowerParentKind) {
+            return (parent, lowerKind == "season" ? detailId : nil)
         }
         return nil
     }
@@ -1911,10 +1947,32 @@ struct DetailPage: View {
     private func saveCache() {
         // 旧请求晚到、或详情已经换成另一部片：别用当前 id 把旧片写进缓存。
         guard let detail, detail.id == effectiveId else { return }
-        DetailCache.shared.put(effectiveId, .init(detail: detail, people: people,
+        let snapshot = DetailCache.Snapshot(detail: detail, people: people,
                                             seasons: seasons, seasonId: seasonId,
                                             episodes: episodes, total: episodeTotal,
-                                            at: Date()))
+                                            at: Date())
+        // 入口 id 也要一份：「继续观看」进来时入口是季 id，上溯后 effectiveId
+        // 是剧 id，只按剧 id 写的话重进永远不命中，又走一遍网络 + 上溯。
+        // 两份同一快照、同一时间戳，TTL 与淘汰口径一致。
+        for key in Self.cacheKeys(itemId: itemId, resolvedId: resolvedId) {
+            DetailCache.shared.put(key, snapshot)
+        }
+    }
+
+    /// 一部片详情占的缓存键：正常就是上溯后的 id（没上溯 = 入口 id）；
+    /// 从季 / 单集上溯到剧时，入口 id 下也放同一份快照，重进直接命中。
+    /// 失效（收藏 / 标记看过 / 播放关窗）要按同一组键一起 drop，
+    /// 别留下入口 id 下的过期快照。
+    static func cacheKeys(itemId: String, resolvedId: String?) -> [String] {
+        guard let resolvedId, resolvedId != itemId else { return [itemId] }
+        return [resolvedId, itemId]
+    }
+
+    /// drop 本片详情涉及的全部缓存键（见 cacheKeys）。
+    private func dropCache() {
+        for key in Self.cacheKeys(itemId: itemId, resolvedId: resolvedId) {
+            DetailCache.shared.drop(key)
+        }
     }
 
     /// 「资源」列表：核心按详情标题跨源找回同一部片，去重规则和搜索一样。
