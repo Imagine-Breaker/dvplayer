@@ -208,6 +208,9 @@ struct LibrariesPage: View {
     @State private var heroPoolToken = 0
     /// 用户手动点过箭头 / 圆点。之后补齐只能原地合并，不能重排池子。
     @State private var heroStepped = false
+    /// hero 池已在加载、图还没落地：首页先垫一块和横幅同高的占位底色，
+    /// 图到了再换真横幅——首屏先铺库行，不被 hero 图拖住，也不会被横幅顶一下。
+    @State private var heroPending = false
     @State private var loading = true
     @State private var browseTarget: BrowseTarget?
     /// 目录逐层进入的父链：返回时弹上一层，而不是直接回首页。
@@ -393,6 +396,12 @@ struct LibrariesPage: View {
                         ParallaxStage(scroll: heroScroll, span: bannerHeight) {
                             heroBanner(hero, height: bannerHeight, art: heroArt)
                         }
+                    } else if heroPending {
+                        // hero 图在途：先垫一块和横幅同高的占位底色（渐隐到页面底色），
+                        // 图到了换真横幅。高度一致，库行不会被横幅顶一下。
+                        LinearGradient(colors: [Theme.surface, Theme.bg],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(height: bannerHeight)
                     }
 
                     // 内容块：不透明页面底色，向上滚时盖住横幅，不是把横幅一起推走。
@@ -1312,6 +1321,20 @@ struct LibrariesPage: View {
 
     // MARK: - 加载
 
+    /// 把落盘快照里的 sections 按当前解析结果（顺序 / 别名 / 可见性）对上号。
+    /// 没缓存、已消费过、或对不上库，都返回空数组（走正常网络加载）。
+    private func cachedHomeSections(matching resolved: [ResolvedHomeLibrary]) -> [LibrarySection] {
+        guard !state.homeCacheConsumed, let snapshot = state.homeSnapshot,
+              !snapshot.sections.isEmpty else { return [] }
+        let byId = Dictionary(snapshot.sections.map { ($0.libraryId, $0) },
+                              uniquingKeysWith: { first, _ in first })
+        return resolved.compactMap { item in
+            guard let cached = byId[item.id], !cached.items.isEmpty else { return nil }
+            return LibrarySection(library: item.library, title: item.title,
+                                  items: cached.items, total: cached.total)
+        }
+    }
+
     private func load() async {
         let all = isAll
         let scope = state.scope
@@ -1334,6 +1357,7 @@ struct LibrariesPage: View {
             heroLoadToken += 1
             heroPoolToken += 1
             heroStepped = false
+            heroPending = false
             // 上一条源的 Hero 补齐任务不能再往这一条上写。
             heroUpgradeTask?.cancel()
             heroUpgradeTask = nil
@@ -1373,6 +1397,22 @@ struct LibrariesPage: View {
         // 不传排序时各家服务器默认值不一样（飞牛入库倒序、Emby 按名称）。
         let addedQuery = ListQuery(sort: "added", descending: true)
 
+        // 首屏不等网络：sections 还空着（刚进首页）就先把上次落盘的缓存
+        // 铺出来——库行、「继续观看」和 hero 文字立刻可见；下面的网络取数
+        // 回来会整批替换。一次启动只铺一次，重连 / 切源走正常加载。
+        let restored = sections.isEmpty ? cachedHomeSections(matching: resolved) : []
+        if !restored.isEmpty {
+            sections = restored
+            state.homeCacheConsumed = true
+            // hero 文字也先铺：图异步补（占位底色 heroPending 顶着同高），
+            // 不挡下面的库数据取数。网络回来换池时旧池会被令牌作废。
+            let restoredPool = buildHeroPool(from: restored)
+            if !restoredPool.isEmpty {
+                heroPending = true
+                Task { await applyHeroPool(restoredPool) }
+            }
+        }
+
         // 各库并发取：飞牛单个库 0.8 秒，以前 for 循环串行，4 个库要等 3 秒多。
         // 核心的列表闸门限 2 路，不会把 NAS 打满。
         let pages = await withTaskGroup(of: (Int, Paged<MediaItem>?).self) { group in
@@ -1390,21 +1430,33 @@ struct LibrariesPage: View {
         // 等待期间换了范围：这一页是旧的，不能再铺上来。
         guard !Task.isCancelled, loadedScopeKey == scopeKey else { return }
 
+        // 单库取数失败（page == nil）就保留首屏缓存里的条目，别把行铺空；
+        // 取数成功哪怕真的一条没有，也如实用服务器的结果。
+        let restoredById = Dictionary(restored.map { ($0.library.id, $0) },
+                                      uniquingKeysWith: { first, _ in first })
         let built = zip(resolved, pages).map { item, page in
             LibrarySection(library: item.library,
                            title: item.title,
-                           items: page?.items ?? [],
-                           total: page?.total ?? 0)
+                           items: page?.items ?? restoredById[item.library.id]?.items ?? [],
+                           total: page?.total ?? restoredById[item.library.id]?.total ?? 0)
         }
 
-        // 换池也先取好当前帧的图再一起换：否则新标题先出现，
-        // 上一池的海报 / 背景还挂在横幅上，又是一次「文字先到、图后到」。
-        // 库行等横幅一起落地：首次加载 / 换源时不会先画出库行、再被横幅顶一下。
-        await applyHeroPool(buildHeroPool(from: built))
-        guard !Task.isCancelled, loadedScopeKey == scopeKey else { return }
+        // 首屏不等 hero 图：库行立刻铺出来（以前要等当前帧 hero 图落地，
+        // 首屏被图片拖住约 0.6s）。hero 图在途时先垫一块和横幅同高的占位底色
+        // （heroPending），图到了再换真横幅——库行不会被横幅顶一下。
+        let heroPool = buildHeroPool(from: built)
         sections = built
         loadedHomeLibraryRevision = state.homeLibraryRevision
+        if !heroPool.isEmpty {
+            heroPending = true
+        }
+        await applyHeroPool(heroPool)
+        heroPending = false
+        guard !Task.isCancelled, loadedScopeKey == scopeKey else { return }
         startHeroUpgrade(built, scopeKey: scopeKey)
+
+        // 这一轮首屏落盘：下次启动先铺它（后台刷新回来再替换）。
+        state.noteHomeSectionsLoaded(built)
 
         // 截图巡检：直接打开某个条目 / 某个库。
         if let detail = state.debugDetail {

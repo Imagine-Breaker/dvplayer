@@ -219,6 +219,12 @@ final class AppState: ObservableObject {
     @Published private(set) var librariesLoaded = false
     @Published var records: [PlayRecord] = []
     @Published var favorites: [MediaItem] = []
+    /// 启动时读出来的首页落盘快照（nil = 没有缓存 / 第一次启动）：
+    /// 首页先拿它把上次的样子铺出来，连接和刷新回来再替换成新鲜数据。
+    var homeSnapshot: HomeSnapshot?
+    /// 本次启动是否已经把缓存铺到首页：只铺一次。重连 / 切源后走正常
+    /// 加载，不再拿缓存糊弄（陈旧数据配新连接容易误导）。
+    var homeCacheConsumed = false
     @Published var connecting = false
     @Published var coreError: String?
     @Published var toast: String?
@@ -313,6 +319,16 @@ final class AppState: ObservableObject {
         // 每日推荐：当天已有缓存就只补匹配，不再请求 TMDB / 豆瓣。
         // 先把抓取发出去（不必等连接），连上源后再调一次补匹配。
         DailyStore.shared.refreshIfNeeded(core: nil, settings: settings)
+
+        // 首页落盘缓存：先把上次的首页数据读进来（库 / 记录 / 收藏），
+        // 各库第一页由首页 load() 从快照里取。连接和刷新在后台照跑，
+        // 回来替换成新鲜数据并写回快照（见 HomeDiskCache）。
+        if let snapshot = HomeDiskCache.load(from: HomeDiskCache.defaultFileURL()) {
+            homeSnapshot = snapshot
+            libraries = snapshot.libraries
+            records = snapshot.records
+            favorites = snapshot.favorites
+        }
 
         guard hasSources else {
             page = .sources
@@ -532,84 +548,81 @@ final class AppState: ObservableObject {
         core = hub
         coreError = nil
 
-        // 文件协议源（SMB / NFS / WebDAV）先让系统挂载，再当本地目录接核心。
-        // 挂载和登录都是网络等待：每源一个任务并行做，3 个服务器不用等 3 份时间。
-        var prepared: [(config: SourceConfig, effective: SourceConfig?, error: String?)] = []
-        await withTaskGroup(of: (SourceConfig, SourceConfig?, String?).self) { group in
-            for config in configs {
-                group.addTask {
-                    do {
-                        return (config, try await MountSources.prepare(config), nil)
-                    } catch {
-                        return (config, nil, error.localizedDescription)
-                    }
-                }
-            }
-            for await item in group {
-                prepared.append((config: item.0, effective: item.1, error: item.2))
-                // 挂载失败也算这个源出结果了，立刻标出来。
-                if let error = item.2 {
-                    applyConnection(SourceConnection(id: item.0.id, name: item.0.name,
-                                                     kind: item.0.kind, ok: false,
-                                                     error: error))
-                }
-            }
-        }
-
-        // 并行返回的顺序不定，按用户配置的顺序排回来。
-        // 重复 id 时取先出现的那一条（uniqueKeysWithValues 会直接 trap）。
-        let order = Dictionary(
-            configs.enumerated().map { ($1.id, $0) },
-            uniquingKeysWith: { first, _ in first })
-        prepared.sort { (order[$0.config.id] ?? 0) < (order[$1.config.id] ?? 0) }
-
-        // 挂载期间又点了一次重连：这一轮的结果已经过期，别再往下写。
-        guard generation == connectGeneration else { return }
-
-        var connects: [String: SourceConnection] = [:]
-        var batchError: String?
-        let toConnect = prepared.compactMap { $0.effective }
+        // 逐源管线：每个源自己走完「挂载 → 登录」，每源一个任务。
+        // 以前是「全部挂载完 → 一批 addManyStream」：最慢的源冷挂载要等
+        // 20 秒超时，把不用挂载的快源也拖住一起等登录。现在快源（不用挂载 /
+        // 已挂载）自己的挂载一回来就立刻开始登录；登录回调仍逐条进来，
+        // 核心的 add_many_stream 只在推结果时短暂持写锁，多源并发连接
+        // 不会挡住已连上源的首页查询。
         // 本轮开始时每个源的主线路：写回前要确认用户没在这一轮里换过线路。
         let attemptedBase = Dictionary(
-            toConnect.map { ($0.id, $0.base) },
+            configs.map { ($0.id, $0.base) },
             uniquingKeysWith: { first, _ in first })
-        if !toConnect.isEmpty {
-            do {
-                // 每连完一个源就回调一次，卡片和侧栏立即更新。
-                let streamed = try await hub.addManyStream(toConnect) { [weak self] connection in
-                    Task { @MainActor in
-                        guard let self, generation == self.connectGeneration else { return }
-                        self.applyConnection(connection)
-                        // 多线路源谁先连上就先写回，不用等最慢的那个源。
-                        self.adoptActiveLines([connection], attemptedBase: attemptedBase)
-                        // Emby / Jellyfin 登录后会把占位名换成服务器自己的名字。
-                        self.adoptNames([connection])
+
+        var connects: [String: SourceConnection] = [:]
+        var failures: [String: String] = [:]
+        await withTaskGroup(of: (String, SourceConnection?, String?).self) { group in
+            for config in configs {
+                group.addTask {
+                    // 1) 挂载：文件协议源（SMB / NFS / WebDAV）先让系统挂载，
+                    // 再当本地目录接核心；其它源原样返回。
+                    let effective: SourceConfig
+                    do {
+                        effective = try await MountSources.prepare(config)
+                    } catch {
+                        return (config.id, nil, error.localizedDescription)
+                    }
+                    guard !Task.isCancelled else { return (config.id, nil, nil) }
+                    // 2) 单独登录这一个源。每连完就回调一次，卡片和侧栏立即更新。
+                    do {
+                        let streamed = try await hub.addManyStream([effective]) { [weak self] connection in
+                            Task { @MainActor in
+                                guard let self, generation == self.connectGeneration else { return }
+                                self.applyConnection(connection)
+                                // 多线路源谁先连上就先写回，不用等最慢的那个源。
+                                self.adoptActiveLines([connection], attemptedBase: attemptedBase)
+                                // Emby / Jellyfin 登录后会把占位名换成服务器自己的名字。
+                                self.adoptNames([connection])
+                            }
+                        }
+                        let connect = streamed.first(where: { $0.id == config.id }) ?? streamed.first
+                        return (config.id, connect, nil)
+                    } catch {
+                        return (config.id, nil, error.localizedDescription)
                     }
                 }
-                for connect in streamed {
-                    connects[connect.id] = connect
+            }
+            for await (id, connect, error) in group {
+                if let connect {
+                    connects[id] = connect
                 }
-            } catch {
-                batchError = error.localizedDescription
+                if let error {
+                    failures[id] = error
+                    // 挂载 / 连接异常也算这个源出结果了，立刻标出来。
+                    // （登录失败的正常结果走 addManyStream 回调，不在这里。）
+                    if let config = configs.first(where: { $0.id == id }) {
+                        applyConnection(SourceConnection(id: config.id, name: config.name,
+                                                         kind: config.kind, ok: false,
+                                                         error: error))
+                    }
+                }
             }
         }
 
+        // 挂载 / 连接期间又点了一次重连：这一轮的结果已经过期，别再往下写。
         guard generation == connectGeneration else { return }
 
-        let result: [SourceConnection] = prepared.map { item in
-            if let error = item.error {
-                return SourceConnection(id: item.config.id, name: item.config.name,
-                                        kind: item.config.kind, ok: false, error: error)
+        // configs 本身就是用户配置的顺序，直接按它组装结果。
+        let result: [SourceConnection] = configs.map { config in
+            if let error = failures[config.id] {
+                return SourceConnection(id: config.id, name: config.name,
+                                        kind: config.kind, ok: false, error: error)
             }
-            if let error = batchError {
-                return SourceConnection(id: item.config.id, name: item.config.name,
-                                        kind: item.config.kind, ok: false, error: error)
-            }
-            if let connect = connects[item.config.id] {
+            if let connect = connects[config.id] {
                 return connect
             }
-            return SourceConnection(id: item.config.id, name: item.config.name,
-                                    kind: item.config.kind, ok: false,
+            return SourceConnection(id: config.id, name: config.name,
+                                    kind: config.kind, ok: false,
                                     error: "核心未返回该源的连接结果")
         }
 
@@ -802,11 +815,22 @@ final class AppState: ObservableObject {
     }
 
     /// 库里列表 + 观看记录 + 收藏（收藏页要用）。
+    ///
+    /// 三段并发取：彼此没有依赖，核心的查询队列又是 concurrent，能真并行。
+    /// 以前串行（库 → 记录 → 收藏），首屏要等三段加起来；records 首调能到
+    /// 1–2 秒，串起来首屏就更慢。并发后首屏只等最慢的一段。
     func refresh() async {
         guard let core else { return }
 
+        async let librariesCall = core.libraries()
+        async let recordsCall = core.records()
+        async let favoritesCall = core.favorites()
+
+        var freshLibraries: [MediaLibrary]?
         do {
-            libraries = try await core.libraries()
+            let fresh = try await librariesCall
+            freshLibraries = fresh
+            libraries = fresh
             // 上一次读库失败留下的错误不能带到这次成功的刷新里：
             // 首页会直接展示 coreError（见 LibrariesPage.emptyHint）。
             coreError = nil
@@ -816,16 +840,51 @@ final class AppState: ObservableObject {
         // 成功 / 失败都算读过一轮：之后首页可以断定「真的没有库」或展示错误。
         librariesLoaded = true
 
-        do {
-            records = try await core.records()
-        } catch {
-            records = []
-        }
+        let freshRecords = try? await recordsCall
+        records = freshRecords ?? []
+        let freshFavorites = try? await favoritesCall
+        favorites = freshFavorites?.items ?? []
 
-        do {
-            favorites = try await core.favorites().items
-        } catch {
-            favorites = []
+        // 落盘：这次真读回来的部分并进快照；失败的段保留缓存旧值，
+        // 下次启动还能先铺出来（见 HomeDiskCache.merging）。
+        mergeHomeSnapshot(libraries: freshLibraries, records: freshRecords,
+                          favorites: freshFavorites?.items)
+    }
+
+    // MARK: - 首页落盘缓存
+
+    /// 把一轮 refresh() 的结果并进快照并落盘。全失败就什么都不写
+    /// （别拿空数据把缓存洗掉）。
+    private func mergeHomeSnapshot(libraries: [MediaLibrary]?,
+                                   records: [PlayRecord]?,
+                                   favorites: [MediaItem]?) {
+        guard libraries != nil || records != nil || favorites != nil else { return }
+        let snapshot = HomeDiskCache.merging(homeSnapshot ?? HomeSnapshot(),
+                                             libraries: libraries,
+                                             records: records,
+                                             favorites: favorites,
+                                             sections: nil)
+        homeSnapshot = snapshot
+        saveHomeSnapshot(snapshot)
+    }
+
+    /// 首页各库第一页铺好后调用：sections 并进快照落盘（后台写，不卡界面）。
+    /// 按 libraryId 合并：单源范围只铺了这一个源的行，其它源的缓存保留。
+    func noteHomeSectionsLoaded(_ sections: [LibrarySection]) {
+        guard !sections.isEmpty else { return }
+        var snapshot = homeSnapshot ?? HomeSnapshot()
+        snapshot.sections = HomeDiskCache.mergedSections(snapshot.sections,
+                                                         incoming: sections,
+                                                         liveIds: Set(libraries.map(\.id)))
+        snapshot.savedAt = Date()
+        homeSnapshot = snapshot
+        saveHomeSnapshot(snapshot)
+    }
+
+    private func saveHomeSnapshot(_ snapshot: HomeSnapshot) {
+        let url = HomeDiskCache.defaultFileURL()
+        Task.detached(priority: .utility) {
+            HomeDiskCache.save(snapshot, to: url)
         }
     }
 

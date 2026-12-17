@@ -42,8 +42,12 @@ public final class Core: @unchecked Sendable {
                                       attributes: .concurrent)
     /// 建连单独一条队列：慢源可能几十秒才超时，不能占着 `queue`，
     /// 否则已经连上的源连首页都读不了（库 / 条目查询全排在它后面）。
+    /// 并发队列：逐源管线里每个源各发一次 `addManyStream`（单源数组），
+    /// 几路建连要真并行，不能在这条队列上排队——核心的 hub 是读写锁，
+    /// 每连完一个源只短暂持写锁推一条结果，并发安全。
     private let connectQueue =
-        DispatchQueue(label: "com.dvplayer.core.connect", qos: .userInitiated)
+        DispatchQueue(label: "com.dvplayer.core.connect", qos: .userInitiated,
+                      attributes: .concurrent)
     /// DV 探测不碰 hub 句柄，单独一条队列，没连上服务器（只有本地文件）时也能跑。
     private static let probeQueue =
         DispatchQueue(label: "com.dvplayer.dovi-probe", qos: .userInitiated)

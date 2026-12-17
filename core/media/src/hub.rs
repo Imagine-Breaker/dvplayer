@@ -878,28 +878,29 @@ impl MediaHub {
         entry.source.remove_play_record(raw)
     }
 
-    /// 合并所有源的收藏列表。
+    /// 合并所有源的收藏列表，按源顺序排列。
+    /// 逐源收集是并发的（带 [`COLLECT_CONCURRENCY`] 闸门），与 [`Self::records`] 同口径：
+    /// 输出按源顺序、条目 id 加源前缀；单源失败只跳过它，全部失败才报错；
+    /// 瞬时错误退避后自动重试一次。以前逐源串行，多收藏源时首屏收藏要等所有源问完。
     pub fn favorites(&self, page: i32, page_size: i32) -> Result<Paged<MediaItem>> {
+        // 每源并发取一页收藏：fetch 包成 (total, items) 一并交回，map 里做源前缀。
+        // collect 的错误口径与串行版一致：只有全部源失败才返回 Err。
+        let collected = self.collect(
+            |entry| {
+                let paged = entry.source.favorites(page, page_size)?;
+                Ok(vec![(paged.total, paged.items)])
+            },
+            |entry, (total, mut items)| {
+                qualify_items(&entry.id, &mut items);
+                (total, items)
+            },
+        )?;
+
         let mut items = Vec::new();
         let mut total = 0i64;
-        let mut last_error = None;
-
-        for entry in &self.entries {
-            match entry.source.favorites(page, page_size) {
-                Ok(paged) => {
-                    total += paged.total;
-                    let mut list = paged.items;
-                    qualify_items(&entry.id, &mut list);
-                    items.extend(list);
-                }
-                Err(err) => last_error = Some(err),
-            }
-        }
-
-        if items.is_empty() {
-            if let Some(err) = last_error {
-                return Err(err);
-            }
+        for (source_total, list) in collected {
+            total += source_total;
+            items.extend(list);
         }
 
         Ok(Paged {
@@ -1588,6 +1589,169 @@ mod tests {
         .unwrap();
         let err = hub.shuffle_pick("s:lib").unwrap_err();
         assert!(err.to_string().contains("能直接播放"), "{err}");
+    }
+
+    /// 收藏并发测试的假源：`favorites` 里先记一次「同时在 favorites 里的源数」
+    /// 峰值（`inflight` / `peak`），停留一会儿再出来。串行实现峰值永远是 1；
+    /// 并发实现两个源在停留窗口内重叠，峰值 >= 2。`fail` 的源直接报错。
+    struct FavStub {
+        tag: &'static str,
+        items: Vec<MediaItem>,
+        total: i64,
+        fail: bool,
+        inflight: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        peak: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl MediaSource for FavStub {
+        fn kind(&self) -> &'static str {
+            "local"
+        }
+        fn name(&self) -> &str {
+            self.tag
+        }
+        fn login(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn libraries(&self) -> Result<Vec<MediaLibrary>> {
+            Ok(Vec::new())
+        }
+        fn items(
+            &self,
+            _library_id: &str,
+            page: i32,
+            page_size: i32,
+            _query: &ListQuery,
+        ) -> Result<Paged<MediaItem>> {
+            Ok(Paged::empty(page, page_size))
+        }
+        fn children(
+            &self,
+            _parent_id: &str,
+            page: i32,
+            page_size: i32,
+            _query: &ListQuery,
+        ) -> Result<Paged<MediaItem>> {
+            Ok(Paged::empty(page, page_size))
+        }
+        fn search(&self, _query: &str) -> Result<Vec<MediaItem>> {
+            Ok(Vec::new())
+        }
+        fn detail(&self, _item_id: &str) -> Result<MediaDetail> {
+            Err(MediaError::Other("stub".into()))
+        }
+        fn records(&self) -> Result<Vec<PlayRecord>> {
+            Ok(Vec::new())
+        }
+        fn report_progress(&self, _item_id: &str, _position: i64, _duration: i64) -> Result<()> {
+            Ok(())
+        }
+        fn play_source(&self, _item_id: &str) -> Result<PlaySource> {
+            Err(MediaError::Other("stub".into()))
+        }
+        fn image_source(&self, _path: &str) -> Result<ImageSource> {
+            Err(MediaError::Other("stub".into()))
+        }
+
+        fn favorites(&self, page: i32, page_size: i32) -> Result<Paged<MediaItem>> {
+            if self.fail {
+                return Err(MediaError::Other(format!("{}: 收藏拉取失败", self.tag)));
+            }
+            // 记并发峰值；停留 100ms 给另一个源留出重叠窗口。
+            let now = self.inflight.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            self.peak.fetch_max(now, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            self.inflight.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Paged { items: self.items.clone(), total: self.total, page, page_size })
+        }
+    }
+
+    #[test]
+    fn favorites_queries_sources_concurrently_in_order() {
+        let inflight = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let peak = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut hub = MediaHub::new();
+        hub.add_source(
+            "s1",
+            Box::new(FavStub {
+                tag: "s1",
+                items: vec![hit("s1", "f1", "收藏一", MediaKind::Movie, None, 0.0)],
+                total: 1,
+                fail: false,
+                inflight: inflight.clone(),
+                peak: peak.clone(),
+            }),
+        )
+        .unwrap();
+        hub.add_source(
+            "s2",
+            Box::new(FavStub {
+                tag: "s2",
+                items: vec![
+                    hit("s2", "f2", "收藏二", MediaKind::Movie, None, 0.0),
+                    hit("s2", "f3", "收藏三", MediaKind::Movie, None, 0.0),
+                ],
+                total: 2,
+                fail: false,
+                inflight,
+                peak: peak.clone(),
+            }),
+        )
+        .unwrap();
+
+        let paged = hub.favorites(1, 50).expect("两个源都成功，收藏应能拿到");
+        assert_eq!(paged.total, 3);
+        // 输出按源顺序排列，条目 id 带源前缀（与 records() 同口径）。
+        let ids: Vec<&str> = paged.items.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["s1:f1", "s2:f2", "s2:f3"]);
+        // 并发钉死：串行实现（旧行为）下两个源一前一后，峰值永远是 1。
+        assert!(peak.load(std::sync::atomic::Ordering::SeqCst) >= 2,
+                "favorites 应逐源并发查询（峰值 >= 2）");
+    }
+
+    #[test]
+    fn favorites_errors_only_when_all_sources_fail() {
+        let new_counters = || {
+            (std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+             std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)))
+        };
+
+        let (inflight1, peak1) = new_counters();
+        let mut all_fail = MediaHub::new();
+        all_fail.add_source(
+            "s1",
+            Box::new(FavStub { tag: "s1", items: vec![], total: 0, fail: true,
+                               inflight: inflight1.clone(), peak: peak1.clone() }),
+        ).unwrap();
+        all_fail.add_source(
+            "s2",
+            Box::new(FavStub { tag: "s2", items: vec![], total: 0, fail: true,
+                               inflight: inflight1, peak: peak1 }),
+        ).unwrap();
+        assert!(all_fail.favorites(1, 50).is_err(), "全部源失败才报错");
+
+        // 一个成功一个失败：跳过失败的，返回成功那份。
+        let (inflight2, peak2) = new_counters();
+        let mut mixed = MediaHub::new();
+        mixed.add_source(
+            "s1",
+            Box::new(FavStub { tag: "s1", items: vec![], total: 0, fail: true,
+                               inflight: inflight2.clone(), peak: peak2.clone() }),
+        ).unwrap();
+        mixed.add_source(
+            "s2",
+            Box::new(FavStub {
+                tag: "s2",
+                items: vec![hit("s2", "f9", "收藏", MediaKind::Movie, None, 0.0)],
+                total: 1,
+                fail: false,
+                inflight: inflight2,
+                peak: peak2,
+            }),
+        ).unwrap();
+        let paged = mixed.favorites(1, 50).expect("一个源成功就应有收藏");
+        assert_eq!(paged.items.len(), 1);
+        assert_eq!(paged.total, 1);
     }
 
     fn key(title: &str, year: Option<i32>, episodes: Option<i32>) -> GroupKey {
