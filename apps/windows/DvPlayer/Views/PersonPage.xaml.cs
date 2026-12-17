@@ -22,8 +22,20 @@ public partial class PersonPage : Page
         KeyDown += OnKeyDown;
     }
 
+    /// <summary>
+    /// 出详情转场会把本页换亲进覆盖层继续淡出；换亲会重新触发 Loaded，
+    /// 而本页数据早已就绪，置位后 OnLoaded 跳过这次多余的重载。
+    /// </summary>
+    internal bool SuppressReload { get; set; }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (SuppressReload)
+        {
+            SuppressReload = false;
+            return;
+        }
+
         if (AppServices.Instance.Core is not { } core)
         {
             StatusText.Text = "未连接媒体源。";

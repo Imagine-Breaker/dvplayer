@@ -61,8 +61,20 @@ public partial class DailyDetailPage : Page, ITopBarScrollAware
         KeyDown += OnKeyDown;
     }
 
+    /// <summary>
+    /// 出详情转场会把本页换亲进覆盖层继续淡出；换亲会重新触发 Loaded，
+    /// 而本页数据早已就绪，置位后 OnLoaded 跳过这次多余的重载。
+    /// </summary>
+    internal bool SuppressReload { get; set; }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (SuppressReload)
+        {
+            SuppressReload = false;
+            return;
+        }
+
         // 列表里已有的信息先铺上，接口回来再补全。
         Fill(DailyService.BaseInfo(_item));
         SubscribeHintText.Text = BuildHint();

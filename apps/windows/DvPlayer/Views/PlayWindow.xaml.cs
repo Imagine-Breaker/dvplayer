@@ -99,6 +99,10 @@ public partial class PlayWindow : Window
     private IntPtr _hwnd;
     private bool _started;
     private bool _closed;
+    /// <summary>淡出交还在跑：第一次关窗被拦下去播淡出，淡出期间再关直接真关。</summary>
+    private bool _closeFadeRunning;
+    /// <summary>退出旁路：应用整体退出时关播放窗不走淡出（见 ForceCloseAllForExit）。</summary>
+    private static bool _bypassCloseFade;
     /// <summary>关窗信号：详情页等它完成再刷新，否则刷新发生在起播那一刻。</summary>
     private readonly TaskCompletionSource _closedSignal =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -624,15 +628,23 @@ public partial class PlayWindow : Window
 
             // 淡入：浮层是透明窗口，硬出现会像一块悬空的控制条。
             // 要在 AttachSurface 之前置 0：那里会先把浮层 Show 出来摆位置。
-            window.Opacity = 0;
+            // 转场关闭（自检运行 / 系统动画效果关闭）时直接显示，不淡入。
+            var animate = PageTransitions.AnimationsEnabled;
+            if (animate)
+            {
+                window.Opacity = 0;
+            }
             window.AttachSurface(owner);
             window.Show();
             shown = true;
-            window.BeginAnimation(OpacityProperty, new DoubleAnimation(
-                1, TimeSpan.FromMilliseconds(180))
+            if (animate)
             {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
-            });
+                window.BeginAnimation(OpacityProperty, new DoubleAnimation(
+                    1, TimeSpan.FromMilliseconds(PageTransitions.DurationMs))
+                {
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+                });
+            }
             Trace.Write($"play open shown item={itemId} ms={clock.ElapsedMilliseconds}");
 
             // 截图巡检：`--play-opening-shot <png>` 在窗口刚出现、还没出画时从桌面抓一张，
@@ -1254,13 +1266,21 @@ public partial class PlayWindow : Window
         }
 
         _surface.Title = Title;
-        _surface.Opacity = 0;
-        _surface.Show();
-        _surface.BeginAnimation(OpacityProperty, new DoubleAnimation(
-            1, TimeSpan.FromMilliseconds(180))
+        // 视频层跟着浮层一起淡入接管；转场关闭时直接显示。
+        var animate = PageTransitions.AnimationsEnabled;
+        if (animate)
         {
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
-        });
+            _surface.Opacity = 0;
+        }
+        _surface.Show();
+        if (animate)
+        {
+            _surface.BeginAnimation(OpacityProperty, new DoubleAnimation(
+                1, TimeSpan.FromMilliseconds(PageTransitions.DurationMs))
+            {
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+            });
+        }
         _surface.Activated += OnSurfaceActivated;
         _surface.StateChanged += OnSurfaceStateChanged;
         Owner = _surface;
@@ -7364,6 +7384,19 @@ public partial class PlayWindow : Window
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        // 淡出交还：第一次关窗先拦下来，浮层和视频层一起淡出，淡完再真关
+        // （进度上报 / mpv 释放都留在第二遍走）。淡出期间再关窗直接真关，
+        // 不叠第二次淡出。转场关闭（自检运行 / 系统动画效果关闭）或应用
+        // 整体退出（ForceCloseAllForExit 置旁路）直接关——退出序列不能被
+        // 淡出拦着，窗口清理和进程退出都等着这一步。
+        if (!_closeFadeRunning && !_bypassCloseFade && PageTransitions.AnimationsEnabled)
+        {
+            _closeFadeRunning = true;
+            e.Cancel = true;
+            FadeOutBeforeClose();
+            return;
+        }
+
         _closed = true;
         // 关窗就恢复系统关屏 / 睡眠，别让状态跟着进程活到退出。
         if (_sleepBlocked)
@@ -7418,6 +7451,65 @@ public partial class PlayWindow : Window
             _surface.Close();
             _surface = null;
         }
+    }
+
+    /// <summary>
+    /// 应用整体退出（托盘「退出」）前调用：把所有播放窗直接关掉，不走
+    /// 淡出交还。退出序列里窗口关闭被淡出拦着的话，mpv 清理和进程退出
+    /// 都会被拖住；这里同步关完（进度上报 / 释放都在关窗回调里走），
+    /// 调用方再 Shutdown 就是干净的。
+    /// </summary>
+    internal static void ForceCloseAllForExit()
+    {
+        _bypassCloseFade = true;
+        try
+        {
+            foreach (var window in Application.Current.Windows.OfType<PlayWindow>().ToArray())
+            {
+                window.Close();
+            }
+        }
+        finally
+        {
+            _bypassCloseFade = false;
+        }
+    }
+
+    /// <summary>
+    /// 淡出交还：浮层与视频层同曲线同时长淡出（和打开时的淡入接管一致），
+    /// 两个窗口都淡完才真关。淡出期间播放不中断、输入不锁；被再次关窗打断
+    /// 时第二遍关窗直接走真关，本方法的完成回调见 _closed 即跳过。
+    /// 视频层是原生子窗口（airspace），淡出效果以实机为准；这里与既有
+    /// 淡入接管用同一套窗口透明度机制，行为对称。
+    /// </summary>
+    private void FadeOutBeforeClose()
+    {
+        var duration = TimeSpan.FromMilliseconds(PageTransitions.DurationMs);
+        var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+        var remaining = _surface is null ? 1 : 2;
+
+        void OnFadeFinished(object? sender, EventArgs e)
+        {
+            if (--remaining > 0 || _closed)
+            {
+                return;
+            }
+
+            Close();
+        }
+
+        var fade = new DoubleAnimation(0, duration) { EasingFunction = ease };
+        fade.Completed += OnFadeFinished;
+        BeginAnimation(OpacityProperty, fade);
+
+        if (_surface is { } surface)
+        {
+            var surfaceFade = new DoubleAnimation(0, duration) { EasingFunction = ease };
+            surfaceFade.Completed += OnFadeFinished;
+            surface.BeginAnimation(OpacityProperty, surfaceFade);
+        }
+
+        Trace.Write("play close fade-out");
     }
 
     private void OnKeyDown(object sender, KeyEventArgs e)

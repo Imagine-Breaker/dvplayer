@@ -95,6 +95,10 @@ public partial class MainWindow : FluentWindow
         ApplyTopBarGlassFrostRadius();
         ThemeService.Changed += ApplyTopBarGlassFrostRadius;
 
+        // 页面级切换动画：换页前拆旧覆盖层、给出详情记下旧页并抑制其重载
+        // （见字段区注释）。
+        ContentFrame.Navigating += OnContentNavigating;
+
         Loaded += OnLoaded;
 
         // 第二个实例双击 exe 时会广播 ActivateMessage：把主窗口从托盘叫出来。
@@ -4523,6 +4527,39 @@ public partial class MainWindow : FluentWindow
     /// </summary>
     private ITopBarScrollAware? _topBarAware;
 
+    // —— 页面级切换动画（主导航换页 / 进出详情页）——
+    // 参数与系统动画开关见 Services/PageTransitions.cs。转场在 Frame 上
+    // 拦截：Navigating 里先拆掉进行中的出详情覆盖层，再判断本次导航的
+    // 类别。只有出详情一类需要旧页继续动画：换页前记下旧详情页的引用
+    // 并抑制它的重载，换页后把它换亲进命中透传的覆盖层 Frame（正文之上、
+    // 顶栏底色之下）淡出并向右推回，新页在底下直接显出。覆盖层载体只能是
+    // Frame：WPF 强制 Page 的视觉父级为 Window 或 Frame。换亲活体视觉而不是
+    // 截位图快照：RenderTargetBitmap 要遍历整棵可视化树并重算背景模糊等
+    // 效果，同步渲染会卡住返回动作；换亲不产生额外渲染，旧页的 OnLoaded
+    // 已被抑制，数据不会再拉一遍。进详情 / 主导航换页只给进入页做淡入
+    // （推入 / 上移），动画作用在正文 Frame 上。转场进行中再次导航先同步
+    // 拆覆盖层，动画回调用世代号判失效，连点 / 快速返回按打断处理，不崩溃。
+
+    /// <summary>出详情淡出用的覆盖层容器：必须是 Frame——WPF 强制 Page 的
+    /// 视觉父级只能是 Window 或 Frame，放进 Grid 会抛 InvalidOperationException。
+    /// 代码动态建挂，平时为 null。</summary>
+    private Frame? _transitionOverlay;
+
+    /// <summary>出详情淡出要换亲的旧详情页（Navigating 记引用，换页后挪进覆盖层）。</summary>
+    private FrameworkElement? _transitionPendingOutgoing;
+
+    /// <summary>覆盖层沿用的正文旧边距（Navigating 时抓取，旧页按原位置摆）。</summary>
+    private Thickness _transitionOutgoingMargin;
+
+    /// <summary>转场世代号：每次导航 / 拆覆盖层自增，旧动画回调见异号即失效。</summary>
+    private int _transitionGeneration;
+
+    /// <summary>本次导航是否具备转场条件（有旧页且转场未关闭）。</summary>
+    private bool _transitionPendingActive;
+
+    /// <summary>本次导航的旧页是否详情页（进 / 出详情的分类依据）。</summary>
+    private bool _transitionOldIsDetail;
+
     /// <summary>导航栏展开态是否持久化（Settings.RailPinned，字段名沿用：v3.1 起
     /// 语义 = 上次开合结果，不再是「钉住 vs 悬停预览」的钉住）。快捷键 Ctrl+B。</summary>
     private static bool RailPinned
@@ -5043,6 +5080,243 @@ public partial class MainWindow : FluentWindow
             // 氛围，而不是只有详情页」）。首页 Hero 为空时由 LibrariesPage
             // 侧 Apply(null) 兜底。
         }
+
+        // 换页完成后套页面级切换动画（转场关闭 / 无旧页时内部直接返回）。
+        ApplyContentTransition();
+    }
+
+    /// <summary>
+    /// 换页提交前：先同步拆掉进行中的出详情覆盖层（上一次转场可能还没
+    /// 淡完），再判断本次导航的类别。只有出详情（旧页是详情页且本次是
+    /// 回退）需要旧页继续动画：记下旧页引用、正文旧边距，并抑制它的重载
+    /// （换亲会重新触发 Loaded，而数据早已就绪），换页后把它按原位置挪进
+    /// 覆盖层淡出。转场关闭 / 无旧页时只拆覆盖层，不准备任何转场。
+    /// </summary>
+    private void OnContentNavigating(object sender, System.Windows.Navigation.NavigatingCancelEventArgs e)
+    {
+        AbortPageTransition();
+        _transitionPendingOutgoing = null;
+        _transitionPendingActive = false;
+        _transitionOldIsDetail = false;
+
+        var old = ContentFrame.Content as FrameworkElement;
+        if (old is null || !PageTransitions.AnimationsEnabled)
+        {
+            return;
+        }
+
+        _transitionPendingActive = true;
+        _transitionOldIsDetail = IsDetailPage(old);
+        _transitionOutgoingMargin = ContentFrame.Margin;
+        if (_transitionOldIsDetail && e.NavigationMode == NavigationMode.Back)
+        {
+            _transitionPendingOutgoing = old;
+            SuppressDetailReload(old);
+        }
+    }
+
+    /// <summary>
+    /// 换页后按类别套转场：
+    /// - 出详情（Navigating 里已记下旧页引用）：旧页换亲进命中透传的覆盖层，
+    ///   淡出并向右推回（进详情方向的反向），新页在底下直接显出；
+    /// - 进详情（旧页非详情、新页是详情页）：正文从右侧（前进方向）轻推入；
+    /// - 其余换页（主导航换页等）：正文纯淡入，轻微上移。
+    /// 转场关闭 / 首次导航 / 无新页时不播动画。
+    /// </summary>
+    private void ApplyContentTransition()
+    {
+        var incoming = ContentFrame.Content as FrameworkElement;
+        var outgoing = _transitionPendingOutgoing;
+        _transitionPendingOutgoing = null;
+        if (incoming is null || !_transitionPendingActive)
+        {
+            return;
+        }
+
+        if (outgoing is not null)
+        {
+            AnimateOutgoingDetail(outgoing);
+        }
+        else if (!_transitionOldIsDetail && IsDetailPage(incoming))
+        {
+            AnimateIncoming(pushIn: true);
+        }
+        else
+        {
+            AnimateIncoming(pushIn: false);
+        }
+    }
+
+    private static bool IsDetailPage(object content) =>
+        content is SeriesPage or PersonPage or DailyDetailPage;
+
+    /// <summary>
+    /// 换亲前置抑制标志：换亲会重新触发页面的 OnLoaded，而页面数据早已
+    /// 就绪，各详情页的 OnLoaded 见到标志就跳过这次多余的重载（见各页
+    /// SuppressReload）。标志只对本次换亲的实例生效，实例随导航丢弃。
+    /// </summary>
+    private static void SuppressDetailReload(FrameworkElement page)
+    {
+        switch (page)
+        {
+            case SeriesPage series:
+                series.SuppressReload = true;
+                break;
+            case PersonPage person:
+                person.SuppressReload = true;
+                break;
+            case DailyDetailPage daily:
+                daily.SuppressReload = true;
+                break;
+        }
+    }
+
+    /// <summary>
+    /// 进入页动画，两种模式：
+    /// - pushIn（进详情）：从右侧前进方向轻推入，只位移、不淡入。详情是沉浸
+    ///   深色页，此刻旧页已被移出正文、底下没有页面承接，淡入会整片透出窗口
+    ///   亮底色，与深色详情强对比会闪一下；推入位移全程不透明、不露底色，顺滑。
+    /// - 主导航换页：纯淡入加轻微上移。那些页背景与窗口底色接近，淡入透出不明显。
+    /// 先清残留动画、摆好起点再动；结束后落回常态并撤掉临时变换，不遮住后续的
+    /// 直摆值。转场世代号变了说明已被下一次导航打断，什么都不碰。
+    /// </summary>
+    private void AnimateIncoming(bool pushIn)
+    {
+        var generation = ++_transitionGeneration;
+        var frame = ContentFrame;
+        var originalTransform = frame.RenderTransform;
+        var fade = !pushIn;
+
+        frame.BeginAnimation(UIElement.OpacityProperty, null);
+        var transform = new TranslateTransform
+        {
+            X = pushIn ? PageTransitions.SlideDip : 0,
+            Y = pushIn ? 0 : PageTransitions.RiseDip,
+        };
+        frame.RenderTransform = transform;
+        // 主导航从 0 淡入；进详情保持不透明（显式摆 1，防止上一次被打断的
+        // 转场残留 0 让整页透明、露出底色）。
+        frame.Opacity = fade ? 0 : 1;
+
+        Trace.Write(pushIn ? "transition detail-in" : "transition page-in");
+
+        var duration = TimeSpan.FromMilliseconds(PageTransitions.DurationMs);
+        var ease = PageTransitions.CreateEase();
+
+        if (fade)
+        {
+            frame.BeginAnimation(UIElement.OpacityProperty,
+                new DoubleAnimation(1, duration) { EasingFunction = ease });
+        }
+
+        // 收尾回调同时挂在水平、垂直位移上（幂等，谁先完成谁干活）：结束后落回
+        // 常态、撤掉临时变换；世代号变了说明已被打断，什么都不碰。两种模式各自
+        // 只有一个轴有实际位移，挂两个保证收尾必然触发。
+        EventHandler cleanup = (_, _) =>
+        {
+            if (generation != _transitionGeneration)
+            {
+                return;
+            }
+
+            if (fade)
+            {
+                frame.BeginAnimation(UIElement.OpacityProperty, null);
+                frame.Opacity = 1;
+            }
+
+            frame.RenderTransform = originalTransform;
+        };
+
+        var slide = new DoubleAnimation(0, duration) { EasingFunction = ease };
+        slide.Completed += cleanup;
+        transform.BeginAnimation(TranslateTransform.XProperty, slide);
+
+        var rise = new DoubleAnimation(0, duration) { EasingFunction = ease };
+        rise.Completed += cleanup;
+        transform.BeginAnimation(TranslateTransform.YProperty, rise);
+    }
+
+    /// <summary>
+    /// 出详情动画：新页已在正文底下显出，把旧详情页按原正文边距换亲进命中
+    /// 透传的覆盖层 Frame（正文之上、顶栏底色之下），淡出并向右推回，结束后拆掉
+    /// 覆盖层。覆盖层不吃输入，转场期间用户可继续操作新页；期间再次导航
+    /// 由下一次 Navigating 同步拆掉。
+    /// 换亲活体视觉而不是截位图快照：整页 RenderTargetBitmap 要遍历整棵
+    /// 可视化树并重算背景模糊等效果，同步渲染会卡住返回动作；换亲不产生
+    /// 额外渲染，旧页的 OnLoaded 已被抑制，数据不会再拉一遍。
+    /// </summary>
+    private void AnimateOutgoingDetail(FrameworkElement outgoing)
+    {
+        if (Content is not Grid root)
+        {
+            return;
+        }
+
+        var generation = ++_transitionGeneration;
+        // 覆盖层载体必须是 Frame：WPF 强制 Page 的视觉父级只能是 Window 或
+        // Frame，放进 Grid 会立刻抛 InvalidOperationException（见字段区注释）。
+        // Frame 与正文 ContentFrame 同在根 Grid 单格叠加，沿用正文旧边距即可
+        // 对齐位置；NavigationUIVisibility=Hidden 与正文同口径藏掉导航按钮。
+        var overlay = new Frame
+        {
+            IsHitTestVisible = false,
+            Margin = _transitionOutgoingMargin,
+            NavigationUIVisibility = NavigationUIVisibility.Hidden,
+            Background = null,
+        };
+        Panel.SetZIndex(overlay, 10);
+        root.Children.Add(overlay);
+        overlay.Content = outgoing;
+        _transitionOverlay = overlay;
+
+        Trace.Write("transition detail-out");
+
+        var duration = TimeSpan.FromMilliseconds(PageTransitions.DurationMs);
+        var ease = PageTransitions.CreateEase();
+        var transform = new TranslateTransform();
+        outgoing.RenderTransform = transform;
+        var opacity = new DoubleAnimation(0, duration) { EasingFunction = ease };
+        opacity.Completed += (_, _) =>
+        {
+            if (generation != _transitionGeneration)
+            {
+                return;
+            }
+
+            RemoveTransitionOverlay();
+        };
+        outgoing.BeginAnimation(UIElement.OpacityProperty, opacity);
+        transform.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(PageTransitions.SlideDip, duration) { EasingFunction = ease });
+    }
+
+    /// <summary>拆掉出详情覆盖层：快照随覆盖层一起丢弃。</summary>
+    private void RemoveTransitionOverlay()
+    {
+        if (_transitionOverlay is null)
+        {
+            return;
+        }
+
+        var overlay = _transitionOverlay;
+        _transitionOverlay = null;
+        overlay.Content = null;
+        if (Content is Grid root)
+        {
+            root.Children.Remove(overlay);
+        }
+    }
+
+    /// <summary>
+    /// 打断语义：任何新导航提交前都先走这里——进行中的出详情覆盖层同步
+    /// 拆掉，世代号自增让未完成的动画回调全部失效。连点 / 快速返回按打断
+    /// 处理，不排队不崩溃。
+    /// </summary>
+    private void AbortPageTransition()
+    {
+        _transitionGeneration++;
+        RemoveTransitionOverlay();
     }
 
     private void OnHeroBackdrop(System.Windows.Media.Imaging.BitmapSource? bitmap) =>
@@ -5562,6 +5836,9 @@ public partial class MainWindow : FluentWindow
         _tray?.Dispose();
         _tray = null;
         Trace.Write("exit from tray");
+        // 播放窗先直接关掉（不走淡出交还）：退出序列不能被关窗淡出拦着，
+        // 进度上报 / mpv 清理在这里同步走完，Shutdown 时已经没有播放窗。
+        PlayWindow.ForceCloseAllForExit();
         Application.Current.Shutdown();
     }
 
