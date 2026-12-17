@@ -40,6 +40,8 @@
       <Border x:Name="DetailGlass" Background="{DynamicResource AmbientGlassBrush}"
               Visibility="Collapsed" IsHitTestVisible="False" />
       <Border x:Name="DetailWash" Visibility="Collapsed" IsHitTestVisible="False" />
+      <!-- 背景换图时的新 wash 淡化层：与旧 wash 同位叠加，淡入完成后落回旧层。 -->
+      <Border x:Name="DetailWashNext" Visibility="Collapsed" IsHitTestVisible="False" />
 
       <!--
         图片区：高度 = 视口高（代码里按 PageScroll.ActualHeight 设，Top 对齐，
@@ -59,6 +61,16 @@
         <!-- 清晰图：顶部可见，往下渐隐露出同几何的模糊图。 -->
         <Border x:Name="DetailClear" Background="{DynamicResource SurfaceBrush}"
                 OpacityMask="{StaticResource ClearMask}" />
+        <!-- 换图交叉淡化层：新图就绪后整层淡入盖住旧图，完成后落回旧层。
+             两个子层与旧层同几何、同遮罩，淡化不错位；平时折叠不渲染。 -->
+        <Grid x:Name="DetailNext" Visibility="Collapsed" IsHitTestVisible="False">
+          <Border x:Name="DetailBlurNext">
+            <Border.Effect>
+              <BlurEffect Radius="48" KernelType="Gaussian" />
+            </Border.Effect>
+          </Border>
+          <Border x:Name="DetailClearNext" OpacityMask="{StaticResource ClearMask}" />
+        </Grid>
         <!-- 白字压暗层：顶部配合顶栏底色、中下给标题，往下淡出。 -->
         <Border x:Name="DetailInkVeil" Visibility="Collapsed"
                 Background="{DynamicResource HeroInkVeilBrush}"

@@ -2978,6 +2978,32 @@ public partial class MainWindow : FluentWindow
                     await Task.Delay(300);
                 }
 
+                // --pick-season 2,3,1[:间隔毫秒]：像真实点击那样连点季菜单
+                // （间隔模拟快速连点）。截图应是最后点中那一季的背景；过程中
+                // 晚到旧图的丢弃与最终态核对看 player.log 的 hero bg 行。
+                if (ArgumentAfter("--pick-season") is { Length: > 0 } pickSeason &&
+                    ContentFrame.Content is SeriesPage pickSeasonPage)
+                {
+                    var pickParts = pickSeason.Split(':', 2);
+                    var pickInterval = pickParts.Length == 2 &&
+                            int.TryParse(pickParts[1], out var pickMs)
+                        ? Math.Max(0, pickMs)
+                        : 150;
+                    foreach (var token in pickParts[0].Split(
+                                 ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        if (int.TryParse(token, out var pickNumber))
+                        {
+                            pickSeasonPage.PickSeasonForShot(pickNumber);
+                            await Task.Delay(pickInterval);
+                        }
+                    }
+
+                    // 等最后一张背景图下载、落定再截。
+                    await Task.Delay(3000);
+                    UiCapture.Save(this, Path.Combine(dir, "series-pick-season.png"));
+                }
+
                 // --trakt-menu：和点详情页「Trakt」按钮一样拼菜单，截下来核对匹配结果和评分状态。
                 if (Environment.GetCommandLineArgs().Contains("--trakt-menu") &&
                     ContentFrame.Content is SeriesPage traktShot &&

@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using DvPlayer.Controls;
 using DvPlayer.Player;
@@ -208,6 +209,15 @@ public partial class SeriesPage : Page, ITopBarScrollAware
     private bool _heroOnImage;
     /// <summary>当前详情图的主色，切主题时按深浅重算氛围 wash 用。</summary>
     private Color? _ambientColor;
+
+    /// <summary>背景图代号：每次背景变更请求递增；晚到的旧代号图直接丢弃（快速连点季用）。</summary>
+    private int _heroImageSeq;
+
+    /// <summary>当前已上屏或正在加载的背景路径；派生出同一路径直接跳过（加载失败重置为 null 可重试）。</summary>
+    private string? _heroImagePath;
+
+    /// <summary>背景图交叉淡化时长（毫秒），与 macOS 详情页 0.6s 氛围 wash 同量级。</summary>
+    private const int HeroFadeMs = 500;
 
     private void OnThemeChanged()
     {
@@ -628,6 +638,10 @@ public partial class SeriesPage : Page, ITopBarScrollAware
             _currentSeasonId = seasons[start].Id;
             UpdateSeasonPicker();
 
+            // 进入也跟随初始选中季：首帧仍是剧级图（RenderHeader 已铺），
+            // 初始季有自己的横版图时在这里交叉淡化过去；没有就跳过，背景不动。
+            ApplyBackgroundAsync();
+
             // Emby 支持按季 → 集号递归列出整部剧：一屏连续铺 S1E25 → S2E1。
             // 别的源不认这组参数（仍返回季列表），检测不到单集就退回旧的一季一页。
             var all = await Task.Run(() =>
@@ -818,6 +832,9 @@ public partial class SeriesPage : Page, ITopBarScrollAware
 
         _currentSeasonId = seasonId;
         _crossSeason = false;
+        // 背景跟着显式切季走：季有自己的横版图才换；没有季图时派生回剧级
+        // 现状，与已上屏的同路径，直接跳过，背景不动 wash 也不跳。
+        ApplyBackgroundAsync();
         LoadingText.Visibility = Visibility.Visible;
         await LoadEpisodesAsync(seasonId).ConfigureAwait(true);
     }
@@ -1623,56 +1640,159 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         BuildTags();
         UpdateGenreLine();
 
-        // 背景图走同一套鉴权下载；没有横版图时用海报放大模糊兜底。
-        if (!string.IsNullOrWhiteSpace(_detail?.BackdropPath))
-        {
-            _ = ApplyBackdropAsync(_detail.BackdropPath);
-        }
-        else if (!string.IsNullOrWhiteSpace(_detail?.PosterPath))
-        {
-            // 目录没有横版图：拿海报放大模糊当背景，总比一块死黑好看。
-            _ = ApplyBlurAsync(_detail.PosterPath);
-        }
+        // 背景图走同一套鉴权下载；派生口径（选中季横版图 ?? 剧级现状）
+        // 与切季、缓存重进共用，单一背景路径。
+        ApplyBackgroundAsync();
     }
 
     /// <summary>
-    /// 没有横版图：拿海报清晰铺满（裁掉的部分不影响观感）。
-    /// macOS 也是 `backdropPath ?? posterPath` 直接铺，不做整块模糊。
+    /// 详情页背景派生 + 换图：背景 = 选中季 backdropPath ?? 剧级现状
+    /// （见 <see cref="DetailBackground"/>）。派生结果与已上屏 / 在加载的同路径
+    /// 直接跳过——不重载、不淡化、不递增代号，wash 也不跳；否则递增代号加载新图。
+    /// 旧图保持到新图就绪后交叉淡化；快速连点季时晚到的旧季图由代号守卫丢弃。
     /// </summary>
-    private Task ApplyBlurAsync(string path) => ApplyHeroImageAsync(path, 1280);
+    private void ApplyBackgroundAsync()
+    {
+        var (path, width) = DetailBackground.Resolve(_detail, _seasonItems, _currentSeasonId);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
 
-    private Task ApplyBackdropAsync(string path) => ApplyHeroImageAsync(path, 1920);
+        // 同路径已上屏或正在加载：跳过。加载失败会把 _heroImagePath 重置为
+        // null，下次派生同路径还能重试；在加载时再递增代号只会把在途图丢成
+        // stale（进入详情时初始季跟随派生出同路径就是这形态），白绕一圈。
+        if (string.Equals(path, _heroImagePath, StringComparison.Ordinal))
+        {
+            return;
+        }
 
-    private async Task ApplyHeroImageAsync(string path, int decodeWidth)
+        // 新请求接管：进行中的淡化覆盖层直接丢弃，旧图（最后落定的一张）
+        // 保持到新图就绪，不让两张图在覆盖层上打架。
+        CancelHeroFade();
+        _heroImagePath = path;
+        var seq = ++_heroImageSeq;
+        Trace.Write($"hero bg seq={seq} path={path}");
+        _ = ApplyHeroImageAsync(path, width, seq);
+    }
+
+    /// <summary>丢弃进行中的交叉淡化覆盖层：淡到一半的图不上屏，等新一轮淡化。</summary>
+    private void CancelHeroFade()
+    {
+        DetailNext.BeginAnimation(UIElement.OpacityProperty, null);
+        DetailNext.Opacity = 0;
+        DetailNext.Visibility = Visibility.Collapsed;
+        DetailWashNext.BeginAnimation(UIElement.OpacityProperty, null);
+        DetailWashNext.Opacity = 0;
+        DetailWashNext.Visibility = Visibility.Collapsed;
+    }
+
+    private async Task ApplyHeroImageAsync(string path, int decodeWidth, int seq)
     {
         var bitmap = await PosterLoader.LoadAsync(path, decodeWidth).ConfigureAwait(true);
         if (bitmap is null)
         {
+            // 加载失败：不占「当前已上屏」的位置，后面的刷新还能重试；
+            // 代号已变说明更新的请求接管了，别动它的状态。
+            if (_heroImageSeq == seq && string.Equals(_heroImagePath, path, StringComparison.Ordinal))
+            {
+                _heroImagePath = null;
+            }
+            return;
+        }
+
+        // 代号守卫：快速连点季时旧季的晚到图直接丢弃，画面只认最新一次请求
+        // （与集列表 _episodesParentId 的晚到丢弃同一模式）。
+        if (_heroImageSeq != seq)
+        {
+            Trace.Write($"hero bg stale seq={seq} cur={_heroImageSeq} path={path}");
             return;
         }
 
         // 图片区按宽度铺满、顶部对齐（AlignmentY=Top）：最上面显示全，
         // 多出来的高度从底部裁掉。清晰层和模糊层同几何，交叉淡化不错位。
-        DetailClear.Background = new ImageBrush(bitmap)
+        var clear = new ImageBrush(bitmap)
+        {
+            Stretch = Stretch.UniformToFill,
+            AlignmentY = AlignmentY.Top,
+        };
+        var blur = new ImageBrush(bitmap)
         {
             Stretch = Stretch.UniformToFill,
             AlignmentY = AlignmentY.Top,
         };
 
-        DetailBlur.Background = new ImageBrush(bitmap)
+        // 主色 wash：采样同一张图，wash 与背景永远同源。
+        var tint = AmbientTint.Sample(bitmap);
+        var wash = tint is { } c ? BuildAmbientWash(c) : null;
+        _ambientColor = tint;
+
+        // 首张图（没有旧图可保持）或动画关闭（自检 / 系统减少动效）：直接切换。
+        if (!_heroOnImage || !PageTransitions.AnimationsEnabled)
         {
-            Stretch = Stretch.UniformToFill,
-            AlignmentY = AlignmentY.Top,
+            DetailClear.Background = clear;
+            DetailBlur.Background = blur;
+            DetailBlur.Visibility = Visibility.Visible;
+            DetailGlass.Visibility = Visibility.Visible;
+            DetailWash.Background = wash;
+            DetailWash.Visibility = tint is null ? Visibility.Collapsed : Visibility.Visible;
+            SetHeroInk(true);
+            return;
+        }
+
+        // 有旧图：旧图保持到此刻，新图铺上覆盖层整层淡入（wash 同时间轴淡化）；
+        // 淡入完成落回旧层、覆盖层收起。
+        DetailBlurNext.Background = blur;
+        DetailClearNext.Background = clear;
+        DetailNext.Opacity = 0;
+        DetailNext.Visibility = Visibility.Visible;
+
+        if (wash is not null)
+        {
+            DetailWashNext.Background = wash;
+            DetailWashNext.Opacity = 0;
+            DetailWashNext.Visibility = Visibility.Visible;
+        }
+
+        var duration = TimeSpan.FromMilliseconds(HeroFadeMs);
+        var fade = new DoubleAnimation(0, 1, duration)
+        {
+            EasingFunction = PageTransitions.CreateEase(),
         };
-        DetailBlur.Visibility = Visibility.Visible;
-        DetailGlass.Visibility = Visibility.Visible;
+        fade.Completed += (_, _) => SettleHeroFade(seq, clear, blur, wash);
+        DetailNext.BeginAnimation(UIElement.OpacityProperty, fade);
 
-        // 主色 wash：采样同一张图，写进页面级资源；不改全局页底。
-        _ambientColor = AmbientTint.Sample(bitmap);
-        DetailWash.Background = _ambientColor is { } c ? BuildAmbientWash(c) : null;
-        DetailWash.Visibility = _ambientColor is null ? Visibility.Collapsed : Visibility.Visible;
+        if (wash is not null)
+        {
+            DetailWashNext.BeginAnimation(UIElement.OpacityProperty,
+                new DoubleAnimation(0, 1, duration) { EasingFunction = PageTransitions.CreateEase() });
+        }
+    }
 
-        SetHeroInk(true);
+    /// <summary>
+    /// 交叉淡化完成：新图 / 新 wash 落回旧层，覆盖层收起。
+    /// 代号已变（更新的请求接管）就什么都不做——由新请求自己的淡化收尾。
+    /// </summary>
+    private void SettleHeroFade(int seq, ImageBrush clear, ImageBrush blur, Brush? wash)
+    {
+        if (_heroImageSeq != seq)
+        {
+            return;
+        }
+
+        DetailClear.Background = clear;
+        DetailBlur.Background = blur;
+        DetailNext.BeginAnimation(UIElement.OpacityProperty, null);
+        DetailNext.Opacity = 0;
+        DetailNext.Visibility = Visibility.Collapsed;
+
+        DetailWash.Background = wash;
+        DetailWash.Visibility = wash is null ? Visibility.Collapsed : Visibility.Visible;
+        DetailWashNext.BeginAnimation(UIElement.OpacityProperty, null);
+        DetailWashNext.Opacity = 0;
+        DetailWashNext.Visibility = Visibility.Collapsed;
+
+        Trace.Write($"hero bg settled seq={seq}");
     }
 
     /// <summary>标题下的 meta 行重画；时长跟着选中集走，切集后要重写。</summary>
@@ -2914,6 +3034,17 @@ public partial class SeriesPage : Page, ITopBarScrollAware
             return;
         }
 
+        await SelectSeasonAsync(id).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// 选中某一季（季菜单点击，自检钩子也走这里）：非跨季重新拉这一季的集；
+    /// 跨季只滚动不重载。两条路都在这里跟随背景——只在点击的季有自己的
+    /// 横版图时换图；滚动同步（<see cref="SetActiveSeason"/>）不经过这里，
+    /// 背景不随滚动连环跳。
+    /// </summary>
+    private async Task SelectSeasonAsync(string id)
+    {
         var chip = _seasons.FirstOrDefault(c => c.Id == id);
         if (chip is null)
         {
@@ -2936,7 +3067,23 @@ public partial class SeriesPage : Page, ITopBarScrollAware
 
         // 跨季连续列表：菜单只负责滚到该季第一集，不重新加载。
         SetActiveSeason(chip.SeasonNumber);
+        ApplyBackgroundAsync();
         await ScrollToSeasonAsync(chip).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// 自检钩子：按真实点击的同一入口切季（不等集列表加载完，快速连点就是
+    /// 这个形态），供 --pick-season 连点验证背景守卫与最终态。
+    /// </summary>
+    public void PickSeasonForShot(int seasonNumber)
+    {
+        var chip = _seasons.FirstOrDefault(c => c.SeasonNumber == seasonNumber);
+        if (chip is null)
+        {
+            return;
+        }
+
+        _ = SelectSeasonAsync(chip.Id);
     }
 
     /// <summary>把季选择器切到某一季（菜单点击 / 横向滚动同步都走这里）。</summary>

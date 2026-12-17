@@ -1370,6 +1370,63 @@ var tests = new (string Name, Action Run)[]
         floor.Reset(62);
         Require(floor.Clamp(5) == 62);
     }),
+    ("detail background: season backdrop wins over series backdrop", () =>
+    {
+        var detail = DetailItem("series-backdrop", "series-poster");
+        var seasons = new List<MediaItemDto>
+        {
+            SeasonItem("s1", null),
+            SeasonItem("s2", "season2-backdrop"),
+        };
+
+        // 选中的季有自己的横版图：换季图（宽度同 backdrop 口径）。
+        var (path, width) = DetailBackground.Resolve(detail, seasons, "s2");
+        Require(path == "season2-backdrop");
+        Require(width == DetailBackground.BackdropWidth);
+
+        // 季没有横版图：保持剧级 backdrop，不落到季海报。
+        (path, width) = DetailBackground.Resolve(detail, seasons, "s1");
+        Require(path == "series-backdrop");
+        Require(width == DetailBackground.BackdropWidth);
+    }),
+    ("detail background: season backdrop works without series images", () =>
+    {
+        // 剧级没有任何图、选中的季有：照样换季图。
+        var detail = DetailItem(null, null);
+        var seasons = new List<MediaItemDto> { SeasonItem("s1", "season1-backdrop") };
+
+        var (path, width) = DetailBackground.Resolve(detail, seasons, "s1");
+        Require(path == "season1-backdrop");
+        Require(width == DetailBackground.BackdropWidth);
+    }),
+    ("detail background: poster fallback when no backdrop anywhere", () =>
+    {
+        var detail = DetailItem(null, "series-poster");
+        var seasons = new List<MediaItemDto> { SeasonItem("s1", "  ") };
+
+        // 季 backdrop 空白不算有；全无横版图时落海报兜底（原模糊背景口径）。
+        var (path, width) = DetailBackground.Resolve(detail, seasons, "s1");
+        Require(path == "series-poster");
+        Require(width == DetailBackground.PosterWidth);
+
+        // 什么图都没有：不铺背景。
+        (path, width) = DetailBackground.Resolve(null, seasons, null);
+        Require(path is null);
+        Require(width == 0);
+    }),
+    ("detail background: unknown season id falls back to series level", () =>
+    {
+        var detail = DetailItem("series-backdrop", null);
+        var seasons = new List<MediaItemDto> { SeasonItem("s1", "season1-backdrop") };
+
+        // 选中季 id 不在季列表里（缓存季 id 过期等）：落剧级。
+        var (path, _) = DetailBackground.Resolve(detail, seasons, "missing");
+        Require(path == "series-backdrop");
+
+        // 没选季（电影 / 未刮削目录 / 首帧季列表未到）：剧级现状。
+        (path, _) = DetailBackground.Resolve(detail, seasons, null);
+        Require(path == "series-backdrop");
+    }),
 };
 
 foreach (var (name, run) in tests)
@@ -1383,6 +1440,26 @@ static void Require(bool condition)
 {
     if (!condition) throw new InvalidOperationException("Assertion failed");
 }
+
+/// <summary>背景派生用例用的最小季条目：只关心 Id / BackdropPath。</summary>
+static MediaItemDto SeasonItem(string id, string? backdrop) => new(
+    Id: id, Title: "季", Kind: "season", SourceId: "src",
+    PosterPath: null, ParentId: null, ParentTitle: null, Year: null,
+    RuntimeSeconds: null, Progress: 0, IsFavorite: false, IsWatched: null,
+    Overview: null, Resolution: null, LastPlayed: null, SeasonNumber: 1,
+    EpisodeNumber: null, EpisodeCount: null, LocalEpisodeCount: null,
+    SeasonCount: null, Rating: null, ReleaseDate: null, Status: null,
+    BackdropPath: backdrop, SingleChildId: null);
+
+/// <summary>背景派生用例用的最小详情：只关心海报 / 横版图两个字段。</summary>
+static MediaDetailDto DetailItem(string? backdrop, string? poster) => new(
+    Id: "series", Title: "详情", Kind: "series", OriginalTitle: null,
+    Overview: null, PosterPath: poster, BackdropPath: backdrop, LogoPath: null,
+    Rating: null, ReleaseDate: null, RuntimeSeconds: null, SeasonCount: null,
+    LocalSeasonCount: null, EpisodeCount: null, LocalEpisodeCount: null,
+    Status: null, Resolution: null, AudioType: null, ColorRange: null,
+    PlayItemId: null, SingleChildId: null, IsFavorite: null, IsWatched: null,
+    TmdbId: null, ImdbId: null, Genres: null, ParentId: null);
 
 /// <summary>停钟 / 开关循环用例用的最小排版：一条弹幕，默认显示设置。</summary>
 static DanmakuPlan MakeSingleDanmakuPlan()

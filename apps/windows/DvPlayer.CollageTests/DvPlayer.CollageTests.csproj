@@ -14,6 +14,7 @@
     <Compile Include="../DvPlayer/Services/PlayRecordDto.cs" Link="PlayRecordDto.cs" />
     <Compile Include="../DvPlayer/Services/PlaybackStart.cs" Link="PlaybackStart.cs" />
     <Compile Include="../DvPlayer/Services/HeroResumeMatch.cs" Link="HeroResumeMatch.cs" />
+    <Compile Include="../DvPlayer/Services/DetailBackground.cs" Link="DetailBackground.cs" />
     <Compile Include="../DvPlayer/Services/SourceTypeLock.cs" Link="SourceTypeLock.cs" />
     <Compile Include="../DvPlayer/Services/MediaCore.cs" Link="MediaCore.cs" />
     <!-- NetMount 的凭据拆分 / 掩码是纯函数（P/Invoke 声明测试不碰），
