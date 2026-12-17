@@ -1153,17 +1153,13 @@ struct PlayerView: View {
 
                     if danmakuSearchOpen {
                         HStack(spacing: 6) {
-                            TextField("片名", text: $danmakuSearchTitle)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 11.5))
-                            TextField("集", text: $danmakuSearchEpisode)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 11.5))
-                                .frame(width: 42)
-                            TextField("年", text: $danmakuSearchYear)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 11.5))
-                                .frame(width: 50)
+                            // 输入框走全端统一的 `InputField`：原生 roundedBorder
+                            // 的米色 bezel 压在深色面板上非常突兀，占位文字也淡。
+                            InputField(placeholder: "片名", text: $danmakuSearchTitle)
+                            InputField(placeholder: "集", text: $danmakuSearchEpisode)
+                                .frame(width: 48)
+                            InputField(placeholder: "年", text: $danmakuSearchYear)
+                                .frame(width: 56)
                             Button("搜索") {
                                 session.searchDanmaku(
                                     title: danmakuSearchTitle.trimmingCharacters(
@@ -1233,9 +1229,7 @@ struct PlayerView: View {
                             .foregroundStyle(Theme.faint)
                     }
                     HStack(spacing: 6) {
-                        TextField("要屏蔽的词", text: $danmakuKeyword)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11.5))
+                        InputField(placeholder: "要屏蔽的词", text: $danmakuKeyword)
                         Button("添加") {
                             let next = session.danmakuSettings.addingKeyword(danmakuKeyword)
                             if next != session.danmakuSettings {

@@ -128,7 +128,6 @@ struct CloudLoginPanel: View {
                 SecretInputField(
                     placeholder: isP115 ? "粘贴包含 UID/CID/SEID 的整段 Cookie" : "粘贴包含 __puus 的整段 Cookie",
                     text: $cookieText,
-                    compact: true,
                     fixedMask: true,
                     monospaced: true
                 )

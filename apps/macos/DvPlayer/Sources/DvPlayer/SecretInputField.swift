@@ -51,8 +51,6 @@ enum SecretFieldLogic {
 struct SecretInputField: View {
     let placeholder: String
     @Binding var text: String
-    /// 与 `InputField` 的紧凑档一致：整框固定 34px 高。
-    var compact: Bool = false
     /// 长凭据固定脱敏：脱敏态不逐字打点、不暴露真实长度。
     var fixedMask: Bool = false
     /// 等宽字体（Cookie 粘贴框等用）。
@@ -87,27 +85,41 @@ struct SecretInputField: View {
                 .help(revealed ? "隐藏" : "显示")
             }
         }
+        // 高度与 `InputField` 同一档 34px：眼睛按钮 18pt 居中，
+        // 文字行垂直居中，不再分紧凑 / 常规两档。
         .padding(.leading, 11)
         .padding(.trailing, showToggle ? 7 : 11)
-        .padding(.vertical, compact ? 6 : 8)
-        .frame(height: compact ? 34 : nil)
+        .frame(height: 34)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusControl))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.radiusControl)
                 .stroke(Theme.line, lineWidth: 1)
         )
+        // 占位与 `InputField` 同口径自己画（原生占位近黑、不走应用配色），
+        // 空时显示、有值即隐藏；不拦点击。
+        .overlay {
+            if text.isEmpty {
+                Text(placeholder)
+                    .font(fieldFont)
+                    .foregroundStyle(Theme.faint)
+                    .lineLimit(1)
+                    .padding(.leading, 11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     @ViewBuilder
     private var content: some View {
         switch maskState {
         case .plain:
-            TextField(placeholder, text: $text)
+            TextField("", text: $text)
                 .textFieldStyle(.plain)
                 .font(fieldFont)
                 .foregroundStyle(Theme.text)
         case .masked:
-            SecureField(placeholder, text: $text)
+            SecureField("", text: $text)
                 .textFieldStyle(.plain)
                 .font(fieldFont)
                 .foregroundStyle(Theme.text)

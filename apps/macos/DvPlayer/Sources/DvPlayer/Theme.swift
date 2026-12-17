@@ -328,27 +328,39 @@ struct FieldLabel: View {
 
 /// 普通（非敏感）输入框。密钥 / 密码 / token / Cookie 一类输入走
 /// `SecretInputField`（脱敏回显 + 眼睛切换），不在这里加 secure 参数。
+///
+/// 高度全端单一档 34px：与顶部搜索框、右键菜单项、Plex 下拉同档，
+/// 不再分紧凑 / 常规两档——同一控件只留一个尺寸，表单与设置页观感才连得上。
 struct InputField: View {
     let placeholder: String
     @Binding var text: String
-    /// 紧凑档：整框固定 34px 高（与右键菜单项 / Plex 下拉 / 顶部搜索框同档）。
-    /// 只在添加 / 编辑服务器表单里打开；缺省 false 保持原有尺寸（上下内边距 8），
-    /// 不影响设置页等其它调用点。字号 13.5、圆角 9 两档一致。
-    var compact: Bool = false
 
     var body: some View {
-        TextField(placeholder, text: $text)
+        TextField("", text: $text)
             .textFieldStyle(.plain)
             .font(.system(size: 13.5))
             .foregroundStyle(Theme.text)
             .padding(.horizontal, 11)
-            .padding(.vertical, compact ? 6 : 8)
-            .frame(height: compact ? 34 : nil)
+            .frame(height: 34)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusControl))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.radiusControl)
                     .stroke(Theme.line, lineWidth: 1)
             )
+            // 占位自己画：macOS 上 SwiftUI TextField 的原生占位不走应用配色，
+            // 实测墨色压到近黑，比设计令牌（弱化色）重得多。这里与 `SearchField`
+            // 同口径用 `Theme.faint` 画，空时显示、有值即隐藏；不拦点击。
+            .overlay {
+                if text.isEmpty {
+                    Text(placeholder)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(Theme.faint)
+                        .lineLimit(1)
+                        .padding(.leading, 11)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 }
 

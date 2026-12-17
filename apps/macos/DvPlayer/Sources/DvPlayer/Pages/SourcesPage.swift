@@ -739,7 +739,7 @@ struct SourcesPage: View {
 
                 FieldLabel(text: "名称")
                 InputField(placeholder: usesServerName ? "留空使用服务器名称" : "名称",
-                           text: $name, compact: true)
+                           text: $name)
             }
 
             // Plex 的地址与线路由登录后自动带出，不再让用户手填；网盘没有地址。
@@ -751,7 +751,7 @@ struct SourcesPage: View {
                         ForEach(folderPaths.indices, id: \.self) { index in
                             HStack(spacing: 8) {
                                 InputField(placeholder: addressPlaceholder,
-                                           text: $folderPaths[index], compact: true)
+                                           text: $folderPaths[index])
                                 if folderPaths.count > 1 {
                                     Button {
                                         folderPaths.remove(at: index)
@@ -777,7 +777,7 @@ struct SourcesPage: View {
                     }
                 } else {
                     HStack(spacing: 10) {
-                        InputField(placeholder: addressPlaceholder, text: $base, compact: true)
+                        InputField(placeholder: addressPlaceholder, text: $base)
                     }
                 }
             }
@@ -841,7 +841,7 @@ struct SourcesPage: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 6) {
                         FieldLabel(text: credentialsLabel)
-                        InputField(placeholder: "用户名", text: $username, compact: true)
+                        InputField(placeholder: "用户名", text: $username)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -849,7 +849,7 @@ struct SourcesPage: View {
                         // 脱敏回显：编辑时已存密码以打点形态预填，眼睛图标切明文；
                         // 未编辑即保存 = 写回原值，凭据不变（保存逻辑按绑定值判断）。
                         SecretInputField(placeholder: isExisting ? "不变则保持原样" : passwordLabel,
-                                         text: $password, compact: true)
+                                         text: $password)
                     }
                 }
             }
@@ -884,8 +884,7 @@ struct SourcesPage: View {
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(Theme.faint)
                                 .frame(width: 48, alignment: .leading)
-                            InputField(placeholder: "别名，如家里", text: $mainLineName,
-                                       compact: true)
+                            InputField(placeholder: "别名，如家里", text: $mainLineName)
                                 .frame(width: 126)
                             Text(base.isEmpty ? "当前地址" : shortAddress(base))
                                 .font(.system(size: 11.5))
@@ -899,11 +898,10 @@ struct SourcesPage: View {
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(Theme.faint)
                                     .frame(width: 48, alignment: .leading)
-                                InputField(placeholder: "别名", text: $spareLines[index].name,
-                                           compact: true)
+                                InputField(placeholder: "别名", text: $spareLines[index].name)
                                     .frame(width: 126)
                                 InputField(placeholder: addressPlaceholder,
-                                           text: $spareLines[index].url, compact: true)
+                                           text: $spareLines[index].url)
                                 Button {
                                     spareLines.remove(at: index)
                                 } label: {
@@ -939,7 +937,7 @@ struct SourcesPage: View {
                     VStack(alignment: .leading, spacing: 6) {
                         FieldLabel(text: "HTTP 代理（可选）")
                         InputField(placeholder: "http://127.0.0.1:7890，留空表示直连",
-                                   text: $proxy, compact: true)
+                                   text: $proxy)
                         Text("这个服务器的接口、海报和播放请求都会走这个代理。")
                             .font(.system(size: 11.5))
                             .foregroundStyle(Theme.faint)

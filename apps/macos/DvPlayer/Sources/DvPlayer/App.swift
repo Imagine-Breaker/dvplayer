@@ -783,6 +783,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let on = (parts.count > 1 ? parts[1] : "on") != "off"
                 session.setDanmaku(enabled: on)
                 NSLog("[PlayTest] danmaku=\(session.danmakuEnabled) status=\(session.danmakuStatus ?? "-")")
+            case "danmakuarea":
+                // 截图巡检：打开 / 收起弹幕面板（搜索与关键词输入框在里面）。
+                session.togglePanel(.danmakuArea)
+                NSLog("[PlayTest] danmaku panel=\(session.panel)")
             case "danmakufile":
                 // 自检 / 调试：直接加载一份本地弹幕文件（不联网），走覆盖层渲染。
                 let path = parts.count > 1 ? parts[1] : ""
