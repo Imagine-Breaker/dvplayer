@@ -770,6 +770,10 @@
                       Background="{DynamicResource AccentBrush}" HorizontalAlignment="Left"
                       VerticalAlignment="Center" Width="0" IsHitTestVisible="False" />
 
+              <!-- 章节刻度：章起点的细竖线（UpdateChapterMarks 画，无章节就没有）。
+                   压在 Slider 下面：不挡拖动把手，命中判定在 Root 的预览按下里做。 -->
+              <Canvas x:Name="SeekChapterLayer" IsHitTestVisible="False" />
+
               <Slider x:Name="Seek" Style="{StaticResource SeekBarHit}"
                       Minimum="0" Maximum="1" Value="0"
                       IsMoveToPointEnabled="True" VerticalAlignment="Stretch"

@@ -684,6 +684,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     session.seek(to: value)
                     NSLog("[PlayTest] seek=\(value)")
                 }
+            case "chapter":
+                // 章节跳转自检（DVPLAYER_PLAY_UI=chapter:N）：验 set_property chapter 通道。
+                if let index = Int(parts.count > 1 ? parts[1] : "") {
+                    session.seekToChapter(index)
+                    NSLog("[PlayTest] chapter=\(index) of \(session.chapters.count)")
+                }
+            case "chaptap":
+                // 章节点按自检（DVPLAYER_PLAY_UI=chaptap）：合成坐标走 DragGesture
+                // 收尾同一个判定入口。样本第 1 章（本文）起点 9s / 总长 30s，
+                // 刻度落在 30% 处；点按命中后位置应变成 9s。
+                let width: CGFloat = 1000
+                let tickX = width * 9 / 30
+                NSLog("[PlayTest] chaptap before pos=\(session.position) chapters=\(session.chapters.count)")
+                session.handleSeekBarGestureEnd(start: CGPoint(x: tickX + 2, y: 9),
+                                                end: CGPoint(x: tickX, y: 9),
+                                                width: width)
+                NSLog("[PlayTest] chaptap after pos=\(session.position)")
             case "speed":
                 if let value = Double(parts.count > 1 ? parts[1] : ""), value > 0 {
                     session.setSpeed(value)

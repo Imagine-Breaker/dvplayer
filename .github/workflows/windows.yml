@@ -90,12 +90,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          # 四个 xUnit 工程以前只有 CollageTests 进 CI，另外三个只在本机手动跑。
+          # 纯逻辑测试工程全部进 CI：CollageTests 是带手写 Main 的控制台工程，
+          # dotnet run 真跑它的用例；其余是 xUnit 工程，dotnet run 对它们空转
+          # （exit 0 不跑测试），必须 dotnet test（SDK 10 的 dotnet test 不认
+          # --project 开关，会原样转给 MSBuild 报错，用位置参数）。
           # 全部跑完再汇总失败，别让第一个挂掉掩盖后面的问题。
           $failed = @()
-          foreach ($p in @('DvPlayer.CollageTests','DvPlayer.EpisodeMergeTests','DvPlayer.HomeLibraryTests','DvPlayer.TrackTests')) {
+          foreach ($p in @('DvPlayer.CollageTests','DvPlayer.EpisodeMergeTests','DvPlayer.HomeLibraryTests','DvPlayer.TrackTests','DvPlayer.ChapterTests')) {
             Write-Host "=== $p ==="
-            dotnet run --project "apps\windows\$p" -c Release
+            if ($p -eq 'DvPlayer.CollageTests') {
+              dotnet run --project "apps\windows\$p" -c Release
+            } else {
+              dotnet test "apps\windows\$p" -c Release
+            }
             if ($LASTEXITCODE -ne 0) { $failed += $p }
           }
           if ($failed.Count -gt 0) { throw "测试失败: $($failed -join ', ')" }

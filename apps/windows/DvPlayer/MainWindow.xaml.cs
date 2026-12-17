@@ -715,6 +715,14 @@ public partial class MainWindow : FluentWindow
                 await filePlayer.RunSurfaceClickProbeAsync(probeDir);
                 await Task.Delay(300);
             }
+            else if (ArgumentAfter("--play-chapter-probe") is { Length: > 0 } chapterDir)
+            {
+                // 章节刻度探针：悬停显章节信息 + 点按跳章起点（结果写 player.log）。
+                Directory.CreateDirectory(chapterDir);
+                await Task.Delay(9000);
+                await filePlayer.RunChapterProbeAsync(chapterDir);
+                await Task.Delay(300);
+            }
             else if (ArgumentAfter("--play-check") is { Length: > 0 } fileCheckDir)
             {
                 await RunPlayCheckAsync(null, fileCheckDir, filePlayer);

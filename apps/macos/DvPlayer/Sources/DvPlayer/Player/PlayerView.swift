@@ -13,6 +13,11 @@ struct PlayerView: View {
     @State private var viewWidth: CGFloat = 0
     /// 浮层高度：右侧面板高度跟着它走，矮窗口里别被上下切掉。
     @State private var viewHeight: CGFloat = 0
+    /// 进度条章节刻度悬停：光标命中的章（刻度半径内）；非 nil 时在进度条
+    /// 上方浮出章节信息（与 Windows 悬停胶囊同文本口径）。
+    @State private var seekHoverChapter: ChapterMark?
+    /// 悬停浮层实测宽度：中心点夹在进度条宽度内用；首帧量出，避免长标题出界。
+    @State private var seekHoverBubbleWidth: CGFloat = 0
     /// 弹幕面板：手动搜索 / 关键词输入。
     @State private var danmakuSearchOpen = false
     @State private var danmakuSearchTitle = ""
@@ -444,6 +449,8 @@ struct PlayerView: View {
 
     /// 三层进度条：已观看（主色）/ 已缓冲（亮白）/ 未观看（暗白）。
     /// 用自绘而不是 Slider，才能把缓存那一段单独染色；拖动和点击都还行。
+    /// 有章节的文件在章起点画细竖线刻度；点刻度跳该章起点，悬停刻度浮出
+    /// 章节信息（见 chapterHoverBubble），拖动不受影响。
     private var seekBar: some View {
         GeometryReader { proxy in
             let width = max(1, proxy.size.width)
@@ -467,6 +474,18 @@ struct PlayerView: View {
                     .fill(Theme.accent)
                     .frame(width: playedWidth, height: 4)
 
+                // 章节刻度：章起点的细竖线（无章节就没有；起点为 0 的首章不画）。
+                // 压在拖动把手下面，把手永远不挡。
+                ForEach(Chapters.drawable(chapters: session.chapters,
+                                          total: total, width: width)) { chapter in
+                    Rectangle()
+                        .fill(Color.white.opacity(0.85))
+                        .frame(width: 2, height: 10)
+                        .position(x: min(max(width * chapter.startSeconds / total, 1),
+                                         width - 1),
+                                  y: 9)
+                }
+
                 Circle()
                     .fill(Color.white)
                     .frame(width: session.isScrubbing ? 11 : 9,
@@ -485,12 +504,71 @@ struct PlayerView: View {
                         let ratio = Double(value.location.x / width)
                         session.seekPosition = min(max(ratio, 0), 1) * total
                     }
-                    .onEnded { _ in
-                        session.setScrubbing(false)
+                    .onEnded { value in
+                        // 点按 / 拖动的收尾判定在 session 里（和自检探针同一个入口）。
+                        session.handleSeekBarGestureEnd(start: value.startLocation,
+                                                        end: value.location,
+                                                        width: width)
                     }
             )
+            .onContinuousHover { phase in
+                updateSeekBarHover(phase, width: width, total: total)
+            }
+            .overlay(alignment: .topLeading) {
+                // 章节悬停浮层：光标落在刻度命中半径内时浮出章节信息
+                // （与 Windows 悬停胶囊同口径）；切集后旧章不在新列表里就不画。
+                if session.chromeVisible, let chapter = seekHoverChapter,
+                   session.chapters.contains(chapter) {
+                    chapterHoverBubble(chapter, width: width, total: total)
+                }
+            }
         }
         .frame(height: 18)
+    }
+
+    /// 进度条章节刻度悬停：光标在刻度命中半径内（与点击同一判定）记下命中的
+    /// 章；离开 / 拖动 / 控制条藏着都收起浮层。
+    private func updateSeekBarHover(_ phase: HoverPhase, width: CGFloat, total: Double) {
+        guard case .active(let point) = phase,
+              session.chromeVisible, !session.isScrubbing,
+              let index = Chapters.hitIndex(chapters: session.chapters, total: total,
+                                            x: Double(point.x), width: Double(width))
+        else {
+            seekHoverChapter = nil
+            return
+        }
+        seekHoverChapter = session.chapters.first(where: { $0.index == index })
+    }
+
+    /// 章节刻度悬停浮层：刻度正上方、夹在进度条宽度内；不挡鼠标。
+    /// 文本走 `Chapters.hoverText`，和 Windows 悬停胶囊同一格式。
+    private func chapterHoverBubble(_ chapter: ChapterMark, width: CGFloat,
+                                    total: Double) -> some View {
+        let text = Chapters.hoverText(chapter, chapters: session.chapters,
+                                      total: total, formatTime: timeText)
+        let tickX = min(max(width * chapter.startSeconds / total, 1), width - 1)
+        let halfWidth = max(seekHoverBubbleWidth, 1) / 2
+        return Text(text)
+            .font(.system(size: 11.5))
+            .foregroundStyle(Color.white.opacity(0.95))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Color.black.opacity(0.9),
+                        in: RoundedRectangle(cornerRadius: 5))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .stroke(Color.white.opacity(0.2), lineWidth: 1)
+            )
+            .fixedSize()
+            .allowsHitTesting(false)
+            .background(
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { seekHoverBubbleWidth = geo.size.width }
+                        .onChange(of: geo.size.width) { seekHoverBubbleWidth = $0 }
+                }
+            )
+            .position(x: min(max(tickX, halfWidth), width - halfWidth), y: -9)
     }
 
     private var toolsRow: some View {

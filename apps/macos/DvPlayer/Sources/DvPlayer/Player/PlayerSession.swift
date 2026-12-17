@@ -283,6 +283,8 @@ final class PlayerSession: ObservableObject {
     // —— 轨道 ——
     @Published private(set) var audioTracks: [PlayerTrack] = []
     @Published private(set) var subtitleTracks: [PlayerTrack] = []
+    /// 当前文件的章节快照（mpv chapter-list）；空 = 无章节，进度条不画刻度。
+    @Published private(set) var chapters: [ChapterMark] = []
     @Published private(set) var selectedAudioId: Int64 = 0
     @Published private(set) var selectedSubtitleId: Int64 = 0
     /// 辅字幕（双语）：0 = 关。mpv 的 `secondary-sid` 槽，字号比主字幕小。
@@ -609,6 +611,9 @@ final class PlayerSession: ObservableObject {
         engine.onTracks = { [weak self] audio, subs, aid, sid in
             self?.handleTracks(audio, subs, aid, sid)
         }
+        engine.onChapters = { [weak self] marks in
+            self?.chapters = marks
+        }
         engine.onVideoAspect = { [weak self] aspect in
             guard let self else { return }
             self.videoAspect = aspect
@@ -732,6 +737,7 @@ final class PlayerSession: ObservableObject {
         mediaInfoLoaded = false
         audioTracks = []
         subtitleTracks = []
+        chapters = []
         // 上一集的在线字幕搜索结果不能带到这一集。
         subtitleResults = []
         subtitleError = nil
@@ -837,6 +843,7 @@ final class PlayerSession: ObservableObject {
         mediaInfoLoaded = false
         audioTracks = []
         subtitleTracks = []
+        chapters = []
         // 上一集的在线字幕搜索结果不能带到这一集。
         subtitleResults = []
         subtitleError = nil
@@ -1890,6 +1897,42 @@ final class PlayerSession: ObservableObject {
         bufferedPosition = target
         mpv.seek(to: target)
         showChrome()
+    }
+
+    /// 进度条手势收尾的统一入口（PlayerView 的 DragGesture.onEnded 调这里，
+    /// 自检探针也走同一条判定）：点按（总移动 < 阈值）且落在章节刻度附近
+    /// → 跳该章起点；拖动和不带刻度的点按保持原来的 seek 逻辑。
+    func handleSeekBarGestureEnd(start: CGPoint, end: CGPoint, width: CGFloat) {
+        let total = max(1, duration)
+        if Chapters.isTap(start: start, end: end),
+           let index = Chapters.hitIndex(chapters: chapters, total: total,
+                                         x: end.x, width: width) {
+            seekToChapter(index)
+        } else {
+            setScrubbing(false)
+        }
+    }
+
+    /// 进度条章节刻度点按：跳到该章起点（`set_property chapter`，0 基章号）。
+    /// 拖动状态直接收掉：真正的跳转走章节通道，不再走 seek(to:)。
+    func seekToChapter(_ index: Int) {
+        guard mpv.chapters.indices.contains(index) else { return }
+
+        let start = mpv.chapters[index].startSeconds
+        isScrubbing = false
+        position = start
+        seekPosition = start
+
+        // 播完之后跳回片尾之前：重新算「正在看」（和 seek(to:) 同口径）。
+        if eof, duration <= 0 || start < duration - 2 {
+            eof = false
+        }
+
+        // 跳过去以后原来那段缓存没用了，等 demuxer 重新填。
+        bufferedPosition = start
+        mpv.seekToChapter(index)
+        showChrome()
+        NSLog("[Play] chapter jump \(index) title=\(mpv.chapters[index].title) -> \(start)")
     }
 
     func skip(_ delta: Double) {

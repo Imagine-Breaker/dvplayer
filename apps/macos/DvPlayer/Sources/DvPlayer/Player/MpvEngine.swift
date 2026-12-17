@@ -50,6 +50,8 @@ final class MpvEngine {
     /// 盘内菜单显示 / 收起（`disc-menu-active` 变了）。
     var onDiscMenu: (() -> Void)?
     var onTracks: (([RawTrack], [RawTrack], Int64, Int64) -> Void)?
+    /// 章节快照更新（文件加载完一次性拉取；空数组 = 无章节）。
+    var onChapters: (([ChapterMark]) -> Void)?
     var onSpeed: ((Double) -> Void)?
     var onVolume: ((Double, Bool) -> Void)?
     var onError: ((String) -> Void)?
@@ -95,6 +97,9 @@ final class MpvEngine {
 
     private var audioTracks: [RawTrack] = []
     private var subtitleTracks: [RawTrack] = []
+    /// 当前文件的章节快照（mpv `chapter-list`）；空 = 无章节。
+    /// 章节不可变，文件加载完拉一次就够，不订阅。
+    private(set) var chapters: [ChapterMark] = []
     /// 当前文件同目录的外挂字幕；`track-list` 里按路径补语言 / 标题。
     private(set) var sidecars: [SidecarSubtitle] = []
     /// 这一份文件的外挂字幕已经加过（`@file-loaded` 可能重复触发）。
@@ -318,6 +323,38 @@ final class MpvEngine {
         }
     }
 
+    /// 文件加载完一次性拉章节快照：章节不可变，拉一次就够，不订阅。
+    /// 换集复用同一个 mpv，上一集迟到的回复按 loadGeneration 丢掉。
+    private func refreshChapters() {
+        let generation = loadGeneration
+        client.command(["get_property", "chapter-list"]) { [weak self] reply in
+            guard let self, self.loadGeneration == generation else { return }
+            switch reply {
+                case .success(let data):
+                    let marks = Chapters.parse(data)
+                    self.chapters = marks
+                    self.onChapters?(marks)
+                    if !marks.isEmpty {
+                        NSLog("[Play] chapters \(marks.count): "
+                              + marks.prefix(4).map { "\($0.index):\($0.title)" }
+                                  .joined(separator: ", "))
+                    }
+                case .failure(let text):
+                    // 无章节时 chapter-list 是空数组，不算错误；
+                    // 真报错（mpv 异常）就按无章节降级，不打扰播放。
+                    NSLog("[Play] chapter-list 读取失败：\(text)")
+            }
+        }
+    }
+
+    /// 跳到第 N 章起点（`set_property chapter`，0 基章号）。
+    /// 走 INT64 节点的 set_property 路径（已实证）；JSON IPC 的
+    /// `set chapter <整数>` 有参数类型坑（INT64 节点不兼容 OPT_STRING），勿用。
+    func seekToChapter(_ index: Int) {
+        guard chapters.indices.contains(index) else { return }
+        client.command(["set_property", "chapter", index])
+    }
+
     /// 服务端外挂字幕下载完后交给 mpv：先记进 `sidecars`（语言 / 标题靠它补），
     /// 文件已经加载就直接加，否则等 `@file-loaded` 一起加。
     func addSidecarSubtitle(path: String, language: String?, title: String?) {
@@ -404,6 +441,7 @@ final class MpvEngine {
         duration = 0          // 上一集的时长别留在 loaded 里
         audioTracks = []
         subtitleTracks = []
+        chapters = []         // 上一集的章节刻度不带过来；@file-loaded 再拉新的
         audioId = 0
         subtitleId = 0
         startOverride = start > 1 ? start : 0
@@ -958,6 +996,7 @@ final class MpvEngine {
                 emitTracks()
             case "@file-loaded":
                 self.addSidecarSubtitles()
+                self.refreshChapters()
                 isLoaded = true
                 eofSent = false
                 onLoaded?(duration)

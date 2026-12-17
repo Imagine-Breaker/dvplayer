@@ -179,6 +179,8 @@ public partial class PlayWindow : Window
     private double _duration;
     /// <summary>demuxer 缓存到的位置（秒）；没有缓存信息时等于当前位置。</summary>
     private double _bufferedPosition;
+    /// <summary>当前文件的章节快照（mpv chapter-list）；空 = 无章节，进度条不画刻度。</summary>
+    private List<ChapterMark> _chapters = new();
 
     /// <summary>mpv 报的 DV profile（0 = 不是 DV）与输出传递函数（pq / hlg / bt.1886）。</summary>
     private int _dvProfile;
@@ -2354,6 +2356,9 @@ public partial class PlayWindow : Window
         _sidecarsAdded = false;
         _loggedSidecars = "";
         _pathSeen = false;
+        // 新文件的章节还没到：先清掉上一集的刻度，别留在进度条上。
+        _chapters = new();
+        UpdateChapterMarks();
         if (_sidecars.Count > 0)
         {
             Trace.Write("sidecar subs " + _sidecars.Count + ": " + string.Join(", ",
@@ -2528,6 +2533,10 @@ public partial class PlayWindow : Window
                      "target-colorspace-hint", "current-tracks/video", "video-params",
                      "vo-configured", "video-frame-info", "estimated-vf-fps", "video-bitrate",
                      "paused-for-cache", "disc-menu-active", "sid", "secondary-sid",
+                     // 章节快照：注册即推一次当前值，文件加载完（FILE_LOADED）
+                     // mpv 会对所有订阅属性做值比对再推一次——章节不可变，
+                     // 一次快照就够；无章节推空数组，天然降级。
+                     "chapter-list",
                  })
         {
             ipc.Observe(name);
@@ -2591,6 +2600,8 @@ public partial class PlayWindow : Window
                         Seek.Maximum = _duration;
                         DurationText.Text = Format(_duration);
                         UpdateSeekBars();
+                        // 时长变了刻度要跟着挪（起播时先用媒体库的估计值）。
+                        UpdateChapterMarks();
                     }
                     break;
 
@@ -2782,6 +2793,18 @@ public partial class PlayWindow : Window
                     {
                         _pathSeen = true;
                         AddSidecarSubtitlesOnce();
+                    }
+
+                    break;
+
+                case "chapter-list":
+                    // 章节快照（文件加载完 mpv 会值比对重推）；无章节是空数组，
+                    // 解析出来就是空清单，进度条不画刻度，交互与现状一致。
+                    _chapters = Chapters.Parse(value);
+                    UpdateChapterMarks();
+                    if (_chapters.Count > 0)
+                    {
+                        Trace.Write($"chapters={_chapters.Count}");
                     }
 
                     break;
@@ -3532,6 +3555,93 @@ public partial class PlayWindow : Window
     }
 
     /// <summary>
+    /// 章节刻度画笔：白色、比未观看轨道亮。进度条三层里只有已观看那层跟主题
+    /// 主色，其余都是固定色，刻度不随主题换（深色 / 浅色主题下都看得清）。
+    /// </summary>
+    private static readonly Brush ChapterTickBrush = CreateChapterTickBrush();
+
+    private static Brush CreateChapterTickBrush()
+    {
+        var brush = new SolidColorBrush(Color.FromArgb(0xD9, 0xFF, 0xFF, 0xFF));
+        brush.Freeze();
+        return brush;
+    }
+
+    /// <summary>
+    /// 章节刻度：按章起点比例画细竖线（比轨道略高、比轨道亮；起点为 0 的首章
+    /// 不画，密集时抽稀——见 <see cref="Chapters.ForDrawing"/>）。层不命中测试，
+    /// 点击命中在 <see cref="OnSliderPreviewMouseDown"/> 里判。
+    /// </summary>
+    private void UpdateChapterMarks()
+    {
+        SeekChapterLayer.Children.Clear();
+
+        var width = SeekHost.ActualWidth;
+        var max = Seek.Maximum;
+        if (_chapters.Count == 0 || width <= 0 || max <= 0)
+        {
+            return;
+        }
+
+        var height = SeekHost.ActualHeight;
+        foreach (var chapter in Chapters.ForDrawing(_chapters, max, width))
+        {
+            var x = width * chapter.StartSeconds / max;
+            var tick = new Border
+            {
+                Width = 2,
+                Height = 10,
+                CornerRadius = new CornerRadius(1),
+                Background = ChapterTickBrush,
+            };
+            Canvas.SetLeft(tick, Math.Round(x) - 1);
+            Canvas.SetTop(tick, Math.Max(0, (height - 10) / 2));
+            SeekChapterLayer.Children.Add(tick);
+        }
+    }
+
+    /// <summary>
+    /// 进度条按下的章节判定统一入口（<see cref="OnSliderPreviewMouseDown"/> 的
+    /// 章节分支和自检探针都走这里）：命中刻度（命中半径内最近的章）就跳该章
+    /// 起点并返回 true（调用方接管事件）；没命中返回 false（落回正常 seek）。
+    /// </summary>
+    private bool TryChapterClick(Point positionInSeekHost)
+    {
+        if (_chapters.Count == 0 || Seek.Maximum <= 0)
+        {
+            return false;
+        }
+
+        if (Chapters.HitIndex(_chapters, Seek.Maximum,
+                positionInSeekHost.X, SeekHost.ActualWidth) is not { } chapterIndex)
+        {
+            return false;
+        }
+
+        JumpToChapter(chapterIndex);
+        return true;
+    }
+
+    /// <summary>
+    /// 章节刻度点按：跳到该章起点。走 <c>set_property chapter</c>（0 基章号，
+    /// INT64 节点已实证）；JSON IPC 的 <c>set chapter &lt;整数&gt;</c> 有参数类型坑，
+    /// 勿用。位置先按章起点摆好，mpv 的 time-pos 回调随后跟上。
+    /// </summary>
+    private void JumpToChapter(int index)
+    {
+        var chapter = _chapters.FirstOrDefault(item => item.Index == index);
+        if (chapter is null || _ipc is null)
+        {
+            return;
+        }
+
+        _ipc.Command("set_property", "chapter", index);
+        _position = Math.Clamp(chapter.StartSeconds, 0, Seek.Maximum);
+        Trace.Write($"chapter jump {index} title={chapter.Title} -> {_position:0.0}");
+        UpdatePositionUi();
+    }
+
+    /// <summary>
     /// mpv 有时迟迟不给 duration（网络流要等索引），而服务端本来就知道片长，
     /// 所以优先用 mpv 的，拿不到就退回播放源里的值。
     /// </summary>
@@ -4067,6 +4177,14 @@ public partial class PlayWindow : Window
             return;
         }
 
+        // 进度条章节刻度：点中刻度（命中半径内最近的章）就跳到该章起点，
+        // 不再当进度拖动处理；没点中刻度就落回下面的正常点按 seek。
+        if (ReferenceEquals(slider, Seek) && TryChapterClick(e.GetPosition(SeekHost)))
+        {
+            e.Handled = true;
+            return;
+        }
+
         _clickSlider = slider;
         if (ReferenceEquals(slider, Seek))
         {
@@ -4183,12 +4301,19 @@ public partial class PlayWindow : Window
 
     private void OnSeekHoverLeave(object sender, MouseEventArgs e) => HideSeekHover();
 
-    private void OnSeekHoverSizeChanged(object sender, SizeChangedEventArgs e) =>
+    private void OnSeekHoverSizeChanged(object sender, SizeChangedEventArgs e)
+    {
         HideSeekHover();
+        // 进度条宽度变了：章节刻度的位置也要跟着重算。
+        UpdateChapterMarks();
+    }
 
     /// <summary>
     /// 把鼠标在轨道上的 x 换算成时间：竖线落在光标处，时间胶囊居中在竖线上方；
     /// 贴左右边时胶囊夹在轨道内，不越出进度条。
+    /// x 命中章节刻度（和点击同一个命中半径）时，胶囊换显该章信息
+    /// （标题或「第 N 章」+ 时间区间，见 <see cref="Chapters.HoverText"/>）；
+    /// 无章节 / 没命中刻度就显示光标处时间。
     /// </summary>
     private void UpdateSeekHover(double x)
     {
@@ -4201,7 +4326,11 @@ public partial class PlayWindow : Window
         }
 
         var ratio = Math.Clamp(x / width, 0, 1);
-        SeekHoverTime.Text = Format(ratio * max);
+        SeekHoverTime.Text =
+            Chapters.HitIndex(_chapters, max, x, width) is { } hitIndex &&
+            _chapters.FirstOrDefault(item => item.Index == hitIndex) is { } chapter
+                ? Chapters.HoverText(chapter, _chapters, max, Format)
+                : Format(ratio * max);
 
         SeekHoverPill.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var pillWidth = SeekHoverPill.DesiredSize.Width;
@@ -8979,6 +9108,82 @@ public partial class PlayWindow : Window
         if (_paused)
         {
             TogglePause();
+        }
+    }
+
+    /// <summary>
+    /// 巡检用：验证「章节刻度悬停显信息」+「章节刻度点按 → 跳该章起点」。
+    /// 点按走和手点一样的判定入口（<see cref="TryChapterClick"/>，
+    /// OnSliderPreviewMouseDown 的章节分支）；悬停先试真实鼠标再直调悬停更新
+    /// 入口（会话锁定时 SetCursorPos / mouse_event 送不进窗口，真实事件链路
+    /// 留真机回归）。无章节时只确认交互保持现状。结果写 player.log。
+    /// </summary>
+    public async Task RunChapterProbeAsync(string? shotDir = null)
+    {
+        for (var i = 0; i < 40 && !_ready; i++)
+        {
+            await Task.Delay(250);
+        }
+
+        ShowChrome();
+        await Task.Delay(600);
+        if (shotDir is not null)
+        {
+            UiCapture.Save(this, Path.Combine(shotDir, "chapter-before.png"));
+        }
+
+        if (_chapters.Count == 0)
+        {
+            Trace.Write("chapter probe: no chapters, 不应有刻度，交互保持现状");
+            return;
+        }
+
+        // 挑离当前进度最远的一条刻度点：避免把手正好压在刻度上（把手优先）。
+        var playedX = SeekHost.ActualWidth * (_seeking ? Seek.Value : _position) /
+                      Math.Max(1, Seek.Maximum);
+        var target = _chapters
+            .Where(chapter => chapter.StartSeconds > Chapters.ZeroStartSeconds)
+            .OrderByDescending(chapter =>
+                Math.Abs(SeekHost.ActualWidth * chapter.StartSeconds / Seek.Maximum - playedX))
+            .First();
+
+        var x = SeekHost.ActualWidth * target.StartSeconds / Seek.Maximum;
+
+        // 悬停验证（点按前，不改播放状态）：光标停在刻度上，悬停胶囊应换显
+        // 章节信息。先试真实鼠标（SetCursorPos，要交互式会话才送得进事件）；
+        // 再直调悬停更新入口验判定逻辑（会话锁定时真实事件链到不了，
+        // 与点按部分同一个降级口径）。
+        var away = PointToScreen(new Point(ActualWidth / 2, ActualHeight / 2));
+        SetCursorPos((int)Math.Round(away.X), (int)Math.Round(away.Y));
+        await Task.Delay(150);
+        var tick = PointToScreen(SeekHost.TranslatePoint(
+            new Point(x, SeekHost.ActualHeight / 2), this));
+        SetCursorPos((int)Math.Round(tick.X), (int)Math.Round(tick.Y));
+        await Task.Delay(300);
+        Trace.Write($"chapter hover real-mouse visible={SeekHoverLayer.Visibility == Visibility.Visible} " +
+                    $"text={SeekHoverTime.Text}");
+
+        UpdateSeekHover(x);
+        var expect = Chapters.HoverText(target, _chapters, Seek.Maximum, Format);
+        Trace.Write($"chapter hover text={SeekHoverTime.Text} expect={expect} " +
+                    $"match={SeekHoverTime.Text == expect}");
+        ShowChrome();
+        if (shotDir is not null)
+        {
+            UiCapture.Save(this, Path.Combine(shotDir, "chapter-hover.png"));
+        }
+        HideSeekHover();
+
+        Trace.Write($"chapter probe tap {target.Index} title={target.Title} " +
+                    $"expect={target.StartSeconds:0.0} pos0={_position:0.0}");
+        var hit = TryChapterClick(new Point(x, Seek.ActualHeight / 2));
+        await Task.Delay(600);
+        Trace.Write($"chapter probe after hit={hit} pos={_position:0.0} " +
+                    $"expect≈{target.StartSeconds:0.0}");
+
+        if (shotDir is not null)
+        {
+            UiCapture.Save(this, Path.Combine(shotDir, "chapter-after.png"));
         }
     }
 
