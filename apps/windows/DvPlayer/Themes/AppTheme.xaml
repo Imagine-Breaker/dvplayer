@@ -1445,9 +1445,13 @@
 
   <!-- 带图标的搜索框：Grid 里放图标 + TextBox + 占位文字 -->
   <Style x:Key="SearchBoxBorder" TargetType="Border">
-    <!-- 玻璃底（同 ☰ 胶囊 / mac 的 Theme.glassPanel），让氛围底透一点进来；
-         实色 SurfaceBrush 会在氛围页上切出一块死板深色。 -->
-    <Setter Property="Background" Value="{DynamicResource GlassPanelBrush}" />
+    <!-- 搜索框自身带半透明实底：沉浸页顶栏是模糊大图，GlassPanelBrush
+         （深 45% / 浅 70%，☰ 胶囊那档保守透底）压不住亮图，占位 / 输入
+         文字几乎不可读。改用 HeroChipBrush（深 80% 近黑 / 浅 85% 白，
+         「压在大图上的控件保可读」既有口径，同 HeroActionButton /
+         RowArrowButton），深浅两档下 Faint / Text 前景都过 AA。
+         不共享调透的 GlassPanelBrush，其余顶栏控件观感不动。 -->
+    <Setter Property="Background" Value="{DynamicResource HeroChipBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="10" />
