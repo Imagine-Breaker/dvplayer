@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import com.dvplayer.core.ListQuery
 import com.dvplayer.core.MediaDetail
 import com.dvplayer.core.MediaItem
+import com.dvplayer.core.Page
 import com.dvplayer.ui.phone.R
 import com.dvplayer.core.MediaLibrary
 import com.dvplayer.core.PlayRecord
@@ -95,6 +96,7 @@ import com.dvplayer.design.appearStagger
 import com.dvplayer.design.clickableNoRipple
 import com.dvplayer.design.DvOnImage
 import com.dvplayer.data.DvRepository
+import com.dvplayer.data.SourceHomeSnapshot
 import com.dvplayer.data.libraryFallbackArts
 import com.dvplayer.data.usePlexLibraryFallback
 import com.dvplayer.ui.phone.data.HomeLibraryPrefs
@@ -109,6 +111,11 @@ import com.dvplayer.ui.phone.ui.SectionHeader
 import com.dvplayer.design.SourceIcon
 import com.dvplayer.ui.phone.ui.WideCard
 import com.dvplayer.data.runCatchingNoCancellation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 
 /**
  * 单个源的首页。
@@ -183,12 +190,29 @@ fun SourceHomeScreen(
     // 别名已经是用户起好的名字，不再过一次文件名清洗；只有没别名时才回退到 cleanTitle。
     fun titleOf(lib: MediaLibrary): String = libTitles[lib.id] ?: cleanTitle(lib.title)
 
-    LaunchedEffect(sourceId, libIds, contentRevision, repo.watchedRevision, repo.connecting, repo.reconnecting) {
-        if (repo.connecting || sourceId in repo.reconnecting) return@LaunchedEffect
+    val sourceConnected = repo.connections[sourceId]?.ok == true
+    LaunchedEffect(
+        sourceId, libIds, contentRevision, repo.watchedRevision,
+        repo.connecting, repo.reconnecting, sourceConnected,
+    ) {
+        // 门控放宽（对齐桌面端 early refresh）：本源已连上且库列表在手就开拉
+        // 首屏，不再等整轮建连（含最慢源）走完；判据见 [sourceHomeGateOpen]。
+        if (!sourceHomeGateOpen(
+                connecting = repo.connecting,
+                sourceReconnecting = sourceId in repo.reconnecting,
+                sourceConnected = sourceConnected,
+                hasLibraries = libs.isNotEmpty(),
+            )
+        ) return@LaunchedEffect
         val ids = libIds.toHashSet()
         if (!state.loaded || state.contentRevision != contentRevision || state.loadedLibIds != ids) {
             // 第一次进入、源内容变了，或用户刚改了显示 / 隐藏：按新列表重拉首屏。
             // 只改顺序 / 别名时 id 集合不变，不白跑一遍网络。
+            if (!state.loaded) {
+                // cache-first 先显：首屏拉取前先显上一次磁盘快照（第二次启动
+                // 内容秒出），本 effect 接着后台刷新；网络全失败时快照保留。
+                applyCachedHome(repo, state, sourceId, libs)
+            }
             val fresh = loadSourceHome(
                 repo = repo, state = state, sourceId = sourceId, libs = libs,
                 preserveOnFailure = state.loaded,
@@ -197,6 +221,7 @@ fun SourceHomeScreen(
                 state.contentRevision = contentRevision
                 state.watchedRevision = repo.watchedRevision
                 state.heroUpgraded = false
+                persistCachedHome(repo, state, sourceId)
             }
         } else if (state.watchedRevision != repo.watchedRevision) {
             // 详情页标记 / 取消、本地播放完成（进度跨过 95%）后返回：重拉首屏，
@@ -209,6 +234,7 @@ fun SourceHomeScreen(
             if (fresh) {
                 state.watchedRevision = repo.watchedRevision
                 state.heroUpgraded = false
+                persistCachedHome(repo, state, sourceId)
             }
         } else if (!myMediaMode) {
             // 列表 / hero 用缓存，不再请求；继续观看是本地的播放记录，
@@ -252,6 +278,7 @@ fun SourceHomeScreen(
                 // 会白白作废还没跑完的首屏补全（那一轮还能把 hero 补完）。
                 val generation = ++state.heroGeneration
                 runCatchingNoCancellation { repo.refreshCounts(sourceId) }
+                persistCachedHome(repo, state, sourceId)
                 state.heroUpgraded = false
                 upgradeHeroes(repo, state, libs, generation)
             }
@@ -1256,8 +1283,10 @@ internal fun heroScrollProgress(
  *
  * 列表项常常没有横版图和动态范围，这里在详情回来之后补全，
  * 所以 meta / chips 在这里就拼好，UI 只负责显示。
+ *
+ * 开 `internal`：[SourceHomeState] 的类型参数要跟着一起开（单测口径）。
  */
-private data class HeroCard(
+internal data class HeroCard(
     val id: String,
     val title: String,
     val meta: String,
@@ -1317,9 +1346,10 @@ private fun heroOf(item: MediaItem, d: MediaDetail? = null): HeroCard {
  * 首屏数据：每个库第一页 + 继续观看，先把页面撑起来（hero 之后再补详情）。
  *
  * 放在 [SourceHomeScreen] 外面，是因为这些结果要按源缓存：从详情返回时
- * 页面会重建一次，不需要重新请求。
+ * 页面会重建一次，不需要重新请求。开 `internal` 供单测直接驱动
+ * （与 [DvRepository] 取数口开 `open` 同一注入口径）。
  */
-private suspend fun loadSourceHome(
+internal suspend fun loadSourceHome(
     repo: DvRepository,
     state: SourceHomeState,
     sourceId: String,
@@ -1342,18 +1372,22 @@ private suspend fun loadSourceHome(
     }
 
     var allItems: List<MediaItem> = emptyList()
-    var anyPage = false
 
     if (libs.isNotEmpty()) {
-        val rows = mutableMapOf<String, List<MediaItem>>()
-        for (lib in libs.take(8)) {
-            val page = runCatchingNoCancellation {
-                // 多取一页：hero 的候选从这里来，取太少圆点只有几个。
-                repo.items(lib.id, page = 1, pageSize = 24, query = ListQuery(sort = "added", descending = true))
-            }.getOrNull()
-            if (page != null) anyPage = true
-            rows[lib.id] = page?.items
-                ?: (if (preserveOnFailure) state.libRows[lib.id].orEmpty() else emptyList())
+        // 每库并行拉（桌面端 home 同样每库并行）：核心对列表类请求限 2 路并发
+        // （LIST_CONCURRENCY），并行发 8 个库服务器也只会同时收 2 个——串行是
+        // N 个来回，并行约 ceil(N/2) 个来回，首屏不再随库数线性变长。
+        // pageSize 与桌面端同取 12（正好一行；hero 候选池 8 库仍够挑）。
+        val pages = fetchHomePages(libs.take(8)) { lib ->
+            repo.items(
+                lib.id, page = 1, pageSize = 12,
+                query = ListQuery(sort = "added", descending = true),
+            )
+        }
+        val anyPage = pages.values.any { it != null }
+        val rows = pages.mapValues { (libId, page) ->
+            page?.items
+                ?: (if (preserveOnFailure) state.libRows[libId].orEmpty() else emptyList())
         }
         // 整轮都没拿到（断网 / 源离线）：保留旧的 rows / heroes / candidates，
         // 别用旧行重建一份没补过详情的 hero，也别把 refreshCounts 再打一遍。
@@ -1362,16 +1396,10 @@ private suspend fun loadSourceHome(
             // 而不是抛错，照常刷新会把这一整段清掉。
             return false
         }
-        // 下面每库一行只展示前 12 个，其余留给 hero 当候选。
+        // 每库一行只展示前 12 个（页大小就是 12，take 是防将来改页大小的兜底）。
         state.libRows = rows.mapValues { (_, items) -> items.take(12) }
-        state.libArts = rows.mapValues { (_, items) ->
-            items.mapNotNull { it.posterPath?.takeIf(String::isNotBlank) }
-                .filter { it.isNotBlank() }.distinct().take(24)
-        }
-        state.libBackdrops = rows.mapValues { (_, items) ->
-            items.mapNotNull { it.backdropPath?.takeIf(String::isNotBlank) }
-                .filter { it.isNotBlank() }.distinct().take(24)
-        }
+        state.libArts = rows.mapValues { (_, items) -> posterArtsOf(items) }
+        state.libBackdrops = rows.mapValues { (_, items) -> backdropArtsOf(items) }
 
         // 和桌面一样：候选打散，不再固定拿每个库「最新入库」的前几条。
         // 只要求有图；目录条目在后面拉详情时跳过。
@@ -1407,6 +1435,105 @@ private suspend fun loadSourceHome(
 
     state.candidates = allItems
     return true
+}
+
+/**
+ * 源首页首屏是否允许开拉。
+ *
+ * 门控放宽（对齐桌面端 early refresh）：
+ * - 整轮建连进行中（[connecting]）时，只有「本源已连上（[sourceConnected]）
+ *   且库列表已在手（[hasLibraries]）」才放行——核心是「谁先连完谁先挂」，
+ *   先连上的源不必陪最慢的源把整轮拖完；
+ * - 本源正在单独重连（[sourceReconnecting]）一律等它落定，避免拿半新不旧
+ *   的库列表拉首屏；
+ * - 整轮建连已结束（`!connecting`）时维持旧口径：直接放行。
+ *
+ * 纯函数，不碰 Compose / 核心，方便单测门控时序。
+ */
+internal fun sourceHomeGateOpen(
+    connecting: Boolean,
+    sourceReconnecting: Boolean,
+    sourceConnected: Boolean,
+    hasLibraries: Boolean,
+): Boolean {
+    if (sourceReconnecting) return false
+    if (!connecting) return true
+    return sourceConnected && hasLibraries
+}
+
+/**
+ * 每库第一页**并行**拉取（原来是 for 循环串行）。
+ *
+ * 桌面端 home 同样每库并行；核心对列表类请求限 2 路并发（LIST_CONCURRENCY），
+ * 这里并行发出后由核心闸门排队，服务器不会被打爆。某个库失败只让它自己回
+ * null（调用方按 preserveOnFailure 决定保留旧行还是清空），不连累别的库。
+ *
+ * 返回 `libId → 该库第一页`（失败为 null），键序与入参一致。
+ */
+internal suspend fun fetchHomePages(
+    libs: List<MediaLibrary>,
+    fetch: suspend (MediaLibrary) -> Page<MediaItem>,
+): Map<String, Page<MediaItem>?> = coroutineScope {
+    libs.map { lib ->
+        async(Dispatchers.IO) {
+            lib.id to runCatchingNoCancellation { fetch(lib) }.getOrNull()
+        }
+    }.awaitAll().toMap()
+}
+
+/** 一行海报墙素材：去空、去重、至多 24 张（拼图卡用）。 */
+internal fun posterArtsOf(items: List<MediaItem>): List<String> =
+    items.mapNotNull { it.posterPath?.takeIf(String::isNotBlank) }
+        .filter { it.isNotBlank() }.distinct().take(24)
+
+/** 一行背景素材：口径同 [posterArtsOf]，取 backdropPath。 */
+internal fun backdropArtsOf(items: List<MediaItem>): List<String> =
+    items.mapNotNull { it.backdropPath?.takeIf(String::isNotBlank) }
+        .filter { it.isNotBlank() }.distinct().take(24)
+
+/**
+ * cache-first 先显：首屏拉取前把上一次的磁盘快照铺进界面（第二次启动内容秒出），
+ * 本 effect 接着后台刷新；快照缺失 / 损坏 / 库列表对不上就什么都不做，回骨架等网络。
+ *
+ * 库列表对不上（用户隐藏 / 新增 / 服务器增删了库）时不先显：行数据会和当前
+ * 列表错位，宁可等这一轮网络拉全。
+ */
+internal suspend fun applyCachedHome(
+    repo: DvRepository,
+    state: SourceHomeState,
+    sourceId: String,
+    libs: List<MediaLibrary>,
+) {
+    if (libs.isEmpty()) return
+    val snap = withContext(Dispatchers.IO) { repo.homeStore.load(sourceId) } ?: return
+    if (snap.libIds.toSet() != libs.mapTo(HashSet()) { it.id }) return
+    state.libRows = snap.rows.mapValues { (_, items) -> items.take(12) }
+    state.libArts = snap.rows.mapValues { (_, items) -> posterArtsOf(items) }
+    state.libBackdrops = snap.rows.mapValues { (_, items) -> backdropArtsOf(items) }
+    state.candidates = snap.candidates
+    // hero 从候选重建（与 loadSourceHome 同口径：打散后的前 8 张）。
+    state.heroes = snap.candidates.take(8).map { heroOf(it) }
+    state.heroIndex = 0
+    state.watches = snap.watches
+    applyResumes(state)
+    state.loadedLibIds = libs.mapTo(HashSet()) { it.id }
+    state.loaded = true
+}
+
+/** 首屏拉取成功后把当前展示数据落盘，供下次启动先显（见 [SourceHomeStore]）。 */
+internal suspend fun persistCachedHome(
+    repo: DvRepository,
+    state: SourceHomeState,
+    sourceId: String,
+) {
+    val snap = SourceHomeSnapshot(
+        libIds = state.loadedLibIds.toList(),
+        rows = state.libRows,
+        candidates = state.candidates,
+        watches = state.watches,
+        savedAt = System.currentTimeMillis(),
+    )
+    withContext(Dispatchers.IO) { repo.homeStore.save(sourceId, snap) }
 }
 
 /** 继续观看取本地播放记录，很便宜；每次进页面都刷，播放进度不会停在旧值。 */
@@ -1547,8 +1674,10 @@ private suspend fun upgradeHeroes(
  *
  * 首页 → 详情会把首页从组合里移除，`remember` 的东西全丢；
  * 按 sourceId 把它寄存在这里，返回时直接复用（滚动位置一起保住）。
+ *
+ * 开 `internal` 供单测直接构造（见 [loadSourceHome] 的注入口径说明）。
  */
-private class SourceHomeState {
+internal class SourceHomeState {
     var contentRevision: Int = -1
     /** 上一次首屏加载时的 `DvRepository.watchedRevision`；从详情返回发现变了就重拉。 */
     var watchedRevision: Int = -1

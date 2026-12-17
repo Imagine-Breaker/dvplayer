@@ -23,17 +23,22 @@ import com.dvplayer.core.SearchResult
 import com.dvplayer.core.SourceConfig
 import com.dvplayer.core.SourceConnection
 import com.dvplayer.core.config.SourceStore
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -69,6 +74,23 @@ open class DvRepository(context: Context) {
     private val store = SourceStore(appContext)
     internal val androidContext: Context get() = appContext
     val libraryCollagePrefs = LibraryCollagePrefs(appContext)
+
+    /** 源首页首屏磁盘快照（cache-first 先显 + 后台刷新）；见 [SourceHomeStore]。 */
+    val homeStore: SourceHomeStore by lazy { SourceHomeStore.forContext(appContext) }
+
+    /**
+     * 进程级后台任务：early refresh 的库列表预取、延后的每库计数。
+     * 都是 fire-and-forget 的状态回写，不跟任何页面生命周期绑定；
+     * [SupervisorJob] 保证单个任务失败不连坐其它任务。
+     */
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** early refresh 的库列表预取是否有一轮在跑（同一时刻只跑一轮）。 */
+    private val earlyLibrariesBusy = AtomicBoolean(false)
+
+    /** 预取在跑时又有新源连上：跑完这轮再补一轮最新连接状态。 */
+    @Volatile
+    private var earlyLibrariesAgain = false
 
     /** 配置里有哪些源（含连不上的）。 */
     var configs by mutableStateOf<List<SourceConfig>>(emptyList())
@@ -138,6 +160,31 @@ open class DvRepository(context: Context) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
     private val imageLock = Mutex()
+
+    /**
+     * 海报磁盘缓存目录（内存 LruCache 之下、网络下载之上的一级）。
+     *
+     * 对齐桌面端 PosterStore 的三级：内存 → 磁盘 → 下载。之前只有内存一级，
+     * 每次冷启动全部海报重下重解码（低端机上解码还落回主线程帧里）；加磁盘
+     * 层后第二次启动直接本地解码，不再走网络。
+     *
+     * 存**原始字节**而不是解码后的位图：缓存键带目标宽度，同一张图的不同宽度
+     * 各存一份原始字节、各自按宽度降采样解码，小图不会顶掉大图。
+     *
+     * 放 cacheDir：系统存储紧张时可回收；[clearImages] 会连这里一起清。
+     */
+    private val posterDir: File by lazy {
+        File(appContext.cacheDir, "posters").apply { mkdirs() }
+    }
+
+    /** 磁盘缓存字节上限：桌面端 PosterStore 是 512MB，手机存储小减半。 */
+    private val posterCacheLimit = 256L * 1024 * 1024
+
+    /**
+     * 是否已经清理过磁盘缓存。只在 [imageLock] 内读写（[bitmap] 全程持锁），
+     * 无需原子量。
+     */
+    private var posterTrimmed = false
     private val coverRevisions = mutableStateMapOf<String, Int>()
     private val covers = object : LruCache<LibraryCoverKey, Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: LibraryCoverKey, value: Bitmap): Int = value.byteCount
@@ -235,7 +282,13 @@ open class DvRepository(context: Context) {
                     // 「回调里别直接改 UI 状态」的契约——SnapshotStateMap 有全局锁
                     // 保护写入、快照态可跨线程写，要的正是回调线程逐条点亮的效果，
                     // 不要改回转主线程。
-                    h.addManyStream(padded) { conn -> connections[conn.id] = conn }
+                    h.addManyStream(padded) { conn ->
+                        connections[conn.id] = conn
+                        // early refresh（对齐桌面端 applyConnection）：第一个源连上
+                        // 就预取一轮库列表，内容首页不必等最慢的源把整轮建连拖完。
+                        // 调度只置标志 + 起后台协程，不在建连线程里同步跑 FFI。
+                        if (conn.ok) scheduleEarlyLibraries(h)
+                    }
                 }
                 val list = result.getOrElse { err ->
                     lastError = err.message ?: err.toString()
@@ -259,14 +312,27 @@ open class DvRepository(context: Context) {
                 }
                 libraries = runCatching { h.libraries() }.getOrDefault(emptyList())
                 val libAt = System.currentTimeMillis()
-                counts = loadCounts(h, libraries, connections)
-                val cntAt = System.currentTimeMillis()
+                // 计数延后（原「统计」段实测 3.1–4.7s，全卡在门控里）：库列表一就绪
+                // 就把每库计数丢到后台拉，connect 不再等它。旧计数先留着（界面
+                // 有值就显示），后台回来按库覆盖、并剪掉已不存在的库。
+                val libsForCounts = libraries
+                val connsForCounts = connections.toMap()
+                backgroundScope.launch {
+                    val cntT0 = System.currentTimeMillis()
+                    val fresh = loadCounts(h, libsForCounts, connsForCounts)
+                    val liveNow = libraries.mapTo(HashSet()) { it.id }
+                    counts = (counts + fresh).filterKeys { it in liveNow }
+                    Log.d(
+                        "DvSource",
+                        "统计耗时：${System.currentTimeMillis() - cntT0}ms · ${fresh.size} 个库",
+                    )
+                }
                 // 启动链路审计口径：各阶段的墙钟耗时，排查「打开要等多久」用。
+                // 统计已延后到后台，不再计入合计。
                 Log.d(
                     "DvSource",
                     "connect 耗时：配置 ${cfgAt - t0}ms · 建连 ${connAt - cfgAt}ms" +
-                        " · 库 ${libAt - connAt}ms · 统计 ${cntAt - libAt}ms" +
-                        " · 合计 ${cntAt - t0}ms",
+                        " · 库 ${libAt - connAt}ms · 合计 ${libAt - t0}ms",
                 )
                 list
             }
@@ -278,6 +344,39 @@ open class DvRepository(context: Context) {
             connecting = false
             ready = true
             loaded.forEach { invalidateLibraryCovers(it.id) }
+        }
+    }
+
+    /**
+     * early refresh 的库列表预取：[connect] 的建连回调里每有一个源连上就调一次。
+     *
+     * 对齐桌面端 `scheduleEarlyRefresh` 的防抖语义：同一时刻只跑一轮，跑的过程中
+     * 又有新源连上就记一个「再来一轮」标志，当前轮结束后用最新连接状态补一轮。
+     * 核心是「谁先连完谁先挂」——建连期间调 [MediaHub.libraries] 只返回已挂上
+     * 的源，慢源不会挡路；查询闸门 8 路、列表闸门 2 路，预取不会挤占首屏条目。
+     *
+     * 结果按 id 并集合并进 [libraries]：预取回来时整轮建连可能已经把全量库列表
+     * 写进去了，只补缺的、不拿旧结果盖新的。
+     */
+    private fun scheduleEarlyLibraries(h: MediaHub) {
+        if (!earlyLibrariesBusy.compareAndSet(false, true)) {
+            earlyLibrariesAgain = true
+            return
+        }
+        backgroundScope.launch {
+            try {
+                do {
+                    earlyLibrariesAgain = false
+                    val early = runCatching { h.libraries() }.getOrNull()
+                    if (early != null) {
+                        val current = libraries
+                        val missing = early.filter { e -> current.none { it.id == e.id } }
+                        if (missing.isNotEmpty()) libraries = current + missing
+                    }
+                } while (earlyLibrariesAgain)
+            } finally {
+                earlyLibrariesBusy.set(false)
+            }
         }
     }
 
@@ -482,6 +581,7 @@ open class DvRepository(context: Context) {
     fun removeSource(id: String) {
         store.remove(id)
         libraryCollagePrefs.remove(id)
+        homeStore.remove(id)
         invalidateLibraryCovers(id)
         configs = store.load()
         connections.remove(id)
@@ -724,12 +824,66 @@ open class DvRepository(context: Context) {
         return imageLock.withLock {
             images.get(key)?.let { return@withLock it }
             withContext(Dispatchers.IO) {
+                trimPosterCacheOnce()
+                // 磁盘级（对齐桌面端 PosterStore 三级）：第二次启动直接读本地
+                // 字节解码，不走网络往返。
+                val disk = runCatching { posterDiskRead(key) }.getOrNull()
+                if (disk != null) {
+                    decodeSampled(disk, targetWidth)
+                        ?.also { images.put(key, it) }
+                        ?.let { return@withContext it }
+                }
                 runCatching {
                     val src = resolveImage(trimmed) ?: return@runCatching null
                     val bytes = fetch(src) ?: return@runCatching null
+                    // 先落盘再解码：解码失败（坏图）缓存也留着，与桌面端同口径。
+                    posterDiskWrite(key, bytes)
                     decodeSampled(bytes, targetWidth)?.also { images.put(key, it) }
                 }.getOrNull()
             }
+        }
+    }
+
+    // ---------------------------------------------------------------- 海报磁盘缓存
+
+    private fun posterDiskRead(key: String): ByteArray? {
+        val file = posterDiskFile(key)
+        if (!file.isFile) return null
+        return runCatching { file.readBytes() }.getOrNull()
+    }
+
+    /** 先写临时文件再改名：下载中断不会留下半张坏图（与桌面端 PosterStore 同法）。 */
+    private fun posterDiskWrite(key: String, bytes: ByteArray) {
+        runCatching {
+            val file = posterDiskFile(key)
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeBytes(bytes)
+            file.delete()
+            tmp.renameTo(file)
+        }
+    }
+
+    /** 缓存键（含命名空间与目标宽度）的 SHA-256 文件名；与桌面端 PosterStore 同思路。 */
+    private fun posterDiskFile(key: String): File {
+        val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
+        val name = digest.joinToString("") { "%02x".format(it) } + ".img"
+        return File(posterDir, name)
+    }
+
+    /**
+     * 目录超过上限就按修改时间从旧到新删，直到回到上限以内（对齐桌面端
+     * PosterStore 的 trimDirectory）。首次取图时跑一次；调用方都持 [imageLock]。
+     */
+    private fun trimPosterCacheOnce() {
+        if (posterTrimmed) return
+        posterTrimmed = true
+        val files = posterDir.listFiles()?.toList() ?: return
+        var total = files.sumOf { it.length() }
+        if (total <= posterCacheLimit) return
+        for (file in files.sortedBy { it.lastModified() }) {
+            if (total <= posterCacheLimit) break
+            val size = file.length()
+            if (file.delete()) total -= size
         }
     }
 
@@ -779,6 +933,8 @@ open class DvRepository(context: Context) {
 
     fun clearImages() {
         images.evictAll()
+        // 磁盘级一起清：「清除图片缓存」之后不该再从磁盘把旧图解回来。
+        runCatching { posterDir.listFiles()?.forEach { it.delete() } }
         configs.forEach { invalidateLibraryCovers(it.id) }
     }
 
