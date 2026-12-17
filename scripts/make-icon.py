@@ -7,6 +7,8 @@
 - 两份预览：`assets/branding/DvPlayer-256.png` 与 Windows 工程内的一份。
 
 图形和侧栏 logo 一致：琥珀色圆角方块 + 深色摄像机（Segoe MDL2 `Video` 的简化版）。
+圆角方块占画布约 80%（824/1024，对齐 macOS Big Sur 后的图标网格，四周留白均匀）；
+摄像机绕中心缩小到约 70%，与黄底留出充足边距，不顶边。
 
 用法（需要 Pillow；macOS 图标还要系统的 iconutil）：
 
@@ -43,6 +45,12 @@ INK = (26, 18, 0, 255)              # #1A1200，和侧栏 logo 的深色字形�
 
 SIZES = [16, 24, 32, 48, 64, 128, 256]
 MASTER = 1024
+# 黄色圆角方块离画布边的距离与圆角：主体 824/1024，对齐 macOS 图标网格，
+# 四周留白均匀，Dock 里不再顶满整格。
+BODY_INSET = 100
+BODY_RADIUS = 185
+# 摄像机绕中心整体缩小，与黄底的边距加大（约占主体宽度一半）。
+CAM_SCALE = 0.70
 
 
 def draw_master() -> Image.Image:
@@ -60,25 +68,33 @@ def draw_master() -> Image.Image:
 
     mask = Image.new("L", (MASTER, MASTER), 0)
     ImageDraw.Draw(mask).rounded_rectangle(
-        [32, 32, MASTER - 32, MASTER - 32], radius=216, fill=255
+        [BODY_INSET, BODY_INSET, MASTER - BODY_INSET, MASTER - BODY_INSET],
+        radius=BODY_RADIUS,
+        fill=255,
     )
     image.paste(gradient, (0, 0), mask)
 
     draw = ImageDraw.Draw(image)
     s = MASTER / 256  # 按 256 坐标系设计，放大到母版
 
+    def cam(x: float, y: float) -> tuple[float, float]:
+        # 摄像机按 CAM_SCALE 绕画布中心缩放，四周留白加大
+        cx = 128.0
+        return (
+            (cx + (x - cx) * CAM_SCALE) * s,
+            (cx + (y - cx) * CAM_SCALE) * s,
+        )
+
     # 摄像机机身
+    bx0, by0 = cam(52, 88)
+    bx1, by1 = cam(164, 168)
     draw.rounded_rectangle(
-        [52 * s, 88 * s, 164 * s, 168 * s], radius=18 * s, fill=INK
+        [bx0, by0, bx1, by1], radius=18 * CAM_SCALE * s, fill=INK
     )
     # 镜头（右侧三角形，尖端朝机身）
     draw.polygon(
-        [
-            (176 * s, 116 * s),
-            (204 * s, 96 * s),
-            (204 * s, 160 * s),
-            (176 * s, 140 * s),
-        ],
+        [cam(px, py) for px, py in
+         [(176, 116), (204, 96), (204, 160), (176, 140)]],
         fill=INK,
     )
     return image
@@ -94,13 +110,19 @@ def draw_small(size: int) -> Image.Image:
     image = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
 
+    # 与母版同一套占比：主体留边、圆角按 1024 坐标换算到 256。
+    inset = BODY_INSET / 4
+    body = canvas - 2 * inset
     draw.rounded_rectangle(
-        [0, 0, canvas - 1, canvas - 1], radius=58, fill=AMBER_BOTTOM
+        [inset, inset, canvas - 1 - inset, canvas - 1 - inset],
+        radius=BODY_RADIUS / 4,
+        fill=AMBER_BOTTOM,
     )
-    # 视觉重心稍微右移，三角形的尖端别顶到边。
+    # 视觉重心稍微右移，三角形的尖端别顶到边；大小按主体框换算。
     draw.polygon(
-        [(canvas * 0.33, canvas * 0.24), (canvas * 0.33, canvas * 0.76),
-         (canvas * 0.75, canvas * 0.5)],
+        [(inset + body * 0.28, inset + body * 0.22),
+         (inset + body * 0.28, inset + body * 0.78),
+         (inset + body * 0.76, inset + body * 0.5)],
         fill=INK,
     )
     return image.resize((size, size), Image.LANCZOS)
