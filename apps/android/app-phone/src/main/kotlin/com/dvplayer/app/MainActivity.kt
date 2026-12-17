@@ -40,6 +40,8 @@ class MainActivity : ComponentActivity() {
                             .putExtra("series", seriesId)
                             .putExtra("from_start", fromStart),
                     )
+                    // 播放页窗口淡入接管；起播不等动画。
+                    PlaybackTransitions.open(this)
                 },
                 onPlayLive = { url, title, headersJson, proxy ->
                     startActivity(
@@ -49,6 +51,7 @@ class MainActivity : ComponentActivity() {
                             .putExtra("live_headers", headersJson)
                             .putExtra("live_proxy", proxy),
                     )
+                    PlaybackTransitions.open(this)
                 },
             )
         }

@@ -3,6 +3,13 @@ package com.dvplayer.ui.phone
 import android.app.Activity
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.dvplayer.core.SourceConfig
@@ -65,6 +73,13 @@ import com.dvplayer.ui.phone.screens.SourceListScreen
 import com.dvplayer.ui.phone.screens.WatchScreen
 import com.dvplayer.ui.phone.ui.DialogFullscreen
 import com.dvplayer.ui.phone.ui.LocalRepo
+import com.dvplayer.ui.phone.ui.PhoneTransitions
+import com.dvplayer.ui.phone.ui.rememberPageTransitionsEnabled
+import com.dvplayer.ui.phone.ui.routeFadeTransform
+import com.dvplayer.ui.phone.ui.routePopTransform
+import com.dvplayer.ui.phone.ui.routePushTransform
+import com.dvplayer.ui.phone.ui.tabSwitchTransform
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** 媒体 tab 里的页面栈。 */
@@ -76,6 +91,49 @@ sealed interface PhoneRoute {
     data class MyMedia(val sourceId: String) : PhoneRoute
     /** 「我的媒体」的排序 / 改名 / 隐藏管理页。 */
     data class ManageMedia(val sourceId: String) : PhoneRoute
+}
+
+/** 媒体栈内页面过渡的方向。 */
+private enum class RouteDirection {
+    /** 压栈：新页从前进方向轻推入。 */
+    Forward,
+
+    /** 退栈：被退的页反向淡出。 */
+    Backward,
+
+    /** 栈顶替换（换源，深度不变）：纯淡入淡出。 */
+    Replace,
+}
+
+/**
+ * 媒体 tab 的页面栈，带过渡方向。
+ *
+ * 栈本身仍是路由列表；包一层只为在压栈 / 退栈 / 替换栈顶前先把方向记下来，
+ * 换页动画据此选推入还是反向淡出。方向在栈变化前同步写入，动画启动时读到的
+ * 就是最近一次栈操作的方向。
+ */
+private class MediaStack(initial: PhoneRoute) {
+    val routes = mutableStateListOf(initial)
+
+    var direction by mutableStateOf(RouteDirection.Replace)
+        private set
+
+    val size: Int get() = routes.size
+
+    fun push(route: PhoneRoute) {
+        direction = RouteDirection.Forward
+        routes.add(route)
+    }
+
+    fun pop() {
+        direction = RouteDirection.Backward
+        routes.removeAt(routes.lastIndex)
+    }
+
+    fun replaceTop(route: PhoneRoute) {
+        direction = RouteDirection.Replace
+        routes[routes.lastIndex] = route
+    }
 }
 
 /** 源列表 / 设置页的「添加」只加网盘与媒体服务器；直播去直播页加。 */
@@ -132,7 +190,7 @@ fun PhoneApp(
     LaunchedEffect(Unit) { repo.connect() }
 
     var tab by remember { mutableStateOf(0) }
-    val stack = remember { mutableStateListOf<PhoneRoute>(PhoneRoute.Sources) }
+    val stack = remember { MediaStack(PhoneRoute.Sources) }
     var addingSource by remember { mutableStateOf(false) }
     // 统一「添加」弹框选中的类型；新增表单不再自己切类型。
     var addingKind by remember { mutableStateOf<String?>(null) }
@@ -166,7 +224,7 @@ fun PhoneApp(
     val keyboardOpen = WindowInsets.isImeVisible
 
     // 源首页 / 详情页整页是大图：从屏幕最顶上铺下来，不能有那 12dp 呼吸。
-    val topRoute = stack.lastOrNull()
+    val topRoute = stack.routes.lastOrNull()
     val heroPage = tab == 0 &&
         (topRoute is PhoneRoute.SourceHome || topRoute is PhoneRoute.Detail)
 
@@ -177,7 +235,7 @@ fun PhoneApp(
     // 沉浸模式（hide(navigationBars())）会让系统关闭返回手势，边缘滑动被它拿
     // 去「唤出系统栏」，应用连事件都收不到。所以那边必须保留导航条。
     BackHandler(enabled = tab == 0 && stack.size > 1) {
-        stack.removeAt(stack.lastIndex)
+        stack.pop()
     }
     BackHandler(enabled = tab != 0) {
         tab = 0
@@ -195,64 +253,78 @@ fun PhoneApp(
                         tab = next
                     },
                     showTab = !keyboardOpen,
-                    backdropKey = tab to stack.lastOrNull(),
+                    backdropKey = tab to stack.routes.lastOrNull(),
                     topInset = !heroPage && !discoverDetailOpen,
                     // 搜索照参考图单独做成右侧的圆形按钮，胶囊里只留三个页签。
                     detachedTab = 4,
                 ) {
-                    when (tab) {
-                        0 -> MediaHost(
-                            repo = repo,
-                            prefs = libraryPrefs,
-                            homePrefs = homePrefs,
-                            stack = stack,
-                            onOpenWatch = {
-                                watchRevision += 1
-                                // #20 在索引 1 插了直播 tab：观看现在是 2。
-                                tab = 2
-                            },
-                            onPlay = onPlay,
-                            onAddSource = { openAddPicker(serverKindGroups) },
-                            onEditSource = { editingSource = it },
-                            onDeleteSource = { deletingSource = it },
-                            onOpenSwitcher = { switchingSource = true },
-                        )
-                        1 -> IptvScreen(
-                            onPlay = onPlayLive,
-                            // 直播页的「添加」直接展开订阅表单，不再弹通用类型框。
-                            onAdd = { iptvAddOpen = true },
-                            openAdd = iptvAddOpen,
-                            onOpenAddConsumed = { iptvAddOpen = false },
-                        )
-                        2 -> WatchScreen(
-                            repo = repo,
-                            revision = watchRevision,
-                            onPlay = { id, sid -> onPlay(id, sid, false) },
-                            onOpenDetail = { stack.add(PhoneRoute.Detail(it)); tab = 0 },
-                        )
-                        3 -> DiscoverScreen(
-                            prefs = discoverPrefs,
-                            store = discoverStore,
-                            onOpenDetail = { discoverResourceId = it },
-                            onDetailOpenChange = { discoverDetailOpen = it },
-                        )
-                        4 -> SearchScreen(
-                            repo = repo,
-                            search = searchPrefs,
-                            onOpenDetail = { stack.add(PhoneRoute.Detail(it)); tab = 0 },
-                        )
-                        else -> SettingsScreen(
-                            repo = repo,
-                            appearance = appearance,
-                            playback = playbackPrefs,
-                            subtitleStyle = subtitleStylePrefs,
-                            danmaku = danmakuPrefs,
-                            discover = discoverPrefs,
-                            onAddSource = { openAddPicker(serverKindGroups) },
-                            onReconnect = { scope.launch { repo.reconnect(it) } },
-                            // 设置页里那个旧列表的删除也走同一套二次确认。
-                            onRemoveSource = { deletingSource = it },
-                        )
+                    // 主导航换页：纯淡入 + 轻微垂直位移；系统关闭动画时直接切换。
+                    val pageTransitionsEnabled = rememberPageTransitionsEnabled()
+                    val pageOffsetPx = with(LocalDensity.current) { PhoneTransitions.OFFSET.roundToPx() }
+                    val tabContent: @Composable (Int) -> Unit = { current ->
+                        when (current) {
+                            0 -> MediaHost(
+                                repo = repo,
+                                prefs = libraryPrefs,
+                                homePrefs = homePrefs,
+                                stack = stack,
+                                onOpenWatch = {
+                                    watchRevision += 1
+                                    // #20 在索引 1 插了直播 tab：观看现在是 2。
+                                    tab = 2
+                                },
+                                onPlay = onPlay,
+                                onAddSource = { openAddPicker(serverKindGroups) },
+                                onEditSource = { editingSource = it },
+                                onDeleteSource = { deletingSource = it },
+                                onOpenSwitcher = { switchingSource = true },
+                            )
+                            1 -> IptvScreen(
+                                onPlay = onPlayLive,
+                                // 直播页的「添加」直接展开订阅表单，不再弹通用类型框。
+                                onAdd = { iptvAddOpen = true },
+                                openAdd = iptvAddOpen,
+                                onOpenAddConsumed = { iptvAddOpen = false },
+                            )
+                            2 -> WatchScreen(
+                                repo = repo,
+                                revision = watchRevision,
+                                onPlay = { id, sid -> onPlay(id, sid, false) },
+                                onOpenDetail = { stack.push(PhoneRoute.Detail(it)); tab = 0 },
+                            )
+                            3 -> DiscoverScreen(
+                                prefs = discoverPrefs,
+                                store = discoverStore,
+                                onOpenDetail = { discoverResourceId = it },
+                                onDetailOpenChange = { discoverDetailOpen = it },
+                            )
+                            4 -> SearchScreen(
+                                repo = repo,
+                                search = searchPrefs,
+                                onOpenDetail = { stack.push(PhoneRoute.Detail(it)); tab = 0 },
+                            )
+                            else -> SettingsScreen(
+                                repo = repo,
+                                appearance = appearance,
+                                playback = playbackPrefs,
+                                subtitleStyle = subtitleStylePrefs,
+                                danmaku = danmakuPrefs,
+                                discover = discoverPrefs,
+                                onAddSource = { openAddPicker(serverKindGroups) },
+                                onReconnect = { scope.launch { repo.reconnect(it) } },
+                                // 设置页里那个旧列表的删除也走同一套二次确认。
+                                onRemoveSource = { deletingSource = it },
+                            )
+                        }
+                    }
+                    if (pageTransitionsEnabled) {
+                        AnimatedContent(
+                            targetState = tab,
+                            transitionSpec = { tabSwitchTransform(pageOffsetPx) },
+                            label = "tabSwitch",
+                        ) { current -> tabContent(current) }
+                    } else {
+                        tabContent(tab)
                     }
                 }
 
@@ -260,7 +332,22 @@ fun PhoneApp(
                 BackHandler(enabled = discoverResourceId != null) {
                     discoverResourceId = null
                 }
-                discoverResourceId?.let { id ->
+                // 盖在发现页上的详情：进出做淡入 / 反向淡出。退场动画期间还要渲染
+                // 内容，所以 id 单独记一份，等动画放完再清；系统关闭动画时直接切换。
+                val overlayTransitionsEnabled = rememberPageTransitionsEnabled()
+                val overlayOffsetPx = with(LocalDensity.current) { PhoneTransitions.OFFSET.roundToPx() }
+                var overlayDetailId by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(discoverResourceId) {
+                    val id = discoverResourceId
+                    if (id != null) {
+                        overlayDetailId = id
+                    } else {
+                        // 比退场动画多留一点，动画放完再清内容。
+                        delay(PhoneTransitions.ENTER_MS + 60L)
+                        overlayDetailId = null
+                    }
+                }
+                val overlayContent: @Composable (String) -> Unit = { id ->
                     DetailScreen(
                         repo = repo,
                         itemId = id,
@@ -270,10 +357,31 @@ fun PhoneApp(
                         onOpenDetail = { discoverResourceId = it },
                     )
                 }
+                if (overlayTransitionsEnabled) {
+                    AnimatedVisibility(
+                        visible = discoverResourceId != null,
+                        enter = fadeIn(tween(PhoneTransitions.ENTER_MS, easing = PhoneTransitions.EASING)) +
+                            slideInHorizontally(
+                                tween(PhoneTransitions.ENTER_MS, easing = PhoneTransitions.EASING),
+                            ) { overlayOffsetPx },
+                        exit = slideOutHorizontally(
+                            tween(PhoneTransitions.ENTER_MS, easing = PhoneTransitions.EASING),
+                        ) { overlayOffsetPx } +
+                            fadeOut(tween(PhoneTransitions.ENTER_MS, easing = PhoneTransitions.EASING)),
+                        label = "discoverDetail",
+                    ) {
+                        val id = overlayDetailId
+                        if (id != null) {
+                            overlayContent(id)
+                        }
+                    }
+                } else {
+                    discoverResourceId?.let { id -> overlayContent(id) }
+                }
 
                 // 源首页左上角「源名 ▾」的切换面板：挂在根层级，蒙层盖住整个窗口。
-                if (switchingSource && stack.lastOrNull() is PhoneRoute.SourceHome) {
-                    val currentId = (stack.last() as PhoneRoute.SourceHome).sourceId
+                if (switchingSource && stack.routes.lastOrNull() is PhoneRoute.SourceHome) {
+                    val currentId = (stack.routes.last() as PhoneRoute.SourceHome).sourceId
                     SourceSwitchSheet(
                         configs = repo.configs,
                         connections = repo.connections,
@@ -289,14 +397,14 @@ fun PhoneApp(
                                 // 换源 = 把栈顶这一页换成目标源的首页，深度不变：
                                 // 再按返回仍然回媒体库列表，不会因为换了源就多出一层。
                                 libraryPrefs.markOpened(config.id)
-                                stack[stack.lastIndex] = PhoneRoute.SourceHome(config.id)
+                                stack.replaceTop(PhoneRoute.SourceHome(config.id))
                             }
                         },
                         onBackToLibrary = {
                             // 先复位再退栈：不然 switchingSource 还是 true，下次
                             // 再进源首页时这个面板会自己又弹出来。
                             switchingSource = false
-                            stack.removeAt(stack.lastIndex)
+                            stack.pop()
                         },
                         onAddSource = {
                             switchingSource = false
@@ -404,7 +512,7 @@ private fun MediaHost(
     repo: DvRepository,
     prefs: LibraryPrefs,
     homePrefs: HomeLibraryPrefs,
-    stack: MutableList<PhoneRoute>,
+    stack: MediaStack,
     onOpenWatch: () -> Unit,
     onPlay: (String, String?, Boolean) -> Unit,
     onAddSource: () -> Unit,
@@ -413,80 +521,100 @@ private fun MediaHost(
     onOpenSwitcher: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val route = stack.last()
+    val route = stack.routes.last()
+    val routeContent: @Composable (PhoneRoute) -> Unit = { current ->
+        when (current) {
+            is PhoneRoute.Sources -> SourceListScreen(
+                repo = repo,
+                prefs = prefs,
+                onOpenSource = {
+                    prefs.markOpened(it)
+                    stack.push(PhoneRoute.SourceHome(it))
+                },
+                onReconnect = { scope.launch { repo.reconnect(it) } },
+                onAddSource = onAddSource,
+                onEditSource = onEditSource,
+                onDeleteSource = onDeleteSource,
+                // 手动换线路：写回设置后重连这一条。下一轮连接会用上新的 base，
+                // 万一还是连不上，核心会继续按备用线路往下试。
+                onSwitchLine = { config, line ->
+                    if (repo.switchLine(config.id, line)) {
+                        scope.launch { repo.reconnect(config.id) }
+                    }
+                },
+            )
 
-    when (route) {
-        is PhoneRoute.Sources -> SourceListScreen(
-            repo = repo,
-            prefs = prefs,
-            onOpenSource = {
-                prefs.markOpened(it)
-                stack.add(PhoneRoute.SourceHome(it))
-            },
-            onReconnect = { scope.launch { repo.reconnect(it) } },
-            onAddSource = onAddSource,
-            onEditSource = onEditSource,
-            onDeleteSource = onDeleteSource,
-            // 手动换线路：写回设置后重连这一条。下一轮连接会用上新的 base，
-            // 万一还是连不上，核心会继续按备用线路往下试。
-            onSwitchLine = { config, line ->
-                if (repo.switchLine(config.id, line)) {
-                    scope.launch { repo.reconnect(config.id) }
-                }
-            },
-        )
+            is PhoneRoute.SourceHome -> SourceHomeScreen(
+                repo = repo,
+                sourceId = current.sourceId,
+                homePrefs = homePrefs,
+                onOpenCategory = { libId, title -> stack.push(PhoneRoute.Category(current.sourceId, libId, title)) },
+                onOpenDetail = { stack.push(PhoneRoute.Detail(it)) },
+                onOpenSwitcher = onOpenSwitcher,
+                onOpenMyMedia = { stack.push(PhoneRoute.MyMedia(current.sourceId)) },
+                onOpenWatch = onOpenWatch,
+            )
 
-        is PhoneRoute.SourceHome -> SourceHomeScreen(
-            repo = repo,
-            sourceId = route.sourceId,
-            homePrefs = homePrefs,
-            onOpenCategory = { libId, title -> stack.add(PhoneRoute.Category(route.sourceId, libId, title)) },
-            onOpenDetail = { stack.add(PhoneRoute.Detail(it)) },
-            onOpenSwitcher = onOpenSwitcher,
-            onOpenMyMedia = { stack.add(PhoneRoute.MyMedia(route.sourceId)) },
-            onOpenWatch = onOpenWatch,
-        )
+            is PhoneRoute.MyMedia -> SourceHomeScreen(
+                repo = repo,
+                sourceId = current.sourceId,
+                homePrefs = homePrefs,
+                onOpenCategory = { libId, title -> stack.push(PhoneRoute.Category(current.sourceId, libId, title)) },
+                onOpenDetail = { stack.push(PhoneRoute.Detail(it)) },
+                onOpenSwitcher = onOpenSwitcher,
+                onOpenMyMedia = { stack.push(PhoneRoute.ManageMedia(current.sourceId)) },
+                onOpenWatch = onOpenWatch,
+                myMediaMode = true,
+                onBack = { stack.pop() },
+                onManageMedia = { stack.push(PhoneRoute.ManageMedia(current.sourceId)) },
+            )
 
-        is PhoneRoute.MyMedia -> SourceHomeScreen(
-            repo = repo,
-            sourceId = route.sourceId,
-            homePrefs = homePrefs,
-            onOpenCategory = { libId, title -> stack.add(PhoneRoute.Category(route.sourceId, libId, title)) },
-            onOpenDetail = { stack.add(PhoneRoute.Detail(it)) },
-            onOpenSwitcher = onOpenSwitcher,
-            onOpenMyMedia = { stack.add(PhoneRoute.ManageMedia(route.sourceId)) },
-            onOpenWatch = onOpenWatch,
-            myMediaMode = true,
-            onBack = { stack.removeAt(stack.lastIndex) },
-            onManageMedia = { stack.add(PhoneRoute.ManageMedia(route.sourceId)) },
-        )
+            is PhoneRoute.ManageMedia -> MyMediaScreen(
+                repo = repo,
+                prefs = homePrefs,
+                sourceId = current.sourceId,
+                onBack = { stack.pop() },
+                onOpenCategory = { libId, title -> stack.push(PhoneRoute.Category(current.sourceId, libId, title)) },
+            )
 
-        is PhoneRoute.ManageMedia -> MyMediaScreen(
-            repo = repo,
-            prefs = homePrefs,
-            sourceId = route.sourceId,
-            onBack = { stack.removeAt(stack.lastIndex) },
-            onOpenCategory = { libId, title -> stack.add(PhoneRoute.Category(route.sourceId, libId, title)) },
-        )
+            is PhoneRoute.Category -> CategoryScreen(
+                repo = repo,
+                sourceId = current.sourceId,
+                libraryId = current.libraryId,
+                title = current.title,
+                onBack = { stack.pop() },
+                onOpenDetail = { stack.push(PhoneRoute.Detail(it)) },
+            )
 
-        is PhoneRoute.Category -> CategoryScreen(
-            repo = repo,
-            sourceId = route.sourceId,
-            libraryId = route.libraryId,
-            title = route.title,
-            onBack = { stack.removeAt(stack.lastIndex) },
-            onOpenDetail = { stack.add(PhoneRoute.Detail(it)) },
-        )
-
-        is PhoneRoute.Detail -> DetailScreen(
-            repo = repo,
-            itemId = route.itemId,
-            onBack = { stack.removeAt(stack.lastIndex) },
-            onPlay = onPlay,
-            // 「资源」卡切源：压一页进栈，返回键退回来。
-            onOpenDetail = { stack.add(PhoneRoute.Detail(it)) },
-        )
+            is PhoneRoute.Detail -> DetailScreen(
+                repo = repo,
+                itemId = current.itemId,
+                onBack = { stack.pop() },
+                onPlay = onPlay,
+                // 「资源」卡切源：压一页进栈，返回键退回来。
+                onOpenDetail = { stack.push(PhoneRoute.Detail(it)) },
+            )
+        }
     }
+
+    // 系统关闭动画时直接切换；否则按栈操作的方向选过渡：
+    // 压栈 = 从前进方向轻推入，退栈 = 反向淡出，换源替换栈顶 = 纯淡入淡出。
+    if (!rememberPageTransitionsEnabled()) {
+        routeContent(route)
+        return
+    }
+    val offsetPx = with(LocalDensity.current) { PhoneTransitions.OFFSET.roundToPx() }
+    AnimatedContent(
+        targetState = route,
+        transitionSpec = {
+            when (stack.direction) {
+                RouteDirection.Forward -> routePushTransform(offsetPx)
+                RouteDirection.Backward -> routePopTransform(offsetPx)
+                RouteDirection.Replace -> routeFadeTransform()
+            }
+        },
+        label = "mediaRoute",
+    ) { current -> routeContent(current) }
 }
 
 /**

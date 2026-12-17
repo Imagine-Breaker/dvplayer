@@ -284,6 +284,18 @@ class PlaybackActivity : ComponentActivity() {
         )
     }
 
+    /**
+     * 退出播放页：窗口淡出交还主界面。
+     *
+     * 所有退出路径（返回键、关闭按钮、定时关闭）都走 [finish]，统一在这里套
+     * 窗口级淡出；系统关闭动画时 [PlaybackTransitions.close] 自动退化为直接切换。
+     * 起播 / 停播不等这个动画。
+     */
+    override fun finish() {
+        super.finish()
+        PlaybackTransitions.close(this)
+    }
+
     override fun onDestroy() {
         // 只有真正退出（finish）才停播。旋转 / 进后台也会走到 onDestroy，
         // 那时 isFinishing 是 false，播放要继续（画面由 detachSurface 断开）。
