@@ -3,7 +3,8 @@ package com.dvplayer.ui.phone.player
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -36,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -335,6 +337,11 @@ fun SpecChip(text: String, accent: Boolean = false) {
  *
  * 18dp 的命中区，线只有 2dp；点轨道任意位置就跳，拖动时只回调比例，
  * 由调用方决定是否立刻 seek（网络流应该松手才 seek）。
+ *
+ * [chapters] 非空时按章起点画刻度（规则见 [ChapterRules]）：点按（总移动
+ * 小于阈值）落在刻度附近就回调 [onJumpChapter] 跳章；位移达到阈值算拖动，
+ * 预览跟手、松手提交（原行为）；点按没命中刻度维持现状（不响应）。
+ * 无章节视频不画刻度、交互与现状完全一致。
  */
 @Composable
 fun PlayerProgress(
@@ -344,6 +351,10 @@ fun PlayerProgress(
     onSeeking: (Float) -> Unit,
     onSeekStart: () -> Unit = {},
     onSeekEnd: () -> Unit = {},
+    /** 章节快照；空 = 无章节，不画刻度、交互不变。 */
+    chapters: List<PlayerChapter> = emptyList(),
+    /** 点按命中刻度：跳到该章起点（0 基章号）。 */
+    onJumpChapter: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
     height: Int = 20,
 ) {
@@ -352,23 +363,58 @@ fun PlayerProgress(
     val buffered = (bufferedMs.toFloat() / total).coerceIn(played, 1f)
     // 强调色跟设置走：进度条已看部分、选中态都用它。
     val accent = DvTheme.palette.accent
+    // 手势闭包只在 key（total）变化时重启，命中判定要读「此刻」的章节快照。
+    val liveChapters by rememberUpdatedState(chapters)
+    val liveJumpChapter by rememberUpdatedState(onJumpChapter)
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(height.dp)
             .pointerInput(total) {
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        onSeekStart()
-                        onSeeking((offset.x / size.width).coerceIn(0f, 1f))
-                    },
-                    onDrag = { change, _ ->
-                        onSeeking((change.position.x / size.width).coerceIn(0f, 1f))
-                    },
-                    onDragEnd = { onSeekEnd() },
-                    onDragCancel = { onSeekEnd() },
-                )
+                // 不用 detectDragGestures：它要等位移超过系统 touch slop 才启动，
+                // 纯点按（手指没怎么动）一次回调都没有，点按刻度跳不了章。
+                // 这里自己走一遍手势：位移小于点按阈值、松手时命中刻度 → 跳章；
+                // 达到阈值算拖动（预览跟手、松手提交）；点按没命中 → 维持现状
+                // 不响应。阈值同一个（和桌面两端的点按口径一致）。
+                val tapThreshold = ChapterRules.TAP_MOVEMENT_THRESHOLD_DP.dp.toPx()
+                val hitRadius = ChapterRules.TICK_HIT_RADIUS_DP.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // 和原来一样：进度条上的手势不穿透给底下全屏手势层。
+                    down.consume()
+                    var dragging = false
+                    while (true) {
+                        val change = awaitPointerEvent().changes
+                            .firstOrNull { it.id == down.id } ?: continue
+                        if (!change.pressed) {
+                            change.consume()
+                            if (dragging) {
+                                onSeekEnd()
+                            } else {
+                                val hit = ChapterRules.hitChapterIndex(
+                                    liveChapters, total,
+                                    change.position.x, size.width.toFloat(), hitRadius,
+                                )
+                                if (hit != null) liveJumpChapter.invoke(hit)
+                            }
+                            break
+                        }
+                        change.consume()
+                        if (!dragging && !ChapterRules.isTapMovement(
+                                down.position.x, down.position.y,
+                                change.position.x, change.position.y,
+                                tapThreshold,
+                            )
+                        ) {
+                            dragging = true
+                            onSeekStart()
+                        }
+                        if (dragging) {
+                            onSeeking((change.position.x / size.width).coerceIn(0f, 1f))
+                        }
+                    }
+                }
             },
     ) {
         // 命中区留高，线画在靠下：视觉上贴近按钮，手指也好点。
@@ -398,6 +444,26 @@ fun PlayerProgress(
             size = Size(size.width * played, line),
             cornerRadius = radius,
         )
+        // 章节刻度：章起点的细竖线，比轨道略高、比轨道亮（和桌面两端同一口径）。
+        // 画在把手下面，把手永远不挡；无章节就没有这一段。
+        if (chapters.isNotEmpty() && durationMs > 0) {
+            val tickWidth = 2.dp.toPx()
+            val tickHeight = 10.dp.toPx()
+            val tickColor = Color.White.copy(alpha = 0.85f)
+            for (chapter in ChapterRules.drawableChapters(
+                chapters, durationMs, size.width,
+                ChapterRules.MIN_TICK_SPACING_DP.dp.toPx(),
+            )) {
+                val x = ChapterRules.tickX(chapter.startMs, durationMs, size.width)
+                    .coerceIn(tickWidth / 2f, size.width - tickWidth / 2f)
+                drawRoundRect(
+                    color = tickColor,
+                    topLeft = Offset(x - tickWidth / 2f, cy - tickHeight / 2f),
+                    size = Size(tickWidth, tickHeight),
+                    cornerRadius = CornerRadius(1.dp.toPx()),
+                )
+            }
+        }
         val knobX = (size.width * played).coerceIn(5.dp.toPx(), size.width - 5.dp.toPx())
         drawCircle(color = Color.White, radius = 4.5.dp.toPx(), center = Offset(knobX, cy))
     }
@@ -418,6 +484,10 @@ fun PlayerBottomChrome(
     overlay: Boolean,
     /** 竖屏悬浮时只留进度 + 按钮，片名在顶栏、规格在视频下方。 */
     compact: Boolean = false,
+    /** 章节快照；空 = 无章节，进度条不画刻度。 */
+    chapters: List<PlayerChapter> = emptyList(),
+    /** 点按命中刻度：跳到该章起点（0 基章号）。 */
+    onJumpChapter: (Int) -> Unit = {},
     onSeeking: (Float) -> Unit,
     onSeekStart: () -> Unit,
     onSeekEnd: () -> Unit,
@@ -475,6 +545,8 @@ fun PlayerBottomChrome(
                 onSeeking = onSeeking,
                 onSeekStart = onSeekStart,
                 onSeekEnd = onSeekEnd,
+                chapters = chapters,
+                onJumpChapter = onJumpChapter,
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
             )
             Text(

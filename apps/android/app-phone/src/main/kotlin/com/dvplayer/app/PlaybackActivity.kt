@@ -755,6 +755,8 @@ class PlaybackActivity : ComponentActivity() {
 
         val playback by session.state.collectAsState()
         val reportedAspect by session.videoAspect.collectAsState()
+        // 章节快照：进度条刻度用；无章节为空列表（不画刻度，交互不变）。
+        val chapters by session.chapters.collectAsState()
         // 内核打不开这个片时给一层提示，别让画面停在黑屏。
         val playbackError by session.error.collectAsState()
         // 弹幕：设置 / 排版 / 搜索状态都由会话持有，UI 只读最新的并回调改它。
@@ -1011,6 +1013,7 @@ class PlaybackActivity : ComponentActivity() {
                 playbackError = playbackError,
                 onRetry = session::retry,
                 onSeek = session::seekTo,
+                chapters = chapters,
                 onTogglePause = session::togglePause,
                 onSetSpeed = session::setSpeed,
                 onSelectAudio = { session.selectTrack(TrackKind.AUDIO, it) },

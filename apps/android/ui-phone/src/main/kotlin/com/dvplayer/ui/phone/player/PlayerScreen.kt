@@ -90,6 +90,11 @@ fun PlayerScreen(
     playbackError: String? = null,
     onRetry: () -> Unit = {},
     onSeek: (Long) -> Unit = {},
+    /**
+     * 当前文件的章节快照（引擎 `chapters()`）。空 = 无章节：进度条不画
+     * 刻度，交互与现状完全一致。点按刻度跳章在这里换算成章起点 seek。
+     */
+    chapters: List<PlayerChapter> = emptyList(),
     onTogglePause: () -> Unit = {},
     onSetSpeed: (Float) -> Unit = {},
     onSelectAudio: (String) -> Unit = {},
@@ -722,6 +727,14 @@ fun PlayerScreen(
                 overlay = true,
                 // 竖屏只留进度 + 按钮：片名在顶栏，规格收在媒体信息里。
                 compact = !landscape,
+                chapters = chapters,
+                onJumpChapter = { index ->
+                    // 点按刻度：跳到该章起点。点按路径不经过 onSeekStart，
+                    // scrubbing 兜底收掉；跳转走章起点，不提交预览位置。
+                    val startMs = chapters.getOrNull(index)?.startMs
+                    scrubbing = false
+                    if (startMs != null) commitSeek(startMs)
+                },
                 onSeeking = { ratio -> seekPreviewMs = (ratio * durationMs).toLong() },
                 onSeekStart = {
                     seekPreviewMs = shownPosition

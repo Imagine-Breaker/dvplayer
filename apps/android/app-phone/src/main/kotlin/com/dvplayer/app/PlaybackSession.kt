@@ -32,6 +32,7 @@ import com.dvplayer.ui.phone.danmaku.DanmakuPrefs
 import com.dvplayer.ui.phone.danmaku.DanmakuSearchResult
 import com.dvplayer.ui.phone.danmaku.DanmakuService
 import com.dvplayer.ui.phone.player.PlayerAspect
+import com.dvplayer.ui.phone.player.PlayerChapter
 import com.dvplayer.ui.phone.player.PlayerPlaybackState
 import com.dvplayer.ui.phone.player.PlayerTrack
 import kotlinx.coroutines.CancellationException
@@ -261,6 +262,16 @@ class PlaybackSession(
     /** Media3 报告的真实视频比例；mpv 在自己的 FBO 里做黑边，不需要。 */
     private val _videoAspect = MutableStateFlow<Float?>(null)
     val videoAspect: StateFlow<Float?> = _videoAspect
+
+    /**
+     * 当前文件的章节快照（mpv `chapter-list` / Media3 本地 MP4 `chpl`）。
+     * 空 = 无章节，进度条不画刻度。章节不可变：文件加载后拉一次就不再变。
+     */
+    private val _chapters = MutableStateFlow<List<PlayerChapter>>(emptyList())
+    val chapters: StateFlow<List<PlayerChapter>> = _chapters
+
+    /** 章节拉过了没有：duration 首次报出时拉一次（章节不可变，不重复读）。 */
+    @Volatile private var chaptersLoaded = false
 
     /**
      * 用户选的画面比例。内核属性才是真正生效的那个，这里留一份让播放页在
@@ -846,6 +857,15 @@ class PlaybackSession(
                 if (_videoAspect.value == null) {
                     engine.videoSize()?.let { (w, h) ->
                         if (w > 0 && h > 0) _videoAspect.value = w.toFloat() / h
+                    }
+                }
+
+                // 章节不可变：时长首次报出（文件已加载完，chapter-list 可用）
+                // 时拉一次快照；无章节拉到空列表，进度条按「无刻度」降级。
+                if (!chaptersLoaded && s.durationMs > 0) {
+                    chaptersLoaded = true
+                    _chapters.value = engine.chapters().map {
+                        PlayerChapter(index = it.index, title = it.title, startMs = it.startMs)
                     }
                 }
             }
