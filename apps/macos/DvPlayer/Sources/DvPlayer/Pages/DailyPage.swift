@@ -6,6 +6,8 @@ import DvCore
 /// 没有的打开豆瓣 / TMDB 的资料页，在资料页里再决定要不要订阅。
 struct DailyPage: View {
     @EnvironmentObject private var state: AppState
+    /// 系统「减少动态效果」：开启时资料页进出退化为直接切换（见 PageTransitions）。
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var store = DailyStore.shared
 
     // 要打开的资料页（媒体源里没有的条目）存 AppState.dailyDetailItem
@@ -42,10 +44,14 @@ struct DailyPage: View {
                                 onBack: { self.setDetail(nil) })
                     .id(item.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.opacity)
+                    // 进资料页从前进方向轻推入，出资料页反向淡出。
+                    .transition(PageTransitions.transition(PageTransitions.detail,
+                                                           reduceMotion: reduceMotion))
             }
         }
-        .animation(.easeOut(duration: 0.16), value: state.dailyDetailItem?.id)
+        // 资料页开 / 关的过渡事务（外壳顶栏显隐也认 dailyDetailItem）。
+        .animation(PageTransitions.animation(reduceMotion: reduceMotion),
+                   value: state.dailyDetailItem?.id)
     }
 
     private var list: some View {

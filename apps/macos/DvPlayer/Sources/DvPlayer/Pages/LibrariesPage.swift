@@ -174,6 +174,8 @@ final class HomeDataCache {
 
 struct LibrariesPage: View {
     @EnvironmentObject private var state: AppState
+    /// 系统「减少动态效果」：开启时详情进出退化为直接切换（见 PageTransitions）。
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Hero 轮播氛围状态（ShellView 构造注入）：换帧时写入。
     /// 持普通引用、不注册观察：页面 body 不读它，轮播换帧就不会把本页
     /// 和全部卡片拖着一起重估；内容底色由独立子视图 ContentBackdrop 观察。
@@ -339,10 +341,15 @@ struct LibrariesPage: View {
                 })
                 // 换片时重建：否则会沿用上一部上溯后的 resolvedId。
                 .id(detail)
-                .transition(.opacity)
+                // 进详情从前进方向轻推入，出详情反向淡出。
+                .transition(PageTransitions.transition(PageTransitions.detail,
+                                                       reduceMotion: reduceMotion))
                 .zIndex(1)
             }
         }
+        // 首页详情开 / 关的过渡事务（外壳顶栏显隐也认 homeDetailId）。
+        .animation(PageTransitions.animation(reduceMotion: reduceMotion),
+                   value: state.homeDetailId)
         // 库列表是 refresh() 里后到的：核心就绪那一刻它可能还是空的。
         // 只按 core 是否为空重载，会先画出一个空首页，之后 libraries 到了也不再拉。
         .task(id: "\(state.scope)|\(state.core == nil)|\(state.libraries.count)|\(state.homeRefreshSerial)|\(state.homeLibraryRevision)") {

@@ -152,6 +152,46 @@ enum PlaylistLoader {
     }
 }
 
+/// 播放窗淡入接管 / 淡出交还。
+///
+/// 口径：淡入时长与减速曲线和窗口层既有过渡一致（0.18s easeOut，落在
+/// 150–250ms 档）；起播不被动画阻塞（`session.start()` 与淡入并行，
+/// 这里只动窗口透明度）。系统「减少动态效果」开启时退化为直接显隐。
+enum PlayerWindowFade {
+    static let duration: Double = 0.18
+
+    /// 减少动态效果读系统辅助设置（系统设置 → 辅助功能 → 显示 → 减少动态效果）。
+    /// 播放窗是 AppKit 窗口，拿不到 SwiftUI 环境，直接读 NSWorkspace。
+    static var reduceMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    /// 淡入接管：窗口从透明淡入到不透明。
+    static func fadeIn(_ window: NSWindow) {
+        guard !reduceMotion else { return }
+        window.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            window.animator().alphaValue = 1
+        }
+    }
+
+    /// 淡出交还：透明度收掉后再回调真正关窗（会话停止 / 进度回写都在
+    /// `windowWillClose` 里，淡出期间不提前拆会话）。减少动态效果时直接回调。
+    static func fadeOut(_ window: NSWindow, completion: @escaping () -> Void) {
+        guard !reduceMotion else {
+            completion()
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            window.animator().alphaValue = 0
+        }, completionHandler: completion)
+    }
+}
+
 /// 打开播放窗口的唯一入口：单个播放窗、先出窗再解析地址。
 @MainActor
 final class PlayerLauncher {
@@ -242,6 +282,8 @@ final class PlayerLauncher {
             if existing.session.itemId == itemId, existing.session.error == nil {
                 existing.showWindow(nil)
                 existing.window?.makeKeyAndOrderFront(nil)
+                // 淡出途中又点「播放」：取消挂起的关闭，别把刚要接着播的窗口收掉。
+                existing.cancelPendingClose()
                 // 点「播放」就是接着播：同一个会话暂停时只置前，画面会停在
                 // 最后一帧、控制条又已自动隐藏，看起来像卡死。
                 if existing.session.paused {
@@ -276,16 +318,12 @@ final class PlayerLauncher {
         session.onClose = { [weak window] in window?.closePlayer() }
 
         controller = window
-        // 淡入：浮层是透明窗口，硬出现像一块悬空的控制条。
-        window.window?.alphaValue = 0
+        // 淡入接管：浮层是透明窗口，硬出现像一块悬空的控制条。
+        // 起播与淡入并行，不被动画阻塞。
+        if let win = window.window { PlayerWindowFade.fadeIn(win) }
         window.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.window?.makeKeyAndOrderFront(nil)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.18
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            window.window?.animator().alphaValue = 1
-        }
         Task { await session.start() }
     }
 
@@ -322,6 +360,8 @@ final class PlayerLauncher {
         session.onClose = { [weak window] in window?.closePlayer() }
 
         controller = window
+        // 淡入接管：起播与淡入并行，不被动画阻塞。
+        if let win = window.window { PlayerWindowFade.fadeIn(win) }
         window.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.window?.makeKeyAndOrderFront(nil)
@@ -364,6 +404,8 @@ final class PlayerLauncher {
         session.onClose = { [weak window] in window?.closePlayer() }
 
         controller = window
+        // 淡入接管：起播与淡入并行，不被动画阻塞。
+        if let win = window.window { PlayerWindowFade.fadeIn(win) }
         window.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.window?.makeKeyAndOrderFront(nil)
@@ -423,15 +465,11 @@ final class PlayerLauncher {
         session.onClose = { [weak window] in window?.closePlayer() }
 
         controller = window
-        window.window?.alphaValue = 0
+        // 淡入接管：起播与淡入并行，不被动画阻塞。
+        if let win = window.window { PlayerWindowFade.fadeIn(win) }
         window.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.window?.makeKeyAndOrderFront(nil)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.18
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            window.window?.animator().alphaValue = 1
-        }
         Task { await session.start() }
     }
 
@@ -488,15 +526,11 @@ final class PlayerLauncher {
         session.onClose = { [weak window] in window?.closePlayer() }
 
         controller = window
-        window.window?.alphaValue = 0
+        // 淡入接管：起播与淡入并行，不被动画阻塞。
+        if let win = window.window { PlayerWindowFade.fadeIn(win) }
         window.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.window?.makeKeyAndOrderFront(nil)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.18
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            window.window?.animator().alphaValue = 1
-        }
         Task { await session.start() }
     }
 
@@ -539,15 +573,11 @@ final class PlayerLauncher {
         session.onClose = { [weak window] in window?.closePlayer() }
 
         controller = window
-        window.window?.alphaValue = 0
+        // 淡入接管：起播与淡入并行，不被动画阻塞。
+        if let win = window.window { PlayerWindowFade.fadeIn(win) }
         window.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.window?.makeKeyAndOrderFront(nil)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.18
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            window.window?.animator().alphaValue = 1
-        }
         Task { await session.start() }
     }
 
@@ -757,7 +787,29 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
     func closePlayer() {
         guard !closeRequested else { return }
         closeRequested = true
-        window?.close()
+        guard let window else { return }
+
+        // 淡出交还：透明度收掉后再真正关窗（会话停止 / 进度回写在
+        // `windowWillClose` 里跑，淡出期间不提前拆会话）。淡出不锁输入：
+        // 这一小段时间里窗口被置前可以取消本次关闭（见 cancelPendingClose）。
+        PlayerWindowFade.fadeOut(window) { [weak self] in
+            guard let self, self.closeRequested else { return }
+            window.close()
+        }
+    }
+
+    /// 淡出途中被置前：取消挂起的关闭，透明度淡回来。
+    /// 同一会话再点「播放」走这条路，别把用户刚要接着播的窗口关掉。
+    func cancelPendingClose() {
+        guard closeRequested else { return }
+        closeRequested = false
+        guard let window, !PlayerWindowFade.reduceMotion else { return }
+        // 反向再起一条淡入动画，替换在途的淡出。
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = PlayerWindowFade.duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            window.animator().alphaValue = 1
+        }
     }
 
     /// 缩放按钮：按屏幕可见区域的最大化（不是系统全屏，全屏另有一套）。

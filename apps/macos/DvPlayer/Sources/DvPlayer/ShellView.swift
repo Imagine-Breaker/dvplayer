@@ -15,6 +15,8 @@ struct ShellView: View {
     /// Hero 轮播的高频状态（侧栏镜像图 / 氛围主色）：拆出 AppState 的窄观察者，
     /// 换帧只惊动订阅它的几个视图，不再波及全部卡片。
     @StateObject private var heroAmbient = HeroAmbientState()
+    /// 系统「减少动态效果」：开启时页面级切换退化为直接切换（见 PageTransitions）。
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -35,6 +37,12 @@ struct ShellView: View {
                     }
                     content
                 }
+                // 主导航换页：正文换页 + 顶栏让位高度一起过渡（纯淡入 + 轻微位移）。
+                .animation(PageTransitions.animation(reduceMotion: reduceMotion),
+                           value: state.page)
+                // 详情进出时顶栏让位高度跟着过渡（返回后顶栏回来不硬跳）。
+                .animation(PageTransitions.animation(reduceMotion: reduceMotion),
+                           value: state.detailItemId)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.bg)
@@ -128,6 +136,9 @@ struct ShellView: View {
         ZStack {
             pageContent
                 .allowsHitTesting(state.detailItemId == nil)
+                // 主导航换页：新页淡入 + 轻微升起，旧页原地淡出。
+                .transition(PageTransitions.transition(PageTransitions.page,
+                                                       reduceMotion: reduceMotion))
 
             if let detail = state.detailItemId {
                 // 详情页里切源会换 itemId：`.id` 让它整页重建，
@@ -135,9 +146,14 @@ struct ShellView: View {
                 DetailPage(itemId: detail, onBack: { state.detailItemId = nil })
                     .id(detail)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.opacity)
+                    // 进详情从前进方向轻推入，出详情反向淡出。
+                    .transition(PageTransitions.transition(PageTransitions.detail,
+                                                           reduceMotion: reduceMotion))
             }
         }
+        // 详情开 / 关的过渡事务（返回键只改 detailItemId，不走换页那条）。
+        .animation(PageTransitions.animation(reduceMotion: reduceMotion),
+                   value: state.detailItemId)
     }
 
     @ViewBuilder

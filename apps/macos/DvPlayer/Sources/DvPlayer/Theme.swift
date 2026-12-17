@@ -138,6 +138,12 @@ enum Theme {
     static let pillReservedLeading: CGFloat = 144
     /// 导航展开 / 收起的 spring（1.28 轻微过冲，推挤有弹性）。
     static let navSpring: Animation = .timingCurve(0.34, 1.28, 0.5, 1, duration: 0.42)
+    /// 页面级切换动画（主导航换页 / 详情进出）：淡入为主 + 轻微位移，
+    /// 减速曲线与浮层 easeOut 同族，时长落在 150–250ms 档。
+    /// 系统「减少动态效果」开启时各切换点退化为直接切换（见 PageTransitions）。
+    static let pageSwitch: Animation = .easeOut(duration: 0.2)
+    /// 页面过渡的轻微位移量级（10–20 之间）：主导航换页垂直、详情水平。
+    static let pageSwitchShift: CGFloat = 14
     /// 页面左右边距（v2：32 → 40，8pt 网格）。
     static let pageMargin: CGFloat = 40
     /// 区块之间距离（v2：24 → 32）。
