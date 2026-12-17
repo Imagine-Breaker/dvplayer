@@ -5,12 +5,16 @@ import DvCore
 ///
 /// 文案 / 默认值 / 开关顺序三端一致（Windows `IptvEditDialog`、Android
 /// `IptvEditSheet` 逐字相同）。保存和刷新分开：仅保存不清频道缓存。
+///
+/// 呈现为居中模态卡片（IptvPage 的浮层，与服务器页添加表单同款），
+/// 不再走系统 sheet：关闭入口统一走 `onDismiss` 回调。
 struct IptvEditSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
     @State private var draft: IptvSubscription
     @State private var saving = false
     @State private var error: String?
+
+    /// 关闭入口（X 按钮 / 保存成功后），由宿主浮层收起。
+    let onDismiss: () -> Void
 
     /// `(保存后的订阅, 是否要刷新)`。
     let onSaved: (IptvSubscription, Bool) -> Void
@@ -18,8 +22,10 @@ struct IptvEditSheet: View {
     private static let intervals: [Int] = [15, 30, 60, 180, 360, 720, 1440, 2880, 10080]
 
     init(subscription: IptvSubscription,
+         onDismiss: @escaping () -> Void = {},
          onSaved: @escaping (IptvSubscription, Bool) -> Void) {
         _draft = State(initialValue: subscription)
+        self.onDismiss = onDismiss
         self.onSaved = onSaved
     }
 
@@ -44,7 +50,7 @@ struct IptvEditSheet: View {
                 }
                 Spacer()
                 Button {
-                    dismiss()
+                    onDismiss()
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
@@ -166,7 +172,10 @@ struct IptvEditSheet: View {
             .padding(.horizontal, 22)
             .padding(.vertical, 14)
         }
-        .frame(width: 680, height: 760)
+        // 高度弹性：居中浮层按窗口给上限（宿主的 frame(height:) 提案），
+        // 中间 ScrollView 吸收余量；默认窗口下仍是 760 一档。
+        .frame(width: 680)
+        .frame(maxHeight: 760)
         .background(Theme.bg)
     }
 
@@ -233,7 +242,7 @@ struct IptvEditSheet: View {
                 let saved = try await IptvCore.shared.save(payload)
                 saving = false
                 onSaved(saved, refresh)
-                dismiss()
+                onDismiss()
             } catch {
                 saving = false
                 self.error = error.localizedDescription

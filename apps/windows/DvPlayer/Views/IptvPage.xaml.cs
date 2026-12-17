@@ -175,6 +175,8 @@ public partial class IptvPage : Page
         // 顶部区（订阅卡片 + 工具条）给个随页面高度走的上限：订阅多时它内部滚动，
         // 频道列表是页面主体，必须留住大部分视口（虚拟化列表要有独立视口才生效）。
         SizeChanged += (_, _) => UpdateTopAreaMaxHeight();
+        // 编辑浮层开着时切走页面：摘掉 resize 重挂，不留悬挂引用。
+        Unloaded += (_, _) => DetachOverlayResize();
         UpdateTopAreaMaxHeight();
         _searchTimer.Tick += (_, _) =>
         {
@@ -703,6 +705,8 @@ public partial class IptvPage : Page
         EditorError.Visibility = Visibility.Collapsed;
         EditorScroll.ScrollToTop();
         EditorOverlay.Visibility = Visibility.Visible;
+        LayoutEditorOverlayToWindow();
+        AttachOverlayResize();
     }
 
     /// <summary>直播页的「添加」直接展开订阅表单，不再弹通用类型框。</summary>
@@ -716,8 +720,67 @@ public partial class IptvPage : Page
             RefreshMinutes = 24 * 60,
         }, isNew: true);
 
-    private void OnEditorCloseClick(object sender, RoutedEventArgs e) =>
+    private void OnEditorCloseClick(object sender, RoutedEventArgs e) => CloseEditor();
+
+    /// <summary>点卡片外收起（卡片下的透明命中层，不再垫遮罩）；
+    /// 和「关闭」按钮同一条路径，和服务器页添加表单的行为一致。</summary>
+    private void OnEditorScrimClick(object sender, MouseButtonEventArgs e) => CloseEditor();
+
+    private void CloseEditor()
+    {
+        DetachOverlayResize();
         EditorOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>浮层扩到整个应用窗口：ContentFrame 左边距让侧栏、上边距让顶栏，
+    /// 页面根网格自己还有 32/18 边距——固定负边距盖不全这些（口径和服务器页
+    /// LayoutFormOverlayToWindow 一致：居中和投影要相对应用窗口，而不是页面
+    /// 内容区）。显示时量页面根网格在窗口坐标里的 rect，用负边距一次补平盖满整窗；
+    /// 卡片高度同时跟窗口收，矮窗口里固定上限会顶出窗口外。</summary>
+    private void LayoutEditorOverlayToWindow()
+    {
+        var window = Window.GetWindow(this);
+        // 量页面根网格（随页面一起布局，浮层 Collapsed 时也有 rect）而不是浮层
+        // 自己：浮层未布局时 ActualWidth 还是 0，量不到。
+        var root = System.Windows.Media.VisualTreeHelper.GetParent(EditorOverlay)
+                   as FrameworkElement;
+        if (window is null || root is null || root.ActualWidth <= 0) return;
+        var topLeft = root.TranslatePoint(new Point(0, 0), window);
+        var topRight = root.TranslatePoint(new Point(root.ActualWidth, 0), window);
+        EditorOverlay.Margin = new Thickness(
+            -topLeft.X, -topLeft.Y,
+            -(window.ActualWidth - topRight.X), 0);
+        // 上限再让开顶栏（52）：卡片相对整窗居中，顶边至少落在顶栏下，
+        // 矮窗口里不致于把标题行顶进顶栏带（顶栏画在浮层上面）。
+        EditorCard.MaxHeight = Math.Min(800, window.ActualHeight - 104);
+    }
+
+    /// <summary>resize 重挂挂在哪个窗口上（null = 没挂）。LayoutEditorOverlayToWindow
+    /// 是一次性量测：浮层开着拖窗口边框 / 跨屏 DPI 变化都不会重算，尺寸会 stale。
+    /// 浮层打开时挂、收起或页面卸载时摘，不留悬挂引用。</summary>
+    private Window? _overlayResizeWindow;
+
+    private void AttachOverlayResize()
+    {
+        var window = Window.GetWindow(this);
+        if (window is null || ReferenceEquals(_overlayResizeWindow, window)) return;
+        DetachOverlayResize();
+        window.SizeChanged += OnOverlayWindowResized;
+        _overlayResizeWindow = window;
+    }
+
+    private void DetachOverlayResize()
+    {
+        if (_overlayResizeWindow is null) return;
+        _overlayResizeWindow.SizeChanged -= OnOverlayWindowResized;
+        _overlayResizeWindow = null;
+    }
+
+    private void OnOverlayWindowResized(object sender, SizeChangedEventArgs e)
+    {
+        // 量测补平重跑一遍：resize 后浮层照旧盖满整窗、居中基准跟窗。
+        LayoutEditorOverlayToWindow();
+    }
 
     private void OnAutoRefreshChanged(object sender, RoutedEventArgs e)
     {
@@ -778,7 +841,7 @@ public partial class IptvPage : Page
         try
         {
             var saved = await Task.Run(() => _core.Save(draft));
-            EditorOverlay.Visibility = Visibility.Collapsed;
+            CloseEditor();
             if (refresh)
             {
                 await RefreshAsync(saved);
@@ -834,7 +897,7 @@ public partial class IptvPage : Page
     // ── 截图自检 ────────────────────────────────────────────────────────────
 
     /// <summary>截图巡检：收起编辑浮层。</summary>
-    public void CloseEditorForShot() => EditorOverlay.Visibility = Visibility.Collapsed;
+    public void CloseEditorForShot() => CloseEditor();
 
     /// <summary>截图巡检：打开编辑浮层；`new` 或没有现有订阅时打开新增表单
     /// （空输入框，核对占位提示与尺寸用）；`advanced` 再滚到高级设置。</summary>

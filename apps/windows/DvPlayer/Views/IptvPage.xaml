@@ -414,13 +414,20 @@
       </Grid>
     </Grid>
 
-    <!-- 编辑配置：页内浮层，截图能一次拍全 -->
-    <Grid x:Name="EditorOverlay" Grid.RowSpan="2" Background="#B3000000"
+    <!-- 编辑配置：整窗浮层，观感对齐服务器页的添加表单（FormOverlay）：
+         相对应用窗口居中、带同级投影（0.35 档）、点卡片外收起；
+         不垫压暗层。覆盖范围由 code-behind 在显示时量 rect 补负边距
+         （LayoutEditorOverlayToWindow），和服务器页同一套。 -->
+    <Grid x:Name="EditorOverlay" Grid.RowSpan="2" Margin="0"
           Visibility="Collapsed">
-      <Border Width="720" MaxHeight="800" CornerRadius="14"
+      <Border Background="Transparent" MouseLeftButtonDown="OnEditorScrimClick" />
+      <Border x:Name="EditorCard" Width="720" MaxHeight="800" CornerRadius="14"
               Background="{DynamicResource BgBrush}" BorderThickness="1"
               BorderBrush="{DynamicResource HairlineStrongBrush}"
               HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Border.Effect>
+          <DropShadowEffect BlurRadius="26" ShadowDepth="0" Opacity="0.35" Color="#000000" />
+        </Border.Effect>
         <Grid>
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />

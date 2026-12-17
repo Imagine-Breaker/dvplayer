@@ -96,26 +96,69 @@ struct IptvPage: View {
             }
         }
         .task(id: reloadKey) { await loadChannels() }
-        .sheet(item: $editing) { sub in
-            IptvEditSheet(subscription: sub) { saved, refresh in
-                Task {
-                    if refresh {
-                        refreshingId = saved.id
-                        do {
-                            _ = try await IptvCore.shared.refresh(saved.id)
-                        } catch {
-                            state.showToast("刷新失败：\(error.localizedDescription)")
-                        }
-                        refreshingId = nil
-                    }
-                    await reload()
-                    await loadChannels()
-                }
+        // 订阅添加 / 编辑以居中浮层呈现（不再走系统 sheet）：与服务器页
+        // 表单弹层同款——压暗遮罩、点卡片外收起、卡片相对窗口居中。
+        .overlay {
+            if let sub = editing {
+                iptvEditOverlay(sub)
+                    .transition(.opacity)
             }
         }
+        .animation(.easeOut(duration: 0.18), value: editing != nil)
         .sheet(isPresented: $globalEpgOpen) {
             globalEpgSheet
         }
+    }
+
+    /// 订阅添加 / 编辑浮层：遮罩与收起行为和服务器页表单弹层（formOverlay）
+    /// 同口径——0.45 黑压暗整页、点卡片外收起。卡片相对窗口居中：页面区顶边
+    /// 让位顶栏 52，放得下时把卡片上移半条顶栏高、居中基准拉回整窗
+    /// （与 SourcesPage formCenteringShift 同思路）；余量不足半条顶栏
+    /// （矮窗口）不补，避免卡片顶进顶栏带。
+    private func iptvEditOverlay(_ sub: IptvSubscription) -> some View {
+        GeometryReader { geo in
+            let cardHeight = min(760, geo.size.height - 48)
+            let shift = geo.size.height - cardHeight >= Theme.topBarHeight
+                ? -Theme.topBarHeight / 2
+                : 0
+            ZStack {
+                // 压暗遮罩与 AddSourcePicker / 服务器页表单浮层同值（0.45 黑）。
+                Color.black.opacity(0.45)
+                    .contentShape(Rectangle())
+                    .onTapGesture { editing = nil }
+
+                // 阴影垫在独立形状层上：IptvEditSheet 内含 ScrollView，
+                // 直接挂投影会把滚动内容合成出灰斑（服务器页表单卡片同因
+                // 不挂投影），档位与类型选择弹框 / 确认卡片一致（0.35）。
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Theme.bg)
+                    .frame(width: 680, height: cardHeight)
+                    .shadow(color: .black.opacity(0.35), radius: 26, x: 0, y: 10)
+
+                IptvEditSheet(subscription: sub, onDismiss: { editing = nil }) { saved, refresh in
+                    Task {
+                        if refresh {
+                            refreshingId = saved.id
+                            do {
+                                _ = try await IptvCore.shared.refresh(saved.id)
+                            } catch {
+                                state.showToast("刷新失败：\(error.localizedDescription)")
+                            }
+                            refreshingId = nil
+                        }
+                        await reload()
+                        await loadChannels()
+                    }
+                }
+                .frame(width: 680, height: cardHeight)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16).stroke(Theme.line, lineWidth: 1)
+                )
+                .offset(y: shift)
+            }
+        }
+        .ignoresSafeArea()
     }
 
     // MARK: - 顶部
@@ -538,9 +581,15 @@ struct IptvPage: View {
             if let active = active, active.hideGroups { selectedGroup = "" }
             if editing == nil,
                let wanted = ProcessInfo.processInfo.environment["DVPLAYER_IPTV_EDIT"],
-               !wanted.isEmpty,
-               let sub = fresh.subscriptions.first(where: { $0.id == wanted }) ?? fresh.subscriptions.first {
-                editing = sub
+               !wanted.isEmpty {
+                // `new` 直接开添加表单（空输入框）；其它值按订阅 id 找，
+                // 找不到就开第一条的编辑表单。
+                if wanted == "new" {
+                    beginAdd()
+                } else if let sub = fresh.subscriptions.first(where: { $0.id == wanted })
+                            ?? fresh.subscriptions.first {
+                    editing = sub
+                }
             }
         } catch {
             self.error = error.localizedDescription
