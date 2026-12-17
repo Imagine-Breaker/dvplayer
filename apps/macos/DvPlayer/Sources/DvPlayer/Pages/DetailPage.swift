@@ -127,6 +127,9 @@ struct DetailPage: View {
     /// 播放结束回来）就写入它的播放源位置。顶部播放按钮的时间后缀按
     /// 选中集从这里取——和 Windows 的 `_resumeCache` 同源同口径。
     @State private var resumeCache: [String: Int] = [:]
+    /// 详情图取出的主色：驱动整页氛围 wash（和 backdrop 同一张图取色，
+    /// 对齐 Windows `SeriesPage` 的 DetailWash）。
+    @State private var ambient: AmbientTint.Colors?
     /// 当前播放源自己的续播位置与片长；跨源合并时以它为基准。
     @State private var ownResumeSeconds: Int = 0
     @State private var resumeDuration: Int = 0
@@ -333,6 +336,17 @@ struct DetailPage: View {
                         }
                     }
                     .frame(width: screen.size.width, alignment: .topLeading)
+                    // 整页氛围 wash：图片取的主色铺满整段滚动内容（不只首屏），
+                    // 底部也不淡到透明——滚到底露出的还是氛围色，不是一条
+                    // 页面底色的白带（对齐 Windows `SeriesPage` 的 DetailWash）。
+                    // 没有图 / 主色还没算出来时 wash 透明，落到页面底色。
+                    .background {
+                        ZStack {
+                            Theme.bg
+                            AmbientTint.detailWash(ambient)
+                        }
+                        .animation(.easeInOut(duration: 0.6), value: ambient)
+                    }
                 }
             }
         }
@@ -353,6 +367,11 @@ struct DetailPage: View {
             .padding(.top, 9)
         }
         .task(id: itemId) { await load() }
+        // 整页氛围 wash 的取色：详情落地（或换片）后按 backdrop 同源图取主色，
+        // 有缓存立即回填、异步补真实色——和首页 Hero 驱动 pageGradient 同一条路。
+        .onChange(of: ambientArt) { path in
+            AmbientTint.apply(path, to: $ambient)
+        }
         // 续播集可能在后面的分页里：集数变多就再试一次定位。
         .onChange(of: episodes.count) { _ in autoJumpToResumeIfNeeded() }
         // 播放窗关了：服务端已经改了续播点 / 已观看，本地快照是播放前的。
@@ -486,6 +505,13 @@ struct DetailPage: View {
     private var hasBackdrop: Bool {
         guard let detail else { return false }
         return !((detail.backdropPath ?? detail.posterPath) ?? "").isEmpty
+    }
+
+    /// 整页氛围 wash 的取色源：和 `backdrop` 铺的是同一张图（横版图优先、
+    /// 海报兜底），主色也从它取——颜色跟着画面走，和首页 Hero 同一套机制。
+    private var ambientArt: String? {
+        guard let detail else { return nil }
+        return detail.backdropPath ?? detail.posterPath
     }
 
     private var heroInk: Color { hasBackdrop ? .white : Theme.text }

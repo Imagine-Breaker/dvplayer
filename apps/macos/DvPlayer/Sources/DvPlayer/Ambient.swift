@@ -39,6 +39,31 @@ enum AmbientTint {
             startPoint: .top, endPoint: .bottom)
     }
 
+    /// 详情页整页氛围 wash（对齐 Windows `SeriesPage.BuildAmbientWash`）：
+    /// 图片主色铺满整段滚动内容，顶部给足、底部也留一档——**不淡到透明**，
+    /// 滚到底露出的还是氛围色，不是一条中性底色带。浅色衬暖白底成淡彩雾
+    /// （深字仍可读），深色压得厚一档。没有主色时透明，露页面底色。
+    static func detailWash(_ colors: Colors?) -> LinearGradient {
+        guard let colors else {
+            return LinearGradient(colors: [.clear, .clear], startPoint: .top, endPoint: .bottom)
+        }
+        let isLight = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .aqua
+        // 和 Windows 同一组：浅 0.30→0.22、深 0.40→0.30，底部保留 85%。
+        let high = isLight ? 0.30 : 0.40
+        let low = isLight ? 0.22 : 0.30
+        let rgb = rgba(colors.primary) ?? (r: 0.42, g: 0.40, b: 0.52)
+        return LinearGradient(
+            stops: [
+                .init(color: Color(.sRGB, red: rgb.r, green: rgb.g, blue: rgb.b, opacity: high),
+                      location: 0),
+                .init(color: Color(.sRGB, red: rgb.r, green: rgb.g, blue: rgb.b, opacity: low),
+                      location: 0.5),
+                .init(color: Color(.sRGB, red: rgb.r, green: rgb.g, blue: rgb.b,
+                                   opacity: low * 0.85), location: 1),
+            ],
+            startPoint: .top, endPoint: .bottom)
+    }
+
     /// 有缓存立即回填，再异步算真实主色。url 变化时旧值等异步结果覆盖。
     /// compute 是 nonisolated：取图 / 解码 / 均值都在后台线程跑，
     /// 这里只负责回填缓存色和把异步结果写回 binding。
