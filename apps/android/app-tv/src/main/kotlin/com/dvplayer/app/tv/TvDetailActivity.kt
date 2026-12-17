@@ -29,6 +29,9 @@ import com.dvplayer.ui.tv.TvDetailScreen
 class TvDetailActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 页级转场：API 34+ 在本页注册 OPEN（进详情轻推入）/ CLOSE（出详情
+        // 反向淡出）；API 34 以下由发起方 / finish() 兜底注册。
+        TvTransitions.registerDetailTransitions(this)
         goFullscreen()
         val itemId = intent.getStringExtra("item").orEmpty()
         setContent {
@@ -44,17 +47,25 @@ class TvDetailActivity : ComponentActivity() {
                                 Intent(this, TvPlaybackActivity::class.java)
                                     .putExtra("item", playId),
                             )
+                            TvTransitions.openPlayback(this)
                         },
                         onOpenDetail = { openId ->
                             startActivity(
                                 Intent(this, TvDetailActivity::class.java)
                                     .putExtra("item", openId),
                             )
+                            TvTransitions.openDetail(this)
                         },
                     )
                 }
             }
         }
+    }
+
+    override fun finish() {
+        super.finish()
+        // API 34 以下的退场转场兜底（34+ 空操作，CLOSE 已在 onCreate 自注册）。
+        TvTransitions.closeDetailAfterFinish(this)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

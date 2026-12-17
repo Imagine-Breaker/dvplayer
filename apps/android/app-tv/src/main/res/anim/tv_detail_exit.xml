@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 详情页退场：反向淡出——向进场方向（右侧）轻微推回并淡出，
+     露出底下的页面。 -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="200"
+    android:interpolator="@android:interpolator/decelerate_quint">
+    <alpha
+        android:fromAlpha="1.0"
+        android:toAlpha="0.0" />
+    <translate
+        android:fromXDelta="0dp"
+        android:toXDelta="16dp" />
+</set>

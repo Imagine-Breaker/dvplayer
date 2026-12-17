@@ -94,6 +94,9 @@ class TvPlaybackActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 页级转场：API 34+ 在本页注册 OPEN（淡入接管）/ CLOSE（淡出交还）；
+        // API 34 以下由发起方 / finish() 兜底注册。
+        TvTransitions.registerPlaybackTransitions(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         // 根节点透明，黑底由窗口提供，SurfaceView 的视频才透得出来。
         window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
@@ -155,6 +158,12 @@ class TvPlaybackActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) goFullscreen()
+    }
+
+    override fun finish() {
+        super.finish()
+        // API 34 以下的退场转场兜底（34+ 空操作，CLOSE 已在 onCreate 自注册）。
+        TvTransitions.closePlaybackAfterFinish(this)
     }
 
     override fun onDestroy() {

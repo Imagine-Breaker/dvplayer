@@ -238,67 +238,69 @@ internal fun TvRoot(
             .fillMaxSize()
             .background(palette.background),
     ) {
-        if (tab == 0) {
-            // 首页：内容全屏铺满（Hero 从视口顶开始，没有顶栏让位）。
-            HomeScreen(
-                feed = feed,
-                onOpenDetail = onOpenDetail,
-                onPlayItem = onPlayItem,
-                onAddSource = openSettingsPage,
-                heroPlayFocus = heroPlayFocus,
-            )
-        } else {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = TvSafeEdge, vertical = TvSafeEdge),
-            ) {
-                when (tab) {
-                    1 -> TvLiveScreen(liveStore, liveRowMenuAction, onPlayLive = onPlayLive)
-                    2 -> TvWatchScreen(sourcePrefs, onPlayItem, onOpenDetail)
-                    3 -> TvDiscoverScreen(discoverPrefs, discoverStore, onOpenDetail)
-                    4 -> TvSearchScreen(searchPrefs, onOpenDetail)
-                    else -> TvSettingsScreen(
-                        repo = repo,
-                        playback = playback,
-                        appearance = appearance,
-                        discoverPrefs = discoverPrefs,
-                        sourcePrefs = sourcePrefs,
-                        sourceFocusTick = sourceFocusTick,
-                    )
+        // 页级切换：淡入为主 + 轻微位移；系统减少动态效果时直接切换。
+        // 首页源胶囊属于首页页面的一部分，随页面一起淡入、同进同出。
+        TvPageSwitch(pageKey = tab, modifier = Modifier.fillMaxSize()) {
+            if (tab == 0) {
+                // 首页：内容全屏铺满（Hero 从视口顶开始，没有顶栏让位）。
+                HomeScreen(
+                    feed = feed,
+                    onOpenDetail = onOpenDetail,
+                    onPlayItem = onPlayItem,
+                    onAddSource = openSettingsPage,
+                    heroPlayFocus = heroPlayFocus,
+                )
+                // 首页左上角「当前源」胶囊：OK 跳设置页的媒体源区块（源管理入口，
+                // 弹出层观感已撤）。
+                //
+                // DOWN 显式路由：胶囊是内容之上的覆盖兄弟节点，焦点搜索从胶囊往下
+                // 落不进内容子树（实测 UP 到胶囊后 DOWN 按不动，master 同样卡死），
+                // 这里补一条确定性下路：moveFocus 几何下搜（无内容时落无源引导），
+                // 落空再兜底要播放按钮的焦点。
+                val activeId = sourcePrefs.activeSourceId.takeIf { id -> repo.configs.any { it.id == id } }
+                TvHomeSourceChip(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .onPreviewKeyEvent { event ->
+                            val key = event.nativeKeyEvent
+                            if (
+                                key.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN &&
+                                key.action == android.view.KeyEvent.ACTION_DOWN
+                            ) {
+                                if (!focusManager.moveFocus(FocusDirection.Down)) {
+                                    runCatching { heroPlayFocus.requestFocus() }
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                    label = repo.configs.firstOrNull { it.id == activeId }?.name ?: "全部源",
+                    focusRequester = chipFocus,
+                    onClick = openSettingsPage,
+                )
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = TvSafeEdge, vertical = TvSafeEdge),
+                ) {
+                    when (tab) {
+                        1 -> TvLiveScreen(liveStore, liveRowMenuAction, onPlayLive = onPlayLive)
+                        2 -> TvWatchScreen(sourcePrefs, onPlayItem, onOpenDetail)
+                        3 -> TvDiscoverScreen(discoverPrefs, discoverStore, onOpenDetail)
+                        4 -> TvSearchScreen(searchPrefs, onOpenDetail)
+                        else -> TvSettingsScreen(
+                            repo = repo,
+                            playback = playback,
+                            appearance = appearance,
+                            discoverPrefs = discoverPrefs,
+                            sourcePrefs = sourcePrefs,
+                            sourceFocusTick = sourceFocusTick,
+                        )
+                    }
                 }
             }
-        }
-        // 首页左上角「当前源」胶囊：OK 跳设置页的媒体源区块（源管理入口，
-        // 弹出层观感已撤）。
-        //
-        // DOWN 显式路由：胶囊是内容之上的覆盖兄弟节点，焦点搜索从胶囊往下
-        // 落不进内容子树（实测 UP 到胶囊后 DOWN 按不动，master 同样卡死），
-        // 这里补一条确定性下路：moveFocus 几何下搜（无内容时落无源引导），
-        // 落空再兜底要播放按钮的焦点。
-        if (tab == 0) {
-            val activeId = sourcePrefs.activeSourceId.takeIf { id -> repo.configs.any { it.id == id } }
-            TvHomeSourceChip(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .onPreviewKeyEvent { event ->
-                        val key = event.nativeKeyEvent
-                        if (
-                            key.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN &&
-                                key.action == android.view.KeyEvent.ACTION_DOWN
-                        ) {
-                            if (!focusManager.moveFocus(FocusDirection.Down)) {
-                                runCatching { heroPlayFocus.requestFocus() }
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    },
-                label = repo.configs.firstOrNull { it.id == activeId }?.name ?: "全部源",
-                focusRequester = chipFocus,
-                onClick = openSettingsPage,
-            )
         }
         // 侧边导航抽屉：菜单键弹出，含品牌标 + 六个页签 + 源管理入口。
         TvNavDrawer(

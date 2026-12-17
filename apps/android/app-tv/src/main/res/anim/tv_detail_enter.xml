@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 详情页进场：淡入为主 + 从前进方向（右侧）轻推入。
+     时长 / 位移量级与页内切换同一口径；缓动用系统减速曲线，
+     与应用设计语言的减速缓动一致。 -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="200"
+    android:interpolator="@android:interpolator/decelerate_quint">
+    <alpha
+        android:fromAlpha="0.0"
+        android:toAlpha="1.0" />
+    <translate
+        android:fromXDelta="16dp"
+        android:toXDelta="0dp" />
+</set>

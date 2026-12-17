@@ -56,12 +56,15 @@ class MainActivity : ComponentActivity() {
                         android.content.Intent(this, TvDetailActivity::class.java)
                             .putExtra("item", itemId),
                     )
+                    // 页级转场兜底注册（API 34+ 空操作，详情页已自注册 OPEN）。
+                    TvTransitions.openDetail(this)
                 },
                 onPlayItem = { itemId ->
                     startActivity(
                         android.content.Intent(this, TvPlaybackActivity::class.java)
                             .putExtra("item", itemId),
                     )
+                    TvTransitions.openPlayback(this)
                 },
                 // IPTV 直播直链（同手机 extras 约定）：播放页走直链分支，
                 // 不经媒体库。
@@ -73,6 +76,7 @@ class MainActivity : ComponentActivity() {
                             .putExtra("live_headers", headersJson)
                             .putExtra("live_proxy", proxy),
                     )
+                    TvTransitions.openPlayback(this)
                 },
             )
         }
