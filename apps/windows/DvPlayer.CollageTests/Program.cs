@@ -918,6 +918,73 @@ var tests = new (string Name, Action Run)[]
         Require(threw);
         Require(ReferenceEquals(overlayPlan, again) && state.HasPlan);
     }),
+    // —— 弹幕关时停钟（off 态每帧成本归零）——
+    // 覆盖层的帧时钟只在「窗口已加载且有排版」时挂 CompositionTarget.Rendering；
+    // 关闭态（排版被清成 null）解挂，off 态不再有每帧 InvalidateVisual + 空
+    // OnRender。覆盖层本体依赖 WPF 渲染栈跑不进单测，这里用真实状态类 +
+    // 相同接线（Plan 置位即按策略重估时钟）钉策略与开关循环。
+    ("danmaku overlay clock stops when the plan is cleared", () =>
+    {
+        var state = new DanmakuDisplayState();
+        // 与覆盖层相同的接线：排版变化 → 按策略重估时钟。
+        var windowLoaded = true;
+        var clockRunning = false;
+        void ResyncClock() =>
+            clockRunning = DanmakuOverlayPolicy.ClockShouldRun(windowLoaded,
+                state.Plan is not null);
+
+        state.Changed += ResyncClock;
+
+        // 未加载：有排版也不挂钟（窗口还没出来，挂了也是白跑）。
+        windowLoaded = false;
+        state.Attach(MakeSingleDanmakuPlan());
+        Require(!clockRunning);
+
+        // 加载完成 + 有排版：挂钟，逐帧重画。
+        windowLoaded = true;
+        ResyncClock();
+        Require(clockRunning);
+
+        // 关闭路径（四条收拢到 Clear）：排版清空 → 立即解挂，off 态零每帧成本。
+        state.Clear();
+        Require(!clockRunning);
+
+        // 重新开启：挂回排版即恢复挂钟。
+        state.Attach(MakeSingleDanmakuPlan());
+        Require(clockRunning);
+
+        // 窗口隐藏（Unloaded）：同样解挂；回来再挂。
+        windowLoaded = false;
+        ResyncClock();
+        Require(!clockRunning);
+        windowLoaded = true;
+        ResyncClock();
+        Require(clockRunning);
+    }),
+    // —— 填充画刷缓存键（颜色, 不透明度）→ ARGB ——
+    // 覆盖层按这个键缓存冻结画刷跨帧复用；键的算法必须和原来每帧
+    // Color.FromArgb((byte)(opacity*255), r, g, b) 逐字节一致，
+    // 复用画刷才不改观感。
+    ("danmaku overlay fill argb matches per-frame brush construction", () =>
+    {
+        foreach (var rgb in new[] { 0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x123456 })
+        {
+            foreach (var opacity in new[] { -0.5, 0.0, 0.25, 0.5, 0.75, 1.0, 1.5 })
+            {
+                var argb = DanmakuOverlayPolicy.FillArgb(rgb, opacity);
+                var clamped = Math.Clamp(opacity, 0, 1);
+                // alpha 与原内联算法同口径：clamp 后乘 255 取字节（截断）。
+                Require((byte)(argb >> 24) == (byte)(clamped * 255));
+                Require((argb & 0xFFFFFF) == (rgb & 0xFFFFFF));
+                // 键稳定：同输入同键，画刷缓存才能命中。
+                Require(argb == DanmakuOverlayPolicy.FillArgb(rgb, opacity));
+            }
+        }
+
+        // 描边笔与填充共用 alpha 口径（黑色 + 全局不透明度）。
+        Require((DanmakuOverlayPolicy.FillArgb(0x000000, 0.5) >> 24)
+                == (DanmakuOverlayPolicy.FillArgb(0xFFFFFF, 0.5) >> 24));
+    }),
     ("artwork scope is a pure function of core instance and config", () =>
     {
         // 冷启动各源陆续 c→ok / c→no：作用域指纹的输入里没有任何连接状态，
@@ -1316,6 +1383,13 @@ static void Require(bool condition)
 {
     if (!condition) throw new InvalidOperationException("Assertion failed");
 }
+
+/// <summary>停钟 / 开关循环用例用的最小排版：一条弹幕，默认显示设置。</summary>
+static DanmakuPlan MakeSingleDanmakuPlan()
+    => DanmakuAss.Plan(new List<DanmakuComment>
+    {
+        new(1, 1, 25, 0xFFFFFF, "停钟用例"),
+    }, new DanmakuSettings());
 
 /// <summary>起播裁决测试用的最小播放源：只关心续播点与时长。</summary>
 static PlaySourceDto Source(long positionSeconds, long durationSeconds) => new(

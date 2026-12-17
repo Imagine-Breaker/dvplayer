@@ -87,6 +87,30 @@ public sealed class DanmakuDisplayState
 }
 
 /// <summary>
+/// 覆盖层帧时钟与填充色的纯逻辑部分：WPF 覆盖层依赖渲染栈、单测跑不了，
+/// 把决策点抽到这里，覆盖层照它执行，CollageTests 钉语义。
+/// </summary>
+public static class DanmakuOverlayPolicy
+{
+    /// <summary>
+    /// 帧时钟该不该跑：窗口已加载且有排版才占 <c>CompositionTarget.Rendering</c>。
+    /// 关闭态（无排版）不挂回调，每帧成本归零；重新挂上排版即恢复。
+    /// </summary>
+    public static bool ClockShouldRun(bool windowLoaded, bool hasPlan)
+        => windowLoaded && hasPlan;
+
+    /// <summary>
+    /// 填充色 ARGB：弹幕 RGB + 全局不透明度 → ARGB 整数。覆盖层拿它做
+    /// 画刷缓存键并按它构图，同键必同色，跨帧复用同一支冻结画刷。
+    /// </summary>
+    public static int FillArgb(int rgb, double opacity)
+    {
+        var alpha = (byte)(Math.Clamp(opacity, 0, 1) * 255);
+        return (alpha << 24) | (rgb & 0xFFFFFF);
+    }
+}
+
+/// <summary>
 /// 一次位置采样：播放位置（秒）+ 采样那一刻的墙钟（毫秒）。
 ///
 /// 覆盖层用锚点外推出更细的时间：mpv 的位置上报只有几 Hz，直接按上报值画
