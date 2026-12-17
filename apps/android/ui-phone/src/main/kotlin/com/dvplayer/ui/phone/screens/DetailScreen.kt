@@ -358,9 +358,10 @@ private fun DetailBody(
     }
 
     // 没有剧照 / 海报的条目（本地文件、源没刮到图）：没有底图也没有毛玻璃，
-    // 正文直接从顶上排。详情还没回来时先按有图算，免得首帧先塌下去再撑开。
+    // 正文直接从顶上排。有没有图与背景同一派生（[resolveDetailBackground]），
+    // 详情还没回来时先按有图算，免得首帧先塌下去再撑开。
     val hasHero = detail?.let {
-        !(it.backdropPath ?: it.posterPath).isNullOrBlank()
+        !resolveDetailBackground(it, seasons, selectedSeasonId).isNullOrBlank()
     } ?: true
     // 手机背景是一张预合成位图（清晰顶随内容上移 + 融合带 +
     // 糊场延续，见 PosterFieldBackdrop）铺满滚动内容 + 保色相 scrim；hero
@@ -386,14 +387,15 @@ private fun DetailBody(
         )
         return
     }
-    // 整页氛围色：从详情图（backdrop 缺省海报）提主色，把整页
-    // 滚动内容的纯白 / 纯黑底换成氛围 wash（见 ambientWashBrush）；无图条目
-    // 取不到色 → null，回纯色底，不强加氛围。
-    // 手机背景清晰顶用**海报**优先：CapyPlayer 清晰区是竖海报，且竖海报
-    // 高度足够覆盖融合带；fanart 是横图（高度可能不足视口一半），会把融合带整条
-    // 跳过、图底硬切进 wash。平板双栏仍 fanart 优先（铺满第一屏的旧口径）。
-    val heroPath = if (twoColumn) d?.backdropPath ?: d?.posterPath
-    else d?.posterPath ?: d?.backdropPath
+    // 整页氛围色：从背景图提主色，把整页滚动内容的纯白 / 纯黑底换成氛围
+    // wash（见 ambientWashBrush）；无图条目取不到色 → null，回纯色底，不强加氛围。
+    // 背景图派生（[resolveDetailBackground]）：选中的季有自己的横版图（backdrop）
+    // 才换季图，没有就保持剧级现状（剧 backdrop ?? 海报兜底）——手机 / 平板
+    // 同一口径，与桌面端对齐。进入详情也跟随初始选中季：首帧仍是剧级图，
+    // 季数组到位且初始季有图时一次交叉淡化到季图（背景层旧图保持到新图就绪，
+    // 见 PosterFieldBackdrop / HeroBackdrop）。手机预合成场的清晰顶支持横图：
+    // 图高不足时融合带整条上移落进图内（见 posterField），不会跳过带子硬切。
+    val heroPath = resolveDetailBackground(d, seasons, selectedSeasonId)
     // 氛围色这里只给平板双栏的 wash 用；手机侧 wash 主色在 PosterFieldBackdrop
     // 内取样（糊场已废，手机背景不再是预糊场层），不在这里重复取样。
     val ambient = if (twoColumn) rememberAmbientColor(repo, heroPath) else null
@@ -1758,6 +1760,30 @@ private fun linkButtons(d: MediaDetail): List<Pair<String, String>> {
         links += "IMDb" to "https://www.imdb.com/title/$it/"
     }
     return links
+}
+
+/**
+ * 详情页背景图派生：选中的季有自己的横版图（backdrop）才换季图；没有就保持
+ * 剧级现状（剧 backdrop ?? 海报兜底）。[seasonId] 是选中的季；它不在季列表里
+ * （缓存季 id 过期等）或没选季（电影 / 首帧季列表未到）时落剧级。空白路径不算
+ * 有图。
+ *
+ * 网络首载、缓存命中重进、显式切季、进入跟随初始季四个入口都从这里派生，
+ * 单一口径（与桌面端 macOS `DetailPage.backgroundPath` / Windows
+ * `DetailBackground.Resolve` 对齐）。季条目随 children 列表已带 backdropPath，
+ * 切季换背景零新增请求；季从无横版图的源（fnOS / 本地目录）天然保持剧级背景，
+ * 不需要特殊处理。纯函数，可单测（DetailBackgroundResolveTest）。
+ */
+internal fun resolveDetailBackground(
+    detail: MediaDetail?,
+    seasons: List<MediaItem>,
+    seasonId: String?,
+): String? {
+    val season = seasonId?.takeIf { it.isNotBlank() }
+        ?.let { id -> seasons.firstOrNull { it.id == id } }
+    season?.backdropPath?.takeIf { it.isNotBlank() }?.let { return it }
+    detail?.backdropPath?.takeIf { it.isNotBlank() }?.let { return it }
+    return detail?.posterPath?.takeIf { it.isNotBlank() }
 }
 
 /**

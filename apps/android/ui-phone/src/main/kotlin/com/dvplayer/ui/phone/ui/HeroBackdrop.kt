@@ -1,6 +1,9 @@
 package com.dvplayer.ui.phone.ui
 
 import android.graphics.Bitmap
+import android.util.Log
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -13,11 +16,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -34,6 +39,16 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+/**
+ * 详情页背景交叉淡化时长（毫秒）：与桌面端（macOS DetailBackdrop 0.5s /
+ * Windows SeriesPage HeroFadeMs 500）同口径。新图就绪后旧图保持到此刻，
+ * 新图整层淡入。
+ */
+internal const val DetailFieldFadeMillis = 500
+
+/** 详情页背景日志 tag（logcat -s DvDetailBg:I）：代号守卫 / 交叉淡化核对用。 */
+private const val TAG_DETAIL_BG = "DvDetailBg"
 
 /**
  * 首页 hero 处理结果的缓存（按字节计 12 MB）：progressiveFadeCover 要逐行
@@ -443,28 +458,39 @@ fun PosterFieldBackdrop(
     val p = DvTheme.palette
     BoxWithConstraints(modifier) {
         val widthPx = constraints.maxWidth
-        // field **不挂键**、只被下面的效果原地覆写：ambient 异步竞态与
-        // contentHeight 分步变化过去都靠 remember 键变重建 field——重建即清屏
-        // 再重画，真机上看就是「背景加载两次 / 闪一下」。单管道
-        // 后没有异步状态会重建 field，后续重合成原地覆写、无闪。
-        var field by remember { mutableStateOf<ImageBitmap?>(null) }
+        // 场分**落定层**（最后完整上屏的一张）与**淡入层**（新图，整层交叉淡化
+        // 淡入，口径对齐桌面 500ms）：换图时旧图保持到新图就绪，不清屏不闪白。
+        // 两层都不挂键、由下面的效果写入——挂键重建 field 即清屏
+        // 再重画，真机上看就是「背景加载两次 / 闪一下」（闪烁修复不回退）。
+        // 淡化途中有更新的请求接管时，旧淡入层直接丢弃、从头再淡（落定层
+        // 始终保持在屏）。
         // 合成时的高**只取一次**：contentHeight 是分步量出的（文字排版
-        // 0→1344→1642），挂进 effect 键每步都重合成——旧 field 被 FillBounds
+        // 0→1344→1642），挂进 effect 键每步都重合成——旧场被 FillBounds
         // 拉到新高的那几帧在真机上就是「拉伸一下又变回去」。
         // 键只 watch「高度到没到」，之后内容长高由位图下方的 wash 渐变层补
-        // （渐变拉伸无感），位图一次成型、无拉伸瞬态。field 依旧不挂键、效果
-        // 原地覆写（闪烁修不回退）；单次取图两用不变。
-        var fieldAmbient by remember { mutableStateOf<Color?>(null) }
+        // （渐变拉伸无感），位图一次成型、无拉伸瞬态。
+        var settledField by remember { mutableStateOf<ImageBitmap?>(null) }
+        var settledAmbient by remember { mutableStateOf<Color?>(null) }
+        var incomingField by remember { mutableStateOf<ImageBitmap?>(null) }
+        var incomingAmbient by remember { mutableStateOf<Color?>(null) }
+        // 背景图代号：每次新图请求递增；晚到的旧代号图直接丢弃（快速连点季用，
+        // 与 Windows _heroImageSeq / macOS backdropSeq 守卫同模式）。
+        var loadSeq by remember { mutableIntStateOf(0) }
+        val fade = remember { Animatable(0f) }
+
         LaunchedEffect(path, widthPx, contentHeight > 0) {
             if (path == null || widthPx <= 0 || contentHeight <= 0) return@LaunchedEffect
+            val seq = ++loadSeq
             // 用显示宽度给解码降采样，与 RemoteImage 同口径；解码宽最多
             // 720px。
             val raw = loader?.let { it(path, widthPx.coerceAtMost(720)) }
                 ?: repo.bitmap(path, widthPx.coerceAtMost(720))
-            // 无图：清 field 回暗纯色底（无图兜底零变动）。
+            // 无图：两层都清，回暗纯色底（无图兜底零变动）。
             if (raw == null) {
-                field = null
-                fieldAmbient = null
+                settledField = null
+                settledAmbient = null
+                incomingField = null
+                incomingAmbient = null
                 return@LaunchedEffect
             }
             // 合成宽必须等于容器宽：预合成位图最后被 FillBounds 拉伸到
@@ -481,8 +507,6 @@ fun PosterFieldBackdrop(
             val sampled = withContext(Dispatchers.Default) { sampleAmbientColor(raw) }
             val ambient = ambientCache.get(path) ?: sampled
             if (sampled != null) ambientCache.put(path, sampled)
-            // 渐变补层用同一张氛围色（取色同管道，不另算）。
-            fieldAmbient = ambient
             // 手机场**主题无关**：浅色主题可以是淡 wash + 深字，
             // 但这里恒白字 ⇒ 场必须两主题都保持微暗托得住白字，
             // 否则浅色下 ambient 压浅底 = 淡粉 wash + 白字读不出。浅色也压暗底
@@ -492,44 +516,54 @@ fun PosterFieldBackdrop(
                 posterField(compSrc, widthPx, contentHeight, viewHeight, ambient, true, fieldBase)
                     .asImageBitmap()
             }
-            field = composed
             if (compSrc !== raw) compSrc.recycle()
+            // 代号守卫：快速连点季时旧季的晚到图直接丢弃，画面只认最新一次请求。
+            if (seq != loadSeq) {
+                Log.i(TAG_DETAIL_BG, "detail bg stale seq=$seq cur=$loadSeq path=$path")
+                return@LaunchedEffect
+            }
+            if (settledField == null) {
+                // 首张图（没有旧图可保持）：直接落定层。
+                settledField = composed
+                settledAmbient = ambient
+                Log.i(TAG_DETAIL_BG, "detail bg settled seq=$seq path=$path")
+            } else {
+                // 旧图保持到此刻：新图作淡入层整层淡入（wash 与图同源取样，
+                // 随层一起淡）；淡入完成落回落定层（见下面的淡化效果）。
+                incomingField = composed
+                incomingAmbient = ambient
+                Log.i(TAG_DETAIL_BG, "detail bg incoming seq=$seq path=$path")
+            }
         }
-        // 位图 **1:1 顶对齐** 画（不 FillBounds 拉伸），位图下沿之后由 wash
-        // 渐变层接手（渐变拉伸无感、无拉伸瞬态）；clipToBounds 防内容比位图
-        // 矮时溢出。
-        Column(Modifier.fillMaxSize().clipToBounds()) {
-            field?.let { ib ->
-                Image(
-                    bitmap = ib,
-                    contentDescription = null,
-                    contentScale = ContentScale.None,
-                )
+
+        // 交叉淡化：淡入层 0→1（[DetailFieldFadeMillis]，桌面同口径）。更新的
+        // 请求已把淡入层换掉时不落定——由新一轮淡化自己收尾。
+        LaunchedEffect(incomingField) {
+            val incoming = incomingField ?: return@LaunchedEffect
+            fade.snapTo(0f)
+            fade.animateTo(1f, tween(durationMillis = DetailFieldFadeMillis))
+            if (incomingField === incoming) {
+                settledField = incoming
+                settledAmbient = incomingAmbient
+                incomingField = null
+                incomingAmbient = null
+                Log.i(TAG_DETAIL_BG, "detail bg fade settled")
             }
-            // 渐变层与位图内逐行取色**同一函数、同一坐标**：wash 色只取决于
-            // 绝对内容位置（视口锚定），渐变层顶（位图底沿）的颜色与位图底行
-            // 逐值相等——内容再长高也没有接缝。wash alpha 是分段
-            // 线性，取两端点 + 拐点（拐点落在渐变层内才需要）即精确还原。
-            val hPx = field?.height ?: 0
-            val chPx = contentHeight.toFloat().coerceAtLeast(1f)
-            val spanPx = (viewHeight * WASH_VIEWPORT_SPAN).toFloat().coerceAtLeast(1f)
-            val base = if (p.isDark) p.background else fieldBaseDark
-            fun washAt(yPx: Float): Color =
-                fieldAmbient?.let { ambientWashColor(base, it, true, yPx / spanPx) } ?: base
-            val stops = ArrayList<Pair<Float, Color>>()
-            stops.add(0f to washAt((hPx - 1f).coerceAtLeast(0f)))
-            val kneePx = spanPx * 0.5f
-            if (fieldAmbient != null && hPx < kneePx && kneePx < chPx) {
-                val rest = (chPx - hPx).coerceAtLeast(0.001f)
-                stops.add(((kneePx - hPx) / rest).coerceIn(0f, 1f) to washAt(kneePx))
+        }
+        Box(Modifier.fillMaxSize().clipToBounds()) {
+            // 落定层（旧图）：保持到新图就绪，不清屏。
+            PosterFieldUnit(settledField, settledAmbient, contentHeight, viewHeight)
+            // 淡入层：整层（位图 + wash 渐变）一起淡入，旧图在下保持到此刻。
+            // alpha 走 graphicsLayer：只失活绘制层，不重组子树。
+            incomingField?.let { incoming ->
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = fade.value },
+                ) {
+                    PosterFieldUnit(incoming, incomingAmbient, contentHeight, viewHeight)
+                }
             }
-            stops.add(1f to washAt((chPx - 1f).coerceAtLeast(0f)))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .background(Brush.verticalGradient(*stops.toTypedArray())),
-            )
         }
         // 保色相低 alpha scrim，按**视口像素**锚定（背景随内容滚、scrim 也
         // 随内容滚，相对几何固定）。口径对齐 liquid_glass_widgets 的 clear
@@ -555,6 +589,56 @@ fun PosterFieldBackdrop(
                         1f to Color.Black.copy(alpha = 0.16f),
                     ),
                 ),
+        )
+    }
+}
+
+/**
+ * 一层背景场：预合成位图（清晰顶 1:1 顶对齐）+ 位图下沿的 wash 渐变层。
+ * 交叉淡化的落定层与淡入层各是一层 [PosterFieldUnit]，整层一起参与淡入。
+ */
+@Composable
+private fun PosterFieldUnit(
+    field: ImageBitmap?,
+    fieldAmbient: Color?,
+    contentHeight: Int,
+    viewHeight: Int,
+) {
+    val p = DvTheme.palette
+    // 位图 **1:1 顶对齐** 画（不 FillBounds 拉伸），位图下沿之后由 wash
+    // 渐变层接手（渐变拉伸无感、无拉伸瞬态）；clipToBounds 防内容比位图
+    // 矮时溢出。
+    Column(Modifier.fillMaxSize().clipToBounds()) {
+        field?.let { ib ->
+            Image(
+                bitmap = ib,
+                contentDescription = null,
+                contentScale = ContentScale.None,
+            )
+        }
+        // 渐变层与位图内逐行取色**同一函数、同一坐标**：wash 色只取决于
+        // 绝对内容位置（视口锚定），渐变层顶（位图底沿）的颜色与位图底行
+        // 逐值相等——内容再长高也没有接缝。wash alpha 是分段
+        // 线性，取两端点 + 拐点（拐点落在渐变层内才需要）即精确还原。
+        val hPx = field?.height ?: 0
+        val chPx = contentHeight.toFloat().coerceAtLeast(1f)
+        val spanPx = (viewHeight * WASH_VIEWPORT_SPAN).toFloat().coerceAtLeast(1f)
+        val base = if (p.isDark) p.background else fieldBaseDark
+        fun washAt(yPx: Float): Color =
+            fieldAmbient?.let { ambientWashColor(base, it, true, yPx / spanPx) } ?: base
+        val stops = ArrayList<Pair<Float, Color>>()
+        stops.add(0f to washAt((hPx - 1f).coerceAtLeast(0f)))
+        val kneePx = spanPx * 0.5f
+        if (fieldAmbient != null && hPx < kneePx && kneePx < chPx) {
+            val rest = (chPx - hPx).coerceAtLeast(0.001f)
+            stops.add(((kneePx - hPx) / rest).coerceIn(0f, 1f) to washAt(kneePx))
+        }
+        stops.add(1f to washAt((chPx - 1f).coerceAtLeast(0f)))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .background(Brush.verticalGradient(*stops.toTypedArray())),
         )
     }
 }
