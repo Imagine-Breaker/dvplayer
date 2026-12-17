@@ -1017,8 +1017,8 @@ struct SourcesPage: View {
     }
 
     /// 表单弹层：新增时从类型弹框翻转进来，编辑直接出现。
-    /// 不垫压暗层（和选类型弹框一样，表单后面不要遮罩）；
-    /// 透明层只负责接住卡片外的点击收起表单，行为不变。
+    /// 垫与选类型弹框（AddSourcePicker）同口径的压暗遮罩：0.45 黑、
+    /// 卡片外点击收起表单，背景压暗 / 阻断点击与那层一致。
     /// 垂直方向：内容不足一屏时上下留白相等（居中），超过一屏时照常滚动不裁切。
     /// 弹层容器挂在 PageScroll 的 .overlay 上：顶边让出顶栏（Theme.topBarHeight，
     /// 实测 52）、底边贴窗口底。表单比视口短时两个 Spacer 在容器里居中 → 相对窗口
@@ -1038,7 +1038,9 @@ struct SourcesPage: View {
 
     private var formOverlay: some View {
         ZStack {
-            Color.black.opacity(0.001)
+            // 压暗遮罩与 AddSourcePicker 的蒙层同值（0.45 黑）：表单浮在
+            // 压暗的页面上，卡片外点击收起。
+            Color.black.opacity(0.45)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { closeForm() }
