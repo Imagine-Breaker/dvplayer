@@ -694,6 +694,27 @@ public partial class MainWindow : FluentWindow
                 Directory.CreateDirectory(focusDir);
                 await filePlayer.RunChromeFocusHideTestAsync(focusDir);
             }
+            else if (ArgumentAfter("--play-input") is { Length: > 0 } inputDir)
+            {
+                // 本地样片也走真实鼠标输入自检：与 --play <itemId> --play-shot
+                // --play-input 同一条 RunInputTestAsync 路径。计划任务起的进程
+                // 拿前台锁，Activate 可能不提窗口，用 AttachThreadInput 那套。
+                Directory.CreateDirectory(inputDir);
+                await Task.Delay(9000);
+                filePlayer.BringToFrontForShot();
+                await Task.Delay(600);
+                await filePlayer.RunInputTestAsync(inputDir);
+                await Task.Delay(600);
+                UiCapture.SaveDesktop(Path.Combine(inputDir, "desktop-input.png"));
+            }
+            else if (ArgumentAfter("--play-click-probe") is { Length: > 0 } probeDir)
+            {
+                // 进程内模拟探针：不走合成鼠标事件，控制台会话锁屏时也能跑。
+                Directory.CreateDirectory(probeDir);
+                await Task.Delay(9000);
+                await filePlayer.RunSurfaceClickProbeAsync(probeDir);
+                await Task.Delay(300);
+            }
             else if (ArgumentAfter("--play-check") is { Length: > 0 } fileCheckDir)
             {
                 await RunPlayCheckAsync(null, fileCheckDir, filePlayer);
@@ -1225,11 +1246,14 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        // --play-input：真实鼠标事件验证点画面暂停 / 拖窗口 / 改大小。
+        // --play-input：真实鼠标事件验证双击暂停 / 单击隐藏控件 / 拖窗口 / 改大小。
         if (ArgumentAfter("--play-input") is not null)
         {
             await Task.Delay(9000);
-            await player.RunInputTestAsync();
+            // 计划任务起的进程拿前台锁，Activate 可能不提窗口，用 AttachThreadInput 那套。
+            player.BringToFrontForShot();
+            await Task.Delay(600);
+            await player.RunInputTestAsync(dir);
             await Task.Delay(600);
             UiCapture.SaveDesktop(Path.Combine(dir, "desktop-input.png"));
             player.Close();

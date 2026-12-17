@@ -861,6 +861,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 } else {
                     NSLog("[PlayTest] episode 下标越界：\(spec)")
                 }
+            case "surfaceprobe":
+                // 画面手势自检探针：参数是截图目录（可省）。整体异步跑完，
+                // 同批后面的 spec 项不等它。
+                Task { @MainActor in
+                    await Self.runSurfaceTapProbe(session: session,
+                                                  shotDir: parts.count > 1 ? parts[1] : nil)
+                }
             default:
                 // 以前这里是静默 break：写错的动作名（比如没实现的 wait）
                 // 会被当成执行成功，排查时白费时间。现在明确报出来。
@@ -868,6 +875,102 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         NSLog("[PlayTest] ui=\(spec) panel=\(session.panel) chrome=\(session.chromeVisible)")
+    }
+
+    /// 自检：画面手势的进程内模拟探针（单击显隐 / 双击播放暂停）。
+    /// 经 `DVPLAYER_PLAY_UI=surfaceprobe:<目录>` 跑，常配 `DVPLAYER_LOCAL=<样片>`：
+    /// 不走真实鼠标事件，直接调真实点击手势的同一条判定入口
+    /// `handleSurfaceTap`，验手势判别本身（单击不误触暂停、慢双击不被抢先、
+    /// 藏起后鼠标移动不唤出）；真实事件链路留手动回归。状态逐条 NSLog；
+    /// 给了目录还会写 `probe-shown.png` / `probe-hidden.png`——与
+    /// `DVPLAYER_PLAY_SHOT` 同一套进程内渲染，视频区域是黑的、只见浮层。
+    @MainActor
+    static func runSurfaceTapProbe(session: PlayerSession, shotDir: String?) async {
+        // 等出画：黑底阶段单击不碰控件，探针要等正片开始再跑。
+        var waited = 0
+        while (session.loading || session.error != nil), waited < 40 {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            waited += 1
+        }
+        guard !session.loading, session.error == nil else {
+            NSLog("[TapProbe] 没出画，探针中止 loading=\(session.loading) "
+                  + "error=\(session.error ?? "-")")
+            return
+        }
+        guard let size = PlayerLauncher.shared.window?.contentView?.bounds.size,
+              size.width > 0, size.height > 0 else {
+            NSLog("[TapProbe] 没有播放窗，探针中止")
+            return
+        }
+        if let dir = shotDir {
+            try? FileManager.default.createDirectory(atPath: dir,
+                                                     withIntermediateDirectories: true)
+        }
+
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        // 与 PlayerView 手势同口径：出画后双击 = 播放 / 暂停。
+        let doubleAction: () -> Void = { session.togglePause() }
+        let hideDelay = UInt64((PlayerSession.surfaceChromeHideDelay + 0.4) * 1_000_000_000)
+
+        // 1) 单击：等双击窗口过期后控件应隐藏，且这一单击不切暂停。
+        session.showChrome()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let paused0 = session.paused
+        session.resetSurfaceTapHistory()
+        session.handleSurfaceTap(at: center, onDouble: doubleAction)
+        NSLog("[TapProbe] click-single scheduled chrome=\(session.chromeVisible)")
+        try? await Task.sleep(nanoseconds: hideDelay)
+        NSLog("[TapProbe] single-click hide chrome=\(session.chromeVisible) "
+              + "sleeping=\(session.surfaceChromeSleeping) "
+              + "pausedUnchanged=\(session.paused == paused0)")
+        if let dir = shotDir {
+            try? await Task.sleep(nanoseconds: 450_000_000) // 等 0.15s 淡出走完再拍
+            Self.capture(to: dir + "/probe-hidden.png", window: PlayerLauncher.shared.window)
+        }
+
+        // 2) 隐藏后鼠标移动：不唤出（单击藏起后暂停自动唤出）。
+        session.hoverWakeChrome()
+        session.hoverWakeChrome()
+        NSLog("[TapProbe] hover-after-hide chrome=\(session.chromeVisible) "
+              + "sleeping=\(session.surfaceChromeSleeping)")
+
+        // 3) 再单击：控件回来，鼠标移动唤出恢复。
+        session.resetSurfaceTapHistory()
+        session.handleSurfaceTap(at: center, onDouble: doubleAction)
+        NSLog("[TapProbe] single-click show chrome=\(session.chromeVisible) "
+              + "sleeping=\(session.surfaceChromeSleeping) "
+              + "pausedUnchanged=\(session.paused == paused0)")
+        if let dir = shotDir {
+            try? await Task.sleep(nanoseconds: 450_000_000) // 等淡入走完再拍
+            Self.capture(to: dir + "/probe-shown.png", window: PlayerLauncher.shared.window)
+        }
+
+        // 4) 双击（间隔 120ms）：播放 / 暂停，控件保持显示。
+        session.resetSurfaceTapHistory()
+        session.handleSurfaceTap(at: center, onDouble: doubleAction)
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        session.handleSurfaceTap(at: center, onDouble: doubleAction)
+        try? await Task.sleep(nanoseconds: hideDelay)
+        NSLog("[TapProbe] double-click paused=\(session.paused) "
+              + "chrome=\(session.chromeVisible) sleeping=\(session.surfaceChromeSleeping)")
+
+        // 5) 慢双击（间隔 600ms，仍在 1 秒窗口内）：第一下排的隐藏必须被取消，
+        //    控件不能先被单击收掉，暂停照常生效。
+        let paused1 = session.paused
+        session.resetSurfaceTapHistory()
+        session.handleSurfaceTap(at: center, onDouble: doubleAction)
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        session.handleSurfaceTap(at: center, onDouble: doubleAction)
+        try? await Task.sleep(nanoseconds: hideDelay)
+        NSLog("[TapProbe] slow-double-click paused=\(session.paused) "
+              + "toggled=\(session.paused != paused1) chrome=\(session.chromeVisible) "
+              + "sleeping=\(session.surfaceChromeSleeping)")
+
+        // 收尾：别把片子留在暂停态。
+        if session.paused {
+            session.togglePause()
+        }
+        NSLog("[TapProbe] done")
     }
 
     /// 弹幕排版自检：断言与 Windows `TestDanmakuForShot` 对齐——同轨不重叠、

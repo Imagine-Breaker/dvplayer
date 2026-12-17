@@ -681,7 +681,7 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
 
-        // 播放页里的「全屏」按钮 / 双击画面 / 键盘 F 都走这里。
+        // 播放页里的「全屏」按钮 / 顶栏双击 / 键盘 F 或回车都走这里。
         session.onToggleFullscreen = { [weak self] in self?.toggleFullscreen() }
         session.onToggleAlwaysOnTop = { [weak self] in self?.applyWindowLevel() }
         session.onVideoAspect = { [weak self] aspect in self?.fitWindowToVideo(aspect) }
@@ -928,6 +928,9 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
         if flags.contains(.command) || flags.contains(.control) || flags.contains(.option) {
             return false
         }
+
+        // 按键是显式交互：解除单击隐藏带来的「鼠标移动不唤出」。
+        session.surfaceKeyInteraction()
 
         // 焦点在输入框 / 音量滑块上时，空格和方向键归控件
         // （以前 Space 一律暂停，滑块调不动，按钮也按不了）。

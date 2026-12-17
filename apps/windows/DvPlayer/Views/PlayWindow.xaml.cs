@@ -47,7 +47,7 @@ public sealed record DanmakuTarget(
 /// 永远压在同一个窗口的 WPF 内容上面，控制条画在自己窗口里根本看不见
 /// （airspace）。所以视频沉底，这个窗口只画浮层，两者保持同一矩形。
 ///
-/// 单击画面收菜单、1 秒内双击暂停 / 播放、滚轮调音量都在这一层处理，
+/// 单击画面切换控件显隐、1 秒内双击暂停 / 播放、滚轮调音量都在这一层处理，
 /// 键盘焦点也在这里。
 /// </summary>
 public partial class PlayWindow : Window
@@ -445,12 +445,27 @@ public partial class PlayWindow : Window
     }
 
     /// <summary>
-    /// 画面点击判定：1 秒内第二下才算「双击」（暂停 / 播放），单击只收菜单。
+    /// 画面点击判定：1 秒内第二下才算「双击」（暂停 / 播放），单击切换控件显隐。
     /// 系统双击间隔默认 500ms，比产品要的窄，所以自己记时间戳，不用 ClickCount。
     /// </summary>
     private const int SurfaceDoubleClickMs = 1000;
     private long _lastSurfaceClickTick;
     private Point _lastSurfaceClickPoint;
+
+    /// <summary>
+    /// 单击隐藏控件的延迟执行时长：单击后先等双击窗口过期再收控件，期间来了
+    /// 第二下就算双击（播放 / 暂停），取消这次隐藏——单击不能抢在双击前面，
+    /// 否则「慢双击」会先收控件再暂停。必须大于 <see cref="SurfaceDoubleClickMs"/>。
+    /// </summary>
+    private const int SurfaceChromeHideDelayMs = SurfaceDoubleClickMs + 150;
+    private DispatcherTimer? _chromeHideGate;
+
+    /// <summary>
+    /// 控件被单击藏起来了：暂停「鼠标移动唤出」，直到下一次显式交互（点击画面 /
+    /// 按键）才恢复。否则单击刚藏好，鼠标一动控件又跟出来，两个行为打架。
+    /// 闲置到点自动隐藏不走这里——那是常态隐藏，鼠标移动照常唤出。
+    /// </summary>
+    private bool _chromeSleeping;
 
     public PlayWindow(
         PlaySourceDto source,
@@ -1833,7 +1848,7 @@ public partial class PlayWindow : Window
             (info.rcMonitor.Bottom - info.rcMonitor.Top) / scaleY);
     }
 
-    // —— 画面上的鼠标：单击收菜单、1 秒内双击暂停、滚轮音量 ——
+    // —— 画面上的鼠标：单击切换控件显隐、1 秒内双击暂停、滚轮音量 ——
 
     private void OnSurfaceMouseDown(object sender, MouseButtonEventArgs e)
     {
@@ -1956,6 +1971,18 @@ public partial class PlayWindow : Window
         }
 
         var point = e.GetPosition(this);
+        HandleSurfaceClickUp(point);
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// 一次「点画面」的判定（MouseUp 已排除拖动 / 顶栏 / 盘内菜单 / 浮层来源）：
+    /// 1 秒内两下算双击（播放 / 暂停，并取消还没执行的单击隐藏）；单击切换控件
+    /// 显隐——隐藏延迟到双击窗口过期再执行，慢双击也不会被单击抢先收掉控件。
+    /// 真实 MouseUp 与巡检探针共用这一条路径。
+    /// </summary>
+    private void HandleSurfaceClickUp(Point point)
+    {
         var tick = Environment.TickCount64;
         var isDoubleClick =
             tick - _lastSurfaceClickTick <= SurfaceDoubleClickMs &&
@@ -1965,8 +1992,10 @@ public partial class PlayWindow : Window
         if (isDoubleClick)
         {
             _lastSurfaceClickTick = 0;
+            // 第二下坐实双击：取消待执行的单击隐藏，控件不能被单击抢先收掉。
+            CancelSurfaceChromeHide();
+            _chromeSleeping = false;
             OnSurfaceDoubleClick(); // 出画后暂停 / 播放；黑底阶段最大化 / 还原
-            e.Handled = true;
             return;
         }
 
@@ -1976,8 +2005,64 @@ public partial class PlayWindow : Window
         CloseOpenMenu();
 
         CloseSidePanels();
-        ShowChrome();
-        e.Handled = true;
+
+        if (_chromeSleeping)
+        {
+            // 控件是上一次单击藏起来的（鼠标移动不唤出）：这次点击就是显式交互，
+            // 唤出控件并恢复鼠标移动唤出。
+            _chromeSleeping = false;
+            ShowChrome();
+        }
+        else if (!_chromeVisible)
+        {
+            // 控件闲置收起了：这次点击唤出（鼠标移动唤出保持原样）。
+            ShowChrome();
+        }
+        else
+        {
+            // 控件正显示：延迟到双击窗口过期再隐藏——期间来了第二下就算双击
+            // （播放 / 暂停），隐藏会被取消，单击不会抢在双击前面。
+            ScheduleSurfaceChromeHide();
+        }
+    }
+
+    /// <summary>
+    /// 排一次「单击隐藏控件」：<see cref="SurfaceChromeHideDelayMs"/> 后执行，
+    /// 期间双击来了就取消。延迟必须盖住双击窗口，见常量注释。
+    /// </summary>
+    private void ScheduleSurfaceChromeHide()
+    {
+        _chromeHideGate ??= new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(SurfaceChromeHideDelayMs),
+        };
+        _chromeHideGate.Stop();
+        _chromeHideGate.Tick -= OnSurfaceChromeHideGate;
+        _chromeHideGate.Tick += OnSurfaceChromeHideGate;
+        _chromeHideGate.Start();
+    }
+
+    private void CancelSurfaceChromeHide() => _chromeHideGate?.Stop();
+
+    private void OnSurfaceChromeHideGate(object? sender, EventArgs e)
+    {
+        _chromeHideGate?.Stop();
+
+        // 等待期间用户开始操作控件 / 面板（鼠标停在浮层上、正在拖动、菜单开着）：
+        // 不收，交给闲置计时器按它自己的规则处理。
+        if (ChromeInteractionActive)
+        {
+            return;
+        }
+
+        CloseOpenMenu();
+        CloseSidePanels();
+
+        _chromeVisible = false;
+        AnimateChrome(0);
+        // 单击藏起后暂停鼠标移动唤出：否则鼠标一动控件又出来，和「单击隐藏」打架。
+        // 下一次显式交互（点击画面 / 按键）解除。
+        _chromeSleeping = true;
     }
 
     /// <summary>
@@ -7590,6 +7675,8 @@ public partial class PlayWindow : Window
         }
 
         e.Handled = true;
+        // 按键是显式交互：解除单击隐藏带来的「鼠标移动不唤出」。
+        _chromeSleeping = false;
         ShowChrome();
     }
 
@@ -7651,6 +7738,9 @@ public partial class PlayWindow : Window
             _hideTimer.Stop();
             _chromeVisible = false;
             SetChromeOpacity(0);
+            // 盘菜单接管画面：单击隐藏状态一并清掉，菜单收起后按正常状态恢复。
+            CancelSurfaceChromeHide();
+            _chromeSleeping = false;
 
             // 透明不等于点不到：WPF 里 Opacity=0 的元素照样参与命中测试。
             // 底部控制条就压在盘的菜单条上，点 CHAPTERS / SETUP 会命中
@@ -7866,8 +7956,22 @@ public partial class PlayWindow : Window
             return;
         }
 
-        ShowChrome();
+        // 单击把控件藏起来之后，鼠标移动不再唤出：等下一次显式交互（点击 / 按键）
+        // 解除，否则鼠标刚动控件就跟着出来，和「单击隐藏」打架。
+        SurfaceMouseMoveWake();
         UpdateCursor(e.GetPosition(this));
+    }
+
+    /// <summary>
+    /// 鼠标移动唤出控件：单击隐藏后（<see cref="_chromeSleeping"/>）暂停唤出，
+    /// 直到下一次显式交互（点击画面 / 按键）解除。巡检探针与 OnMouseMove 共用。
+    /// </summary>
+    private void SurfaceMouseMoveWake()
+    {
+        if (!_chromeSleeping)
+        {
+            ShowChrome();
+        }
     }
 
     /// <summary>鼠标贴近四边就换成改大小的光标。</summary>
@@ -7919,6 +8023,9 @@ public partial class PlayWindow : Window
         _ready = false;
         _chromeVisible = false;
         _hideTimer.Stop();
+        // 新一轮起播 / 切集：上一集的单击隐藏状态不带过来。
+        CancelSurfaceChromeHide();
+        _chromeSleeping = false;
 
         // 慢网络下 time-pos 会一直停在续播点，黑底要留到播放位置真的往前走。
         // 这里不设时限定时器：没出画就一直是「正在打开…」+ 转圈（Esc 可以关窗）。
@@ -8557,6 +8664,7 @@ public partial class PlayWindow : Window
     {
         _ready = true;
         _chromeVisible = true;
+        _chromeSleeping = false;
         AnimateChrome(1);
         ResetHideTimer();
     }
@@ -8699,14 +8807,15 @@ public partial class PlayWindow : Window
     }
 
     /// <summary>
-    /// 巡检用：用真实鼠标事件验证「点画面暂停 / 顶栏拖动 / 右边缘改大小」。
+    /// 巡检用：用真实鼠标事件验证「双击暂停 / 单击隐藏控件 / 顶栏拖动 / 右边缘改大小」。
     /// 走 SendInput 那套消息，和手点等价；中间让出消息泵，不然拖动不会生效。
+    /// <paramref name="shotDir"/> 非空时把单击隐藏 / 唤出各阶段截一张图。
     /// </summary>
-    public async Task RunInputTestAsync()
+    public async Task RunInputTestAsync(string? shotDir = null)
     {
         var before = new Rect(Left, Top, ActualWidth, ActualHeight);
 
-        // 1) 1 秒内双击画面正中：应当暂停（单击只收菜单，不切暂停）
+        // 1) 1 秒内双击画面正中：应当暂停（单击只是延迟隐藏控件，不切暂停）
         MoveCursor(ActualWidth / 2, ActualHeight / 2);
         await Task.Delay(200);
         Click();
@@ -8761,6 +8870,116 @@ public partial class PlayWindow : Window
         await Task.Delay(300);
         Trace.Write($"input test seek {seekFrom:0} -> {_position:0} " +
                     $"(target {Seek.Maximum * 0.7:0})");
+
+        // 5) 单击画面正中：等双击窗口过期后控件应隐藏；鼠标移动不唤出
+        //    （单击藏起后暂停自动唤出）；再单击一下控件回来，且这一单击不切暂停。
+        ShowChrome();
+        await Task.Delay(400);
+        MoveCursor(ActualWidth / 2, ActualHeight / 2);
+        await Task.Delay(200);
+        if (shotDir is not null)
+        {
+            UiCapture.SaveScreen(this, Path.Combine(shotDir, "single-click-before.png"));
+        }
+        Click();
+        await Task.Delay(SurfaceChromeHideDelayMs + 500);
+        Trace.Write($"input test single-click hide chrome={_chromeVisible} sleeping={_chromeSleeping}");
+        if (shotDir is not null)
+        {
+            UiCapture.SaveScreen(this, Path.Combine(shotDir, "single-click-hidden.png"));
+        }
+
+        for (var i = 0; i < 6; i++)
+        {
+            MoveCursor(ActualWidth / 2 - 100 + i * 40, ActualHeight / 2);
+            await Task.Delay(60);
+        }
+        Trace.Write($"input test hover-after-hide chrome={_chromeVisible} sleeping={_chromeSleeping}");
+
+        var pausedBeforeShow = _paused;
+        Click();
+        await Task.Delay(400);
+        Trace.Write($"input test single-click show chrome={_chromeVisible} " +
+                    $"sleeping={_chromeSleeping} pausedUnchanged={_paused == pausedBeforeShow}");
+        if (shotDir is not null)
+        {
+            UiCapture.SaveScreen(this, Path.Combine(shotDir, "single-click-again.png"));
+        }
+    }
+
+    /// <summary>
+    /// 巡检用：不走 SendInput，直接调真实 MouseUp 同一条判定入口
+    /// <see cref="HandleSurfaceClickUp"/>，验证单击隐藏 / 唤出、双击暂停、
+    /// 隐藏后鼠标移动不唤出、慢双击不被单击抢先隐藏。控制台会话锁屏时
+    /// 合成鼠标事件进不来（--play-input 会全失败），探针不受影响。
+    /// </summary>
+    public async Task RunSurfaceClickProbeAsync(string? shotDir = null)
+    {
+        for (var i = 0; i < 40 && !_ready; i++)
+        {
+            await Task.Delay(250);
+        }
+
+        var center = new Point(ActualWidth / 2, ActualHeight / 2);
+
+        // 1) 单击：等双击窗口过期后控件应隐藏，且这一单击不切暂停。
+        ShowChrome();
+        await Task.Delay(300);
+        var paused0 = _paused;
+        _lastSurfaceClickTick = 0;
+        HandleSurfaceClickUp(center);
+        Trace.Write($"probe click-single scheduled chrome={_chromeVisible}");
+        await Task.Delay(SurfaceChromeHideDelayMs + 400);
+        Trace.Write($"probe single-click hide chrome={_chromeVisible} sleeping={_chromeSleeping} " +
+                    $"pausedUnchanged={_paused == paused0}");
+        if (shotDir is not null)
+        {
+            await Task.Delay(450); // 等 180ms 淡出走完再拍，不然拍到半透明
+            UiCapture.Save(this, Path.Combine(shotDir, "probe-hidden.png"));
+        }
+
+        // 2) 隐藏后鼠标移动：不唤出（单击藏起后暂停自动唤出）。
+        SurfaceMouseMoveWake();
+        SurfaceMouseMoveWake();
+        Trace.Write($"probe hover-after-hide chrome={_chromeVisible} sleeping={_chromeSleeping}");
+
+        // 3) 再单击：控件回来，鼠标移动唤出恢复。
+        _lastSurfaceClickTick = 0;
+        HandleSurfaceClickUp(center);
+        Trace.Write($"probe single-click show chrome={_chromeVisible} sleeping={_chromeSleeping} " +
+                    $"pausedUnchanged={_paused == paused0}");
+        SurfaceMouseMoveWake();
+        if (shotDir is not null)
+        {
+            await Task.Delay(450); // 等淡入走完再拍
+            UiCapture.Save(this, Path.Combine(shotDir, "probe-shown.png"));
+        }
+
+        // 4) 双击（间隔 120ms）：暂停 / 播放，控件保持显示。
+        _lastSurfaceClickTick = 0;
+        HandleSurfaceClickUp(center);
+        await Task.Delay(120);
+        HandleSurfaceClickUp(center);
+        await Task.Delay(SurfaceChromeHideDelayMs + 200);
+        Trace.Write($"probe double-click paused={_paused} chrome={_chromeVisible} " +
+                    $"sleeping={_chromeSleeping}");
+
+        // 5) 慢双击（间隔 600ms，仍在 1 秒窗口内）：第一下排的隐藏必须被取消，
+        //    控件不能先被单击收掉，暂停照常生效。
+        _lastSurfaceClickTick = 0;
+        var paused1 = _paused;
+        HandleSurfaceClickUp(center);
+        await Task.Delay(600);
+        HandleSurfaceClickUp(center);
+        await Task.Delay(SurfaceChromeHideDelayMs + 200);
+        Trace.Write($"probe slow-double-click paused={_paused} toggled={_paused != paused1} " +
+                    $"chrome={_chromeVisible} sleeping={_chromeSleeping}");
+
+        // 收尾：别把片子留在暂停态。
+        if (_paused)
+        {
+            TogglePause();
+        }
     }
 
     /// <summary>
@@ -9145,7 +9364,7 @@ public partial class PlayWindow : Window
         var bottom = top + SubtitleStylePanel.ActualHeight;
         var menuOpen = _openMenu is { IsOpen: true };
         var cursor = GetCursorPos(out var p) ? $"{p.X},{p.Y}" : "?";
-        return $"visible={_chromeVisible} target={_chromeTargetOpacity:0} " +
+        return $"visible={_chromeVisible} sleeping={_chromeSleeping} target={_chromeTargetOpacity:0} " +
                $"opacity={Chrome.Opacity:0.00} fadeStart={_chromeFadeStarts} " +
                $"fadeSkip={_chromeFadeSkips} " +
                $"episodes={EpisodePanel.Visibility} media={MediaInfoPanel.Visibility} " +

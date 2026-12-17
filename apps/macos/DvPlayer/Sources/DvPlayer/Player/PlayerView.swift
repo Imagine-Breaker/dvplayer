@@ -55,32 +55,27 @@ struct PlayerView: View {
 
     var body: some View {
         ZStack {
-            // 点画面：单击暂停、双击全屏；鼠标一动把控制条叫回来。
-            // 打开阶段黑底不吞点击，但单击也不要切暂停（只是把窗口选中 / 拖动）；
+            // 点画面：单击切换控件显隐、1 秒内双击播放 / 暂停；鼠标一动把控制条
+            // 叫回来（单击藏起后暂停唤出，见 PlayerSession.hoverWakeChrome）。
+            // 打开阶段黑底不吞点击，但单击不碰控件（只是把窗口选中 / 拖动）；
             // 双击按 macOS 习惯最大化 / 还原——进全屏会把左上角三个圆点收掉。
+            // 全屏不走画面双击：走全屏按钮 / F 键 / 顶栏双击（与 Windows 同口径）。
             Color.clear
                 .contentShape(Rectangle())
-                .onTapGesture(count: 2) {
-                    // 盘内菜单里双击就是连点两次按钮，别顺带切全屏。
-                    if session.discMenuActive {
-                        return
-                    }
-                    if session.loading || session.error != nil {
-                        actions.zoom()
-                    } else {
-                        session.toggleFullscreen()
-                    }
-                }
                 .onTapGesture { location in
                     // 盘内菜单在显示：点击归菜单按钮（discnav mouse-click），
-                    // 不是「暂停」。菜单收起后才恢复单击暂停。
+                    // 不是「点画面」手势。菜单收起后才恢复。
                     if session.discMenuActive {
                         let p = discPoint(location)
                         session.clickDiscMenu(x: p.0, y: p.1)
                         return
                     }
-                    if !session.loading && session.error == nil {
-                        session.togglePause()
+                    session.handleSurfaceTap(at: location) {
+                        if session.loading || session.error != nil {
+                            actions.zoom()
+                        } else {
+                            session.togglePause()
+                        }
                     }
                 }
                 .onContinuousHover { phase in
@@ -90,7 +85,7 @@ struct PlayerView: View {
                             let p = discPoint(point)
                             session.moveDiscMenuMouse(x: p.0, y: p.1)
                         } else {
-                            session.showChrome()
+                            session.hoverWakeChrome()
                         }
                     }
                 }
@@ -526,7 +521,7 @@ struct PlayerView: View {
                             size: 13) {
                 session.toggleFullscreen()
             }
-            .help("全屏（F / 双击画面）")
+            .help("全屏（F / 回车）")
 
             moreMenu
         }

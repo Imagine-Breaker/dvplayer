@@ -247,13 +247,27 @@ HTTP 状态码；登录请求被反代重定向（http → https）时还会追�
   （面板不做淡出，直接收）。**同一时间只留一层浮层**：开菜单会收掉右侧面板，开面板
   也会收掉菜单，不会出现「弹幕设置面板 + 倍速菜单」这类双菜单。右侧面板的高度跟着窗口算，底边夹在控制条上沿
   （`ChromeTop`）以上，矮窗口里占满可用高度，不压控制条。
-  单击画面空白 = 收菜单 / 面板，不切暂停；**1 秒内双击**才暂停 / 播放
+  单击画面空白 = 收菜单 / 面板 + **切换控件显隐**：控件正显示时单击，延迟到双击
+  窗口过期（`SurfaceChromeHideDelayMs = SurfaceDoubleClickMs + 150`）再隐藏——期间
+  来了第二下就算双击，隐藏被取消，单击不会抢在双击前面；控件被单击藏起后暂停
+  「鼠标移动唤出」（`_chromeSleeping`），下一次点击画面 / 按键才恢复，否则鼠标
+  一动控件又跟出来，和「单击隐藏」打架。闲置到点自动隐藏不走这套，鼠标移动照常
+  唤出。**1 秒内双击**才暂停 / 播放
   （`SurfaceDoubleClickMs = 1000`，自己记时间戳，不用系统 500ms 的 `ClickCount`）。
   双击不再切全屏，全屏走 F11 / 全屏按钮。回归：`--play-file ... --chrome-shot
   <目录> --play-bounds 1092x614`，日志应有 `chrome shot click-single paused=False`、
   `click-double paused=True`、`menu-hover ... menuOpen=True`、`menu-closed ...
   visible=False`、`submenu ... open=True root=True`、`click-panel ... subtitle=Collapsed`，
-  以及 `panel ... panelBottom < chromeTop`。
+  以及 `panel ... panelBottom < chromeTop`；`--play-input <目录>` 日志应有
+  `double-click paused=True`、`single-click hide chrome=False sleeping=True`、
+  `hover-after-hide chrome=False`、`single-click show chrome=True ... pausedUnchanged=True`。
+  控制台会话锁屏时合成鼠标事件进不来、`--play-input` 会整条失败（截图是锁屏界面）；
+  这种时候用 `--play-click-probe <目录>`——进程内模拟探针，直接调真实 MouseUp 的
+  同一条判定入口 `HandleSurfaceClickUp`，不走 SendInput，锁屏也能跑；日志应有
+  `probe single-click hide chrome=False sleeping=True`、`probe hover-after-hide
+  chrome=False`、`probe single-click show chrome=True`、`probe double-click paused=True`、
+  `probe slow-double-click ... toggled=True chrome=True`，截图 `probe-shown.png`
+  （控件在）/ `probe-hidden.png`（控件全隐）。
 - **续播取较长的进度**：电影 / 视频在同一部片的其它源或 Trakt 上看得更多时，按
   百分比取较长的那条，用当前源片长换算；剧集按「同季同集号」到其它源找同一集
   （集号优先，未刮削目录按数组顺序取第 N 集），只认 1%–99.5%，另一源已看完的集

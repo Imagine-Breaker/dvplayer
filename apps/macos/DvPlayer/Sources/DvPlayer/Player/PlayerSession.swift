@@ -562,6 +562,9 @@ final class PlayerSession: ObservableObject {
                 // 菜单出来了：把壳的控件全部收掉，只留盘自己的界面。
                 self.chromeVisible = false
                 self.hideTask?.cancel()
+                // 盘菜单接管画面：单击藏起的状态一并清掉，菜单收起后按正常状态恢复。
+                self.cancelSurfaceChromeHide()
+                self.surfaceChromeSleeping = false
             } else {
                 // 菜单换页（一级 → 二级）时 mpv 会瞬间报一次 false 再报 true
                 // （实测只隔 20～40ms）。等 false 稳住才算真的进正片。
@@ -709,6 +712,9 @@ final class PlayerSession: ObservableObject {
         loadToken += 1
         let token = loadToken
         loading = true
+        // 新一轮起播 / 切集：上一集的单击隐藏状态不带过来。
+        cancelSurfaceChromeHide()
+        surfaceChromeSleeping = false
         buffering = false
         error = nil
         loadTimedOut = false
@@ -909,6 +915,9 @@ final class PlayerSession: ObservableObject {
             NSLog("[Play] load \(itemId) from=\(String(format: "%.1f", start)) dur=\(source.durationSeconds)")
             // 拿到地址、真正要 loadfile 了才盖上黑底。
             loading = true
+            // 新一轮起播 / 切集：上一集的单击隐藏状态不带过来。
+            cancelSurfaceChromeHide()
+            surfaceChromeSleeping = false
             ignoringStalePositions = true
             mpv.loadURL(source.url, headers: headers, start: start, proxy: source.proxy)
             prepareServerSubtitles(source, token: token)
@@ -2012,7 +2021,118 @@ final class PlayerSession: ObservableObject {
     /// 鼠标还要用来点菜单按钮。菜单收起（按钮点完进正片）后才恢复。
     var chromeSuppressed: Bool { discMenuActive }
 
+    // MARK: - 画面手势：单击切换控件显隐 / 双击播放暂停
+
+    /// 双击判定窗口：1 秒内第二下才算「双击」（播放 / 暂停）。
+    /// 与 Windows 端同口径；系统双击间隔默认 500ms，比产品要的窄，
+    /// 所以自己记时间戳，不靠手势识别器的 count。
+    static let surfaceDoubleClickWindow: TimeInterval = 1.0
+
+    /// 单击隐藏控件的延迟执行时长：单击后先等双击窗口过期再收控件，
+    /// 期间来了第二下就算双击（播放 / 暂停），取消这次隐藏——单击不能
+    /// 抢在双击前面，否则「慢双击」会先收控件再暂停。必须大于
+    /// `surfaceDoubleClickWindow`。
+    static let surfaceChromeHideDelay: TimeInterval = surfaceDoubleClickWindow + 0.15
+
+    private var lastSurfaceTapAt: Date?
+    private var lastSurfaceTapPoint: CGPoint = .zero
+    private var surfaceChromeHideTask: Task<Void, Never>?
+
+    /// 控件被上一次单击藏起来了：暂停「鼠标移动唤出」，直到下一次显式交互
+    /// （点击画面 / 按键 / 操作控件）才恢复。否则单击刚藏好，鼠标一动控件
+    /// 又跟出来，两个行为打架。闲置到点自动隐藏不走这里——那是常态隐藏，
+    /// 鼠标移动照常唤出。
+    private(set) var surfaceChromeSleeping = false
+
+    /// 一次「点画面」（SwiftUI 每点一下报一次，双击会连着来两下）：
+    /// 1 秒内两下算双击（`onDouble`，并取消还没执行的单击隐藏）；单击切换
+    /// 控件显隐——隐藏延迟到双击窗口过期再执行，慢双击也不会被单击抢先
+    /// 收掉控件。真实点击手势与自检探针共用这一条路径。
+    func handleSurfaceTap(at point: CGPoint, onDouble: @escaping () -> Void) {
+        let now = Date()
+        let isDoubleClick = lastSurfaceTapAt.map {
+            now.timeIntervalSince($0) <= Self.surfaceDoubleClickWindow
+                && abs(point.x - lastSurfaceTapPoint.x) <= 16
+                && abs(point.y - lastSurfaceTapPoint.y) <= 16
+        } ?? false
+
+        if isDoubleClick {
+            lastSurfaceTapAt = nil
+            // 第二下坐实双击：取消待执行的单击隐藏，控件不能被单击抢先收掉。
+            cancelSurfaceChromeHide()
+            surfaceChromeSleeping = false
+            onDouble()
+            return
+        }
+
+        lastSurfaceTapAt = now
+        lastSurfaceTapPoint = point
+
+        // 打开 / 出错阶段控件本来就不出：单击只是选窗口，不碰控件。
+        guard !loading, error == nil else { return }
+
+        if surfaceChromeSleeping {
+            // 控件是上一次单击藏起来的（鼠标移动不唤出）：这次点击就是显式
+            // 交互，唤出控件并恢复鼠标移动唤出。
+            surfaceChromeSleeping = false
+            showChrome()
+        } else if !chromeVisible {
+            // 控件闲置收起了：这次点击唤出（鼠标移动唤出保持原样）。
+            showChrome()
+        } else {
+            // 控件正显示：延迟到双击窗口过期再隐藏——期间来了第二下就算双击
+            // （播放 / 暂停），隐藏会被取消，单击不会抢在双击前面。
+            scheduleSurfaceChromeHide()
+        }
+    }
+
+    /// 鼠标移动唤出控件：单击隐藏后（`surfaceChromeSleeping`）暂停唤出，
+    /// 直到下一次显式交互（点击画面 / 按键）解除。
+    func hoverWakeChrome() {
+        guard !surfaceChromeSleeping else { return }
+        showChrome()
+    }
+
+    /// 按键是显式交互：解除单击隐藏带来的「鼠标移动不唤出」。
+    func surfaceKeyInteraction() {
+        surfaceChromeSleeping = false
+    }
+
+    /// 自检探针用：清掉单 / 双击判定历史，下一下总被当成新一组的第一下。
+    func resetSurfaceTapHistory() {
+        lastSurfaceTapAt = nil
+    }
+
+    /// 排一次「单击隐藏控件」：`surfaceChromeHideDelay` 后执行，期间双击
+    /// 来了就取消。延迟必须盖住双击窗口，见常量注释。
+    private func scheduleSurfaceChromeHide() {
+        surfaceChromeHideTask?.cancel()
+        let delay = UInt64(Self.surfaceChromeHideDelay * 1_000_000_000)
+        surfaceChromeHideTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled else { return }
+            guard let self else { return }
+            // 等待期间用户开始操作控件 / 面板（面板开着、正在拖进度条）：
+            // 不收，交给闲置计时器按它自己的规则处理。
+            guard self.panel == .none, !self.isScrubbing else { return }
+            self.hideTask?.cancel()
+            self.hideTask = nil
+            self.hideChromeNow()
+            // 单击藏起后暂停鼠标移动唤出：否则鼠标一动控件又出来，和
+            // 「单击隐藏」打架。下一次显式交互（点击画面 / 按键）解除。
+            self.surfaceChromeSleeping = true
+        }
+    }
+
+    private func cancelSurfaceChromeHide() {
+        surfaceChromeHideTask?.cancel()
+        surfaceChromeHideTask = nil
+    }
+
     func showChrome() {
+        // 显式操作（按钮 / 按键 / 菜单）唤出控件：单击藏起的状态一并解除。
+        surfaceChromeSleeping = false
+
         // 盘内菜单期间鼠标移动是「指向菜单按钮」，不能把壳的控制条叫出来。
         guard !chromeSuppressed else { return }
 
@@ -2038,15 +2158,21 @@ final class PlayerSession: ObservableObject {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled else { return }
             guard let self, self.panel == .none, !self.isScrubbing else { return }
-            self.chromeVisible = false
-            // 控制条是盖在视频上的透明浮层：刚点过的按钮（弹幕等）还是
-            // NSButton 的 first responder，AppKit 会把橙色 focus ring 画在
-            // 浮层上，控制条淡出后环就留在画面里。收条时把焦点交回去。
-            PlayerLauncher.shared.window?.makeFirstResponder(nil)
-            // 控制条收掉后光标也一起藏：鼠标再动时系统会自动恢复，
-            // 静止满 3 秒又走到这里重新藏。全屏 / 非全屏是同一套逻辑。
-            NSCursor.setHiddenUntilMouseMoves(true)
+            self.hideChromeNow()
         }
+    }
+
+    /// 立刻收掉控制条：焦点交回窗口、光标跟着藏。闲置到点自动隐藏与
+    /// 「单击藏起」共用这一条。
+    private func hideChromeNow() {
+        chromeVisible = false
+        // 控制条是盖在视频上的透明浮层：刚点过的按钮（弹幕等）还是
+        // NSButton 的 first responder，AppKit 会把橙色 focus ring 画在
+        // 浮层上，控制条淡出后环就留在画面里。收条时把焦点交回去。
+        PlayerLauncher.shared.window?.makeFirstResponder(nil)
+        // 控制条收掉后光标也一起藏：鼠标再动时系统会自动恢复，
+        // 静止满 3 秒又走到这里重新藏。全屏 / 非全屏是同一套逻辑。
+        NSCursor.setHiddenUntilMouseMoves(true)
     }
 
     func togglePanel(_ next: Panel) {
@@ -2824,6 +2950,7 @@ final class PlayerSession: ObservableObject {
         danmakuAreaTask?.cancel()
         danmakuAreaTask = nil
         hideTask?.cancel()
+        surfaceChromeHideTask?.cancel()
         toastTask?.cancel()
 
         // 关窗时把可能藏起来的光标放出来，别把「光标不见了」留到详情页。

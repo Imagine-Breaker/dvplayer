@@ -277,6 +277,22 @@ core.playSource() ──► PlaySource(url, headers, position, duration, 轨道)
   也不被黑底挡住；单击黑底只把窗口选中，不切暂停。黑底上双击走**最大化 /
   还原**（`actions.zoom()`），和 Windows 一致；进假全屏会把三个圆点收掉，
   打开阶段不能这么干。
+- **画面手势：单击切换控件显隐 / 1 秒内双击播放暂停**（与 Windows 同口径）：
+  控件正显示时单击，延迟到双击窗口过期
+  （`surfaceChromeHideDelay = surfaceDoubleClickWindow + 0.15`）再隐藏——期间
+  来了第二下就算双击，隐藏被取消，单击不会抢在双击前面；控件被单击藏起后
+  暂停「鼠标移动唤出」（`surfaceChromeSleeping`），下一次点击画面 / 按键才
+  恢复，否则鼠标一动控件又跟出来，和「单击隐藏」打架。闲置到点自动隐藏不走
+  这套，鼠标移动照常唤出。**1 秒内双击**才播放 / 暂停（`surfaceDoubleClickWindow
+  = 1.0`，自己记时间戳，不用手势识别器的 count）。双击不再切全屏，全屏走
+  全屏按钮 / F 键 / 回车 / 顶栏双击。回归：`DVPLAYER_LOCAL=<样片>
+  DVPLAYER_PLAY_UI=surfaceprobe:<目录>` 进程内探针（直接调真实手势的同一条
+  判定入口 `handleSurfaceTap`，不走真实鼠标事件），日志应有
+  `[TapProbe] single-click hide chrome=false sleeping=true pausedUnchanged=true`、
+  `hover-after-hide chrome=false`、`single-click show chrome=true ...
+  pausedUnchanged=true`、`double-click paused=true chrome=true`、
+  `slow-double-click ... toggled=true chrome=true`，截图 `probe-shown.png`
+  （控件在）/ `probe-hidden.png`（控件全隐，只剩窗口圆点）。
 - 详情页带续播（某一集进度 1%–99.5%）时：「播放」按钮写成 `播放 第 20 集 01:47`
   ——初值选中 = 续播集，按钮显示的就是它和它自己的续播位置；单击换选后按钮
   跟随选中集（见 2.2）。
