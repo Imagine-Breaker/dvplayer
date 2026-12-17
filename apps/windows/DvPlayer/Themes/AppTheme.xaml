@@ -288,7 +288,10 @@
     <Setter Property="CaretBrush" Value="{DynamicResource TextBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
-    <Setter Property="Padding" Value="10,9" />
+    <!-- 与全局 Input 同档（整框约 34px）。PasswordBox 没有 Text 属性，
+         占位提示机制不在这里做（当前也没有实例用这个样式）；凭据输入
+         统一走 SecretBox。 -->
+    <Setter Property="Padding" Value="10,7" />
     <Setter Property="FontSize" Value="13.5" />
     <Setter Property="Template">
       <Setter.Value>
@@ -315,7 +318,10 @@
     <Setter Property="CaretBrush" Value="{DynamicResource TextBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
-    <Setter Property="Padding" Value="10,9" />
+    <!-- 上下内边距 7：整框约 34px，与 macOS 端输入框口径（紧凑档固定 34、
+         缺省档约 33）和 InputForm 档对齐。占位提示走模板里的 PART_Placeholder，
+         配合 controls:InputHint.Text 使用。 -->
+    <Setter Property="Padding" Value="10,7" />
     <Setter Property="FontSize" Value="13.5" />
     <Setter Property="Template">
       <Setter.Value>
@@ -323,11 +329,31 @@
           <Border x:Name="Bd" Background="{TemplateBinding Background}"
                   BorderBrush="{TemplateBinding BorderBrush}"
                   BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9">
-            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" />
+            <Grid>
+              <!-- PART_ContentHost 不挂 Margin：TextBox 的 MeasureOverride 自己会把
+                   Padding 加进内容尺寸并在排布时内缩，模板再挂一次 Margin 会双重
+                   计数、整框凭空高出十几 px（SecretBox 这类自定义控件没这层加法，
+                   两者就会一高一低）。 -->
+              <ScrollViewer x:Name="PART_ContentHost" />
+              <!-- 占位提示：内容为空时显示（同顶栏搜索框叠字的做法）。放 Canvas 里
+                   绝对定位（Canvas 不参与 Grid 的尺寸测量，不会撑高整框），左 / 上
+                   位置跟着 Padding 走，与正文对齐；多行框同样贴顶，不再分档。 -->
+              <Canvas IsHitTestVisible="False">
+                <TextBlock x:Name="PART_Placeholder"
+                           Text="{Binding (controls:InputHint.Text), RelativeSource={RelativeSource TemplatedParent}}"
+                           Foreground="{DynamicResource FaintBrush}"
+                           Canvas.Left="{Binding Padding.Left, RelativeSource={RelativeSource TemplatedParent}}"
+                           Canvas.Top="{Binding Padding.Top, RelativeSource={RelativeSource TemplatedParent}}"
+                           Visibility="Collapsed" />
+              </Canvas>
+            </Grid>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsKeyboardFocused" Value="True">
               <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+            </Trigger>
+            <Trigger Property="Text" Value="">
+              <Setter TargetName="PART_Placeholder" Property="Visibility" Value="Visible" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -335,10 +361,8 @@
     </Setter>
   </Style>
 
-  <!-- 添加 / 编辑服务器表单专用输入框：比全局 Input 收小一档，整框约 34px
-       （与右键菜单项高、Plex 下拉同档）。字号 13.5、圆角 9、焦点主题色描边都
-       沿用全局 Input，只把上下内边距 9 → 7。只在这个表单里用，不影响全局。
-       （全局 Input 若真要改需单独确认，这里不碰它。） -->
+  <!-- 添加 / 编辑服务器表单专用输入框。全局 Input 已收紧到同一档
+       （整框约 34px），这里保留为表单语义别名，尺寸跟随全局。 -->
   <Style x:Key="InputForm" TargetType="TextBox" BasedOn="{StaticResource Input}">
     <Setter Property="Padding" Value="10,7" />
   </Style>
@@ -348,8 +372,9 @@
 
   <!-- 凭据输入框（SecretBox）：脱敏回显 + 眼睛切换查看。真实值在控件字段里，
        显示层（掩码 PasswordBox / 明文 TextBox）只承载显示文本，保存读控件的
-       Value。外观与 InputPassword 同档（圆角 9、焦点主题色描边），尺寸两档：
-       默认 Padding 10,9；表单紧凑档在用到处写 Padding="10,7"（同 InputPasswordForm）。
+       Value。外观与 InputPassword 同档（圆角 9、焦点主题色描边），尺寸同
+       全局 Input 档（Padding 10,7，整框约 34px）；占位提示走 PART_Placeholder，
+       配合 controls:InputHint.Text 使用。
        眼睛图标用矢量画的（MDL2 字体没有「眼睛加斜杠」字形，不赌码位）：
        掩码态是睁眼（点按显示明文），明文态是带斜杠的眼（点按恢复掩码）。 -->
   <Style TargetType="{x:Type controls:SecretBox}">
@@ -359,7 +384,7 @@
     <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="FontSize" Value="13.5" />
-    <Setter Property="Padding" Value="10,9" />
+    <Setter Property="Padding" Value="10,7" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type controls:SecretBox}">
@@ -404,6 +429,13 @@
                   </ControlTemplate>
                 </TextBox.Template>
               </TextBox>
+
+              <!-- 占位提示：Value 为空时显示（两个显示层此时都是空的）。 -->
+              <TextBlock x:Name="PART_Placeholder" Grid.Column="0"
+                         Text="{Binding (controls:InputHint.Text), RelativeSource={RelativeSource TemplatedParent}}"
+                         Foreground="{DynamicResource FaintBrush}"
+                         VerticalAlignment="Center" IsHitTestVisible="False"
+                         Visibility="Collapsed" />
 
               <!-- 眼睛切换：只换显示层不改值，不设二次验证门槛。
                    图标直接放在外层模板里（GetTemplateChild 只认本层模板元素，
@@ -464,6 +496,9 @@
             <!-- 任一显示层或眼睛拿到键盘焦点，整框描边跟主题色（同 InputPassword）。 -->
             <Trigger Property="IsKeyboardFocusWithin" Value="True">
               <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+            </Trigger>
+            <Trigger Property="Value" Value="">
+              <Setter TargetName="PART_Placeholder" Property="Visibility" Value="Visible" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>

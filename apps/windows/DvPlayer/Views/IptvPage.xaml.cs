@@ -836,15 +836,19 @@ public partial class IptvPage : Page
     /// <summary>截图巡检：收起编辑浮层。</summary>
     public void CloseEditorForShot() => EditorOverlay.Visibility = Visibility.Collapsed;
 
-    /// <summary>截图巡检：打开编辑浮层；`advanced` 再滚到高级设置。</summary>
+    /// <summary>截图巡检：打开编辑浮层；`new` 或没有现有订阅时打开新增表单
+    /// （空输入框，核对占位提示与尺寸用）；`advanced` 再滚到高级设置。</summary>
     public void OpenEditorForShot(string spec)
     {
         var sub = _list?.Subscriptions.FirstOrDefault();
-        if (sub is null)
+        if (sub is null || spec == "new")
         {
-            return;
+            ShowAddForm();
         }
-        ShowEditor(sub, isNew: false);
+        else
+        {
+            ShowEditor(sub, isNew: false);
+        }
         if (spec == "advanced")
         {
             Dispatcher.BeginInvoke(() =>

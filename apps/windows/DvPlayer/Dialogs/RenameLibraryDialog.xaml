@@ -32,7 +32,7 @@
                    Foreground="{DynamicResource FaintBrush}" Margin="0,4,0,0"
                    TextTrimming="CharacterEllipsis" />
 
-        <TextBox x:Name="AliasBox" Style="{StaticResource Input}" Height="36"
+        <TextBox x:Name="AliasBox" Style="{StaticResource Input}"
                  Margin="0,14,0,0" Padding="10,7"
                  VerticalContentAlignment="Center" />
         <!-- 不限输入长度：MaxLength 数的是 UTF-16 码元，emoji 只能敲一半、

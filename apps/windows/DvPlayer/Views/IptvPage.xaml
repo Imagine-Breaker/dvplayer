@@ -452,13 +452,16 @@
                   <TextBlock Text="订阅信息" FontSize="14" FontWeight="SemiBold"
                              Foreground="{DynamicResource TextBrush}" Margin="0,0,0,12" />
                   <TextBlock Text="配置链接 · 必填" Style="{StaticResource FieldLabel}" />
-                  <TextBox x:Name="UrlBox" Style="{StaticResource Input}" Margin="0,5,0,0" />
+                  <TextBox x:Name="UrlBox" Style="{StaticResource Input}" Margin="0,5,0,0"
+                           controls:InputHint.Text="https://example.com/live.m3u" />
                   <TextBlock Text="先填写直播源地址，再填写配置名称。支持 M3U / M3U8 / TXT。"
                              FontSize="11.5" Foreground="{DynamicResource FaintBrush}" Margin="0,5,0,10" />
                   <TextBlock Text="配置名称" Style="{StaticResource FieldLabel}" />
-                  <TextBox x:Name="NameBox" Style="{StaticResource Input}" Margin="0,5,0,10" />
+                  <TextBox x:Name="NameBox" Style="{StaticResource Input}" Margin="0,5,0,10"
+                           controls:InputHint.Text="留空使用「直播订阅」" />
                   <TextBlock Text="节目单地址" Style="{StaticResource FieldLabel}" />
-                  <TextBox x:Name="EpgBox" Style="{StaticResource Input}" Margin="0,5,0,0" />
+                  <TextBox x:Name="EpgBox" Style="{StaticResource Input}" Margin="0,5,0,0"
+                           controls:InputHint.Text="支持 XML 和 DIYP 接口（可选）" />
                   <TextBlock Text="优先使用此处地址，其次是源文件中的 url-tvg，最后使用全局默认。"
                              FontSize="11.5" Foreground="{DynamicResource FaintBrush}" Margin="0,5,0,0" />
                 </StackPanel>
@@ -523,11 +526,13 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel>
                       <TextBlock Text="User-Agent" Style="{StaticResource FieldLabel}" />
-                      <TextBox x:Name="UserAgentBox" Style="{StaticResource Input}" Margin="0,5,0,0" />
+                      <TextBox x:Name="UserAgentBox" Style="{StaticResource Input}" Margin="0,5,0,0"
+                               controls:InputHint.Text="例如 qqlive" />
                     </StackPanel>
                     <StackPanel Grid.Column="2">
                       <TextBlock Text="Referer" Style="{StaticResource FieldLabel}" />
-                      <TextBox x:Name="RefererBox" Style="{StaticResource Input}" Margin="0,5,0,0" />
+                      <TextBox x:Name="RefererBox" Style="{StaticResource Input}" Margin="0,5,0,0"
+                               controls:InputHint.Text="https://example.com" />
                     </StackPanel>
                   </Grid>
                   <TextBlock Text="自定义 Header" Style="{StaticResource FieldLabel}" Margin="0,10,0,5" />
@@ -600,7 +605,8 @@
                      FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                      TextWrapping="Wrap" Margin="0,6,0,12" />
           <TextBlock Text="节目单地址" Style="{StaticResource FieldLabel}" />
-          <TextBox x:Name="GlobalEpgBox" Style="{StaticResource Input}" Margin="0,5,0,0" />
+          <TextBox x:Name="GlobalEpgBox" Style="{StaticResource Input}" Margin="0,5,0,0"
+                   controls:InputHint.Text="https://example.com/epg.xml" />
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
             <Button Content="取消" Style="{StaticResource GhostButton}"
                     Click="OnGlobalEpgCancel" Padding="16,7" FontSize="13" />

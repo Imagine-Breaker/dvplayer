@@ -42,6 +42,7 @@
            编辑已存凭据时以此回显「已填写」；输入新内容即替换，登录成功后清空。
            表单内输入框统一用紧凑档（Padding 10,7，同 InputPasswordForm）。 -->
       <controls:SecretBox x:Name="CookieBox" FixedMask="True" Padding="10,7" />
+      <!-- Cookie 占位按类型在代码里设置（ApplyCopy）：115 与夸克要粘贴的字段不同。 -->
       <Button x:Name="CookieButton" Content="用 Cookie 登录" Click="OnCookieLogin"
               Style="{StaticResource AccentButton}" HorizontalAlignment="Left"
               Padding="14,6" Margin="0,8,0,0" />

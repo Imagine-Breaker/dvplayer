@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using DvPlayer.Controls;
 using DvPlayer.Services;
 
 namespace DvPlayer.Views.Cloud;
@@ -85,6 +86,10 @@ public partial class CloudLoginPanel : UserControl
     {
         var isP115 = _kind.Equals("p115", StringComparison.OrdinalIgnoreCase);
         AccountTitle.Text = isP115 ? "115 账号" : "夸克账号";
+        // Cookie 占位按类型给：两个网盘要粘贴的字段不同（与 macOS 同文案）。
+        InputHint.SetText(CookieBox, isP115
+            ? "粘贴包含 UID/CID/SEID 的整段 Cookie"
+            : "粘贴包含 __puus 的整段 Cookie");
         AccountHint.Text = _credential.Length > 0
             ? (_account.Length > 0 ? $"已登录：{_account}" : "已登录")
             : isP115

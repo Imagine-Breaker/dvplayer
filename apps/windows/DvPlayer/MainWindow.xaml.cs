@@ -3264,6 +3264,16 @@ public partial class MainWindow : FluentWindow
                 await Task.Delay(300);
             }
 
+            // --rename-shot：打开重命名对话框（非模态）合成截图，核对输入框尺寸与占位。
+            if (Environment.GetCommandLineArgs().Contains("--rename-shot"))
+            {
+                var renameDialog = RenameLibraryDialog.ShowForShot(this);
+                await Task.Delay(600);
+                UiCapture.SaveOverlay(this, renameDialog, Path.Combine(dir, "rename.png"));
+                renameDialog.Close();
+                await Task.Delay(300);
+            }
+
             // --inline-search <关键词>：截图时停在全局搜索结果。
             // 「媒体 / 搜索 / 收藏」分段已随 #19 改版移除：搜索走顶栏搜索框
             // （回填 → 防抖 → 切搜索页），这里直接喂给搜索页，不走防抖。

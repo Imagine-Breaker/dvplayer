@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using DvPlayer.Controls;
 
 namespace DvPlayer.Dialogs;
 
@@ -24,6 +25,8 @@ public partial class RenameLibraryDialog : Window
         dialog.TitleText.Text = $"重命名「{displayTitle}」";
         dialog.OriginalText.Text = $"服务器原名：{originalTitle}";
         dialog.AliasBox.Text = alias;
+        // 占位显示服务器原名：清空输入框即恢复原名（与下方说明文字同义）。
+        InputHint.SetText(dialog.AliasBox, originalTitle);
 
         if (owner is not null && !ReferenceEquals(owner, dialog))
         {
@@ -37,6 +40,23 @@ public partial class RenameLibraryDialog : Window
         };
 
         return dialog.ShowDialog() == true ? dialog.AliasBox.Text.Trim() : null;
+    }
+
+    /// <summary>截图巡检用：带示例数据非模态打开（Ask 走 ShowDialog 会卡住截图流程）。
+    /// 别名留空，便于核对占位提示与输入框尺寸。</summary>
+    public static RenameLibraryDialog ShowForShot(Window? owner)
+    {
+        var dialog = new RenameLibraryDialog();
+        dialog.TitleText.Text = "重命名「我的媒体库」";
+        dialog.OriginalText.Text = "服务器原名：我的媒体库";
+        dialog.AliasBox.Text = "";
+        InputHint.SetText(dialog.AliasBox, "我的媒体库");
+        if (owner is not null && !ReferenceEquals(owner, dialog))
+        {
+            dialog.Owner = owner;
+        }
+        dialog.Show();
+        return dialog;
     }
 
     private void OnSaveClick(object sender, RoutedEventArgs e) => DialogResult = true;
