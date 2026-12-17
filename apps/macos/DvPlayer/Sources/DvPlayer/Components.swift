@@ -575,6 +575,11 @@ struct HorizontalRow<Item: Identifiable, Content: View>: View {
 
     @State private var index = 0
     @State private var hovering = ProcessInfo.processInfo.environment["DVPLAYER_ARROWS"] == "1"
+    /// 卡的自然高度（量第一张物化的卡取最大值）：惰性行在这个嵌套里
+    /// （竖向 ScrollView → 详情正文）首轮量出的行高会停在一个偏小的值、
+    /// 不随卡高更新，行容器比卡矮就把卡底（集号/标题行）裁掉。
+    /// 量到后显式定行高，行容器永远装得下整卡。
+    @State private var contentHeight: CGFloat = 0
     /// 箭头翻页的目标偏移 + 代号：和选集跳段同一套 NSScrollView 偏移机制。
     @State private var arrowTargetX: CGFloat = 0
     @State private var arrowToken = 0
@@ -590,11 +595,26 @@ struct HorizontalRow<Item: Identifiable, Content: View>: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: spacing) {
                 ForEach(items) { item in
+                    // fixedSize 纵向：卡在任何提议下都取自然高。否则首趟
+                    // 在有界提议里被压矮的高度会被量进取而把行钉死。
                     content(item)
                         .id(item.id)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background(alignment: .topLeading) {
+                            GeometryReader { g in
+                                Color.clear
+                                    .onAppear {
+                                        let h = g.size.height
+                                        if h > contentHeight { contentHeight = h }
+                                    }
+                            }
+                        }
                 }
             }
             .frame(width: contentWidth, alignment: .leading)
+            // 量到卡高后显式定行高：惰性容器首轮量出的行高不可信（见
+            // `contentHeight` 注释），不显式定就会裁掉卡底。
+            .frame(height: contentHeight > 0 ? contentHeight : nil)
             .padding(.vertical, 2)
         }
         .background(RowWheelBridge())
