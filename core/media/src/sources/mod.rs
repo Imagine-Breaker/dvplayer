@@ -1154,6 +1154,16 @@ mod proxy_tests {
         out
     }
 
+    fn http_response_encoded(content_type: &str, encoding: &str, body: &[u8]) -> Vec<u8> {
+        let mut out = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Encoding: {encoding}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        out.extend_from_slice(body);
+        out
+    }
+
     fn emby_config(base: &str) -> SourceConfig {
         SourceConfig {
             id: "s1".into(),
@@ -1234,6 +1244,24 @@ mod proxy_tests {
         let (base, server) = serve_response_once(http_response("text/html", body));
         let mut source = create(&emby_config(&base)).expect("emby 源应能创建");
         source.login().expect("体是合法 JSON 就应照常成功，与 Content-Type 无关");
+        server.join().unwrap();
+    }
+
+    /// 部分反代可能无视 Accept-Encoding 直接回 brotli，
+    /// reqwest 开齐解压特性后要透明解压，不能把压缩字节当 JSON 解析。
+    #[test]
+    fn emby_login_decodes_brotli_response() {
+        // {"AccessToken":"tok123","User":{"Id":"user1","Name":"tester"}} 的 Brotli 编码。
+        let compressed: &[u8] = &[
+            139, 30, 128, 123, 34, 65, 99, 99, 101, 115, 115, 84, 111, 107, 101, 110, 34, 58, 34,
+            116, 111, 107, 49, 50, 51, 34, 44, 34, 85, 115, 101, 114, 34, 58, 123, 34, 73, 100,
+            34, 58, 34, 117, 115, 101, 114, 49, 34, 44, 34, 78, 97, 109, 101, 34, 58, 34, 116,
+            101, 115, 116, 101, 114, 34, 125, 125, 3,
+        ];
+        let response = http_response_encoded("application/json", "br", compressed);
+        let (base, server) = serve_response_once(response);
+        let mut source = create(&emby_config(&base)).expect("emby 源应能创建");
+        source.login().expect("br 压缩的登录响应应透明解压");
         server.join().unwrap();
     }
 }
