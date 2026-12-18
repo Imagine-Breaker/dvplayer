@@ -127,8 +127,8 @@ struct DetailPage: View {
     /// 播放结束回来）就写入它的播放源位置。顶部播放按钮的时间后缀按
     /// 选中集从这里取——和 Windows 的 `_resumeCache` 同源同口径。
     @State private var resumeCache: [String: Int] = [:]
-    /// 详情图取出的主色：驱动整页氛围 wash（和 backdrop 同一张图取色，
-    /// 对齐 Windows `SeriesPage` 的 DetailWash）。
+    /// 详情图取出的主色：驱动顶部氛围渐变（和 backdrop 同一张图取色，
+    /// 颜色跟着画面走）。
     @State private var ambient: AmbientTint.Colors?
     /// 当前播放源自己的续播位置与片长；跨源合并时以它为基准。
     @State private var ownResumeSeconds: Int = 0
@@ -180,15 +180,21 @@ struct DetailPage: View {
 
     // MARK: - 背景
 
-    /// 详情页背景：**一张图**，顶部清晰、往下逐渐模糊。铺图与换图逻辑在
-    /// `DetailBackdrop`：背景路径派生自「选中季 backdrop ?? 剧级现状」，
-    /// 路径变化时旧图保持到新图就绪再整层交叉淡化（详见那个类型）。
+    /// 详情页背景：**一张图**，顶部清晰完整、底边长渐变连续淡进页面底色。
+    /// 铺图与换图逻辑在 `DetailBackdrop`：背景路径派生自「选中季 backdrop ??
+    /// 剧级现状」，路径变化时旧图保持到新图就绪再整层交叉淡化（详见那个类型）。
     ///
-    /// `height` 由调用方给（视口高度）：这张图是**滚动内容的一部分**，
-    /// 跟着页面上移，滚过去之后就露出页面底色。
+    /// `height` 由调用方给（约七成视口，见 `imageHeight`）：这张图是**滚动内容
+    /// 的一部分**，跟着页面上移，淡出带之后正文坐在干净底色上。
     private func backdrop(height: CGFloat) -> some View {
         DetailBackdrop(path: backgroundPath, title: detail?.title ?? "",
-                       height: height)
+                       height: height, bright: AmbientTint.isBright(ambient))
+    }
+
+    /// backdrop 图高：约七成视口——图占屏上半部、画面完整清晰，底边留给
+    /// 长渐变淡出；正文紧跟淡出带开始（参考主流客户端详情页的观感）。
+    private func imageHeight(viewport: CGFloat) -> CGFloat {
+        viewport * 0.7
     }
 
     // MARK: - 主体
@@ -207,16 +213,26 @@ struct DetailPage: View {
     private var detailContent: some View {
         GeometryReader { screen in
             ZStack(alignment: .top) {
-                // 图滚过去之后露出来的底色。
-                Theme.bg
+                // 图滚过去之后露出来的底色：背景色混一小档画面主色——底色
+                // 也是氛围色，跟着画面走、每部电影不一样（主色没算出来时
+                // 落回纯背景色）。
+                AmbientTint.detailPageBase(ambient)
+                    .animation(.easeInOut(duration: 0.6), value: ambient)
 
                 PageScroll {
                     // 背景和正文放进同一个滚动内容里：滚动时图跟着上移。
                     ZStack(alignment: .top) {
-                        backdrop(height: screen.size.height)
+                        backdrop(height: imageHeight(viewport: screen.size.height))
 
                         VStack(alignment: .leading, spacing: 0) {
+                            // 有图时标题块叠在图下缘 / 淡出带上段（图高六成
+                            // 起，约视口四成半）：和参考客户端一样内容跟图走；
+                            // 淡出带下半和其余正文坐在干净底色上。没图时让出
+                            // 顶部返回按钮那一行。
                             header
+                                .padding(.top, hasBackdrop
+                                         ? imageHeight(viewport: screen.size.height) * 0.63
+                                         : 56)
 
                             VStack(alignment: .leading, spacing: 30) {
                                 if !seasons.isEmpty {
@@ -282,17 +298,6 @@ struct DetailPage: View {
                         }
                     }
                     .frame(width: screen.size.width, alignment: .topLeading)
-                    // 整页氛围 wash：图片取的主色铺满整段滚动内容（不只首屏），
-                    // 底部也不淡到透明——滚到底露出的还是氛围色，不是一条
-                    // 页面底色的白带（对齐 Windows `SeriesPage` 的 DetailWash）。
-                    // 没有图 / 主色还没算出来时 wash 透明，落到页面底色。
-                    .background {
-                        ZStack {
-                            Theme.bg
-                            AmbientTint.detailWash(ambient)
-                        }
-                        .animation(.easeInOut(duration: 0.6), value: ambient)
-                    }
                 }
             }
         }
@@ -313,7 +318,7 @@ struct DetailPage: View {
             .padding(.top, 9)
         }
         .task(id: itemId) { await load() }
-        // 整页氛围 wash 的取色：详情落地（或换片）后按 backdrop 同源图取主色，
+        // 氛围渐变的取色：详情落地（或换片）后按 backdrop 同源图取主色，
         // 有缓存立即回填、异步补真实色——和首页 Hero 驱动 pageGradient 同一条路。
         .onChange(of: ambientArt) { path in
             AmbientTint.apply(path, to: $ambient)
@@ -461,9 +466,9 @@ struct DetailPage: View {
     // MARK: - 顶部信息
 
     /// 背景路径（单一派生口径）：选中季的横版图 ?? 剧级现状（剧 backdrop ??
-    /// 海报兜底）。`backdrop` / `ambientArt` / `hasBackdrop` 都读它：wash 与
+    /// 海报兜底）。`backdrop` / `ambientArt` / `hasBackdrop` 都读它：底色与
     /// 背景永远同源；季没有横版图时派生结果就是剧级现状——背景不动，
-    /// wash 也不跳。网络首载、缓存命中重进、显式切季、初始季跟随四个入口
+    /// 底色也不跳。网络首载、缓存命中重进、显式切季、初始季跟随四个入口
     /// 都走这一条派生，不会出现两套口径。
     private var backgroundPath: String? {
         Self.backgroundPath(detail: detail, seasons: seasons, seasonId: seasonId)
@@ -476,79 +481,77 @@ struct DetailPage: View {
         !(backgroundPath ?? "").isEmpty
     }
 
-    /// 整页氛围 wash 的取色源：和 `backdrop` 铺的是同一张图（选中季横版图 ??
+    /// 氛围渐变的取色源：和 `backdrop` 铺的是同一张图（选中季横版图 ??
     /// 剧级现状），主色也从它取——颜色跟着画面走，和首页 Hero 同一套机制。
-    /// 背景不动（派生结果不变）时 wash 不跳。
+    /// 背景不动（派生结果不变）时底色不跳。
     private var ambientArt: String? {
         backgroundPath
     }
 
-    private var heroInk: Color { hasBackdrop ? .white : Theme.text }
+    /// 图下缘 / 淡出带上的墨色：亮图深墨、暗图白墨（跟着画面亮度走，和参考
+    /// 客户端同一可读性原则）；没有图时跟页面主题墨色。
+    private var heroInk: Color {
+        guard hasBackdrop else { return Theme.text }
+        return AmbientTint.isBright(ambient) ? Color.black.opacity(0.78) : .white
+    }
     private var heroMuted: Color {
-        hasBackdrop ? Color.white.opacity(0.85) : Theme.muted
+        guard hasBackdrop else { return Theme.muted }
+        return AmbientTint.isBright(ambient) ? Color.black.opacity(0.55)
+                                             : Color.white.opacity(0.85)
     }
     private var heroFaint: Color {
-        hasBackdrop ? Color.white.opacity(0.72) : Theme.faint
+        guard hasBackdrop else { return Theme.faint }
+        return AmbientTint.isBright(ambient) ? Color.black.opacity(0.42)
+                                             : Color.white.opacity(0.72)
     }
 
-    /// 顶部只放文字和按钮：大图完全交给 `backdrop`。
-    ///
-    /// 以前 header 自己也画一张清晰图，和背景那张模糊图铺在两个不同
-    /// 尺寸的框里，交界处必然错位。现在图只有一份，header 是纯浮层。
+    /// 顶部文字块：叠在 backdrop 图下缘 / 淡出带上段（调用点给 top padding），
+    /// 和参考客户端一样标题跟图走；其余正文块紧跟其后坐在干净底色上。
     private var header: some View {
-        GeometryReader { geo in
-            VStack(alignment: .leading, spacing: 12) {
-                Text(detail?.title ?? "正在读取…")
-                    .font(.system(size: 34, weight: .semibold))
-                    .foregroundStyle(heroInk)
-                    .lineLimit(2)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(detail?.title ?? "正在读取…")
+                .font(.system(size: 34, weight: .semibold))
+                .foregroundStyle(heroInk)
+                .lineLimit(2)
 
-                if let meta = metaLine, !meta.isEmpty {
-                    Text(meta)
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(heroMuted)
-                }
+            if let meta = metaLine, !meta.isEmpty {
+                Text(meta)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(heroMuted)
+            }
 
-                if !chips.isEmpty {
-                    HStack(spacing: 8) {
-                        ForEach(chips, id: \.self) { chip in
-                            // 白半透明底 + 灰字铺在大图上会被洗白看不清；
-                            // 有大图时用「加入收藏」同一配方（半透黑底 + 亮字）。
-                            Chip(text: chip,
-                                 tint: hasBackdrop ? Theme.surface.opacity(0.55) : Theme.chip,
-                                 ink: hasBackdrop ? Theme.text : Theme.muted)
-                        }
+            if !chips.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(chips, id: \.self) { chip in
+                        Chip(text: chip, tint: Theme.chip, ink: heroMuted)
                     }
                 }
-
-                // genre 行：点分隔、随 meta 同一档墨色；源没给 genres 就整行不画
-                // （不留空行 / 占位）。名字按 genreLabel 映射中文，没收录的原样显示。
-                if !genreLine.isEmpty {
-                    Text(genreLine)
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(heroMuted)
-                        .lineLimit(2)
-                        .frame(maxWidth: 780, alignment: .leading)
-                }
-
-                if let overview = detail?.overview, !overview.isEmpty {
-                    Text(overview)
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(heroFaint)
-                        .lineLimit(4)
-                        .frame(maxWidth: 780, alignment: .leading)
-                }
-
-
-                actions
-                    .padding(.top, 4)
             }
-            .padding(.leading, state.immersiveLeading)
-            .padding(.trailing, 32)
-            .padding(.bottom, 26)
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .bottomLeading)
+
+            // genre 行：点分隔、随 meta 同一档墨色；源没给 genres 就整行不画
+            // （不留空行 / 占位）。名字按 genreLabel 映射中文，没收录的原样显示。
+            if !genreLine.isEmpty {
+                Text(genreLine)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(heroMuted)
+                    .lineLimit(2)
+                    .frame(maxWidth: 780, alignment: .leading)
+            }
+
+            if let overview = detail?.overview, !overview.isEmpty {
+                Text(overview)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(heroFaint)
+                    .lineLimit(4)
+                    .frame(maxWidth: 780, alignment: .leading)
+            }
+
+            actions
+                .padding(.top, 4)
         }
-        .frame(height: 460)
+        .padding(.leading, state.immersiveLeading)
+        .padding(.trailing, 32)
+        .padding(.bottom, 26)
     }
 
     private var actions: some View {
@@ -2260,7 +2263,7 @@ struct DetailPage: View {
 /// 画面——渐变怎么调都能看出接缝。
 ///
 /// 派生背景路径变化（切季 / 进入时初始季跟随）时的换图纪律：旧图保持到新
-/// 图就绪，再整层（清晰 + 模糊）交叉淡化——不用占位、不清空、不闪白。
+/// 图就绪，再整层交叉淡化——不用占位、不清空、不闪白。
 /// 快速连点季时晚到的旧季图由代号守卫丢弃（与 Windows `SeriesPage` 的
 /// `_heroImageSeq` + `DetailBackground` 同一模式）。首张图（没有旧图可
 /// 保持）或系统「减少动态效果」开启时直接切换。
@@ -2268,8 +2271,12 @@ private struct DetailBackdrop: View {
     /// 派生后的背景路径（选中季 backdrop ?? 剧级现状）；nil = 完全没图。
     let path: String?
     let title: String
-    /// 视口高度：这张图是滚动内容的一部分，跟着页面上移，滚过去后露出底色。
+    /// 图高（约七成视口，调用方经 `imageHeight` 给）：这张图是滚动内容的一
+    /// 部分，跟着页面上移，底边淡出之后露出页面底色与正文。
     let height: CGFloat
+    /// 画面偏亮（取色主色 luminance 判）：图下缘墨色用深墨，纱只轻压；
+    /// 暗图用白墨，纱在淡出带压足一档保可读。
+    let bright: Bool
 
     @EnvironmentObject private var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2278,7 +2285,7 @@ private struct DetailBackdrop: View {
     /// nil 表示还没落定——此时 PosterImage 自载（渐变占位 + 淡入，同旧版）。
     @State private var settledPath: String?
     @State private var settledImage: NSImage?
-    /// 淡入层：新图就绪后整层淡入（清晰 + 模糊同层、与落定层同几何）。
+    /// 淡入层：新图就绪后整层淡入（与落定层同几何）。
     @State private var incomingPath: String?
     @State private var incomingImage: NSImage?
     /// 背景变更的代号：每次新请求递增；晚到的旧代号图直接丢弃（快速连点季用）。
@@ -2319,56 +2326,59 @@ private struct DetailBackdrop: View {
         .task { await runFadeShot() }
     }
 
-    /// 一层背景：清晰图 + 同源模糊图 + 暗渐变压字 + 底边淡出。
-    /// `sharp` 是已加载好的清晰层图；nil 时 PosterImage 自载（渐变占位兜底）。
+    /// 一层背景：完整清晰图 + 顶部轻纱 + 底边长渐变连续淡出。不再叠模糊层和
+    /// 中下压暗带——图保持完整清晰，中下的过渡全部交给底边淡出，避免图中间
+    /// 再出一条压暗色带。`sharp` 是已加载好的图；nil 时 PosterImage 自载
+    /// （渐变占位兜底）。
     @ViewBuilder
     private func unit(path: String, sharp: NSImage?, width: CGFloat) -> some View {
-        ZStack {
-            PosterImage(path: path, title: title, maxWidth: 1600,
-                        overrideImage: sharp)
-                .frame(width: width, height: height)
-
-            // 模糊层：同源、同尺寸；模糊图已经预生成并缓存（见 BlurredArtwork.swift）。
-            BlurredPoster(path: path, title: title, width: width, height: height)
-                .frame(width: width, height: height)
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.26),
-                            .init(color: .white.opacity(0.35), location: 0.42),
-                            .init(color: .white.opacity(0.8), location: 0.55),
-                            .init(color: .white, location: 0.68),
+        PosterImage(path: path, title: title, maxWidth: 1600,
+                    overrideImage: sharp)
+            .frame(width: width, height: height)
+            .overlay {
+                // 纱：顶部给返回按钮让位；下半按图下缘的墨色定档——白墨（暗
+                // 图）压足一档保可读、深墨（亮图）只轻压一点保住画面清晰。
+                // 纱和图一起被底边淡出 mask 收掉，不形成独立色带。
+                LinearGradient(
+                    stops: bright
+                        ? [
+                            .init(color: Color.black.opacity(0.26), location: 0),
+                            .init(color: Color.black.opacity(0.14), location: 0.10),
+                            .init(color: Color.black.opacity(0.04), location: 0.24),
+                            .init(color: .clear, location: 0.34),
+                            .init(color: Color.black.opacity(0.05), location: 0.62),
+                            .init(color: Color.black.opacity(0.10), location: 1),
+                        ]
+                        : [
+                            .init(color: Color.black.opacity(0.28), location: 0),
+                            .init(color: Color.black.opacity(0.16), location: 0.10),
+                            .init(color: Color.black.opacity(0.05), location: 0.24),
+                            .init(color: Color.black.opacity(0.10), location: 0.34),
+                            .init(color: Color.black.opacity(0.22), location: 0.62),
+                            .init(color: Color.black.opacity(0.32), location: 0.88),
+                            .init(color: Color.black.opacity(0.38), location: 1),
                         ],
-                        startPoint: .top, endPoint: .bottom
-                    )
+                    startPoint: .top, endPoint: .bottom
                 )
-        }
-        .frame(width: width, height: height, alignment: .top)
-        .overlay {
-            // 顶部压一点给返回按钮，中段压一点给白字，整体仍然透亮。
-            LinearGradient(
-                stops: [
-                    .init(color: Color.black.opacity(0.30), location: 0),
-                    .init(color: Color.black.opacity(0.12), location: 0.18),
-                    .init(color: Color.black.opacity(0.30), location: 0.48),
-                    .init(color: Color.black.opacity(0.42), location: 0.62),
-                    .init(color: Color.black.opacity(0.50), location: 1),
-                ],
-                startPoint: .top, endPoint: .bottom
-            )
-            .frame(height: height)
-        }
-        // 底边淡到页面底色：图滚到尽头时不要切出一条硬边。
-        .mask(
-            VStack(spacing: 0) {
-                Rectangle().frame(height: max(height - 120, 0))
-                LinearGradient(colors: [.white, .clear],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: 120)
             }
-        )
-        .frame(width: width, height: height, alignment: .top)
-        .clipped()
+            // 底边长渐变连续淡出：图高三成起一路溶进页面底色，单条过渡、
+            // 无可感知色带分界（淡进页面底色，底色本身带着画面色调）。
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .white, location: 0),
+                        .init(color: .white, location: 0.30),
+                        .init(color: .white.opacity(0.82), location: 0.45),
+                        .init(color: .white.opacity(0.55), location: 0.60),
+                        .init(color: .white.opacity(0.28), location: 0.75),
+                        .init(color: .white.opacity(0.10), location: 0.88),
+                        .init(color: .clear, location: 1),
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+            )
+            .frame(width: width, height: height, alignment: .top)
+            .clipped()
     }
 
     /// 背景变更请求：派生结果与已落定的图相同 → 取消进行中的淡入（淡化中
@@ -2388,7 +2398,7 @@ private struct DetailBackdrop: View {
 
         if path == settledPath {
             // 与已落定的图同路径：在途的淡入作废（晚到的图不上屏），
-            // 现状保持——不重载、不淡化、wash 也不跳。
+            // 现状保持——不重载、不淡化、底色也不跳。
             if incomingPath != nil {
                 backdropSeq &+= 1
                 incomingPath = nil
@@ -2406,15 +2416,11 @@ private struct DetailBackdrop: View {
 
         guard let core = state.core else { return }
 
-        // 清晰层宽度与 PosterImage 同口径（Retina 2 倍、上限 1600）：加载后
-        // 与展示层命中同一缓存条目；模糊层按 BlurredPoster 同参数预生成，
-        // 淡入层的模糊层直接命中缓存，淡化中不会垫清晰图。
+        // 取图宽度与 PosterImage 同口径（Retina 2 倍、上限 1600）：加载后
+        // 与展示层命中同一缓存条目。
         let loadWidth = min(1600, max(120, Int(width * 2)))
-        async let sharpTask = PosterStore.shared.image(path: path, core: core,
-                                                       width: loadWidth)
-        async let blurTask = BlurredArt.image(path: path, core: core,
-                                              displayWidth: width, radius: 36)
-        let (sharp, _) = await (sharpTask, blurTask)
+        let sharp = await PosterStore.shared.image(path: path, core: core,
+                                                   width: loadWidth)
 
         // 代号守卫：快速连点季时旧季的晚到图直接丢弃。
         guard seq == backdropSeq else { return }
@@ -2430,8 +2436,8 @@ private struct DetailBackdrop: View {
             return
         }
 
-        // 旧图保持到此刻：新图（清晰 + 模糊同层）插入后整层淡入；wash 由
-        // DetailPage 的 ambientArt 驱动（同一派生路径），同一时间轴过渡。
+        // 旧图保持到此刻：新图插入后整层淡入；页面底色由 DetailPage 的
+        // ambientArt 驱动（同一派生路径），同一时间轴过渡。
         withAnimation(.easeInOut(duration: Self.fadeDuration)) {
             incomingPath = path
             incomingImage = sharp
