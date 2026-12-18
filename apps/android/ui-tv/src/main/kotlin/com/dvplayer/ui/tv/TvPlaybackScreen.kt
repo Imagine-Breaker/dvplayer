@@ -59,8 +59,9 @@ private val UnbufferedColor = Color(0xFF4A4B50)
  *
  * 视频槽由调用方塞 SurfaceView（内核在 app-tv 里），这里只画层。
  * 控制条两种形态：
- * - 焦点在外面（默认）：全局键位管播放（OK 暂停、←→ seek、↑ 音轨、MENU 信息）；
- * - DOWN 把焦点送进控制条后：OK 激活胶囊、←→ 移焦，传输键 / 音轨 / 字幕 / 信息都能按。
+ * - 焦点在外面（默认）：全局键位管播放（OK 暂停、←→ seek 长按阶梯加速、
+ *   ↑↓ / MENU 唤出控制栏、物理媒体键播放 / 快进快退 / 停止 / 上下集）；
+ * - ↓ 把焦点送进控制条后：OK 激活胶囊（选集 / 音轨 / 字幕 / 信息）、←→ 移焦。
  */
 @Composable
 fun TvPlaybackScreen(
@@ -90,12 +91,14 @@ fun TvPlaybackScreen(
         ui.barFocused = false
     }
     // 控制层有按键出现、4.5s 无操作淡出；焦点在条里时不淡出。
+    // 信息面板并入控制层：控制条淡出时一起收，不再单独悬在屏上。
     LaunchedEffect(ui.controlsTick) {
         ui.controlsVisible = true
         delay(4500)
         if (!ui.barFocused) {
             ui.controlsVisible = false
             ui.barFocused = false
+            ui.infoOpen = false
         }
     }
     // Activity 请求进控制条：等胶囊组合完再要焦点。
@@ -199,8 +202,17 @@ fun TvPlaybackScreen(
                         TvBarChip("前进 10s") { onSeek(10_000) }
                     }
                     Spacer(Modifier.weight(1f))
+                    // 选集胶囊：有选集才出（直播 / 电影没有，别摆个死胶囊）。
+                    // OK 打开选集抽屉——原「条内再按 ↓ 开选集」的两段式已删。
+                    if (!ui.live && ui.episodesAvailable) {
+                        TvBarChip("选集") {
+                            ui.drawerOpen = true
+                            ui.infoOpen = false
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    }
                     TvBarChip("音轨 ${state.audios.firstOrNull { it.selected }?.title ?: "—"}") {
-                        // OK 开轨道面板选轨；↑ 仍是快速循环。
+                        // OK 开轨道面板选轨（↑ 不再切音轨，键位见 TvKeyRouting）。
                         if (state.audios.isNotEmpty()) openTrackPanel(TvTrackPanelKind.AUDIO)
                         else onCycleAudio()
                     }
@@ -211,7 +223,8 @@ fun TvPlaybackScreen(
                         else onToggleSubtitle()
                     }
                     Spacer(Modifier.width(8.dp))
-                    TvBarChip("信息") { ui.infoOpen = true }
+                    // 信息面板并入控制层：胶囊开合，控制条淡出时一起收。
+                    TvBarChip("信息") { ui.infoOpen = !ui.infoOpen }
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -246,11 +259,11 @@ fun TvPlaybackScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
+                        // 屏上按键提示随键位走（↑↓ / MENU 唤出控制栏、媒体键常开）。
                         when {
-                            ui.live && ui.barFocused -> "OK 激活 · ←→ 移焦 · ↑ 退出控制条"
-                            ui.live -> "OK 播放/暂停 · ↑ 音轨 · ↓ 控制条 · MENU 信息"
-                            ui.barFocused -> "OK 激活 · ←→ 移焦 · ↓ 选集 · ↑ 退出控制条"
-                            else -> "OK 播放/暂停 · ←/→ 快进 10s · ↑ 音轨 · ↓ 控制条→选集 · MENU 信息"
+                            ui.barFocused -> "OK 激活 · ←→ 移焦 · ↑ 退出控制条"
+                            ui.live -> "OK 播放/暂停 · ↑↓/MENU 控制条 · 媒体键 播放/停止"
+                            else -> "OK 播放/暂停 · ←/→ 快进/快退（长按加速）· ↑↓/MENU 控制条"
                         },
                         color = Color.White.copy(alpha = 0.65f),
                         fontSize = 11.sp,

@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.dvplayer.design.DvTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -16,9 +17,9 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * 播放屏（[TvPlaybackScreen]，仅 Compose 层）的交互覆盖：控制条胶囊的
- * 回调契约（seek / 暂停 / 音轨 / 字幕 / 信息）、轨道与字幕面板、选集抽屉
- * （季胶囊 / 剧集卡 / 已看完角标）、信息层、黑屏解释层、起播加载层、
- * 错误层、控制层 4.5s 淡出与按键重现、seek 提示自清。
+ * 回调契约（seek / 暂停 / 选集 / 音轨 / 字幕 / 信息开合）、轨道与字幕面板、
+ * 选集抽屉（季胶囊 / 剧集卡 / 已看完角标）、信息层（随控制层淡出）、
+ * 黑屏解释层、起播加载层、错误层、控制层 4.5s 淡出与按键重现、seek 提示自清。
  *
  * 视频槽传空内容（SurfaceView 在 app-tv 的设备回归域），TvPlaybackUi /
  * 状态全部显式注入；[FakeDvRepo] 只供 SourceBadge 读 configs。键位路由
@@ -116,7 +117,9 @@ class TvPlaybackScreenUiTest : TvScreenTestBase() {
         compose.onNodeWithText("音轨 —").assertExists()
         compose.onNodeWithText("字幕 关").assertExists()
         compose.onNodeWithText("信息").assertExists()
-        compose.onNodeWithText("OK 播放/暂停 · ←/→ 快进 10s · ↑ 音轨 · ↓ 控制条→选集 · MENU 信息")
+        // 无选集（episodesAvailable 缺省 false）：选集胶囊不出，别摆死胶囊。
+        compose.onNodeWithText("选集").assertDoesNotExist()
+        compose.onNodeWithText("OK 播放/暂停 · ←/→ 快进/快退（长按加速）· ↑↓/MENU 控制条")
             .assertExists()
         // 时长已知：不起播加载层。
         compose.onNodeWithText("正在起播…").assertDoesNotExist()
@@ -207,6 +210,33 @@ class TvPlaybackScreenUiTest : TvScreenTestBase() {
         assertEquals(1, toggleSubtitleCalls)
     }
 
+    @Test
+    fun `episode chip opens the drawer when episodes are available`() {
+        // 选集胶囊：有选集才出，OK 激活开抽屉（两段式 ↓ 已删）。
+        val ui = TvPlaybackUi().apply { episodesAvailable = true }
+        render(
+            ui = ui,
+            episodes = listOf(
+                TvEpisode(id = "e1", title = "第 1 集", image = null, current = true),
+            ),
+        )
+        compose.onNodeWithText("选集").assertExists()
+        compose.onNodeWithText("选集").performClick()
+        settle()
+        assertTrue(ui.drawerOpen)
+    }
+
+    @Test
+    fun `episode chip stays away on live even with episodes`() {
+        // 直播没有选集：即使 episodesAvailable 为真也不出胶囊。
+        val ui = TvPlaybackUi().apply {
+            live = true
+            episodesAvailable = true
+        }
+        render(ui = ui, state = TvPlaybackState(positionMs = 0, durationMs = 0))
+        compose.onNodeWithText("选集").assertDoesNotExist()
+    }
+
     // ------------------------------------------------------------ 规格 chips
 
     @Test
@@ -267,6 +297,10 @@ class TvPlaybackScreenUiTest : TvScreenTestBase() {
         compose.onNodeWithText("国语音轨").assertExists()
         compose.onNodeWithText("开 / 2 条").assertExists()
         assertTextCount("降级原因", 2)
+        // 胶囊开合：再按一次收起信息面板（信息层并入控制层后的关闭路径）。
+        compose.onNodeWithText("信息").performClick()
+        settle()
+        assertFalse(ui.infoOpen)
     }
 
     @Test
@@ -281,6 +315,20 @@ class TvPlaybackScreenUiTest : TvScreenTestBase() {
         compose.onNodeWithText("降级").assertDoesNotExist()
         assertTextCount("—", 2)
         compose.onNodeWithText("关 / 0 条").assertExists()
+    }
+
+    @Test
+    fun `info panel closes together with the control bar on fade`() {
+        // 信息面板并入控制层：控制条淡出时一起收，不再单独悬在屏上。
+        val ui = TvPlaybackUi()
+        render(ui = ui)
+        compose.onNodeWithText("信息").performClick()
+        settle()
+        assertTrue(ui.infoOpen)
+        compose.mainClock.advanceTimeBy(4_600)
+        advanceFrames()
+        assertFalse(ui.infoOpen)
+        compose.onNodeWithText("关 / 0 条").assertDoesNotExist()
     }
 
     // ------------------------------------------------------------ 选集抽屉
@@ -469,10 +517,11 @@ class TvPlaybackScreenUiTest : TvScreenTestBase() {
         // seek 胶囊不出（直播无时长语义）。
         compose.onNodeWithText("后退 10s").assertDoesNotExist()
         compose.onNodeWithText("前进 10s").assertDoesNotExist()
-        // 键位提示换成直播口径（无 ←→ / 选集）。
+        // 键位提示换成直播口径（无 ←→ seek；选集胶囊也不出）。
         compose
-            .onNodeWithText("OK 播放/暂停 · ↑ 音轨 · ↓ 控制条 · MENU 信息")
+            .onNodeWithText("OK 播放/暂停 · ↑↓/MENU 控制条 · 媒体键 播放/停止")
             .assertExists()
+        compose.onNodeWithText("选集").assertDoesNotExist()
         // 直播流时长恒为 0：不起播加载层。
         compose.onNodeWithText("正在起播…").assertDoesNotExist()
     }

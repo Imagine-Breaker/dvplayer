@@ -298,8 +298,17 @@ class TvPlaybackSession(
         }
     }
 
-    /** 音轨循环切换（↑ 键）；返回是否有多于一条音轨。 */
-    override fun cycleAudio(): Boolean {
+    /**
+     * 物理停止键：停止 = 退出播放，同 BACK 的会话处理（释放内核 + 写回续播点）；
+     * 页面退出由 Activity 在路由消费后收尾。close 幂等，重复调没事。
+     */
+    override fun stop() = close()
+
+    /**
+     * 音轨循环切换（控制条「音轨」胶囊在拿不到轨道表时的兜底；↑ 键已不切音轨，
+     * 键位见 [TvKeyRouting]）。返回是否有多于一条音轨。
+     */
+    fun cycleAudio(): Boolean {
         val audios = _state.value.audios
         if (audios.size < 2) return false
         // 从当前选中轨推下一条：面板选轨（selectTrack 直达引擎）不走这里，

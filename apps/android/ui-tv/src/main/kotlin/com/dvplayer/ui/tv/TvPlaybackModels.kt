@@ -36,6 +36,12 @@ class TvPlaybackUi {
     var trackPanel by mutableStateOf<TvTrackPanelKind?>(null)
 
     /**
+     * 物理下一集 / 上一集键入口：±1 换邻集。播放层组合时注册（回调里读最新
+     * 选集列表 / 当前集），离场时清掉；null = 当前条目没有选集（忽略不报错）。
+     */
+    var playNeighborEpisode: ((Int) -> Unit)? by mutableStateOf(null)
+
+    /**
      * IPTV 直播直链模式：无时长语义（←→ seek 禁用、时长位显「直播」）、
      * 无选集、不起播加载层（直播流时长恒为 0，不能拿它当「还在缓冲」）。
      */

@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -76,11 +77,13 @@ import com.dvplayer.data.runCatchingNoCancellation
  * 进入方式：`--es item <sourceId:itemId>`（和手机侧同一个约定）；IPTV 直播
  * 走 `--es live_url <url> live_title <名> live_headers <json> live_proxy <代理>`
  * 直链分支（同手机 extras 约定，不经媒体库）。
- * 键位（docs/UI-DESIGN §5 / 概念稿 v3）：OK 播放暂停 / 错误重试；←→ seek ±10s
- * （直播直链禁用，无时长语义）；↑ 音轨循环 / 收起轨道面板或选集抽屉；↓ 进
- * 控制条、条内再按一次开选集抽屉（直播无选集不开；抽屉内 OK 换集，多季时
- * 焦点先落季胶囊、↓ 再进剧集行）；控制条音轨 / 字幕胶囊 OK 开轨道 / 字幕
- * 面板（OK 选中、↑ 收起）；MENU 信息层；BACK 停播退出。
+ * 键位（Android 官方 peek 口径，docs/UI-DESIGN §5）：OK 播放/暂停 / 错误重试；
+ * ↑↓ / MENU 唤出控件预览 / 控制栏（不暂停视频；抽屉 / 轨道面板开着时 ↑ 收起
+ * 并把焦点送回控制条，焦点在控制条里时 ↑ 退出控制条）；←→ seek ±10s、长按
+ * 阶梯加速 10s→30s→60s（直播直链禁用，无时长语义）；物理媒体键始终有效：
+ * 播放/暂停、快进/快退 ±10s（直播禁用）、停止（= 退出播放）、下一集/上一集
+ * （无选集忽略不报错）；控制条选集 / 音轨 / 字幕 / 信息胶囊 OK 开对应面板
+ * （抽屉内 OK 换集，多季时焦点先落季胶囊、↓ 再进剧集行）；BACK 停播退出。
  *
  * TV 不做 PiP / 投屏 / 弹幕，会话是 [TvPlaybackSession] 精简版。
  */
@@ -91,6 +94,12 @@ class TvPlaybackActivity : ComponentActivity() {
 
     /** 当前会话；[dispatchKeyEvent] 和退出回调都要摸它。 */
     @Volatile private var sessionRef: TvPlaybackSession? = null
+
+    /** 当前 ←/→ 按下的起点 eventTime（长按阶梯加速计时）；-1 = 没有按下的。 */
+    @Volatile private var seekPressStartMs = -1L
+
+    /** 最近一次 ←/→ seek 执行的 eventTime（长按重复节流计时）。 */
+    @Volatile private var seekLastAtMs = -1L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -175,9 +184,50 @@ class TvPlaybackActivity : ComponentActivity() {
     /**
      * TV 遥控器的物理键路由（[wrapWindowKeys] 的拦截器）：判定本体在
      * [routeTvKey]（纯函数，单测钉住键语义），这里只把平台事件的值递进去。
+     * 平台侧的胶有两条：
+     * - ←/→ 长按阶梯加速：用 [KeyEvent.eventTime] 给已持续时长计时，长按重复
+     *   按 [SEEK_REPEAT_MIN_GAP_MS] 节流（阶梯步长的判定本体在纯函数里）；
+     * - 停止键 = 退出播放：[routeTvKey] 消费后会话已 close，这里收尾退出页面
+     *   （同 BACK 口径；纯函数够不到 finish）。
      */
-    private fun handleTvKey(event: KeyEvent): Boolean =
-        routeTvKey(event.action, event.keyCode, ui, sessionRef)
+    private fun handleTvKey(event: KeyEvent): Boolean {
+        var holdMs = 0L
+        var seekAllowed = true
+        val isSeekKey = event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+            event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+        if (event.action == KeyEvent.ACTION_DOWN && isSeekKey) {
+            val now = event.eventTime
+            if (event.repeatCount == 0) {
+                // 新按下：阶梯时长从这一刻起算。
+                seekPressStartMs = now
+                seekLastAtMs = now
+            } else {
+                // 长按重复：从按下起点计时；节流窗内的重复消费不 seek。
+                if (seekPressStartMs < 0) seekPressStartMs = now
+                holdMs = (now - seekPressStartMs).coerceAtLeast(0)
+                seekAllowed = now - seekLastAtMs >= SEEK_REPEAT_MIN_GAP_MS
+                if (seekAllowed) seekLastAtMs = now
+            }
+            // 只记有意义的边：按下与放行的 seek；被节流的重复不刷日志。
+            if (event.repeatCount == 0 || seekAllowed) {
+                Log.d(
+                    TAG,
+                    "seek 键：keyCode=${event.keyCode} repeat=${event.repeatCount}" +
+                        " holdMs=$holdMs step=${seekStepMs(holdMs)} allowed=$seekAllowed",
+                )
+            }
+        }
+        val consumed = routeTvKey(
+            event.action, event.keyCode, ui, sessionRef, holdMs, seekAllowed,
+        )
+        if (consumed && event.action == KeyEvent.ACTION_DOWN &&
+            event.keyCode == KeyEvent.KEYCODE_MEDIA_STOP
+        ) {
+            Log.i(TAG, "停止键：退出播放")
+            finish()
+        }
+        return consumed
+    }
 
     private fun goFullscreen() {
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -185,6 +235,11 @@ class TvPlaybackActivity : ComponentActivity() {
             systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+    }
+
+    private companion object {
+        /** ←/→ 长按重复两次 seek 的最小间隔：高频重复不淹引擎，阶梯不被冲淡。 */
+        const val SEEK_REPEAT_MIN_GAP_MS = 250L
     }
 }
 
@@ -452,6 +507,24 @@ private fun ReadyPlayback(
 
     val episodes = remember(seasonEpisodes, load.itemId, load.records) {
         mapEpisodes(seasonEpisodes, load.itemId, load.records)
+    }
+
+    // 物理下一集 / 上一集键入口：读最新的季列表 / 当前集 / 播放回调（换季、
+    // 换集后自动跟新）；离场清掉——错误页 / 直播页没有选集，键忽略不报错。
+    val navEpisodes by rememberUpdatedState(episodes)
+    val navItemId by rememberUpdatedState(load.itemId)
+    val navOnPlay by rememberUpdatedState(onPlayEpisode)
+    DisposableEffect(ui) {
+        ui.playNeighborEpisode = { delta ->
+            val target = neighborEpisodeId(navEpisodes, navItemId, delta)
+            if (target != null) {
+                Log.i(TAG, "邻集键：delta=$delta → $target")
+                navOnPlay(target)
+            } else {
+                Log.i(TAG, "邻集键：delta=$delta 无邻集（无选集 / 已到边界），忽略")
+            }
+        }
+        onDispose { ui.playNeighborEpisode = null }
     }
 
     // 实际输出规格：内核来自路由结果，分辨率 / 帧率 / 动态范围来自
