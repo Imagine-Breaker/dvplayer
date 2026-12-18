@@ -44,7 +44,7 @@
           <Setter.Value>
             <ControlTemplate TargetType="Button">
               <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                      CornerRadius="19">
+                      CornerRadius="{StaticResource TokenRadiusCapsule}">
                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Border>
               <ControlTemplate.Triggers>
@@ -67,13 +67,13 @@
         <Setter Property="OverridesDefaultStyle" Value="True" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
         <Setter Property="FontFamily" Value="{StaticResource AppFont}" />
-        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontSize" Value="{StaticResource TokenTypeControl}" />
         <Setter Property="Template">
           <Setter.Value>
             <ControlTemplate TargetType="ContextMenu">
               <Border Background="{StaticResource PlayGlassPanelBrush}"
                       BorderBrush="#33FFFFFF" BorderThickness="1"
-                      CornerRadius="10" Padding="5" MinWidth="184"
+                      CornerRadius="{StaticResource TokenRadiusControl}" Padding="5" MinWidth="184"
                       SnapsToDevicePixels="True">
                 <StackPanel IsItemsHost="True"
                             KeyboardNavigation.DirectionalNavigation="Cycle" />
@@ -86,14 +86,14 @@
       <Style x:Key="PlayMenuItem" TargetType="MenuItem">
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Foreground" Value="#F2FFFFFF" />
-        <Setter Property="FontSize" Value="13" />
-        <Setter Property="Height" Value="34" />
+        <Setter Property="FontSize" Value="{StaticResource TokenTypeControl}" />
+        <Setter Property="Height" Value="{StaticResource TokenCtrlMenuItemHeight}" />
         <Setter Property="Padding" Value="8,0,10,0" />
         <Setter Property="Template">
           <Setter.Value>
             <ControlTemplate TargetType="MenuItem">
               <Grid>
-                <Border x:Name="Bd" Background="Transparent" CornerRadius="7"
+                <Border x:Name="Bd" Background="Transparent" CornerRadius="{StaticResource TokenRadiusBadge}"
                         Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                   <Grid>
                     <Grid.ColumnDefinitions>
@@ -118,7 +118,7 @@
                        HorizontalOffset="2" VerticalOffset="-6" PopupAnimation="Fade">
                   <Border Background="{StaticResource PlayGlassPanelBrush}"
                           BorderBrush="#33FFFFFF" BorderThickness="1"
-                          CornerRadius="10" Padding="5" MinWidth="184"
+                          CornerRadius="{StaticResource TokenRadiusControl}" Padding="5" MinWidth="184"
                           SnapsToDevicePixels="True">
                     <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
                   </Border>
@@ -220,70 +220,57 @@
         </Border.Background>
       </Border>
 
-      <!-- 顶部：片名靠左，右边是缓存速度 / 窗口按钮。整条压在画面上，不要实底。
-           高度和 Windows 系统标题栏一样是 32：窗口按钮能贴满顶栏、贴到右上角，
-           和系统窗口放一起不会多出上下 / 右边的空隙。 -->
-      <Grid x:Name="TopBar" VerticalAlignment="Top" Height="32" Opacity="1">
+      <!-- 顶栏：片名水平居中（三端统一，与 macOS 同口径），右侧缓存速度 / 静音 /
+           窗口按钮 overlay 在右上角，不挤占片名的居中位置。整条压在画面上，
+           不要实底。高度 48（chrome.top-h 裁决）。 -->
+      <Grid x:Name="TopBar" VerticalAlignment="Top" Height="{StaticResource TokenChromeTopHeight}" Opacity="1">
         <!--
-          两列：标题吃剩下的宽度、靠左；右侧状态 / 窗口按钮按内容宽。
-          以前标题居中 + 左右各留 150，窄的竖屏窗口只剩 300 来像素，标题被截断，
-          左边还空一大块。
+          片名 + 播放状态：盘内菜单期间收掉（那是壳的 UI，菜单自己有标题）。
+          Grid + MaxWidth 给 TextTrimming 有限约束：StackPanel 量孩子给的是无限宽，
+          长片名会按整行宽度排出去。MaxWidth 560 与 macOS 一致。
         -->
-        <Grid Margin="18,0,0,0">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
-
-          <!--
-            片名 + 播放状态：盘内菜单期间收掉（那是壳的 UI，菜单自己有标题）。
-            用 Grid 而不是水平 StackPanel：StackPanel 量孩子给的是无限宽，
-            TextTrimming 在无限约束下不生效，长片名会按整行宽度排出去压到右边的
-            窗口按钮上。Grid 里孩子拿的是这一列的有限宽度，超长才会省略。
-          -->
-          <Grid x:Name="TopInfo" HorizontalAlignment="Left" VerticalAlignment="Center"
-                Margin="0,0,12,1">
-            <TextBlock x:Name="TopTitle" VerticalAlignment="Center"
-                       FontSize="14" FontWeight="SemiBold"
-                       Foreground="#F2FFFFFF" TextTrimming="CharacterEllipsis" />
-          </Grid>
-
-          <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right"
-                      VerticalAlignment="Center">
-            <!-- 缓存速度 / 静音：和片名一样，菜单期间收掉。 -->
-            <StackPanel x:Name="TopStatus" Orientation="Horizontal" VerticalAlignment="Center">
-              <TextBlock x:Name="SpeedText" FontSize="12" Foreground="#D9FFFFFF"
-                         VerticalAlignment="Center" Margin="0,0,12,0"
-                         Visibility="Collapsed" />
-              <TextBlock x:Name="TopMuteGlyph" Text="&#xE74F;" FontFamily="{StaticResource IconFont}"
-                         FontSize="14" Foreground="#E6FFFFFF" VerticalAlignment="Center"
-                         Margin="0,0,10,0" Visibility="Collapsed" />
-            </StackPanel>
-
-            <!-- 窗口置顶：和 macOS 播放页的图钉一样，置顶后切到别的 App 也盖在上面。
-                 尺寸跟系统标题栏按钮一致（46×32，图标 10）。 -->
-            <Button x:Name="PinButton" Style="{StaticResource PlayerCaptionButton}"
-                    Click="OnPinClick" ToolTip="窗口置顶">
-              <TextBlock x:Name="PinGlyph" Text="&#xE718;" FontFamily="{StaticResource IconFont}"
-                         FontSize="10" Foreground="#F2FFFFFF" />
-            </Button>
-            <Button x:Name="MinimizeButton" Style="{StaticResource PlayerCaptionButton}"
-                    Click="OnMinimizeClick" ToolTip="最小化">
-              <TextBlock Text="&#xE921;" FontFamily="{StaticResource IconFont}" FontSize="10"
-                         Foreground="#F2FFFFFF" />
-            </Button>
-            <Button x:Name="MaximizeButton" Style="{StaticResource PlayerCaptionButton}"
-                    Click="OnMaximizeClick" ToolTip="最大化">
-              <TextBlock x:Name="MaximizeGlyph" Text="&#xE922;" FontFamily="{StaticResource IconFont}"
-                         FontSize="10" Foreground="#F2FFFFFF" />
-            </Button>
-            <Button x:Name="CloseCaptionButton" Style="{StaticResource PlayerCloseButton}"
-                    Click="OnCloseClick" ToolTip="关闭（Esc）">
-              <TextBlock Text="&#xE8BB;" FontFamily="{StaticResource IconFont}" FontSize="10"
-                         Foreground="#F2FFFFFF" />
-            </Button>
-          </StackPanel>
+        <Grid x:Name="TopInfo" HorizontalAlignment="Center" VerticalAlignment="Center"
+              MaxWidth="560">
+          <TextBlock x:Name="TopTitle" VerticalAlignment="Center"
+                     FontSize="{StaticResource TokenTypeCard}" FontWeight="SemiBold"
+                     Foreground="#F2FFFFFF" TextTrimming="CharacterEllipsis" />
         </Grid>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"
+                    VerticalAlignment="Center">
+          <!-- 缓存速度 / 静音：和片名一样，菜单期间收掉。 -->
+          <StackPanel x:Name="TopStatus" Orientation="Horizontal" VerticalAlignment="Center">
+            <TextBlock x:Name="SpeedText" FontSize="{StaticResource TokenTypeCaption}" Foreground="#D9FFFFFF"
+                       VerticalAlignment="Center" Margin="0,0,12,0"
+                       Visibility="Collapsed" />
+            <TextBlock x:Name="TopMuteGlyph" Text="&#xE74F;" FontFamily="{StaticResource IconFont}"
+                       FontSize="14" Foreground="#E6FFFFFF" VerticalAlignment="Center"
+                       Margin="0,0,10,0" Visibility="Collapsed" />
+          </StackPanel>
+
+          <!-- 窗口置顶：和 macOS 播放页的图钉一样，置顶后切到别的 App 也盖在上面。
+               尺寸跟系统标题栏按钮一致（46×32，图标 10）。 -->
+          <Button x:Name="PinButton" Style="{StaticResource PlayerCaptionButton}"
+                  Click="OnPinClick" ToolTip="窗口置顶">
+            <TextBlock x:Name="PinGlyph" Text="&#xE718;" FontFamily="{StaticResource IconFont}"
+                       FontSize="10" Foreground="#F2FFFFFF" />
+          </Button>
+          <Button x:Name="MinimizeButton" Style="{StaticResource PlayerCaptionButton}"
+                  Click="OnMinimizeClick" ToolTip="最小化">
+            <TextBlock Text="&#xE921;" FontFamily="{StaticResource IconFont}" FontSize="10"
+                       Foreground="#F2FFFFFF" />
+          </Button>
+          <Button x:Name="MaximizeButton" Style="{StaticResource PlayerCaptionButton}"
+                  Click="OnMaximizeClick" ToolTip="最大化">
+            <TextBlock x:Name="MaximizeGlyph" Text="&#xE922;" FontFamily="{StaticResource IconFont}"
+                       FontSize="10" Foreground="#F2FFFFFF" />
+          </Button>
+          <Button x:Name="CloseCaptionButton" Style="{StaticResource PlayerCloseButton}"
+                  Click="OnCloseClick" ToolTip="关闭（Esc）">
+            <TextBlock Text="&#xE8BB;" FontFamily="{StaticResource IconFont}" FontSize="10"
+                       Foreground="#F2FFFFFF" />
+          </Button>
+        </StackPanel>
       </Grid>
 
       <!-- 右侧中部：截图 / 选集 -->
@@ -312,16 +299,16 @@
 
       <!-- 选集面板（右侧中部弹出） -->
       <Border x:Name="EpisodePanel" HorizontalAlignment="Right" VerticalAlignment="Center"
-              Width="380" MaxHeight="580" Margin="0,0,74,0" Visibility="Collapsed"
+              Width="{StaticResource TokenPanelWidth}" MaxHeight="{StaticResource TokenPanelMaxHeight}" Margin="0,0,74,0" Visibility="Collapsed"
               Background="{StaticResource PlayGlassPanelBrush}" BorderBrush="#33FFFFFF" BorderThickness="1"
-              CornerRadius="14" Padding="8">
+              CornerRadius="{StaticResource TokenRadiusCard}" Padding="16">
         <Grid>
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
           </Grid.RowDefinitions>
 
-          <Grid Margin="8,4,8,8">
+          <Grid Margin="0,0,0,8">
             <TextBlock x:Name="EpisodePanelTitle" Text="选集" FontSize="14" FontWeight="SemiBold"
                        Foreground="{DynamicResource TextBrush}" />
             <TextBlock x:Name="EpisodePanelMeta" HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -332,7 +319,7 @@
             <ItemsControl x:Name="EpisodeList" Margin="0,0,6,0">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                  <Border x:Name="RowBorder" Margin="0,0,0,6" CornerRadius="10" Padding="6"
+                  <Border x:Name="RowBorder" Margin="0,0,0,6" CornerRadius="{StaticResource TokenRadiusControl}" Padding="6"
                           Background="Transparent" Cursor="Hand"
                           Tag="{Binding Id}" MouseLeftButtonUp="OnEpisodePick">
                     <Grid>
@@ -342,7 +329,7 @@
                       </Grid.ColumnDefinitions>
 
                       <Border Width="{Binding ThumbWidth}" Height="{Binding ThumbHeight}"
-                              CornerRadius="7"
+                              CornerRadius="{StaticResource TokenRadiusBadge}"
                               Background="{Binding Background}" SnapsToDevicePixels="True">
                         <Grid ClipToBounds="True">
                           <TextBlock Text="{Binding Initial}" FontSize="22" FontWeight="SemiBold"
@@ -351,7 +338,7 @@
                                      Visibility="{Binding PlaceholderVisibility}" />
                           <!-- 已看角标：和详情页选集卡同一条口径（Emby / 飞牛 watched 透传） -->
                           <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4"
-                                  Padding="5,2" CornerRadius="5" Background="#A8000000"
+                                  Padding="5,2" CornerRadius="{StaticResource TokenRadiusBadge}" Background="#A8000000"
                                   Visibility="{Binding WatchedVisibility}">
                             <StackPanel Orientation="Horizontal">
                               <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}"
@@ -368,7 +355,7 @@
                               Visibility="{Binding SelectedVisibility}" />
 
                       <StackPanel Grid.Column="1" Margin="12,0,4,0" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Badge}" FontSize="15" FontWeight="SemiBold"
+                        <TextBlock Text="{Binding Badge}" FontSize="{StaticResource TokenTypeCard}" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextBrush}"
                                    TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{Binding Meta}" FontSize="12.5" Margin="0,5,0,0"
@@ -391,16 +378,16 @@
 
       <!-- 媒体信息（「更多」里打开） -->
       <Border x:Name="MediaInfoPanel" HorizontalAlignment="Right" VerticalAlignment="Center"
-              Width="380" MaxHeight="520" Margin="0,0,74,0" Visibility="Collapsed"
+              Width="{StaticResource TokenPanelWidth}" MaxHeight="{StaticResource TokenPanelMaxHeight}" Margin="0,0,74,0" Visibility="Collapsed"
               Background="{StaticResource PlayGlassPanelBrush}" BorderBrush="#33FFFFFF" BorderThickness="1"
-              CornerRadius="14" Padding="18,14">
+              CornerRadius="{StaticResource TokenRadiusCard}" Padding="16">
         <StackPanel>
-          <Grid Margin="0,0,0,10">
+          <Grid Margin="0,0,0,8">
             <TextBlock Text="媒体信息" FontSize="14" FontWeight="SemiBold"
                        Foreground="{DynamicResource TextBrush}" />
             <Button Click="OnCloseMediaInfoClick" Style="{StaticResource PlayGlassButton}"
                     Width="30" Height="30" HorizontalAlignment="Right" ToolTip="关闭">
-              <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="13"
+              <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="14"
                          Foreground="#B3FFFFFF" />
             </Button>
           </Grid>
@@ -413,9 +400,9 @@
 
       <!-- 字幕样式（字幕菜单 / 更多里打开）：边看边调，改完立刻生效 -->
       <Border x:Name="SubtitleStylePanel" HorizontalAlignment="Right" VerticalAlignment="Center"
-              Width="380" MaxHeight="580" Margin="0,0,74,0" Visibility="Collapsed"
+              Width="{StaticResource TokenPanelWidth}" MaxHeight="{StaticResource TokenPanelMaxHeight}" Margin="0,0,74,0" Visibility="Collapsed"
               Background="{StaticResource PlayGlassPanelBrush}" BorderBrush="#33FFFFFF" BorderThickness="1"
-              CornerRadius="14" Padding="18,14">
+              CornerRadius="{StaticResource TokenRadiusCard}" Padding="16">
         <Grid>
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -428,7 +415,7 @@
                        Foreground="{DynamicResource TextBrush}" />
             <Button Click="OnCloseSubtitleStyleClick" Style="{StaticResource PlayGlassButton}"
                     Width="30" Height="30" HorizontalAlignment="Right" ToolTip="关闭">
-              <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="13"
+              <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="14"
                          Foreground="#B3FFFFFF" />
             </Button>
           </Grid>
@@ -436,7 +423,7 @@
           <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
             <StackPanel>
               <TextBlock Text="字号按原字幕缩放；位置 0 在最上、100 在底部（默认）。辅字幕字号是相对主字幕的比例。"
-                         FontSize="12" Foreground="{DynamicResource FaintBrush}"
+                         FontSize="{StaticResource TokenTypeCaption}" Foreground="{DynamicResource FaintBrush}"
                          TextWrapping="Wrap" LineHeight="18" Margin="0,0,0,14" />
 
               <Grid>
@@ -444,9 +431,9 @@
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="主字幕字号" FontSize="13"
+                <TextBlock Text="主字幕字号" FontSize="{StaticResource TokenTypeCaption}"
                            Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
-                <TextBlock x:Name="MainSubtitleScaleText" Grid.Column="1" FontSize="12"
+                <TextBlock x:Name="MainSubtitleScaleText" Grid.Column="1" FontSize="{StaticResource TokenTypeControl}"
                            Foreground="{DynamicResource FaintBrush}" VerticalAlignment="Center" />
               </Grid>
               <Slider x:Name="MainSubtitleScaleSlider" Margin="0,2,0,12"
@@ -460,27 +447,27 @@
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="主字幕位置" FontSize="13"
+                <TextBlock Text="主字幕位置" FontSize="{StaticResource TokenTypeCaption}"
                            Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
-                <TextBlock x:Name="MainSubtitlePositionText" Grid.Column="1" FontSize="12"
+                <TextBlock x:Name="MainSubtitlePositionText" Grid.Column="1" FontSize="{StaticResource TokenTypeControl}"
                            Foreground="{DynamicResource FaintBrush}" VerticalAlignment="Center" />
               </Grid>
-              <Slider x:Name="MainSubtitlePositionSlider" Margin="0,2,0,12"
+              <Slider x:Name="MainSubtitlePositionSlider" Margin="0,2,0,0"
                       Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
                       TickFrequency="1" IsSnapToTickEnabled="True"
                       IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
                       ValueChanged="OnSubtitleStyleChanged" />
 
-              <Border Height="1" Background="#1FFFFFFF" Margin="0,0,0,12" />
+              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,8,0,8" />
 
               <Grid>
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="辅字幕字号" FontSize="13"
+                <TextBlock Text="辅字幕字号" FontSize="{StaticResource TokenTypeCaption}"
                            Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
-                <TextBlock x:Name="SecondarySubtitleRatioText" Grid.Column="1" FontSize="12"
+                <TextBlock x:Name="SecondarySubtitleRatioText" Grid.Column="1" FontSize="{StaticResource TokenTypeControl}"
                            Foreground="{DynamicResource FaintBrush}" VerticalAlignment="Center" />
               </Grid>
               <Slider x:Name="SecondarySubtitleRatioSlider" Margin="0,2,0,12"
@@ -494,9 +481,9 @@
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="辅字幕位置" FontSize="13"
+                <TextBlock Text="辅字幕位置" FontSize="{StaticResource TokenTypeCaption}"
                            Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
-                <TextBlock x:Name="SecondarySubtitlePositionText" Grid.Column="1" FontSize="12"
+                <TextBlock x:Name="SecondarySubtitlePositionText" Grid.Column="1" FontSize="{StaticResource TokenTypeControl}"
                            Foreground="{DynamicResource FaintBrush}" VerticalAlignment="Center" />
               </Grid>
               <Slider x:Name="SecondarySubtitlePositionSlider" Margin="0,2,0,14"
@@ -506,8 +493,7 @@
                       ValueChanged="OnSubtitleStyleChanged" />
 
               <Button Content="恢复默认" Click="OnResetSubtitleStyleClick"
-                      HorizontalAlignment="Right" Style="{StaticResource GhostButton}"
-                      Padding="12,6" FontSize="12.5" />
+                      HorizontalAlignment="Right" Style="{StaticResource GhostButtonCompact}" />
             </StackPanel>
           </ScrollViewer>
         </Grid>
@@ -515,9 +501,9 @@
 
       <!-- 弹幕设置：点控制条「弹」从关到开时自动弹出，边看边调，改完立刻生效 -->
       <Border x:Name="DanmakuPanel" HorizontalAlignment="Right" VerticalAlignment="Center"
-              Width="380" MaxHeight="580" Margin="0,0,74,0" Visibility="Collapsed"
+              Width="{StaticResource TokenPanelWidth}" MaxHeight="{StaticResource TokenPanelMaxHeight}" Margin="0,0,74,0" Visibility="Collapsed"
               Background="{StaticResource PlayGlassPanelBrush}" BorderBrush="#33FFFFFF" BorderThickness="1"
-              CornerRadius="14" Padding="18,14">
+              CornerRadius="{StaticResource TokenRadiusCard}" Padding="16">
         <Grid>
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -535,7 +521,7 @@
                           Unchecked="OnDanmakuPanelSwitchChanged" />
             <Button Click="OnCloseDanmakuPanelClick" Style="{StaticResource PlayGlassButton}"
                     Width="30" Height="30" HorizontalAlignment="Right" ToolTip="关闭">
-              <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="13"
+              <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="14"
                          Foreground="#B3FFFFFF" />
             </Button>
           </Grid>
@@ -543,7 +529,7 @@
           <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
             <StackPanel>
               <TextBlock Text="弹弹play · 按「剧名 + 集号」匹配；显示设置边看边调，立即生效。"
-                         FontSize="12" Foreground="{DynamicResource FaintBrush}"
+                         FontSize="{StaticResource TokenTypeCaption}" Foreground="{DynamicResource FaintBrush}"
                          TextWrapping="Wrap" LineHeight="18" Margin="0,0,0,10" />
 
               <Grid Margin="0,0,0,8">
@@ -551,25 +537,25 @@
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="弹幕源" FontSize="13"
+                <TextBlock Text="弹幕源" FontSize="{StaticResource TokenTypeCaption}"
                            Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
-                <ComboBox x:Name="DanmakuSourceBox" Grid.Column="1" Width="164" Height="30"
+                <ComboBox x:Name="DanmakuSourceBox" Grid.Column="1" Width="164" Height="32"
                           Style="{StaticResource Select}"
                           SelectionChanged="OnDanmakuSourceChanged" />
               </Grid>
 
               <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                 <Button Content="导入本地文件…" Click="OnDanmakuImportClick"
-                        Style="{StaticResource GhostButton}" Padding="10,6" FontSize="12" />
+                        Style="{StaticResource GhostButtonCompact}" />
               </StackPanel>
 
               <TextBlock x:Name="DanmakuStatusText" FontSize="11.5"
                          Foreground="{DynamicResource FaintBrush}" TextWrapping="Wrap"
-                         Margin="0,0,0,4" />
+                         Margin="0,0,0,0" />
 
-              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,8,0,10" />
+              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,8,0,8" />
 
-              <TextBlock Text="手动搜索" FontSize="13"
+              <TextBlock Text="手动搜索" FontSize="{StaticResource TokenTypeCaption}"
                          Foreground="{DynamicResource TextBrush}" />
               <Grid Margin="0,6,0,0">
                 <Grid.ColumnDefinitions>
@@ -591,12 +577,11 @@
                            Foreground="{DynamicResource FaintBrush}" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" />
                 <Button Content="搜索" Click="OnDanmakuSearchClick"
-                        HorizontalAlignment="Right" Style="{StaticResource GhostButton}"
-                        Padding="10,5" FontSize="12" />
+                        HorizontalAlignment="Right" Style="{StaticResource GhostButtonCompact}" />
               </Grid>
               <StackPanel x:Name="DanmakuSearchResultsPanel" Margin="0,4,0,0" />
 
-              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,8,0,10" />
+              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,8,0,8" />
 
               <StackPanel x:Name="DanmakuSteppersPanel" />
 
@@ -605,9 +590,9 @@
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="字体" FontSize="13"
+                <TextBlock Text="字体" FontSize="{StaticResource TokenTypeCaption}"
                            Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
-                <ComboBox x:Name="DanmakuFontBox" Grid.Column="1" Width="120" Height="28"
+                <ComboBox x:Name="DanmakuFontBox" Grid.Column="1" Width="120" Height="32"
                           Style="{StaticResource Select}"
                           SelectionChanged="OnDanmakuFontChanged">
                   <ComboBoxItem Content="系统默认" Tag="system" />
@@ -616,43 +601,43 @@
               </Grid>
 
               <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                <TextBlock Text="类型" FontSize="13" VerticalAlignment="Center"
+                <TextBlock Text="类型" FontSize="{StaticResource TokenTypeCaption}" VerticalAlignment="Center"
                            Foreground="{DynamicResource TextBrush}" Margin="0,0,12,0" />
                 <CheckBox x:Name="DanmakuShowFloatingSwitch" Content="浮动"
-                          Foreground="{DynamicResource TextBrush}" FontSize="12"
+                          Foreground="{DynamicResource TextBrush}" FontSize="{StaticResource TokenTypeCaption}"
                           VerticalAlignment="Center" Click="OnDanmakuTypeChanged" />
                 <CheckBox x:Name="DanmakuShowTopSwitch" Content="顶部"
-                          Foreground="{DynamicResource TextBrush}" FontSize="12"
+                          Foreground="{DynamicResource TextBrush}" FontSize="{StaticResource TokenTypeCaption}"
                           Margin="12,0,0,0" VerticalAlignment="Center"
                           Click="OnDanmakuTypeChanged" />
                 <CheckBox x:Name="DanmakuShowBottomSwitch" Content="底部"
-                          Foreground="{DynamicResource TextBrush}" FontSize="12"
+                          Foreground="{DynamicResource TextBrush}" FontSize="{StaticResource TokenTypeCaption}"
                           Margin="12,0,0,0" VerticalAlignment="Center"
                           Click="OnDanmakuTypeChanged" />
               </StackPanel>
 
-              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,10,0,10" />
+              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,8,0,8" />
 
               <Grid>
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="过滤关键词" FontSize="13"
+                <TextBlock Text="过滤关键词" FontSize="{StaticResource TokenTypeCaption}"
                            Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                  <TextBox x:Name="DanmakuKeywordBox" Width="130" Height="28"
+                  <TextBox x:Name="DanmakuKeywordBox" Width="130" Height="32"
                            Style="{StaticResource Input}" FontSize="11.5"
                            controls:InputHint.Text="要屏蔽的词" />
                   <Button Content="添加" Click="OnDanmakuKeywordAddClick" Margin="6,0,0,0"
-                          Style="{StaticResource GhostButton}" Padding="10,5" FontSize="12" />
+                          Style="{StaticResource GhostButtonCompact}" />
                 </StackPanel>
               </Grid>
               <WrapPanel x:Name="DanmakuKeywordPanel" Margin="0,6,0,0" />
 
               <Button Content="恢复显示默认" Click="OnDanmakuResetClick"
-                      HorizontalAlignment="Right" Style="{StaticResource GhostButton}"
-                      Padding="10,5" FontSize="12" Margin="0,12,0,0" />
+                      HorizontalAlignment="Right" Style="{StaticResource GhostButtonCompact}"
+                      Margin="0,12,0,0" />
             </StackPanel>
           </ScrollViewer>
         </Grid>
@@ -665,7 +650,7 @@
       <!-- 片尾区间到了浮出来；不自动跳，给用户自己决定（和 macOS 一致） -->
       <Button x:Name="SkipOutroButton" Style="{StaticResource GhostButton}"
               HorizontalAlignment="Right" VerticalAlignment="Bottom"
-              Margin="0,0,24,118" Padding="14,8" Visibility="Collapsed"
+              Margin="0,0,24,118" Visibility="Collapsed"
               Background="#9E000000" Click="OnSkipOutroClick" ToolTip="直接接下一集">
         <StackPanel Orientation="Horizontal">
           <TextBlock Text="&#xE893;" FontFamily="{StaticResource IconFont}" FontSize="11"
@@ -691,7 +676,7 @@
 
         <!-- 控制条玻璃胶囊：半透明浅玻璃 + 顶部高光边，压在视频上既有层次，
              又不会像一块死黑板。底层那条渐变保留，亮画面上靠它压住对比度。 -->
-        <Border x:Name="ChromeGlass" Margin="24,0,24,18" VerticalAlignment="Bottom" CornerRadius="18"
+        <Border x:Name="ChromeGlass" Margin="24,0,24,18" VerticalAlignment="Bottom" CornerRadius="{StaticResource TokenRadiusCard}"
                 BorderThickness="1">
           <!-- 底色跟右侧「截图 / 选集」圆钮同一套：闲置 #80 黑（50%），鼠标压上来加深到 #A6。 -->
           <Border.Style>
@@ -785,7 +770,7 @@
                       IsHitTestVisible="False" ClipToBounds="False" Panel.ZIndex="2">
                 <Border x:Name="SeekHoverLine" Width="2" Height="18" CornerRadius="1"
                         Background="#CCFFFFFF" />
-                <Border x:Name="SeekHoverPill" Padding="7,3" CornerRadius="5"
+                <Border x:Name="SeekHoverPill" Padding="7,3" CornerRadius="{StaticResource TokenRadiusBadge}"
                         Background="#E6000000" BorderBrush="#33FFFFFF" BorderThickness="1">
                   <TextBlock x:Name="SeekHoverTime" FontSize="11.5"
                              Foreground="#F2FFFFFF" />
@@ -864,7 +849,7 @@
     <!-- 播放中缓冲：只在已经出画后显示，浮在画面上，不盖黑整窗 -->
     <Border x:Name="BufferingPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
             Background="#CC101014" BorderBrush="#22FFFFFF" BorderThickness="1"
-            CornerRadius="18" Padding="18,11" Visibility="Collapsed" Opacity="0"
+            CornerRadius="{StaticResource TokenRadiusCard}" Padding="18,11" Visibility="Collapsed" Opacity="0"
             IsHitTestVisible="False">
       <StackPanel Orientation="Horizontal">
         <Grid Width="18" Height="18" VerticalAlignment="Center">
@@ -878,7 +863,7 @@
           </Ellipse>
         </Grid>
 
-        <TextBlock Text="正在缓冲…" FontSize="13" Foreground="#E6FFFFFF"
+        <TextBlock Text="正在缓冲…" FontSize="{StaticResource TokenTypeCaption}" Foreground="#E6FFFFFF"
                    VerticalAlignment="Center" Margin="10,0,0,0" />
       </StackPanel>
     </Border>
@@ -886,10 +871,10 @@
     <!-- 错误 -->
     <Border x:Name="ErrorPanel" Visibility="Collapsed" MaxWidth="560"
             HorizontalAlignment="Center" VerticalAlignment="Center"
-            Background="#F01F1F27" CornerRadius="14" Padding="26,22">
+            Background="#F01F1F27" CornerRadius="{StaticResource TokenRadiusCard}" Padding="26,22">
       <StackPanel>
         <TextBlock Text="播放失败" FontSize="16" Foreground="#FF6B6B" FontWeight="SemiBold" />
-        <TextBlock x:Name="ErrorText" Margin="0,10,0,0" FontSize="13"
+        <TextBlock x:Name="ErrorText" Margin="0,10,0,0" FontSize="{StaticResource TokenTypeCaption}"
                    Foreground="#B3FFFFFF" TextWrapping="Wrap" />
         <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
           <Button x:Name="ErrorRetryButton" Content="重试" Click="OnErrorRetryClick"

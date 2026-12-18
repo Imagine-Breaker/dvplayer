@@ -21,21 +21,21 @@
           <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TextBlock Text="地址" FontSize="13" VerticalAlignment="Center"
+        <TextBlock Text="地址" FontSize="{StaticResource TokenTypeCaption}" VerticalAlignment="Center"
                    Foreground="{DynamicResource MutedBrush}" />
         <TextBox x:Name="RemoteUrlBox" Grid.Column="1" Style="{StaticResource Input}"
                  controls:InputHint.Text="https://dav.example.com/remote.php/dav/files/me" />
-        <TextBlock Text="用户名" Grid.Row="1" FontSize="13" VerticalAlignment="Center"
+        <TextBlock Text="用户名" Grid.Row="1" FontSize="{StaticResource TokenTypeCaption}" VerticalAlignment="Center"
                    Margin="0,8,0,0" Foreground="{DynamicResource MutedBrush}" />
         <TextBox x:Name="UserBox" Grid.Row="1" Grid.Column="1" Style="{StaticResource Input}"
                  controls:InputHint.Text="WebDAV 用户名"
                  Margin="0,8,0,0" />
-        <TextBlock Text="密码" Grid.Row="2" FontSize="13" VerticalAlignment="Center"
+        <TextBlock Text="密码" Grid.Row="2" FontSize="{StaticResource TokenTypeCaption}" VerticalAlignment="Center"
                    Margin="0,8,0,0" Foreground="{DynamicResource MutedBrush}" />
         <controls:SecretBox x:Name="SyncPasswordBox" Grid.Row="2" Grid.Column="1"
                             controls:InputHint.Text="WebDAV 密码"
                             Margin="0,8,0,0" />
-        <TextBlock Text="同步口令" Grid.Row="3" FontSize="13" VerticalAlignment="Center"
+        <TextBlock Text="同步口令" Grid.Row="3" FontSize="{StaticResource TokenTypeCaption}" VerticalAlignment="Center"
                    Margin="0,8,0,0" Foreground="{DynamicResource MutedBrush}" />
         <controls:SecretBox x:Name="SyncPassphraseBox" Grid.Row="3" Grid.Column="1"
                             controls:InputHint.Text="至少 8 位，所有设备一致"

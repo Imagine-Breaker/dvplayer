@@ -434,7 +434,7 @@ internal static class CloudCatalog
 
         var card = new Border
         {
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14),
             Margin = new Thickness(24),
             Effect = new DropShadowEffect { BlurRadius = 26, ShadowDepth = 0, Opacity = .35, Color = Colors.Black },
         };

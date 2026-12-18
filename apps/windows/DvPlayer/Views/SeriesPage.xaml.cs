@@ -1896,7 +1896,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
         TagBar.Children.Clear();
         foreach (var tag in tags)
         {
-            var text = new TextBlock { Text = tag, FontSize = 12 };
+            var text = new TextBlock { Text = tag, FontSize = 11.5 };
             if (_heroOnImage)
             {
                 text.Foreground = White(0xF2);
@@ -1908,7 +1908,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
 
             var border = new Border
             {
-                CornerRadius = new CornerRadius(5),
+                CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(8, 3, 8, 3),
                 Margin = new Thickness(0, 0, 6, 0),
                 Child = text,
@@ -3919,7 +3919,7 @@ public partial class SeriesPage : Page, ITopBarScrollAware
             var valueText = new TextBlock
             {
                 Text = value,
-                FontSize = 13,
+                FontSize = 12.5,
                 Foreground = (Brush)FindResource("TextBrush"),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 TextTrimming = TextTrimming.CharacterEllipsis,

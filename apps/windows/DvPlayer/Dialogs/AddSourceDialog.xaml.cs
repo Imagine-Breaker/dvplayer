@@ -47,7 +47,7 @@ public partial class AddSourceDialog : Window
             GroupsHost.Children.Add(new TextBlock
             {
                 Text = SourceKindCatalog.GroupTitle(group),
-                FontSize = 12,
+                FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = (Brush)FindResource("FaintBrush"),
                 Margin = new Thickness(2, 18, 0, 8),
@@ -84,7 +84,7 @@ public partial class AddSourceDialog : Window
             {
                 Width = 40,
                 Height = 40,
-                CornerRadius = new CornerRadius(11),
+                CornerRadius = new CornerRadius(9),
                 Background = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xB0, 0x20)),
                 Child = new TextBlock
                 {

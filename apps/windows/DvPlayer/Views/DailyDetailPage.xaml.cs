@@ -204,11 +204,11 @@ public partial class DailyDetailPage : Page, ITopBarScrollAware
         foreach (var tag in tags)
         {
             // 标签压在 hero 图上：白字 + 白 20% 底（和详情页一致）。
-            var text = new TextBlock { Text = tag, FontSize = 12, Foreground = WhiteText(0xF2) };
+            var text = new TextBlock { Text = tag, FontSize = 11.5, Foreground = WhiteText(0xF2) };
 
             var chip = new Border
             {
-                CornerRadius = new CornerRadius(5),
+                CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(8, 3, 8, 3),
                 Margin = new Thickness(0, 0, 6, 0),
                 Child = text,
@@ -232,7 +232,7 @@ public partial class DailyDetailPage : Page, ITopBarScrollAware
         var labelBlock = new TextBlock
         {
             Text = label,
-            FontSize = 12,
+            FontSize = 12.5,
             Foreground = (Brush)FindResource("FaintBrush"),
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 3, 0, 0),
@@ -241,7 +241,7 @@ public partial class DailyDetailPage : Page, ITopBarScrollAware
         var namesBlock = new TextBlock
         {
             Text = string.Join(" / ", names),
-            FontSize = 13,
+            FontSize = 13.5,
             Foreground = (Brush)FindResource("MutedBrush"),
             TextWrapping = TextWrapping.Wrap,
             LineHeight = 20,

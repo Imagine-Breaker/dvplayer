@@ -63,7 +63,7 @@
                       <ItemsControl.ItemTemplate>
                         <DataTemplate>
                           <StackPanel Width="248" Margin="0,0,14,4">
-                            <Border Height="140" CornerRadius="10" Background="{Binding Background}"
+                            <Border Height="140" CornerRadius="{StaticResource TokenRadiusPoster}" Background="{Binding Background}"
                                     SnapsToDevicePixels="True" Tag="{Binding ItemId}"
                                     Cursor="Hand" MouseLeftButtonUp="OnRecordBodyClick">
                             <Border.ContextMenu>
@@ -206,7 +206,7 @@
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
                     <StackPanel Width="168" Margin="0,0,14,4">
-                      <Border Height="252" CornerRadius="10" Background="{Binding Background}"
+                      <Border Height="252" CornerRadius="{StaticResource TokenRadiusPoster}" Background="{Binding Background}"
                               SnapsToDevicePixels="True" Tag="{Binding Id}"
                               Cursor="Hand" MouseLeftButtonUp="OnCardClick">
                         <Grid ClipToBounds="True">
@@ -258,7 +258,7 @@
                           Margin="{Binding CardMargin, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}">
                 <Border Width="{Binding CardWidth, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}"
                         Height="{Binding CardHeight, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}"
-                        CornerRadius="10" Background="{Binding Background}"
+                        CornerRadius="{StaticResource TokenRadiusPoster}" Background="{Binding Background}"
                         SnapsToDevicePixels="True" Tag="{Binding ItemId}"
                         Cursor="Hand" MouseLeftButtonUp="OnRecordBodyClick">
                 <Border.ContextMenu>
@@ -362,7 +362,7 @@
             <DataTemplate>
               <StackPanel Margin="0,0,0,22"
                           Width="{Binding CardSlot, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}">
-                <Border CornerRadius="10" Background="{Binding Background}" SnapsToDevicePixels="True"
+                <Border CornerRadius="{StaticResource TokenRadiusPoster}" Background="{Binding Background}" SnapsToDevicePixels="True"
                         Width="{Binding CardWidth, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}"
                         Height="{Binding CardHeight, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}"
                         Tag="{Binding Id}" Cursor="Hand" MouseLeftButtonUp="OnCardClick">

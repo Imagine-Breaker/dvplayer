@@ -211,7 +211,7 @@ internal sealed class CatalogBrowseView : DockPanel
         {
             var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 22) };
             panel.SetBinding(FrameworkElement.WidthProperty, GridBinding("CardSlot"));
-            var cover = new Border { CornerRadius = new CornerRadius(10) };
+            var cover = new Border { CornerRadius = new CornerRadius(12) };
             cover.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
             cover.SetBinding(FrameworkElement.WidthProperty, GridBinding("CardWidth"));
             cover.SetBinding(FrameworkElement.HeightProperty, GridBinding("CardHeight"));
@@ -246,7 +246,7 @@ internal sealed class CatalogBrowseView : DockPanel
 
         var cover = new Border
         {
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(12),
             SnapsToDevicePixels = true,
             Tag = card.Id,
             Cursor = Cursors.Hand,
@@ -272,7 +272,7 @@ internal sealed class CatalogBrowseView : DockPanel
         {
             VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(8), Background = new SolidColorBrush(Color.FromArgb(0x59, 0, 0, 0)),
-            CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 2, 6, 2),
+            CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 2, 6, 2),
         };
         badgeBorder.SetBinding(UIElement.VisibilityProperty, new Binding(nameof(CatalogPosterCard.BadgeVisibility)));
         badgeBorder.Child = new TextBlock

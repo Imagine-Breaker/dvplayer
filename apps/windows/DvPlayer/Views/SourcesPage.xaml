@@ -34,7 +34,7 @@
               </Ellipse.Fill>
             </Ellipse>
             <TextBlock Text="{Binding Membership}" Foreground="{DynamicResource TextBrush}"
-                       FontSize="12" FontWeight="SemiBold" Margin="54,0,102,0"
+                       FontSize="{StaticResource TokenTypeCaption}" FontWeight="SemiBold" Margin="54,0,102,0"
                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding Membership}" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"
                         VerticalAlignment="Top">
@@ -76,7 +76,7 @@
                 <Border Background="{TemplateBinding Background}"
                         BorderBrush="{TemplateBinding BorderBrush}"
                         BorderThickness="{TemplateBinding BorderThickness}"
-                        CornerRadius="7" Padding="{TemplateBinding Padding}">
+                        CornerRadius="{StaticResource TokenRadiusControl}" Padding="{TemplateBinding Padding}">
                   <ContentPresenter />
                 </Border>
               </ControlTemplate>
@@ -103,7 +103,7 @@
 
           <StackPanel Visibility="{Binding CapacityVisibility}" Margin="0,10,0,0">
             <DockPanel>
-              <TextBlock DockPanel.Dock="Right" Text="{Binding Percent}" FontSize="12"
+              <TextBlock DockPanel.Dock="Right" Text="{Binding Percent}" FontSize="{StaticResource TokenTypeMicro}"
                          Foreground="{DynamicResource MutedBrush}" />
               <TextBlock Text="{Binding Capacity}" FontSize="12.5" Foreground="{DynamicResource TextBrush}"
                          TextTrimming="CharacterEllipsis" ToolTip="{Binding Capacity}" />
@@ -281,7 +281,7 @@
                       <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <Border Width="26" Height="26" CornerRadius="8"
+                    <Border Width="26" Height="26" CornerRadius="{StaticResource TokenRadiusControl}"
                             Background="{Binding KindSoftBrush}" VerticalAlignment="Center">
                       <Path Data="{Binding GlyphGeometry}" Stroke="{Binding KindBrush}"
                             StrokeThickness="1.4" Fill="Transparent"
@@ -297,7 +297,7 @@
                           <ColumnDefinition Width="Auto" />
                           <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Border Background="{Binding KindSoftBrush}" CornerRadius="4"
+                        <Border Background="{Binding KindSoftBrush}" CornerRadius="{StaticResource TokenRadiusBadge}"
                                 Padding="6,1" Margin="0,0,6,0" VerticalAlignment="Center">
                           <TextBlock Text="{Binding KindLabel}" FontSize="11.5"
                                      FontWeight="SemiBold" Foreground="{Binding KindBrush}" />
@@ -483,7 +483,7 @@
                 ToolTip="展开 / 收起高级选项">
           <Button.Template>
             <ControlTemplate TargetType="Button">
-              <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7"
+              <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="{StaticResource TokenRadiusControl}"
                       Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                 <ContentPresenter />
               </Border>
@@ -498,7 +498,7 @@
             <TextBlock x:Name="AdvancedChevron" Text="&#xE76C;" FontFamily="{StaticResource IconFont}"
                        FontSize="11" Foreground="{DynamicResource MutedBrush}"
                        VerticalAlignment="Center" />
-            <TextBlock x:Name="AdvancedToggleLabel" Text="高级选项" FontSize="13" FontWeight="SemiBold"
+            <TextBlock x:Name="AdvancedToggleLabel" Text="高级选项" FontSize="{StaticResource TokenTypeCaption}" FontWeight="SemiBold"
                        Foreground="{DynamicResource TextBrush}" Margin="8,0,0,0"
                        VerticalAlignment="Center" />
           </StackPanel>

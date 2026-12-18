@@ -294,7 +294,7 @@ public partial class SettingsPage : Page
             Content = "−",
             Style = (Style)FindResource("GhostButton"),
             Padding = new Thickness(7, 2, 7, 2),
-            FontSize = 13,
+            FontSize = (double)FindResource("TokenTypeCaption"),
             MinWidth = 28,
             VerticalAlignment = VerticalAlignment.Center,
             IsEnabled = current > min,
@@ -305,7 +305,7 @@ public partial class SettingsPage : Page
         var valueText = new TextBlock
         {
             Text = text,
-            FontSize = 12,
+            FontSize = 12.5,
             Foreground = (Brush)FindResource("FaintBrush"),
             Width = 68,
             TextAlignment = TextAlignment.Center,
@@ -319,7 +319,7 @@ public partial class SettingsPage : Page
             Content = "+",
             Style = (Style)FindResource("GhostButton"),
             Padding = new Thickness(7, 2, 7, 2),
-            FontSize = 13,
+            FontSize = (double)FindResource("TokenTypeCaption"),
             MinWidth = 28,
             VerticalAlignment = VerticalAlignment.Center,
             IsEnabled = current < max,
@@ -368,7 +368,7 @@ public partial class SettingsPage : Page
             DanmakuHistoryPanel.Children.Add(new TextBlock
             {
                 Text = "还没有搜索记录；播放页「弹幕 → 搜索」里搜过的片会记在这里。",
-                FontSize = 12,
+                FontSize = 12.5,
                 Foreground = (Brush)FindResource("FaintBrush"),
                 TextWrapping = TextWrapping.Wrap,
             });
@@ -386,7 +386,7 @@ public partial class SettingsPage : Page
             row.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 12,
+                FontSize = 12.5,
                 Foreground = (Brush)FindResource("TextBrush"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -397,7 +397,7 @@ public partial class SettingsPage : Page
                 Tag = entry,
                 Style = (Style)FindResource("GhostButton"),
                 Padding = new Thickness(6, 1, 6, 1),
-                FontSize = 12,
+                FontSize = 12.5,
             };
             remove.Click += (_, _) =>
             {
@@ -424,7 +424,7 @@ public partial class SettingsPage : Page
             info.Children.Add(new TextBlock
             {
                 Text = source.Name,
-                FontSize = 13,
+                FontSize = 12.5,
                 Foreground = (Brush)FindResource(source.Enabled ? "TextBrush" : "FaintBrush"),
             });
             info.Children.Add(new TextBlock
@@ -460,7 +460,7 @@ public partial class SettingsPage : Page
                 Tag = source.Url,
                 Style = (Style)FindResource("GhostButton"),
                 Padding = new Thickness(8, 3, 8, 3),
-                FontSize = 12,
+                FontSize = 12.5,
                 Margin = new Thickness(8, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
             };
@@ -486,7 +486,7 @@ public partial class SettingsPage : Page
                 Tag = source.Url,
                 Style = (Style)FindResource("GhostButton"),
                 Padding = new Thickness(6, 1, 6, 1),
-                FontSize = 12,
+                FontSize = 12.5,
                 Margin = new Thickness(6, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
             };

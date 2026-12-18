@@ -21,14 +21,14 @@
     <Border Background="{DynamicResource SurfaceBrush}"
             BorderBrush="{DynamicResource LineBrush}"
             BorderThickness="1"
-            CornerRadius="16">
+            CornerRadius="{StaticResource TokenRadiusCard}">
       <Border.Effect>
         <DropShadowEffect BlurRadius="26" ShadowDepth="0" Opacity="0.55" Color="#000000" />
       </Border.Effect>
 
       <StackPanel Margin="24,22,24,20">
         <StackPanel Orientation="Horizontal">
-          <Border x:Name="IconBadge" Width="34" Height="34" CornerRadius="10" Background="#26FFB020">
+          <Border x:Name="IconBadge" Width="34" Height="34" CornerRadius="{StaticResource TokenRadiusControl}" Background="#26FFB020">
             <TextBlock x:Name="IconGlyph" Text="&#xE896;"
                        FontFamily="{StaticResource IconFont}" FontSize="16"
                        Foreground="{DynamicResource AccentInkBrush}"
@@ -60,13 +60,13 @@
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
           <Button x:Name="LaterButton" Content="稍后"
-                  Style="{StaticResource GhostButton}" Padding="18,8"
+                  Style="{StaticResource GhostButton}"
                   Click="OnLaterClick" />
           <Button x:Name="DownloadButton" Content="自己下载"
-                  Style="{StaticResource GhostButton}" Padding="18,8"
+                  Style="{StaticResource GhostButton}"
                   Margin="8,0,0,0" Click="OnDownloadClick" />
           <Button x:Name="UpdateButton" Content="立即更新"
-                  Style="{StaticResource AccentButton}" Padding="20,8"
+                  Style="{StaticResource AccentButton}"
                   Margin="8,0,0,0" Click="OnUpdateClick" IsDefault="True" />
         </StackPanel>
       </StackPanel>

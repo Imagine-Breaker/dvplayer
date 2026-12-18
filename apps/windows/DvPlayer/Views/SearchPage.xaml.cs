@@ -209,7 +209,7 @@ public partial class SearchPage : Page
         {
             var hint = new TextBlock
             {
-                Text = "跨源聚合已关闭", FontSize = 12,
+                Text = "跨源聚合已关闭", FontSize = 12.5,
                 Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
             };
             hint.SetResourceReference(TextBlock.ForegroundProperty, "FaintBrush");
@@ -235,7 +235,7 @@ public partial class SearchPage : Page
 
     private TextBlock ChipLabel(string text, bool active)
     {
-        var label = new TextBlock { Text = text, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        var label = new TextBlock { Text = text, FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center };
         label.SetResourceReference(TextBlock.ForegroundProperty, active ? "TextBrush" : "MutedBrush");
         return label;
     }
@@ -522,7 +522,7 @@ public partial class SearchPage : Page
         var box = new CheckBox
         {
             Content = text,
-            FontSize = 13,
+            FontSize = 12.5,
             Margin = new Thickness(indent, 3, 0, 3),
             IsChecked = aggregate.Members.Any(item =>
                 item.SourceId == member.SourceId && item.LibraryId == member.LibraryId),

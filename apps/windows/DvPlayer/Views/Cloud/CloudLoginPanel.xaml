@@ -5,7 +5,7 @@
              FontFamily="{StaticResource AppFont}"
              Foreground="{DynamicResource TextBrush}">
   <StackPanel>
-    <TextBlock x:Name="AccountTitle" Text="115 账号" FontSize="13"
+    <TextBlock x:Name="AccountTitle" Text="115 账号" FontSize="{StaticResource TokenTypeControl}"
                Foreground="{DynamicResource TextBrush}" />
     <TextBlock x:Name="AccountHint" Text="用 115 App 扫码"
                Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" />
@@ -18,7 +18,7 @@
     </StackPanel>
 
     <Border x:Name="QrBox" Visibility="Collapsed" Background="White"
-            CornerRadius="10" Padding="10" HorizontalAlignment="Left" Margin="0,12,0,0">
+            CornerRadius="{StaticResource TokenRadiusControl}" Padding="10" HorizontalAlignment="Left" Margin="0,12,0,0">
       <Image x:Name="QrImage" Width="188" Height="188"
              RenderOptions.BitmapScalingMode="NearestNeighbor" />
     </Border>

@@ -9,7 +9,7 @@
     <DataTemplate x:Key="DailyCardTemplate">
       <StackPanel Margin="0,0,0,22"
                   Width="{Binding CardSlot, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}">
-        <Border CornerRadius="10" Background="{Binding Background}"
+        <Border CornerRadius="{StaticResource TokenRadiusPoster}" Background="{Binding Background}"
                 Width="{Binding CardWidth, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}"
                 Height="{Binding CardHeight, RelativeSource={RelativeSource AncestorType=controls:PosterGrid}}"
                 Tag="{Binding Id}" Cursor="Hand" SnapsToDevicePixels="True"
@@ -22,7 +22,7 @@
 
             <!-- 评分：图上玻璃白字 + 星标（撤品牌黄，同 mac） -->
             <Border VerticalAlignment="Top" HorizontalAlignment="Right" Margin="8"
-                    Background="{DynamicResource OnImageBadgeBgBrush}" CornerRadius="5" Padding="7,3"
+                    Background="{DynamicResource OnImageBadgeBgBrush}" CornerRadius="{StaticResource TokenRadiusBadge}" Padding="7,3"
                     Visibility="{Binding RatingVisibility}">
               <StackPanel Orientation="Horizontal">
                 <TextBlock Text="&#xE735;" FontFamily="{StaticResource IconFont}" FontSize="8.5"
@@ -34,14 +34,14 @@
 
             <!-- 来源 -->
             <Border VerticalAlignment="Top" HorizontalAlignment="Left" Margin="8"
-                    Background="{DynamicResource OnImagePillBrush}" CornerRadius="5" Padding="6,2">
+                    Background="{DynamicResource OnImagePillBrush}" CornerRadius="{StaticResource TokenRadiusBadge}" Padding="6,2">
               <TextBlock Text="{Binding Trend}" FontSize="11.5"
                          Foreground="{DynamicResource OnImageSecondaryBrush}" />
             </Border>
 
             <!-- 本地媒体源里已有 -->
             <Border VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="8"
-                    Background="{DynamicResource OnImageBadgeBgBrush}" CornerRadius="5" Padding="7,3"
+                    Background="{DynamicResource OnImageBadgeBgBrush}" CornerRadius="{StaticResource TokenRadiusBadge}" Padding="7,3"
                     Visibility="{Binding MatchedVisibility}">
               <StackPanel Orientation="Horizontal">
                 <Ellipse Width="5" Height="5" Fill="{DynamicResource SuccessOnImageBrush}"

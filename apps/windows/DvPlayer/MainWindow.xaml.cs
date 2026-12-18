@@ -5521,7 +5521,7 @@ public partial class MainWindow : FluentWindow
             {
                 SourcePopupDrill.Children.Add(new System.Windows.Controls.TextBlock
                 {
-                    Text = "还没有媒体库或快捷文件夹", FontSize = 12,
+                    Text = "还没有媒体库或快捷文件夹", FontSize = 12.5,
                     Foreground = (Brush)FindResource("FaintBrush"), Margin = new Thickness(10, 6, 10, 6),
                 });
             }
@@ -5531,7 +5531,7 @@ public partial class MainWindow : FluentWindow
             Trace.Write("source drill failed: " + ex.Message);
             SourcePopupDrill.Children.Add(new System.Windows.Controls.TextBlock
             {
-                Text = "暂时无法读取账号目录，仍可进入账号首页", FontSize = 12,
+                Text = "暂时无法读取账号目录，仍可进入账号首页", FontSize = 12.5,
                 Foreground = (Brush)FindResource("FaintBrush"), Margin = new Thickness(10, 6, 10, 6),
             });
         }

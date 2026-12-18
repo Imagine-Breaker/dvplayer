@@ -5,7 +5,7 @@
       xmlns:controls="clr-namespace:DvPlayer.Controls"
       Background="Transparent">
 
-  <Grid Margin="32,18,32,0">
+  <Grid Margin="40,18,40,0">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
@@ -60,9 +60,9 @@
         <StackPanel x:Name="GeneralPanel">
           <Border Style="{StaticResource PanelCard}">
             <StackPanel>
-              <TextBlock Text="外观" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="外观" Style="{StaticResource SectionTitle}" />
 
-              <Grid Margin="0,16,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -72,7 +72,7 @@
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="跟随系统，或固定深色 / 浅色；播放窗始终深色"
                              FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
-                             Margin="0,4,0,0" />
+                             Margin="0,6,0,0" />
                 </StackPanel>
                 <!-- 容器垫一档浅灰：选中块的淡主题色底在卡片白底上看不出来
                      （macOS 设置页同样用 surfaceHover）。 -->
@@ -95,7 +95,7 @@
                 </Border>
               </Grid>
 
-              <Grid Margin="0,18,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -105,7 +105,7 @@
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="按钮、进度条、开关和选中块的强调色；播放窗始终深色"
                              FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
-                             Margin="0,4,0,0" />
+                             Margin="0,6,0,0" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal"
                             VerticalAlignment="Center">
@@ -114,8 +114,8 @@
                   <Border Width="1" Height="18" Margin="7,0"
                           Background="{DynamicResource LineBrush}" />
                   <Button x:Name="AccentCustomButton" Content="自定义"
-                          Style="{StaticResource GhostButton}"
-                          Padding="10,5" FontSize="12.5" VerticalAlignment="Center"
+                          Style="{StaticResource GhostButtonCompact}"
+                          VerticalAlignment="Center"
                           Click="OnAccentCustomClick" />
                 </StackPanel>
               </Grid>
@@ -152,7 +152,7 @@
                             ValueChanged="OnAccentSliderChanged" />
 
                     <Button Content="完成" Style="{StaticResource AccentButton}"
-                            Margin="0,14,0,0" Padding="14,7" HorizontalAlignment="Right"
+                            Margin="0,14,0,0" HorizontalAlignment="Right"
                             Click="OnAccentDoneClick" />
                   </StackPanel>
                 </Border>
@@ -162,9 +162,9 @@
 
           <Border Style="{StaticResource PanelCard}">
             <StackPanel>
-              <TextBlock Text="启动" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="启动" Style="{StaticResource SectionTitle}" />
 
-              <Grid Margin="0,16,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -174,14 +174,14 @@
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="打开 DV Player 后连接所有已配置的服务器"
                              FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
-                             Margin="0,4,0,0" />
+                             Margin="0,6,0,0" />
                 </StackPanel>
                 <ToggleButton x:Name="AutoConnectSwitch" Grid.Column="1"
                               Style="{StaticResource Switch}" VerticalAlignment="Center"
                               Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
               </Grid>
 
-              <Grid Margin="0,20,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -190,7 +190,7 @@
                   <TextBlock Text="打开时显示" FontSize="14"
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="启动后先看到哪一页" FontSize="12.5"
-                             Foreground="{DynamicResource FaintBrush}" Margin="0,4,0,0" />
+                             Foreground="{DynamicResource FaintBrush}" Margin="0,6,0,0" />
                 </StackPanel>
                 <ComboBox x:Name="StartPageBox" Grid.Column="1" Width="140" Height="34"
                           Style="{StaticResource Select}" VerticalAlignment="Center"
@@ -203,7 +203,7 @@
                 </ComboBox>
               </Grid>
 
-              <Grid Margin="0,20,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -213,7 +213,7 @@
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="点窗口右上角的 × 时收进系统托盘，连接和播放都不中断；在托盘菜单里可以真正退出"
                              FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
-                             Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="520"
+                             Margin="0,6,0,0" TextWrapping="Wrap" MaxWidth="520"
                              HorizontalAlignment="Left" />
                 </StackPanel>
                 <ToggleButton x:Name="TraySwitch" Grid.Column="1"
@@ -230,19 +230,19 @@
                 <ColumnDefinition Width="Auto" />
               </Grid.ColumnDefinitions>
               <StackPanel>
-                <TextBlock Text="服务器" Style="{StaticResource SectionTitle}" FontSize="16" />
+                <TextBlock Text="服务器" Style="{StaticResource SectionTitle}" />
                 <TextBlock x:Name="SourceSummaryText" FontSize="12.5"
-                           Foreground="{DynamicResource FaintBrush}" Margin="0,4,0,0" />
+                           Foreground="{DynamicResource FaintBrush}" Margin="0,6,0,0" />
               </StackPanel>
               <Button Content="管理服务器" Grid.Column="1" Style="{StaticResource GhostButton}"
-                      Padding="14,7" FontSize="12.5" VerticalAlignment="Center"
+                      VerticalAlignment="Center"
                       Click="OnManageSourcesClick" />
             </Grid>
           </Border>
 
           <Border Style="{StaticResource PanelCard}">
             <StackPanel>
-              <TextBlock Text="刮削设置" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="刮削设置" Style="{StaticResource SectionTitle}" />
               <TextBlock Text="网盘媒体库与每日推荐共用 TMDB 连接。只在启用联网刮削时发送片名、年份或作品 ID。"
                          FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                          TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="18" />
@@ -271,7 +271,7 @@
           </Border>
           <Border Style="{StaticResource PanelCard}">
             <StackPanel>
-              <TextBlock Text="每日推荐" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="每日推荐" Style="{StaticResource SectionTitle}" />
               <TextBlock Text="打开应用时取 TMDB 和豆瓣的热门。媒体源里有的点开直接进详情，没有的可以一键推到 MoviePilot 订阅。"
                          FontSize="12.5" Foreground="{DynamicResource FaintBrush}" TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="18" />
               <TextBlock Text="MoviePilot 地址" Style="{StaticResource FieldLabel}" />
@@ -284,8 +284,8 @@
                                   controls:InputHint.Text="MoviePilot 设置 → API 里的 Token" />
 
               <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-                <Button Content="测试连接" Style="{StaticResource GhostButton}"
-                        Padding="14,7" FontSize="12.5" Click="OnTestPilotClick" />
+                <Button Content="测试连接" Style="{StaticResource GhostButtonCompact}"
+                        Click="OnTestPilotClick" />
                 <TextBlock x:Name="PilotStatusText" Style="{StaticResource Caption}"
                            VerticalAlignment="Center" Margin="12,0,0,0"
                            TextWrapping="Wrap" MaxWidth="420" />
@@ -304,9 +304,9 @@
         <StackPanel x:Name="ListPanel" Visibility="Collapsed">
           <Border Style="{StaticResource PanelCard}">
             <StackPanel>
-              <TextBlock Text="媒体库" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="媒体库" Style="{StaticResource SectionTitle}" />
 
-              <Grid Margin="0,16,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -316,7 +316,7 @@
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="一次从服务器取多少条；滚动到底再取下一页"
                              FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
-                             Margin="0,4,0,0" />
+                             Margin="0,6,0,0" />
                 </StackPanel>
                 <ComboBox x:Name="PageSizeBox" Grid.Column="1" Width="104" Height="34"
                           Style="{StaticResource Select}" VerticalAlignment="Center"
@@ -328,7 +328,7 @@
                 </ComboBox>
               </Grid>
 
-              <Grid Margin="0,20,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -338,7 +338,7 @@
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="在卡片右上角标出 1080P / 4K"
                              FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
-                             Margin="0,4,0,0" />
+                             Margin="0,6,0,0" />
                 </StackPanel>
                 <ToggleButton x:Name="ResolutionSwitch" Grid.Column="1"
                               Style="{StaticResource Switch}" VerticalAlignment="Center"
@@ -352,9 +352,9 @@
         <StackPanel x:Name="PlayPanel" Visibility="Collapsed">
           <Border Style="{StaticResource PanelCard}">
             <StackPanel>
-              <TextBlock Text="播放器" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="播放器" Style="{StaticResource SectionTitle}" />
 
-              <Grid Margin="0,16,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -363,14 +363,14 @@
                   <TextBlock Text="从上次位置继续" FontSize="14"
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="播放时跳到上次停下的位置" FontSize="12.5"
-                             Foreground="{DynamicResource FaintBrush}" Margin="0,4,0,0" />
+                             Foreground="{DynamicResource FaintBrush}" Margin="0,6,0,0" />
                 </StackPanel>
                 <ToggleButton x:Name="ResumeSwitch" Grid.Column="1"
                               Style="{StaticResource Switch}" VerticalAlignment="Center"
                               Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
               </Grid>
 
-              <Grid Margin="0,20,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -379,14 +379,14 @@
                   <TextBlock Text="媒体库随机播放" FontSize="14"
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="开了首页库封面右下角出随机播放按钮，点一下从库里随机挑一条直接起播" FontSize="12.5"
-                             Foreground="{DynamicResource FaintBrush}" Margin="0,4,0,0" />
+                             Foreground="{DynamicResource FaintBrush}" Margin="0,6,0,0" />
                 </StackPanel>
                 <ToggleButton x:Name="ShuffleSwitch" Grid.Column="1"
                               Style="{StaticResource Switch}" VerticalAlignment="Center"
                               Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
               </Grid>
 
-              <Grid Margin="0,20,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -396,14 +396,14 @@
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="本集快播完时提前取好下一集的地址并预热连接，连播衔接更快"
                              FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
-                             Margin="0,4,0,0" TextWrapping="Wrap" />
+                             Margin="0,6,0,0" TextWrapping="Wrap" />
                 </StackPanel>
                 <ToggleButton x:Name="PrefetchSwitch" Grid.Column="1"
                               Style="{StaticResource Switch}" VerticalAlignment="Center"
                               Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
               </Grid>
 
-              <Grid Margin="0,20,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -413,7 +413,7 @@
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="mpv 最多预读多少；默认 512 MB，原盘可以调到 2 GB / 4 GB"
                              FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
-                             Margin="0,4,0,0" />
+                             Margin="0,6,0,0" />
                 </StackPanel>
                 <ComboBox x:Name="BufferSizeBox" Grid.Column="1" Width="112" Height="34"
                           Style="{StaticResource Select}" VerticalAlignment="Center"
@@ -426,7 +426,7 @@
                 </ComboBox>
               </Grid>
 
-              <Grid Margin="0,20,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -436,7 +436,7 @@
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="新打开的播放从这里开始；在播放窗口里调音量也会存回这里"
                              FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
-                             Margin="0,4,0,0" TextWrapping="Wrap" />
+                             Margin="0,6,0,0" TextWrapping="Wrap" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal"
                             VerticalAlignment="Center">
@@ -453,7 +453,7 @@
                 </StackPanel>
               </Grid>
 
-              <Grid Margin="0,20,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -463,7 +463,7 @@
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="HDR 片转 SDR 时的目标白点。默认自动（跟随系统）；觉得偏暗就选更小的值，SDR 内容不受影响。"
                              FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
-                             Margin="0,4,0,0" TextWrapping="Wrap" />
+                             Margin="0,6,0,0" TextWrapping="Wrap" />
                 </StackPanel>
                 <ComboBox x:Name="HdrPeakBox" Grid.Column="1" Width="156" Height="34"
                           Style="{StaticResource Select}" VerticalAlignment="Center"
@@ -479,7 +479,7 @@
                 </ComboBox>
               </Grid>
 
-              <Grid Margin="0,20,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -489,7 +489,7 @@
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="多显卡时指定用哪块显卡做硬解 / D3D11 渲染；默认自动。改完从下次起播生效。"
                              FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
-                             Margin="0,4,0,0" TextWrapping="Wrap" />
+                             Margin="0,6,0,0" TextWrapping="Wrap" />
                 </StackPanel>
                 <ComboBox x:Name="VideoAdapterBox" Grid.Column="1" Width="240" Height="34"
                           Style="{StaticResource Select}" VerticalAlignment="Center"
@@ -501,7 +501,7 @@
 
           <Border Style="{StaticResource PanelCard}">
             <StackPanel>
-              <TextBlock Text="进度回写" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="进度回写" Style="{StaticResource SectionTitle}" />
               <TextBlock Text="播放中每 10 秒把位置写回源，关闭播放器时再写一次。飞牛与 Emby 各自用自己的接口。"
                          FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                          TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="18" />
@@ -513,12 +513,12 @@
         <StackPanel x:Name="ExtrasPanel" Visibility="Collapsed">
           <Border Style="{StaticResource PanelCard}">
             <StackPanel>
-              <TextBlock Text="字幕样式" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="字幕样式" Style="{StaticResource SectionTitle}" />
               <TextBlock Text="预设只改描边 / 阴影；字体、字号、粗体和透明度会保留。位置 0 在最上、100 在底部（默认）。内嵌 ASS 默认尊重脚本样式，打开「覆盖 ASS 样式」后才套用下面设置。"
                          FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                          TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="18" />
 
-              <Grid Margin="0,18,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -568,7 +568,7 @@
                               Style="{StaticResource Switch}" Click="OnSubtitleSwitchChanged" />
               </Grid>
 
-              <Grid Margin="0,18,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -613,15 +613,15 @@
                            FontSize="12.5" TextAlignment="Right" VerticalAlignment="Center"
                            Foreground="{DynamicResource FaintBrush}" />
               </Grid>
-              <Slider x:Name="SubtitlePositionSettingSlider" Margin="0,2,0,16"
+              <Slider x:Name="SubtitlePositionSettingSlider" Margin="0,2,0,0"
                       Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
                       TickFrequency="1" IsSnapToTickEnabled="True"
                       IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
                       ValueChanged="OnSubtitleStyleSettingChanged" />
 
-              <Border Height="1" Background="#1FFFFFFF" Margin="0,0,0,14" />
+              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,8,0,8" />
 
-              <TextBlock Text="描边" FontSize="13" FontWeight="SemiBold"
+              <TextBlock Text="描边" FontSize="{StaticResource TokenTypeCaption}" FontWeight="SemiBold"
                          Foreground="{DynamicResource TextBrush}" Margin="0,0,0,10" />
 
               <Grid>
@@ -641,7 +641,7 @@
                       IsMoveToPointEnabled="True" Style="{StaticResource AccentSlider}"
                       ValueChanged="OnSubtitleStyleSettingChanged" />
 
-              <Grid Margin="0,0,0,14">
+              <Grid>
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -652,9 +652,9 @@
                             Orientation="Horizontal" VerticalAlignment="Center" />
               </Grid>
 
-              <Border Height="1" Background="#1FFFFFFF" Margin="0,0,0,14" />
+              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,8,0,8" />
 
-              <TextBlock Text="阴影" FontSize="13" FontWeight="SemiBold"
+              <TextBlock Text="阴影" FontSize="{StaticResource TokenTypeCaption}" FontWeight="SemiBold"
                          Foreground="{DynamicResource TextBrush}" Margin="0,0,0,10" />
 
               <Grid>
@@ -702,7 +702,7 @@
                             Orientation="Horizontal" VerticalAlignment="Center" />
               </Grid>
 
-              <Grid Margin="0,0,0,6">
+              <Grid>
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -719,9 +719,9 @@
                               VerticalAlignment="Center" />
               </Grid>
 
-              <Border Height="1" Background="#1FFFFFFF" Margin="0,14,0,14" />
+              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,8,0,8" />
 
-              <TextBlock Text="辅字幕" FontSize="13" FontWeight="SemiBold"
+              <TextBlock Text="辅字幕" FontSize="{StaticResource TokenTypeCaption}" FontWeight="SemiBold"
                          Foreground="{DynamicResource TextBrush}" Margin="0,0,0,10" />
 
               <Grid>
@@ -759,19 +759,18 @@
                       ValueChanged="OnSubtitleStyleSettingChanged" />
 
               <Button Content="恢复默认" Click="OnResetSubtitleStyleSettingClick"
-                      HorizontalAlignment="Right" Style="{StaticResource GhostButton}"
-                      Padding="14,7" FontSize="12.5" />
+                      HorizontalAlignment="Right" Style="{StaticResource GhostButtonCompact}" />
             </StackPanel>
           </Border>
 
           <Border Style="{StaticResource PanelCard}">
             <StackPanel>
-              <TextBlock Text="弹幕（弹弹play）" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="弹幕（弹弹play）" Style="{StaticResource SectionTitle}" />
               <TextBlock Text="凭据已经内置；播放页打开弹幕后按「剧名 + 集号」自动匹配。显示设置播放中即时生效，三端默认值一致。"
                          FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                          TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="18" />
 
-              <Grid Margin="0,18,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -781,23 +780,23 @@
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="总开关；关闭后播放器不显示弹幕按钮，也不会加载弹幕"
                              FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
-                             Margin="0,4,0,0" TextWrapping="Wrap" />
+                             Margin="0,6,0,0" TextWrapping="Wrap" />
                 </StackPanel>
                 <ToggleButton x:Name="DanmakuSwitch" Grid.Column="1"
                               Style="{StaticResource Switch}" VerticalAlignment="Center"
                               Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
               </Grid>
 
-              <StackPanel x:Name="DanmakuSteppersPanel" Margin="0,12,0,0" />
+              <StackPanel x:Name="DanmakuSteppersPanel" Margin="0,14,0,0" />
 
-              <Grid Margin="0,10,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="字体" FontSize="14" VerticalAlignment="Center"
                            Foreground="{DynamicResource TextBrush}" />
-                <ComboBox x:Name="DanmakuFontBox" Grid.Column="1" Width="140" Height="32"
+                <ComboBox x:Name="DanmakuFontBox" Grid.Column="1" Width="140" Height="34"
                           Style="{StaticResource Select}"
                           SelectionChanged="OnDanmakuFontChanged">
                   <ComboBoxItem Content="系统默认" Tag="system" />
@@ -805,30 +804,30 @@
                 </ComboBox>
               </Grid>
 
-              <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+              <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
                 <TextBlock Text="类型" FontSize="14" VerticalAlignment="Center"
                            Foreground="{DynamicResource TextBrush}" Margin="0,0,14,0" />
                 <CheckBox x:Name="DanmakuShowFloatingSwitch" Content="浮动"
-                          Foreground="{DynamicResource TextBrush}" FontSize="13"
+                          Foreground="{DynamicResource TextBrush}" FontSize="{StaticResource TokenTypeCaption}"
                           VerticalAlignment="Center" Click="OnDanmakuTypeChanged" />
                 <CheckBox x:Name="DanmakuShowTopSwitch" Content="顶部"
-                          Foreground="{DynamicResource TextBrush}" FontSize="13"
+                          Foreground="{DynamicResource TextBrush}" FontSize="{StaticResource TokenTypeCaption}"
                           Margin="14,0,0,0" VerticalAlignment="Center"
                           Click="OnDanmakuTypeChanged" />
                 <CheckBox x:Name="DanmakuShowBottomSwitch" Content="底部"
-                          Foreground="{DynamicResource TextBrush}" FontSize="13"
+                          Foreground="{DynamicResource TextBrush}" FontSize="{StaticResource TokenTypeCaption}"
                           Margin="14,0,0,0" VerticalAlignment="Center"
                           Click="OnDanmakuTypeChanged" />
               </StackPanel>
 
-              <Grid Margin="0,12,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="简繁转换" FontSize="14" VerticalAlignment="Center"
                            Foreground="{DynamicResource TextBrush}" />
-                <ComboBox x:Name="DanmakuConvertBox" Grid.Column="1" Width="140" Height="32"
+                <ComboBox x:Name="DanmakuConvertBox" Grid.Column="1" Width="140" Height="34"
                           Style="{StaticResource Select}"
                           SelectionChanged="OnDanmakuConvertChanged">
                   <ComboBoxItem Content="不转换" Tag="none" />
@@ -837,7 +836,7 @@
                 </ComboBox>
               </Grid>
 
-              <Grid Margin="0,10,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -847,7 +846,7 @@
                 <ToggleButton x:Name="DanmakuMatchYearSwitch" Grid.Column="1"
                               Style="{StaticResource Switch}" Click="OnDanmakuSwitchChanged" />
               </Grid>
-              <Grid Margin="0,10,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -857,7 +856,7 @@
                 <ToggleButton x:Name="DanmakuSkipShortSwitch" Grid.Column="1"
                               Style="{StaticResource Switch}" Click="OnDanmakuSwitchChanged" />
               </Grid>
-              <Grid Margin="0,10,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -867,7 +866,7 @@
                 <ToggleButton x:Name="DanmakuFixedScrollSwitch" Grid.Column="1"
                               Style="{StaticResource Switch}" Click="OnDanmakuSwitchChanged" />
               </Grid>
-              <Grid Margin="0,10,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -878,7 +877,7 @@
                               Style="{StaticResource Switch}" Click="OnDanmakuSwitchChanged" />
               </Grid>
 
-              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,14,0,12" />
+              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,8,0,8" />
 
               <Grid>
                 <Grid.ColumnDefinitions>
@@ -888,38 +887,37 @@
                 <TextBlock Text="搜索记录" FontSize="14"
                            Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
                 <Button x:Name="DanmakuHistoryClearButton" Grid.Column="1" Content="清除"
-                        Click="OnDanmakuHistoryClearClick" Style="{StaticResource GhostButton}"
-                        Padding="10,5" FontSize="12" />
+                        Click="OnDanmakuHistoryClearClick" Style="{StaticResource GhostButtonCompact}" />
               </Grid>
               <StackPanel x:Name="DanmakuHistoryPanel" Margin="0,6,0,0" />
 
-              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,12,0,12" />
+              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,8,0,8" />
 
               <TextBlock Text="自定义弹幕 API" FontSize="14"
                          Foreground="{DynamicResource TextBrush}" />
               <TextBlock Text="填弹弹play 兼容地址；内置源始终保留。检测只发一个无凭据请求，6 秒超时。"
                          FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
-                         TextWrapping="Wrap" Margin="0,4,0,0" LineHeight="18" />
+                         TextWrapping="Wrap" Margin="0,6,0,0" LineHeight="18" />
               <StackPanel x:Name="DanmakuSourcesPanel" Margin="0,6,0,0" />
-              <Grid Margin="0,8,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="130" />
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBox x:Name="DanmakuSourceNameBox" Style="{StaticResource Input}"
-                         FontSize="12" controls:InputHint.Text="名称" ToolTip="名称" />
+                         controls:InputHint.Text="名称" ToolTip="名称" />
                 <TextBox x:Name="DanmakuSourceUrlBox" Grid.Column="1"
-                         Style="{StaticResource Input}" FontSize="12" Margin="6,0,0,0"
+                         Style="{StaticResource Input}" Margin="6,0,0,0"
                          controls:InputHint.Text="https://…" ToolTip="https://…" />
                 <Button Grid.Column="2" Content="添加" Click="OnDanmakuSourceAddClick"
-                        Style="{StaticResource GhostButton}" Padding="10,5" FontSize="12"
+                        Style="{StaticResource GhostButtonCompact}"
                         Margin="6,0,0,0" />
               </Grid>
-              <TextBlock x:Name="DanmakuSourceError" FontSize="12"
+              <TextBlock x:Name="DanmakuSourceError" FontSize="{StaticResource TokenTypeCaption}"
                          Foreground="{DynamicResource FaintBrush}" TextWrapping="Wrap" />
 
-              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,12,0,12" />
+              <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,8,0,8" />
 
               <Grid>
                 <Grid.ColumnDefinitions>
@@ -929,18 +927,18 @@
                 <TextBlock Text="关键词屏蔽" FontSize="14"
                            Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                  <TextBox x:Name="DanmakuKeywordBox" Width="150" Height="30"
-                           Style="{StaticResource Input}" FontSize="12"
+                  <TextBox x:Name="DanmakuKeywordBox" Width="150" Height="34"
+                           Style="{StaticResource Input}"
                            controls:InputHint.Text="要屏蔽的词" />
                   <Button Content="添加" Click="OnDanmakuKeywordAddClick" Margin="6,0,0,0"
-                          Style="{StaticResource GhostButton}" Padding="10,5" FontSize="12" />
+                          Style="{StaticResource GhostButtonCompact}" />
                 </StackPanel>
               </Grid>
               <WrapPanel x:Name="DanmakuKeywordPanel" Margin="0,6,0,0" />
 
               <Button Content="恢复默认" Click="OnDanmakuResetClick"
-                      HorizontalAlignment="Right" Style="{StaticResource GhostButton}"
-                      Padding="14,7" FontSize="12.5" Margin="0,14,0,0" />
+                      HorizontalAlignment="Right" Style="{StaticResource GhostButtonCompact}"
+                      Margin="0,14,0,0" />
 
               <TextBlock x:Name="DanmakuHint" FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                          Margin="0,10,0,0" TextWrapping="Wrap" />
@@ -949,7 +947,7 @@
 
           <Border Style="{StaticResource PanelCard}">
             <StackPanel>
-              <TextBlock Text="在线字幕（OpenSubtitles）" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="在线字幕（OpenSubtitles）" Style="{StaticResource SectionTitle}" />
               <TextBlock Text="注册 OpenSubtitles 后就能拿到 API Key；用户名 / 密码可以不填，填了下载更稳。"
                          FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                          TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="18" />
@@ -993,17 +991,17 @@
         <StackPanel x:Name="TraktPanel" Visibility="Collapsed">
           <Border Style="{StaticResource PanelCard}">
             <StackPanel>
-              <TextBlock Text="Trakt（观看记录）" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="Trakt（观看记录）" Style="{StaticResource SectionTitle}" />
               <TextBlock Text="连接自己的 Trakt 账号：播放时自动上报进度，详情页可以评分、加入收藏 / 待看。数据只写到你的 Trakt 里，不经过我们的服务器。"
                          FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                          TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="18" />
 
               <!-- 没有内置凭据的构建：让用户填自己的 Trakt 应用 -->
-              <StackPanel x:Name="TraktCredentialPanel" Visibility="Collapsed" Margin="0,16,0,0">
+              <StackPanel x:Name="TraktCredentialPanel" Visibility="Collapsed" Margin="0,14,0,0">
                 <TextBlock Text="这个构建没有内置 Trakt 应用凭据。去 Trakt 网站建一个 API 应用（Redirect URI 填 urn:ietf:wg:oauth:2.0:oob），把 Client ID / Secret 填在这里。"
                            FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                            TextWrapping="Wrap" LineHeight="17" />
-                <Grid Margin="0,12,0,0">
+                <Grid Margin="0,14,0,0">
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="12" />
@@ -1024,7 +1022,7 @@
               </StackPanel>
 
               <!-- 账号状态 -->
-              <Grid Margin="0,18,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -1033,7 +1031,7 @@
                   <TextBlock x:Name="TraktStatusText" Text="未连接" FontSize="14"
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock x:Name="TraktStatusHint" FontSize="12.5"
-                             Foreground="{DynamicResource FaintBrush}" Margin="0,4,0,0"
+                             Foreground="{DynamicResource FaintBrush}" Margin="0,6,0,0"
                              TextWrapping="Wrap" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -1047,7 +1045,7 @@
 
               <!-- 设备码 -->
               <Border x:Name="TraktDevicePanel" Visibility="Collapsed" Margin="0,14,0,0"
-                      Background="{DynamicResource SurfaceBrush}" CornerRadius="10" Padding="16">
+                      Background="{DynamicResource SurfaceBrush}" CornerRadius="{StaticResource TokenRadiusControl}" Padding="16">
                 <StackPanel>
                   <TextBlock Text="在浏览器里打开 trakt.tv/activate，输入下面的码："
                              FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
@@ -1064,7 +1062,7 @@
                 </StackPanel>
               </Border>
 
-              <Grid Margin="0,18,0,0">
+              <Grid Margin="0,14,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
@@ -1074,7 +1072,7 @@
                              Foreground="{DynamicResource TextBrush}" />
                   <TextBlock Text="关掉只是不再自动上报；详情页的评分 / 收藏仍可用"
                              FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
-                             Margin="0,4,0,0" />
+                             Margin="0,6,0,0" />
                 </StackPanel>
                 <ToggleButton x:Name="TraktEnabledSwitch" Grid.Column="1"
                               Style="{StaticResource Switch}" VerticalAlignment="Center"
@@ -1091,7 +1089,7 @@
         <StackPanel x:Name="AboutPanel" Visibility="Collapsed">
           <Border Style="{StaticResource PanelCard}">
             <StackPanel>
-              <TextBlock Text="版本" Style="{StaticResource SectionTitle}" FontSize="16" />
+              <TextBlock Text="版本" Style="{StaticResource SectionTitle}" />
 
               <!-- 所有行共用一个 Grid：列宽只定义一次，值不会一行一个缩进 -->
               <Grid Margin="0,14,0,0">
@@ -1113,15 +1111,15 @@
                 <TextBlock x:Name="AppVersionText" Grid.Column="1" FontSize="13.5"
                            Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
 
-                <TextBlock Text="共享核心" Grid.Row="1" Margin="0,10,0,0" FontSize="13.5"
+                <TextBlock Text="共享核心" Grid.Row="1" Margin="0,14,0,0" FontSize="13.5"
                            Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
-                <TextBlock x:Name="CoreVersionText" Grid.Row="1" Grid.Column="1" Margin="0,10,0,0"
+                <TextBlock x:Name="CoreVersionText" Grid.Row="1" Grid.Column="1" Margin="0,14,0,0"
                            FontSize="13.5" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
 
                 <!-- 项目地址：地址完整显示，点开默认浏览器 -->
-                <TextBlock Text="项目" Grid.Row="2" Margin="0,10,0,0" FontSize="13.5"
+                <TextBlock Text="项目" Grid.Row="2" Margin="0,14,0,0" FontSize="13.5"
                            Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
-                <TextBlock x:Name="ProjectLink" Grid.Row="2" Grid.Column="1" Margin="0,10,0,0"
+                <TextBlock x:Name="ProjectLink" Grid.Row="2" Grid.Column="1" Margin="0,14,0,0"
                            Text="github.com/wurxxx/dvplayer" FontSize="13.5"
                            Foreground="{DynamicResource AccentInkBrush}"
                            TextDecorations="Underline" Cursor="Hand"
@@ -1129,9 +1127,9 @@
                            ToolTip="在浏览器中打开项目主页" VerticalAlignment="Center" />
 
                 <!-- GitHub 加速代理：更新包下载走它，留空直连 -->
-                <TextBlock Text="下载加速" Grid.Row="3" Margin="0,10,0,0" FontSize="13.5"
+                <TextBlock Text="下载加速" Grid.Row="3" Margin="0,14,0,0" FontSize="13.5"
                            Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Top" />
-                <StackPanel Grid.Row="3" Grid.Column="1" Margin="0,10,0,0">
+                <StackPanel Grid.Row="3" Grid.Column="1" Margin="0,14,0,0">
                   <TextBox x:Name="GithubProxyBox" Style="{StaticResource Input}"
                            controls:InputHint.Text="https://v4.gh-proxy.org/"
                            TextChanged="OnSettingTextChanged" />
@@ -1141,9 +1139,9 @@
                 </StackPanel>
 
                 <!-- 更新：问 GitHub 最新 Release，和当前版本比 -->
-                <TextBlock Text="更新" Grid.Row="4" Margin="0,10,0,0" FontSize="13.5"
+                <TextBlock Text="更新" Grid.Row="4" Margin="0,14,0,0" FontSize="13.5"
                            Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
-                <StackPanel Grid.Row="4" Grid.Column="1" Margin="0,10,0,0"
+                <StackPanel Grid.Row="4" Grid.Column="1" Margin="0,14,0,0"
                             VerticalAlignment="Center">
                   <TextBlock x:Name="UpdateStatusText"
                              Text="还没有检查过" FontSize="13.5" Foreground="{DynamicResource FaintBrush}"
@@ -1152,7 +1150,7 @@
                                Margin="0,6,0,0" Visibility="Collapsed" />
                 </StackPanel>
                 <Button x:Name="UpdateButton" Grid.Row="4" Grid.Column="2" Content="检查更新"
-                        Style="{StaticResource GhostButton}" Padding="12,5"
+                        Style="{StaticResource GhostButtonCompact}"
                         Margin="12,10,0,0" VerticalAlignment="Center"
                         Click="OnCheckUpdateClick" />
               </Grid>

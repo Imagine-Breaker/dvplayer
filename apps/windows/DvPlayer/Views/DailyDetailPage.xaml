@@ -33,7 +33,7 @@
           </Grid.ColumnDefinitions>
 
           <!-- 豆瓣只给竖版海报：左边放一张清楚的，别让整页只有一块模糊的底 -->
-          <Border x:Name="PosterCard" Width="178" Height="267" CornerRadius="10"
+          <Border x:Name="PosterCard" Width="178" Height="267" CornerRadius="{StaticResource TokenRadiusPoster}"
                   Margin="0,0,26,0" VerticalAlignment="Bottom" Visibility="Collapsed"
                   Background="{DynamicResource SurfaceBrush}" ClipToBounds="True">
             <Border.Effect>
@@ -43,7 +43,7 @@
 
           <StackPanel Grid.Column="1" MaxWidth="860" HorizontalAlignment="Left">
             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-              <Border Background="{DynamicResource AccentBrush}" CornerRadius="5" Padding="7,2"
+              <Border Background="{DynamicResource AccentBrush}" CornerRadius="{StaticResource TokenRadiusBadge}" Padding="7,2"
                       VerticalAlignment="Center">
                 <TextBlock x:Name="SourceText" Text="豆瓣" FontSize="11.5" FontWeight="SemiBold"
                            Foreground="{DynamicResource OnAccentBrush}" />

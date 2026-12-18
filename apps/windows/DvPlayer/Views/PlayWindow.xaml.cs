@@ -430,7 +430,7 @@ public partial class PlayWindow : Window
     private DragKind _drag = DragKind.None;
     private Point _dragOrigin;
     private Rect _dragBounds;
-    private const double TopBarHeight = 32;
+    private const double TopBarHeight = 48;
 
     private enum DragKind
     {
@@ -3938,7 +3938,7 @@ public partial class PlayWindow : Window
             ChipsRow.Children.Add(new Border
             {
                 Background = new SolidColorBrush(Color.FromArgb(0x66, 0, 0, 0)),
-                CornerRadius = new CornerRadius(4),
+                CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(7, 2, 7, 3),
                 Margin = new Thickness(0, 0, 7, 0),
                 Child = new TextBlock
@@ -6662,7 +6662,7 @@ public partial class PlayWindow : Window
         row.Children.Add(new TextBlock
         {
             Text = title,
-            FontSize = 13,
+            FontSize = (double)FindResource("TokenTypeCaption"),
             Foreground = (Brush)FindResource("TextBrush"),
             VerticalAlignment = VerticalAlignment.Center,
         });
@@ -6673,7 +6673,7 @@ public partial class PlayWindow : Window
             Content = "−",
             Style = (Style)FindResource("GhostButton"),
             Padding = new Thickness(6, 1, 6, 1),
-            FontSize = 13,
+            FontSize = (double)FindResource("TokenTypeCaption"),
             MinWidth = 26,
             VerticalAlignment = VerticalAlignment.Center,
             IsEnabled = current > min,
@@ -6698,7 +6698,7 @@ public partial class PlayWindow : Window
             Content = "+",
             Style = (Style)FindResource("GhostButton"),
             Padding = new Thickness(6, 1, 6, 1),
-            FontSize = 13,
+            FontSize = (double)FindResource("TokenTypeCaption"),
             MinWidth = 26,
             VerticalAlignment = VerticalAlignment.Center,
             IsEnabled = current < max,

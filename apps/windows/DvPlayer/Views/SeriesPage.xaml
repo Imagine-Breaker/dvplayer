@@ -219,7 +219,7 @@
 
       <!-- 剧集区加载提示：放在选集标题的位置，加载完换成真正的选集区。
            以前只写页面最底部的 StatusText，首屏根本看不到。 -->
-      <TextBlock x:Name="LoadingText" Text="正在读取…" FontSize="15"
+      <TextBlock x:Name="LoadingText" Text="正在读取…" FontSize="{StaticResource TokenTypeCard}"
                  Foreground="{DynamicResource MutedBrush}" Margin="40,22,40,0" />
 
       <!-- 季选择 + 集：横向一行，鼠标移上去两侧出箭头 -->
@@ -267,7 +267,7 @@
               <DataTemplate>
                 <!-- 换行后行与行之间要留出间距，否则两排段按钮会贴在一起 -->
                 <Border Tag="{Binding}" MouseLeftButtonUp="OnRangeClick" Cursor="Hand"
-                        CornerRadius="7" Padding="11,5" Margin="0,0,8,8">
+                        CornerRadius="{StaticResource TokenRadiusControl}" Padding="11,5" Margin="0,0,8,8">
                   <Border.Style>
                     <Style TargetType="Border">
                       <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
@@ -300,7 +300,7 @@
                               Tag="{Binding Id}"
                               MouseLeftButtonDown="OnEpisodeDown"
                               MouseLeftButtonUp="OnEpisodeClick">
-                    <Border x:Name="Thumb" Height="166" CornerRadius="10"
+                    <Border x:Name="Thumb" Height="166" CornerRadius="{StaticResource TokenRadiusPoster}"
                             BorderThickness="2" BorderBrush="Transparent"
                             Background="{Binding Background}" SnapsToDevicePixels="True">
                       <Grid ClipToBounds="True">
@@ -400,7 +400,7 @@
               </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                  <Border Width="250" Margin="0,0,14,4" Padding="16,13" CornerRadius="10"
+                  <Border Width="250" Margin="0,0,14,4" Padding="16,13" CornerRadius="{StaticResource TokenRadiusPoster}"
                           Cursor="Hand" Background="{DynamicResource SurfaceTranslucentBrush}"
                           BorderBrush="{Binding BorderBrush}" BorderThickness="{Binding BorderThickness}"
                           ToolTip="{Binding ToolTip}"
@@ -410,7 +410,7 @@
                         <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextBrush}"
                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                        <Border Background="{Binding BadgeBackground}" CornerRadius="4"
+                        <Border Background="{Binding BadgeBackground}" CornerRadius="{StaticResource TokenRadiusBadge}"
                                 Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center"
                                 Visibility="{Binding BadgeVisibility}">
                           <TextBlock Text="{Binding Badge}" FontSize="11.5"
@@ -419,13 +419,13 @@
                       </StackPanel>
 
                       <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                        <Border Background="{DynamicResource SurfaceHoverBrush}" CornerRadius="5"
+                        <Border Background="{DynamicResource SurfaceHoverBrush}" CornerRadius="{StaticResource TokenRadiusBadge}"
                                 Padding="7,2" VerticalAlignment="Center"
                                 Visibility="{Binding ResolutionVisibility}">
                           <TextBlock Text="{Binding Resolution}" FontSize="11.5"
                                      Foreground="{DynamicResource MutedBrush}" />
                         </Border>
-                        <Border Background="{DynamicResource ChipBrush}" CornerRadius="5"
+                        <Border Background="{DynamicResource ChipBrush}" CornerRadius="{StaticResource TokenRadiusBadge}"
                                 Padding="7,2" Margin="6,0,0,0" VerticalAlignment="Center"
                                 Visibility="{Binding LabelVisibility}">
                           <TextBlock Text="{Binding Label}" FontSize="11.5"
@@ -474,7 +474,7 @@
                 <DataTemplate>
                   <StackPanel Width="96" Margin="0,0,16,4" Cursor="Hand"
                               Tag="{Binding PersonId}" MouseLeftButtonUp="OnCastClick">
-                    <Border Height="118" CornerRadius="10" Background="{Binding Background}"
+                    <Border Height="118" CornerRadius="{StaticResource TokenRadiusPoster}" Background="{Binding Background}"
                             SnapsToDevicePixels="True">
                       <Grid ClipToBounds="True">
                         <TextBlock Text="{Binding Initial}" FontSize="30" FontWeight="SemiBold"
@@ -519,8 +519,8 @@
       <StackPanel x:Name="LinksSection" Margin="40,32,40,0" Visibility="Collapsed">
         <TextBlock Text="链接" Style="{StaticResource SectionTitle}" />
         <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-          <Border x:Name="DoubanButton" CornerRadius="18" Padding="15,8" Cursor="Hand"
-                  Background="{DynamicResource SurfaceBrush}"
+          <Border x:Name="DoubanButton" CornerRadius="{StaticResource TokenRadiusControl}" Padding="15,8" Cursor="Hand"
+                  Background="{DynamicResource InfoCardBrush}"
                   MouseLeftButtonUp="OnDoubanClick">
             <StackPanel Orientation="Horizontal">
               <TextBlock Text="&#xE71B;" FontFamily="{StaticResource IconFont}" FontSize="14"
@@ -530,9 +530,9 @@
             </StackPanel>
           </Border>
           <!-- 服务器刮削时记下了 id 才显示（Emby / Jellyfin）；飞牛这类没有就不摆。 -->
-          <Border x:Name="TmdbButton" CornerRadius="18" Padding="15,8" Cursor="Hand"
+          <Border x:Name="TmdbButton" CornerRadius="{StaticResource TokenRadiusControl}" Padding="15,8" Cursor="Hand"
                   Margin="8,0,0,0" Visibility="Collapsed"
-                  Background="{DynamicResource SurfaceBrush}"
+                  Background="{DynamicResource InfoCardBrush}"
                   MouseLeftButtonUp="OnTmdbClick">
             <StackPanel Orientation="Horizontal">
               <TextBlock Text="&#xE71B;" FontFamily="{StaticResource IconFont}" FontSize="14"
@@ -541,9 +541,9 @@
                          Margin="8,0,0,0" VerticalAlignment="Center" />
             </StackPanel>
           </Border>
-          <Border x:Name="ImdbButton" CornerRadius="18" Padding="15,8" Cursor="Hand"
+          <Border x:Name="ImdbButton" CornerRadius="{StaticResource TokenRadiusControl}" Padding="15,8" Cursor="Hand"
                   Margin="8,0,0,0" Visibility="Collapsed"
-                  Background="{DynamicResource SurfaceBrush}"
+                  Background="{DynamicResource InfoCardBrush}"
                   MouseLeftButtonUp="OnImdbClick">
             <StackPanel Orientation="Horizontal">
               <TextBlock Text="&#xE71B;" FontFamily="{StaticResource IconFont}" FontSize="14"

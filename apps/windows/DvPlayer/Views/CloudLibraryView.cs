@@ -544,7 +544,7 @@ internal sealed class CloudLibraryView : DockPanel
         _header.Children.Add(topRow);
 
         // ── 第二行：来源目录入口 + 扫描状态 ────────────────────────────
-        _rootsBox = new Border { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(12, 8, 12, 8), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Child = _rootsPanel };
+        _rootsBox = new Border { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(12, 8, 12, 8), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9), Child = _rootsPanel };
         _rootsBox.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
         _rootsBox.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
         var metaRow = new Grid { Margin = new Thickness(0, 10, 0, 0) };
@@ -575,7 +575,7 @@ internal sealed class CloudLibraryView : DockPanel
         statusRow.Children.Add(_scanStatus);
         _cancel = ActionButton("停止", async () => { await Call(new { op = "cancel", id = _id }); await Update(false); });
         _cancel.Padding = new Thickness(9, 4, 9, 4);
-        _cancel.FontSize = 12;
+        _cancel.FontSize = 12.5;
         _cancel.Margin = new Thickness(8, 0, 0, 0);
         _cancel.SetResourceReference(Control.ForegroundProperty, "DangerBrush");
         _cancel.ToolTip = "停止扫描或刮削";
@@ -599,7 +599,7 @@ internal sealed class CloudLibraryView : DockPanel
         foreach (var (key, label) in new[] { ("all", "全部"), ("unmatched", "待匹配"), ("failed", "失败"), ("noPoster", "缺海报") })
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal };
-            row.Children.Add(new TextBlock { Text = label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
             var count = new TextBlock { Text = "", FontSize = 11.5, Opacity = .7, Margin = new Thickness(6, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             row.Children.Add(count);
             var tab = new RadioButton
@@ -1090,14 +1090,14 @@ internal sealed class CloudLibraryView : DockPanel
             var cardWidth = _series == null ? CardWidth : EpisodeCardWidth;
             var coverHeight = _series == null ? PosterHeight : EpisodeHeight;
             var card = new StackPanel { Width = cardWidth, Margin = new Thickness(0, 0, 18, 24) };
-            var cover = new Border { Width = cardWidth, Height = coverHeight, CornerRadius = new CornerRadius(8), Child = Placeholder("movie", null, false, 36, dim: true) };
+            var cover = new Border { Width = cardWidth, Height = coverHeight, CornerRadius = new CornerRadius(12), Child = Placeholder("movie", null, false, 36, dim: true) };
             cover.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
-            ClipRounded(cover, 8);
+            ClipRounded(cover, 12);
             card.Children.Add(cover);
             var line1 = new Border { Width = 112, Height = 12, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
             line1.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
             card.Children.Add(line1);
-            var line2 = new Border { Width = 64, Height = 10, CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+            var line2 = new Border { Width = 64, Height = 10, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
             line2.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
             card.Children.Add(line2);
             _posters.Children.Add(card);
@@ -1220,9 +1220,9 @@ internal sealed class CloudLibraryView : DockPanel
         // 封面：固定 2:3 尺寸，占位/加载/失败状态不会让网格跳动。
         var cardWidth = _series == null ? CardWidth : EpisodeCardWidth;
         var coverHeight = _series == null ? PosterHeight : EpisodeHeight;
-        var cover = new Border { Width = cardWidth, Height = coverHeight, CornerRadius = new CornerRadius(8) };
+        var cover = new Border { Width = cardWidth, Height = coverHeight, CornerRadius = new CornerRadius(12) };
         cover.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
-        ClipRounded(cover, 8);
+        ClipRounded(cover, 12);
         var coverGrid = new Grid();
         cover.Child = coverGrid;
         if (hasPoster)
