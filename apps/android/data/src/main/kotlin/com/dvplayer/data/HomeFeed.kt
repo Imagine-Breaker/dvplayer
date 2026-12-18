@@ -219,7 +219,11 @@ class HomeFeed(
         }
         if (generation != heroGeneration) return
         // 和手机一样：候选打散，不再固定拿每个库「最新入库」的前几条。
+        // 目录类条目不进轮播：飞牛的 Directory 是未刮削目录，有竖版海报但
+        // 没有横版图 / 简介，混进 hero 就是一张只有海报、meta 全空的卡；
+        // 桌面 hero 同样排除 isFolder（LibrariesPage.buildHeroPool 口径）。
         val pool = pages.values.flatten()
+            .filter { !it.kind.equals("folder", ignoreCase = true) }
             .filter { !it.backdropPath.isNullOrBlank() || !it.posterPath.isNullOrBlank() }
             .distinctBy { it.id }
             .shuffled()

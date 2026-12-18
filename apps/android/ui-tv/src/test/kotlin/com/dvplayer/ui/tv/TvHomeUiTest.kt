@@ -147,6 +147,39 @@ class TvHomeUiTest : TvScreenTestBase() {
     }
 
     @Test
+    fun `folder kind items stay out of the hero carousel`() {
+        // 飞牛的 Directory 是未刮削目录：有竖版海报、没有横版图 / 简介。
+        // 桌面 hero 排除 isFolder（LibrariesPage.buildHeroPool），TV 同口径——
+        // 候选池只留内容条目；「最近添加」行不动（桌面 / 手机的库行同样
+        // 不过滤目录，三端一致）。
+        val repo = FakeDvRepo(context).apply {
+            seedSource("s1", "源一")
+            markConnected("s1")
+            libraryResult = listOf(library())
+            itemsResult = Page(
+                items = listOf(
+                    mediaItem("s1:m1", "电影一部"),
+                    MediaItem(
+                        id = "s1:f1",
+                        title = "未刮削目录",
+                        kind = "folder",
+                        sourceId = "s1",
+                        posterPath = "/p/f1.jpg",
+                    ),
+                ),
+            )
+            // detail 不设：hero 补全管线按失败跳过，只断基础卡。
+        }
+        val feed = HomeFeed(repo)
+        runBlocking { feed.load() }
+        // hero 只有一张基础卡，目录条目不在其中。
+        assertEquals(listOf("s1:m1"), feed.heroes.map { it.itemId })
+        // 行口径不变：目录条目照常进「最近添加」。
+        val recent = feed.rows.first { it.key == "recent" }.cards.map { it.itemId }
+        assertEquals(listOf("s1:m1", "s1:f1"), recent)
+    }
+
+    @Test
     fun `resume records fall back into the hero carousel`() {
         val repo = FakeDvRepo(context).apply {
             seedSource("s1", "源一")
