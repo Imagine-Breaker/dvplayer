@@ -5,15 +5,15 @@ name: macOS
 run-name: macOS ${{ inputs.arch || 'both' }}${{ inputs.release_tag != '' && format(' release:{0}', inputs.release_tag) || '' }}
 
 # 在 GitHub 托管的 macOS runner 上编 dmg + zip，两种架构各一个 job：
-#   arm64（Apple Silicon）—— macos-15
+#   arm64（Apple Silicon）—— macos-26
 #   x86_64（Intel）      —— macos-15-intel
 #
-# 两种架构都固定跑 macOS 15（Sequoia）：
 #   - 依赖栈全部在 prefix/ 里从源码编（见 scripts/build-deps-macos.sh），
 #     版本和 MACOSX_DEPLOYMENT_TARGET 都钉死，打包不再碰 Homebrew；
-#   - 以前 arm64 跑 macos-26 是为了池子容量，但 macos-26 上的 Homebrew
-#     bottle 是 Tahoe 的（minos 26.0），会把「最低 macOS 26」偷偷带进包。
-#     现在依赖自己编，runner 统一回 macOS 15，两种架构的产物才一致。
+#   - arm64 原也跑 macos-15，但该池长期无容量、排满 15 分钟即取消
+#     （v0.1.17 起），改跑 macos-26；早先对 macos-26 的顾虑（Homebrew
+#     bottle 是 Tahoe 的、会把 minos 26 带进包）在依赖自编后不再成立；
+#   - x86_64 保持 macOS 15（Sequoia）。
 #
 # 为什么 arm64 要放 CI：开发机是 Intel，交叉编译能出 arm64 产物但**无法运行
 # 验证**。arm64 runner 是原生 Apple Silicon，能编也能跑冒烟测试。
@@ -88,9 +88,11 @@ jobs:
           WANT='${{ inputs.arch }}'
           [[ -z "$WANT" ]] && WANT=both
 
-          # 两种架构都固定 macOS 15：依赖在 prefix 里从源码编，不依赖
-          # runner 的 Homebrew；arm64 池子排不到时再临时改这一行。
-          ARM='{"arch":"arm64","runner":"macos-15"}'
+          # x86_64 固定 macOS 15；arm64 用 macos-26——macos-15 的
+          # arm64 池长期无容量，排满 15 分钟即取消（runner 为空，
+          # v0.1.17 起如此）。依赖在 prefix 里从源码编，不依赖
+          # runner 的 Homebrew，macos-26 环境不影响产物一致性。
+          ARM='{"arch":"arm64","runner":"macos-26"}'
           INTEL='{"arch":"x86_64","runner":"macos-15-intel"}'
 
           case "$WANT" in
