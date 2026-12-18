@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
@@ -49,6 +50,8 @@ object ApkUpdater {
     /**
      * 下载 APK。会阻塞网络，必须在工作线程（调用方用 `withContext(Dispatchers.IO)`）。
      *
+     * [proxy] 是「下载加速」代理前缀（空 = 直连）：GitHub 地址拼上代理前缀，
+     * 同桌面端安装包下载语义，见 [UpdateProxy]。
      * [onProgress] 大约每 512 KB 回调一次（已下载字节, 总字节；总字节未知时为 0）。
      * 文件大小和 Release 里记录的一致时直接复用旧文件。
      *
@@ -60,6 +63,7 @@ object ApkUpdater {
     suspend fun download(
         context: Context,
         release: UpdateChecker.Release,
+        proxy: String? = null,
         onProgress: (done: Long, total: Long) -> Unit = { _, _ -> },
     ): File {
         val target = apkFile(context, release)
@@ -69,7 +73,10 @@ object ApkUpdater {
         }
 
         val temp = File(target.parentFile, target.name + ".part")
-        val conn = (URL(release.apkUrl).openConnection() as HttpURLConnection).apply {
+        // 直连还是走代理，日志里一眼能看出来（同桌面端 [Update] 日志）。
+        val downloadUrl = UpdateProxy.apply(release.apkUrl, proxy)
+        Log.d("DvUpdate", "下载更新包：$downloadUrl")
+        val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 30_000
             requestMethod = "GET"

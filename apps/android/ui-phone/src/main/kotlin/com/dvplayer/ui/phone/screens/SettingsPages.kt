@@ -54,6 +54,7 @@ import com.dvplayer.data.DiscoverPrefs
 import com.dvplayer.data.DvRepository
 import com.dvplayer.data.PlaybackPrefs
 import com.dvplayer.data.UpdateChecker
+import com.dvplayer.data.UpdatePrefs
 import com.dvplayer.data.sourceSubtitle
 import com.dvplayer.design.DvAccent
 import com.dvplayer.design.DvAccentPreset
@@ -660,6 +661,8 @@ internal fun SettingsAboutPage(
     // 共享核心版本：jniLibs 里的 .so 旧没旧，
     // 这里一眼能看，不用解包 APK 才知道。
     val coreVersion = remember { DvCore.version }
+    // 「下载加速」代理：本页编辑即存，检查 / 下载时读现值。
+    val updatePrefs = remember { UpdatePrefs(context) }
 
     // 更新检查：进本子页面自动查一次（命中缓存就是瞬时的），点「检查更新」走 force。
     val scope = rememberCoroutineScope()
@@ -676,6 +679,7 @@ internal fun SettingsAboutPage(
                     currentVersion = version,
                     abis = Build.SUPPORTED_ABIS.toList(),
                     force = force,
+                    proxy = updatePrefs.githubProxy,
                 )
             }
             updateState = result.toUiState()
@@ -697,7 +701,7 @@ internal fun SettingsAboutPage(
             try {
                 val apk = withContext(Dispatchers.IO) {
                     ApkUpdater.prune(context, release)
-                    ApkUpdater.download(context, release) { done, total ->
+                    ApkUpdater.download(context, release, proxy = updatePrefs.githubProxy) { done, total ->
                         updateState = UpdateUiState.Downloading(release, done, total)
                     }
                 }
@@ -722,6 +726,8 @@ internal fun SettingsAboutPage(
                 SettingRow(DvGlyph.Star, "版本", version)
                 SettingDivider()
                 SettingRow(DvGlyph.Grid, "核心", coreVersion)
+                SettingDivider()
+                UpdateProxyRow(updatePrefs)
                 SettingDivider()
                 UpdateRow(updateState) {
                     when (val state = updateState) {
@@ -748,6 +754,32 @@ internal fun SettingsAboutPage(
                 }
             },
             onDownload = { downloadAndInstall(release) },
+        )
+    }
+}
+
+/**
+ * 「下载加速」行：代理前缀输入框 + 说明，措辞与桌面端设置页一致。
+ *
+ * 编辑即存（同桌面端，没有「保存」按钮）；留空 = 直连，缺省给
+ * [com.dvplayer.data.UpdateProxy.DEFAULT]。更新检查与 APK 下载都走这个前缀。
+ */
+@Composable
+private fun UpdateProxyRow(prefs: UpdatePrefs) {
+    val p = DvTheme.palette
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DvSpace.CardPad, vertical = DvSpace.CardPad),
+    ) {
+        SettingsField("下载加速", prefs.githubProxy) { value ->
+            prefs.saveGithubProxy(value)
+        }
+        Text(
+            "更新包下载走这个 GitHub 加速代理；留空则直连。",
+            style = DvType.Micro,
+            color = p.faint,
+            modifier = Modifier.padding(top = 6.dp),
         )
     }
 }

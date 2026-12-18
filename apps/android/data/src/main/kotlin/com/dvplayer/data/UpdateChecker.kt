@@ -1,5 +1,6 @@
 package com.dvplayer.data
 
+import android.util.Log
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -81,13 +82,15 @@ object UpdateChecker {
     private var cachedVersion = ""
     private var cachedAbis: List<String>? = null
     private var cachedTarget: Target? = null
+    private var cachedProxy = ""
     private var cachedResult: Result? = null
 
     /**
      * 检查更新。会阻塞网络，必须放在工作线程。
      *
      * [currentVersion] 是当前安装包的 `versionName`（`0.1.1`），
-     * [abis] 是设备的 `Build.SUPPORTED_ABIS`（首选架构在前）。
+     * [abis] 是设备的 `Build.SUPPORTED_ABIS`（首选架构在前），
+     * [proxy] 是「下载加速」代理前缀（空 = 直连，见 [UpdateProxy]）。
      */
     @Synchronized
     fun check(
@@ -95,21 +98,24 @@ object UpdateChecker {
         abis: List<String>,
         target: Target = Target.Phone,
         force: Boolean = false,
+        proxy: String? = null,
     ): Result {
         val current = normalize(currentVersion)
+        val proxyKey = UpdateProxy.normalized(proxy)
         val now = System.currentTimeMillis()
         val hit = cachedResult
         if (!force && hit != null &&
             cachedVersion == current &&
             cachedAbis == abis &&
             cachedTarget == target &&
+            cachedProxy == proxyKey &&
             now - cachedAt < CACHE_TTL_MS
         ) {
             return hit
         }
 
         val result = try {
-            fetch(current, abis, target)
+            fetch(current, abis, target, proxy)
         } catch (err: IOException) {
             Result.Failed("网络不可用：${err.message ?: "连接失败"}")
         } catch (err: Exception) {
@@ -122,13 +128,36 @@ object UpdateChecker {
             cachedVersion = current
             cachedAbis = abis
             cachedTarget = target
+            cachedProxy = proxyKey
             cachedResult = result
         }
         return result
     }
 
-    private fun fetch(currentVersion: String, abis: List<String>, target: Target): Result {
-        val conn = (URL(API).openConnection() as HttpURLConnection).apply {
+    /**
+     * 与桌面端同一套语义：先直连，失败（网络异常或 GitHub 返回非 200）
+     * 再走代理重试。国内网络下 api.github.com 经常先超时，代理是兜底路径。
+     */
+    private fun fetch(currentVersion: String, abis: List<String>, target: Target, proxy: String?): Result {
+        val proxied = UpdateProxy.apply(API, proxy)
+        val direct = try {
+            fetchOnce(API, currentVersion, abis, target)
+        } catch (err: IOException) {
+            // 直连网络异常：有可用的代理就交给代理，没有就照旧上抛报「网络不可用」。
+            if (proxied == API) throw err
+            return fetchOnce(proxied, currentVersion, abis, target)
+        }
+        if (direct is Result.Failed && proxied != API) {
+            // 直连返回非 200（限流等）：也让代理试一次，同桌面端。
+            return fetchOnce(proxied, currentVersion, abis, target)
+        }
+        return direct
+    }
+
+    private fun fetchOnce(url: String, currentVersion: String, abis: List<String>, target: Target): Result {
+        // 直连还是走代理，日志里一眼能看出来（同桌面端 [Update] 日志）。
+        Log.d("DvUpdate", "检查更新：$url")
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 20_000
             requestMethod = "GET"

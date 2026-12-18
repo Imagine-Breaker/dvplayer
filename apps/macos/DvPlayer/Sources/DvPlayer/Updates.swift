@@ -20,7 +20,7 @@ enum ProjectInfo {
 }
 
 /// GitHub 加速代理：拼在 GitHub 地址前面（如
-/// `https://v4.gh-proxy.org/https://github.com/...`）。空 = 直连。
+/// `https://gh-proxy.org/https://github.com/...`）。空 = 直连。
 enum UpdateProxy {
     static let defaultValue = AppSettings.defaultGithubProxy
 

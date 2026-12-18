@@ -119,9 +119,9 @@ public struct AppSettings: Codable, Sendable {
 
     /// GitHub 加速代理的默认前缀。属性初始值、解码回退、设置页占位都引用它，
     /// 别在几处各写一份地址，改默认值时漏一处。
-    public static let defaultGithubProxy = "https://v4.gh-proxy.org/"
+    public static let defaultGithubProxy = "https://gh-proxy.org/"
 
-    /// GitHub 加速代理前缀（如 `https://v4.gh-proxy.org/`）：更新包下载走它。
+    /// GitHub 加速代理前缀（如 `https://gh-proxy.org/`）：更新包下载走它。
     /// 空字符串 = 直连。缺省给默认代理，老配置也自动用上。
     public var githubProxy: String? = AppSettings.defaultGithubProxy
 
