@@ -23,6 +23,7 @@
 //! 播放走 `Static=true` 直连原文件，不转码——解码交给 mpv，服务端只当文件
 //! 服务器（和飞牛一致）。
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -52,6 +53,9 @@ const LIST_FIELDS: &str = "Overview,ProductionYear,RunTimeTicks,UserData,ImageTa
 BackdropImageTags,ParentId,SeriesId,SeriesName,IndexNumber,ParentIndexNumber,\
 ChildCount,RecursiveItemCount,CommunityRating,Status,PremiereDate,ProviderIds";
 
+/// 「不是季」条目 id 缓存的容量上限：只用于省掉重复探测，到上限整体清空。
+const NOT_A_SEASON_CACHE_MAX: usize = 256;
+
 /// 详情 / 播放要的字段：多出原名、轨道、文件路径。
 const DETAIL_FIELDS: &str = "Overview,ProductionYear,RunTimeTicks,UserData,ImageTags,\
 BackdropImageTags,ParentId,SeriesId,SeriesName,IndexNumber,ParentIndexNumber,\
@@ -79,6 +83,13 @@ pub struct JellyfinSource {
     /// 当前播放会话。Emby 的进度上报要 `MediaSourceId` + `PlaySessionId`，
     /// 每 10 秒一次不能都去查 PlaybackInfo，播放开始时记下来。
     play: Mutex<Option<PlaySession>>,
+    /// 季 id → 所属剧集 id。列剧集的子项时从季条目顺手填（零额外请求）；
+    /// 没命中时用轻量查询探测一次。`children` 靠它把「取季下的集」切到
+    /// 专用接口 `GET /Shows/{series}/Episodes?SeasonId=`。
+    season_series: Mutex<HashMap<String, String>>,
+    /// 已确认「不是季」的条目 id：不再探测。只是省请求的优化，
+    /// 到容量上限就整体清空重新积累。
+    not_a_season: Mutex<HashSet<String>>,
 }
 
 /// 一次播放会话：`Sessions/Playing` 系列接口的身份。
@@ -112,6 +123,8 @@ impl JellyfinSource {
             http: super::authenticated_http_client(&proxy),
             proxy,
             play: Mutex::new(None),
+            season_series: Mutex::new(HashMap::new()),
+            not_a_season: Mutex::new(HashSet::new()),
         }
     }
 
@@ -344,7 +357,175 @@ impl JellyfinSource {
         page_size: i32,
         query: &ListQuery,
     ) -> Result<Paged<MediaItem>> {
+        let parent_id = routing::base(parent_id);
+        // 「取季下的集」优先走专用接口 `GET /Shows/{series}/Episodes?SeasonId=`
+        // （一次返回整季；通用 `/Items?parentId=` 只能逐页翻）。老服务器没有
+        // 该端点或返回异常时回退通用路径；专用接口一次返回全量，所以只在
+        // 第一页尝试，后面的页仍走通用分页。
+        if page <= 1 {
+            if let Some(series_id) = self.season_series_id(parent_id) {
+                match self.shows_episodes(&series_id, parent_id, page, page_size) {
+                    Ok(paged) => return Ok(paged),
+                    Err(_) => {
+                        // 专用接口失败：丢掉映射，这一次和以后都走通用路径。
+                        // 瞬时故障下次列剧集子项时会重新填回缓存。
+                        self.season_series
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .remove(parent_id);
+                    }
+                }
+            }
+        }
         self.list(parent_id, page, page_size, query)
+    }
+
+    /// 季所属的剧集 id。先查缓存（列剧集的子项时已顺手填好，零额外请求）；
+    /// 没命中就探测一次父条目的类型与归属。确认不是季的 id 记下不再探测；
+    /// 探测失败（传输错误）不缓存。
+    fn season_series_id(&self, parent_id: &str) -> Option<String> {
+        {
+            let cache = self
+                .season_series
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(series_id) = cache.get(parent_id) {
+                return Some(series_id.clone());
+            }
+        }
+        if self.is_known_not_season(parent_id) {
+            return None;
+        }
+
+        let user = self.user_id().ok()?;
+        // 探测要比通用列表页轻：只问类型与两个 id。10.8 及更老的服务器
+        // 没有 12.x 的 `/Items/{id}`，用 Emby 时代那套（与 `item` 同口径）。
+        let item: ItemDto = if self.legacy {
+            match self.get(
+                &format!("/Users/{user}/Items/{parent_id}"),
+                &[("fields", "Type,SeriesId,ParentId".to_string())],
+            ) {
+                Ok(item) => item,
+                Err(err) => return self.on_probe_failure(parent_id, err),
+            }
+        } else {
+            match self.get(
+                &format!("/Items/{parent_id}"),
+                &[
+                    ("userId", user.to_string()),
+                    ("fields", "Type,SeriesId,ParentId".to_string()),
+                ],
+            ) {
+                Ok(item) => item,
+                Err(err) => return self.on_probe_failure(parent_id, err),
+            }
+        };
+        if item.item_type != "Season" {
+            self.mark_not_a_season(parent_id);
+            return None;
+        }
+        let series_id = item
+            .series_id
+            .or(item.parent_id)
+            .filter(|s| !s.is_empty())?;
+        self.season_series
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(parent_id.to_string(), series_id.clone());
+        Some(series_id)
+    }
+
+    /// 探测失败的处理：「不存在 / 无权限」是确定的，记下不再探测；
+    /// 传输错误可能是瞬时的，不缓存。
+    fn on_probe_failure(&self, parent_id: &str, err: MediaError) -> Option<String> {
+        if matches!(err, MediaError::Api { .. }) {
+            self.mark_not_a_season(parent_id);
+        }
+        None
+    }
+
+    /// 季集专用接口：`GET /Shows/{series_id}/Episodes?SeasonId={season_id}`，
+    /// 一次返回该季全部集（与 Emby 同族的 TvShowsService 端点）。
+    ///
+    /// `fields` 与通用列表路径对齐（LIST_FIELDS 含 UserData），并要图片。
+    /// 返回空列表或被截断（TotalRecordCount 大于实收条数）视为异常，
+    /// 由调用方回退通用路径。
+    fn shows_episodes(
+        &self,
+        series_id: &str,
+        season_id: &str,
+        page: i32,
+        page_size: i32,
+    ) -> Result<Paged<MediaItem>> {
+        let user = self.user_id()?;
+        let query = vec![
+            ("userId", user.to_string()),
+            ("seasonId", season_id.to_string()),
+            ("fields", LIST_FIELDS.to_string()),
+            ("enableUserData", "true".to_string()),
+            ("enableImages", "true".to_string()),
+            ("imageTypeLimit", "1".to_string()),
+            ("enableImageTypes", "Primary,Backdrop".to_string()),
+        ];
+        let dto: ItemQueryDto = self.get(&format!("/Shows/{series_id}/Episodes"), &query)?;
+
+        if dto.items.is_empty() {
+            return Err(MediaError::Other("季集专用接口没有返回集".into()));
+        }
+        if dto.total_record_count > dto.items.len() as i64 {
+            return Err(MediaError::Other("季集专用接口返回被截断".into()));
+        }
+
+        Ok(Paged {
+            total: if dto.total_record_count > 0 {
+                dto.total_record_count
+            } else {
+                dto.items.len() as i64
+            },
+            items: dto.items.iter().map(|d| self.map_item(d)).collect(),
+            page,
+            page_size,
+        })
+    }
+
+    /// 记下季条目 → 所属剧集 id（列表结果里顺手填，零额外请求）。
+    fn remember_seasons(&self, items: &[ItemDto]) {
+        let mut cache = self
+            .season_series
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for item in items {
+            if item.item_type != "Season" {
+                continue;
+            }
+            let Some(series_id) = item
+                .series_id
+                .as_deref()
+                .or(item.parent_id.as_deref())
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            cache.insert(item.id.clone(), series_id.to_string());
+        }
+    }
+
+    fn is_known_not_season(&self, id: &str) -> bool {
+        self.not_a_season
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(id)
+    }
+
+    fn mark_not_a_season(&self, id: &str) {
+        let mut set = self
+            .not_a_season
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if set.len() >= NOT_A_SEASON_CACHE_MAX {
+            set.clear();
+        }
+        set.insert(id.to_string());
     }
 
     /// 类型：`/Genres` 名字，库内 `parentId` 限定范围。
@@ -488,6 +669,9 @@ impl JellyfinSource {
         }
 
         let dto: ItemQueryDto = self.get("/Items", &query)?;
+
+        // 季 → 剧集的映射顺手记下来：下次取这一季的集直接走专用接口。
+        self.remember_seasons(&dto.items);
 
         Ok(Paged {
             total: dto.total_record_count,
@@ -2107,5 +2291,244 @@ mod tests {
         assert_eq!(camel.series, Some(3));
 
         assert!(parse_counts(r#"{"EpisodeCount": 9}"#, "Jellyfin").is_err());
+    }
+
+    // —— 季集专用接口 `GET /Shows/{series}/Episodes?SeasonId=` ——
+
+    /// 按脚本依次应答的迷你 HTTP 服务器（全部 GET，无需读请求体）。
+    fn mock_server(
+        responses: Vec<(&'static str, String)>,
+    ) -> (std::net::SocketAddr, std::sync::mpsc::Receiver<Vec<String>>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 1024];
+                loop {
+                    let read = stream.read(&mut buffer).unwrap();
+                    assert!(read > 0, "请求没读完连接就断了");
+                    request.extend_from_slice(&buffer[..read]);
+                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                requests.push(String::from_utf8_lossy(&request).into_owned());
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+                let _ = stream.flush();
+            }
+            let _ = tx.send(requests);
+        });
+        (address, rx)
+    }
+
+    fn wait_requests(rx: std::sync::mpsc::Receiver<Vec<String>>) -> Vec<String> {
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("mock 服务器在时限内没有跑完脚本")
+    }
+
+    /// 缓存里已有季 → 剧集映射时，children 直接走专用接口；参数是
+    /// Jellyfin 的 camelCase 口径，UserData 字段要在 fields 里。
+    #[test]
+    fn children_uses_the_dedicated_season_endpoint_when_the_cache_is_warm() {
+        let body = serde_json::json!({
+            "Items": [
+                {
+                    "Id": "ep-1",
+                    "Name": "第 1 集",
+                    "Type": "Episode",
+                    "SeriesId": "series-1",
+                    "ParentId": "season-1",
+                    "IndexNumber": 1,
+                    "ParentIndexNumber": 1,
+                    "RunTimeTicks": 27000000000i64,
+                    "UserData": { "Played": true, "PlaybackPositionTicks": 0 }
+                }
+            ],
+            "TotalRecordCount": 1
+        })
+        .to_string();
+        let (address, rx) = mock_server(vec![("200 OK", body)]);
+
+        let mut src = source();
+        src.base = format!("http://{address}");
+        src.user_id = Some("user-1".into());
+        src.token = Some("test-key".into());
+        src.season_series
+            .lock()
+            .unwrap()
+            .insert("season-1".into(), "series-1".into());
+
+        let paged = src
+            .children("season-1", 1, 80, &ListQuery::default())
+            .unwrap();
+        let requests = wait_requests(rx);
+
+        assert_eq!(paged.items.len(), 1);
+        assert_eq!(paged.items[0].is_watched, Some(true));
+        assert!(requests[0].starts_with("GET /Shows/series-1/Episodes?"));
+        assert!(requests[0].contains("seasonId=season-1"));
+        assert!(requests[0].contains("userId=user-1"));
+        assert!(requests[0].contains("fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData"));
+        assert!(requests[0].contains("enableUserData=true"));
+    }
+
+    /// 老服务器没有专用端点（404）时回退通用 `/Items?parentId=` 路径，
+    /// 并把季映射丢掉（不再反复试坏端点）。
+    #[test]
+    fn children_falls_back_to_the_generic_path_when_the_dedicated_endpoint_is_missing() {
+        let generic = serde_json::json!({
+            "Items": [
+                { "Id": "ep-1", "Name": "第 1 集", "Type": "Episode", "IndexNumber": 1 }
+            ],
+            "TotalRecordCount": 1
+        })
+        .to_string();
+        let (address, rx) = mock_server(vec![
+            ("404 Not Found", r#"{"type":"NoSuchException"}"#.to_string()),
+            ("200 OK", generic),
+        ]);
+
+        let mut src = source();
+        src.base = format!("http://{address}");
+        src.user_id = Some("user-1".into());
+        src.token = Some("test-key".into());
+        src.season_series
+            .lock()
+            .unwrap()
+            .insert("season-1".into(), "series-1".into());
+
+        let paged = src
+            .children("season-1", 1, 80, &ListQuery::default())
+            .unwrap();
+        let requests = wait_requests(rx);
+
+        assert_eq!(paged.items.len(), 1);
+        assert!(requests[0].starts_with("GET /Shows/series-1/Episodes?"));
+        assert!(requests[1].starts_with("GET /Items?"));
+        assert!(requests[1].contains("parentId=season-1"));
+        assert!(
+            src.season_series.lock().unwrap().is_empty(),
+            "专用接口失败后应丢掉季映射"
+        );
+    }
+
+    /// 缓存没命中时先探测父条目类型（非 legacy 走 `/Items/{id}?userId=`）：
+    /// 是季就记下映射并走专用接口。
+    #[test]
+    fn children_probes_an_unknown_parent_then_uses_the_dedicated_endpoint() {
+        let probe = serde_json::json!({
+            "Id": "season-x",
+            "Type": "Season",
+            "SeriesId": "series-9",
+            "ParentId": "series-9"
+        })
+        .to_string();
+        let episodes = serde_json::json!({
+            "Items": [
+                { "Id": "ep-9", "Name": "第 9 集", "Type": "Episode", "IndexNumber": 9 }
+            ],
+            "TotalRecordCount": 1
+        })
+        .to_string();
+        let (address, rx) = mock_server(vec![("200 OK", probe), ("200 OK", episodes)]);
+
+        let mut src = source();
+        src.base = format!("http://{address}");
+        src.user_id = Some("user-1".into());
+        src.token = Some("test-key".into());
+
+        let paged = src
+            .children("season-x", 1, 80, &ListQuery::default())
+            .unwrap();
+        let requests = wait_requests(rx);
+
+        assert_eq!(paged.items.len(), 1);
+        assert!(requests[0].starts_with("GET /Items/season-x?"));
+        assert!(requests[0].contains("userId=user-1"));
+        assert!(requests[0].contains("fields=Type%2CSeriesId%2CParentId"));
+        assert!(requests[1].starts_with("GET /Shows/series-9/Episodes?"));
+        assert!(requests[1].contains("seasonId=season-x"));
+    }
+
+    /// legacy 服务器（10.8 及更老）探测走 `/Users/{uid}/Items/{id}`。
+    #[test]
+    fn legacy_servers_probe_through_the_users_items_endpoint() {
+        let probe = serde_json::json!({
+            "Id": "season-x",
+            "Type": "Season",
+            "ParentId": "series-9"
+        })
+        .to_string();
+        let episodes = serde_json::json!({
+            "Items": [
+                { "Id": "ep-9", "Name": "第 9 集", "Type": "Episode", "IndexNumber": 9 }
+            ],
+            "TotalRecordCount": 1
+        })
+        .to_string();
+        let (address, rx) = mock_server(vec![("200 OK", probe), ("200 OK", episodes)]);
+
+        let mut src = source();
+        src.legacy = true;
+        src.base = format!("http://{address}");
+        src.user_id = Some("user-1".into());
+        src.token = Some("test-key".into());
+
+        let paged = src
+            .children("season-x", 1, 80, &ListQuery::default())
+            .unwrap();
+        let requests = wait_requests(rx);
+
+        assert_eq!(paged.items.len(), 1);
+        assert!(requests[0].starts_with("GET /Users/user-1/Items/season-x?"));
+        assert!(requests[1].starts_with("GET /Shows/series-9/Episodes?"));
+    }
+
+    /// 列剧集子项拿到季条目时，顺手把季 → 剧集映射填进缓存（零额外请求）。
+    #[test]
+    fn listing_a_series_fills_the_season_cache() {
+        let probe = serde_json::json!({
+            "Id": "series-1",
+            "Type": "Series",
+            "SeriesId": "series-1"
+        })
+        .to_string();
+        let seasons = serde_json::json!({
+            "Items": [
+                { "Id": "season-1", "Name": "第 1 季", "Type": "Season", "ParentId": "series-1", "IndexNumber": 1 },
+                { "Id": "season-2", "Name": "", "Type": "Season", "SeriesId": "series-1", "IndexNumber": 2 }
+            ],
+            "TotalRecordCount": 2
+        })
+        .to_string();
+        let (address, rx) = mock_server(vec![("200 OK", probe), ("200 OK", seasons)]);
+
+        let mut src = source();
+        src.base = format!("http://{address}");
+        src.user_id = Some("user-1".into());
+        src.token = Some("test-key".into());
+
+        let paged = src
+            .children("series-1", 1, 80, &ListQuery::default())
+            .unwrap();
+        wait_requests(rx);
+
+        assert_eq!(paged.items.len(), 2);
+        let cache = src.season_series.lock().unwrap();
+        assert_eq!(cache.get("season-1").map(String::as_str), Some("series-1"));
+        assert_eq!(cache.get("season-2").map(String::as_str), Some("series-1"));
     }
 }

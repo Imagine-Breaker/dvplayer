@@ -2,7 +2,7 @@ use md5::{Digest, Md5};
 use reqwest::blocking::Client;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,9 @@ const API_PREFIX: &str = "/v/api/v1";
 
 const SIGN_SALT: &str = "NDzZTVxnRKP8Z0jXg1VAMonaG8akvh";
 const SIGN_API_KEY: &str = "16CCEB3D-AB42-077D-36A1-F355324E4237";
+
+/// 「不是季」guid 缓存的容量上限：只用于省掉重复探测，到上限整体清空。
+const NOT_A_SEASON_CACHE_MAX: usize = 256;
 
 fn md5_hex(value: &str) -> String {
     let mut hasher = Md5::new();
@@ -125,6 +128,10 @@ pub struct FnOsSource {
     /// `/tag/genres` 的 id→名字表缓存：item 详情的 genres 若给 TMDB genre id，
     /// 映射成名字要用它；首次用到时拉一次，之后直接命中。
     genre_names: Mutex<Option<HashMap<i64, String>>>,
+    /// 已确认「不是季」的 guid：这些 guid 不再试季集专用接口
+    /// `GET /episode/list/<guid>`。只是省请求的优化：条目类型不会变，
+    /// 探测结果对整个会话有效；容量上限到就整体清空重新积累。
+    not_a_season: Mutex<HashSet<String>>,
 }
 
 #[derive(Default)]
@@ -160,6 +167,7 @@ impl FnOsSource {
             play_cache: Mutex::new(PlayCache::default()),
             play_idle: Condvar::new(),
             genre_names: Mutex::new(None),
+            not_a_season: Mutex::new(HashSet::new()),
             http: super::authenticated_http_client(&proxy),
             proxy,
         }
@@ -280,7 +288,91 @@ impl FnOsSource {
         page_size: i32,
         query: &ListQuery,
     ) -> Result<Paged<MediaItem>> {
+        // 「取季下的集」优先走季集专用接口：一次请求拿全整季，比通用
+        // `/item/list` 逐页快一个量级（网页端用的就是它）。非季条目
+        // （剧集 / 目录）或老固件没有这个端点时回退通用路径；专用接口
+        // 一次返回全量，所以只在第一页尝试，后面的页仍走通用分页。
+        if page <= 1 && !self.is_known_not_season(parent_id) {
+            match self.season_episodes(parent_id) {
+                Ok(Some(paged)) => {
+                    return Ok(Paged {
+                        page_size,
+                        ..paged
+                    });
+                }
+                // 明确「不是季 / 端点不支持」：记下来，这个 guid 不再探测。
+                Ok(None) => self.mark_not_a_season(parent_id),
+                // 业务错误（老固件 404、非零 code、响应解析不了）同样是
+                // 明确信号；传输层错误可能是瞬时的，不进缓存。
+                Err(err) => {
+                    if matches!(err, MediaError::Api { .. }) {
+                        self.mark_not_a_season(parent_id);
+                    }
+                }
+            }
+        }
         self.list_items("parent_guid", parent_id, page, page_size, query)
+    }
+
+    /// 季集专用接口：`GET /v/api/v1/episode/list/<季guid>`，一次返回整季
+    /// 全部集（字段与 `/item/list` 的条目大致同构，直接复用 [`ItemDto`]
+    /// 与 [`Self::map_item`]，watched / ts / 集号等都不丢）。
+    ///
+    /// 以下情况返回 `Ok(None)`，由调用方回退通用路径：
+    /// - 空列表： genuinely 没集的季通用路径也是空，回退无副作用；
+    /// - 形状不对：返回的不是「全部属于这一季的集」（例如给剧集 guid 时
+    ///   某些版本会回整部剧的集），此时用专用结果会把季列表错换成集列表。
+    /// 端点不存在（404）或 code 非零时 [`Self::send`] 直接给 `Err`。
+    fn season_episodes(&self, season_guid: &str) -> Result<Option<Paged<MediaItem>>> {
+        let path = format!("/episode/list/{season_guid}");
+        // data 的形状以实测为准（直接是数组）；也兼容 `{list: [...]}` 这种
+        // 包一层的形态，两种都解不出数组就当不支持。
+        let env: ApiEnvelope<serde_json::Value> =
+            self.send(Method::GET, &path, &BTreeMap::new(), None)?;
+
+        let raw = match env.data {
+            Some(serde_json::Value::Array(list)) => list,
+            Some(other) => other
+                .get("list")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let list: Vec<ItemDto> = raw
+            .iter()
+            .filter_map(|v| serde_json::from_value(v.clone()).ok())
+            .collect();
+        if !season_list_consistent(&list, season_guid) {
+            return Ok(None);
+        }
+
+        // 专用接口一次全量：total 用响应条数（响应没有服务端 total 字段）。
+        // page / page_size 由调用方在 `children` 里补成请求值。
+        Ok(Some(Paged {
+            total: list.len() as i64,
+            items: list.into_iter().map(|d| self.map_item(d)).collect(),
+            page: 1,
+            page_size: 0,
+        }))
+    }
+
+    fn is_known_not_season(&self, guid: &str) -> bool {
+        self.not_a_season
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(guid)
+    }
+
+    fn mark_not_a_season(&self, guid: &str) {
+        let mut set = self
+            .not_a_season
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if set.len() >= NOT_A_SEASON_CACHE_MAX {
+            set.clear();
+        }
+        set.insert(guid.to_string());
     }
 
     /// 这个库里实际出现过的风格（`/tag/list` 给 id，`/tag/genres` 给名字）。
@@ -1882,6 +1974,19 @@ pub(crate) struct MediaStreamDto {
     pub color_range_type: Option<serde_json::Value>,
 }
 
+/// `/episode/list/<guid>` 的返回是否「全是这一季的集」。
+///
+/// 只认「每条都是 Episode 且 parent_guid 指向请求的季」：给剧集 guid 时
+/// 某些版本可能回整部剧的集（parent_guid 是各季），不校验的话季列表会被
+/// 错换成集列表。缺字段的返回一律判不一致，回退通用路径（宁可慢不错）。
+fn season_list_consistent(list: &[ItemDto], season_guid: &str) -> bool {
+    !list.is_empty()
+        && list.iter().all(|d| {
+            d.item_type.as_deref() == Some("Episode")
+                && d.parent_guid.as_deref() == Some(season_guid)
+        })
+}
+
 /// 演员列表：直接是数组，或包在 `list` / `persons` 里。
 fn list_of(data: &serde_json::Value) -> Option<Vec<serde_json::Value>> {
     data.as_array()
@@ -2119,5 +2224,726 @@ mod tests {
 
         let dto: ItemDto = serde_json::from_str(r#"{"guid":"g3","title":"T"}"#).unwrap();
         assert_eq!(source().map_item(dto).is_watched, None);
+    }
+
+    // —— 季集专用接口 `GET /episode/list/<guid>` ——
+
+    /// 读一条完整的 HTTP 请求（请求行 + 头 + 按 Content-Length 读体）。
+    fn read_http_request(stream: &mut std::net::TcpStream) -> String {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let Some(head_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+                let n = stream.read(&mut chunk).unwrap();
+                assert!(n > 0, "请求没读完连接就断了");
+                buf.extend_from_slice(&chunk[..n]);
+                continue;
+            };
+            let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+            let content_length = head
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
+                .and_then(|(_, v)| v.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            while buf.len() < head_end + 4 + content_length {
+                let n = stream.read(&mut chunk).unwrap();
+                assert!(n > 0, "请求体没读完连接就断了");
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            return String::from_utf8_lossy(&buf).into_owned();
+        }
+    }
+
+    /// 最小 HTTP 服务器：按脚本依次应答，返回收到的全部请求。
+    /// 脚本用完还来请求 / 请求数不够都会让 `recv_timeout` 报错，不会挂死测试。
+    fn mock_server(
+        responses: Vec<(&'static str, String)>,
+    ) -> (std::net::SocketAddr, std::sync::mpsc::Receiver<Vec<String>>) {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                requests.push(read_http_request(&mut stream));
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+                let _ = stream.flush();
+            }
+            let _ = tx.send(requests);
+        });
+        (address, rx)
+    }
+
+    fn wait_requests(rx: std::sync::mpsc::Receiver<Vec<String>>) -> Vec<String> {
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("mock 服务器在时限内没有跑完脚本")
+    }
+
+    /// 季集专用接口的固定 fixture（data 直接是数组的实测形态）。
+    /// 逐字段核对映射：watched / ts 进度 / 集号 / 父季 / 海报 / 分辨率一个不能丢。
+    #[test]
+    fn season_episodes_fixture_maps_every_field_the_ui_needs() {
+        let envelope = serde_json::json!({
+            "code": 0,
+            "msg": null,
+            "data": [
+                {
+                    "guid": "ep-1",
+                    "title": "第 1 集",
+                    "type": "Episode",
+                    "parent_guid": "season-1",
+                    "season_number": 1,
+                    "episode_number": 1,
+                    "poster": "/p/ep1.jpg",
+                    "duration": 2700,
+                    "watched": 1,
+                    "watched_ts": 1700000000,
+                    "is_favorite": 0,
+                    "overview": "简介",
+                    "media_stream": { "resolutions": ["1080p"] },
+                    "release_date": "2024-01-01",
+                    "air_date": "2024-01-02"
+                },
+                {
+                    "guid": "ep-2",
+                    "title": "第 2 集",
+                    "type": "Episode",
+                    "parent_guid": "season-1",
+                    "season_number": 1,
+                    "episode_number": 2,
+                    "duration": 2800,
+                    "ts": 600,
+                    "watched": 0,
+                    "watched_ts": 0
+                }
+            ]
+        });
+
+        let env: ApiEnvelope<serde_json::Value> = serde_json::from_value(envelope).unwrap();
+        assert_eq!(env.code, 0);
+        let raw = env.data.unwrap();
+        let raw = raw.as_array().unwrap();
+        let list: Vec<ItemDto> = raw
+            .iter()
+            .map(|v| serde_json::from_value(v.clone()).unwrap())
+            .collect();
+        assert!(season_list_consistent(&list, "season-1"));
+
+        let src = source();
+        let items: Vec<MediaItem> = list.into_iter().map(|d| src.map_item(d)).collect();
+
+        let first = &items[0];
+        assert_eq!(first.id, "ep-1");
+        assert_eq!(first.kind, MediaKind::Episode);
+        assert_eq!(first.parent_id.as_deref(), Some("season-1"));
+        assert_eq!(first.episode_number, Some(1));
+        assert_eq!(first.season_number, Some(1));
+        assert_eq!(first.is_watched, Some(true));
+        assert!((first.progress - 1.0).abs() < f64::EPSILON, "已看且无 ts 时进度为 1");
+        assert_eq!(first.poster_path.as_deref(), Some("/p/ep1.jpg"));
+        assert_eq!(first.resolution.as_deref(), Some("1080p"));
+        assert_eq!(first.year, Some(2024));
+        assert_eq!(first.last_played, Some(1700000000));
+        assert_eq!(first.overview.as_deref(), Some("简介"));
+
+        let second = &items[1];
+        assert_eq!(second.is_watched, Some(false));
+        let expected = 600.0 / 2800.0;
+        assert!(
+            (second.progress - expected).abs() < 1e-9,
+            "续播进度 = ts / duration"
+        );
+        assert_eq!(second.last_played, None, "watched_ts=0 不算上次播放时间");
+    }
+
+    /// 形状校验：只有「全是这一季的集」才用专用结果。空列表、类型不符、
+    /// parent_guid 指向别处（给剧集 guid 拿回整部剧的集）都判不一致。
+    #[test]
+    fn season_list_consistency_rejects_shapes_that_are_not_one_season() {
+        let ep = |guid: &str, ty: Option<&str>, parent: Option<&str>| {
+            let mut value = serde_json::json!({ "guid": guid, "title": "E" });
+            if let Some(ty) = ty {
+                value["type"] = serde_json::json!(ty);
+            }
+            if let Some(parent) = parent {
+                value["parent_guid"] = serde_json::json!(parent);
+            }
+            serde_json::from_value::<ItemDto>(value).unwrap()
+        };
+
+        assert!(!season_list_consistent(&[], "season-1"), "空列表回退");
+        assert!(
+            !season_list_consistent(&[ep("e1", Some("Episode"), Some("season-2"))], "season-1"),
+            "别的季的集不能混进来"
+        );
+        assert!(
+            !season_list_consistent(&[ep("e1", Some("Season"), Some("series-1"))], "season-1"),
+            "类型不是集就不认"
+        );
+        assert!(
+            !season_list_consistent(&[ep("e1", Some("Episode"), None)], "season-1"),
+            "缺 parent_guid 无法核对归属，宁可回退"
+        );
+        assert!(season_list_consistent(
+            &[
+                ep("e1", Some("Episode"), Some("season-1")),
+                ep("e2", Some("Episode"), Some("season-1")),
+            ],
+            "season-1"
+        ));
+    }
+
+    /// 季 guid 的 children 走专用接口：一次返回整季，请求带签名头。
+    #[test]
+    fn children_uses_the_dedicated_endpoint_for_seasons() {
+        let body = serde_json::json!({
+            "code": 0,
+            "data": [
+                { "guid": "ep-1", "title": "第 1 集", "type": "Episode", "parent_guid": "season-1", "episode_number": 1 },
+                { "guid": "ep-2", "title": "第 2 集", "type": "Episode", "parent_guid": "season-1", "episode_number": 2 }
+            ]
+        })
+        .to_string();
+        let (address, rx) = mock_server(vec![("200 OK", body)]);
+
+        let mut src = source();
+        src.base = format!("http://{address}");
+        src.token = Some("test-token".into());
+
+        let paged = src
+            .children("season-1", 1, 80, &ListQuery::default())
+            .unwrap();
+        let requests = wait_requests(rx);
+
+        assert_eq!(paged.items.len(), 2);
+        assert_eq!(paged.total, 2, "total 用响应条数");
+        assert_eq!(paged.page, 1);
+        assert_eq!(paged.page_size, 80, "page_size 回显请求值");
+        assert!(requests[0].starts_with("GET /v/api/v1/episode/list/season-1 "));
+        // reqwest 上线文头名是小写；签名头必须在（老固件 404 之外还要能过 authx 校验）。
+        assert!(requests[0].contains("authorization: test-token"));
+        assert!(requests[0].contains("authx: nonce="));
+    }
+
+    /// 端点不存在（老固件 404）时回退通用 `/item/list`，并且记住这个
+    /// guid 不是季：第二次 children 不再探测专用接口。
+    #[test]
+    fn children_falls_back_to_item_list_and_stops_probing() {
+        let generic = serde_json::json!({
+            "code": 0,
+            "data": {
+                "total": 2,
+                "list": [
+                    { "guid": "s1", "title": "第 1 季", "type": "Season" },
+                    { "guid": "s2", "title": "第 2 季", "type": "Season" }
+                ]
+            }
+        })
+        .to_string();
+        let (address, rx) = mock_server(vec![
+            ("404 Not Found", "<html>not found</html>".to_string()),
+            ("200 OK", generic.clone()),
+            ("200 OK", generic),
+        ]);
+
+        let mut src = source();
+        src.base = format!("http://{address}");
+        src.token = Some("test-token".into());
+
+        let paged = src
+            .children("series-9", 1, 80, &ListQuery::default())
+            .unwrap();
+        assert_eq!(paged.items.len(), 2);
+        assert_eq!(paged.items[0].kind, MediaKind::Season);
+
+        // 第二次直接走通用路径（负缓存命中，不再试专用接口）。
+        let paged = src
+            .children("series-9", 1, 80, &ListQuery::default())
+            .unwrap();
+        assert_eq!(paged.items.len(), 2);
+
+        let requests = wait_requests(rx);
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].starts_with("GET /v/api/v1/episode/list/series-9 "));
+        assert!(requests[1].starts_with("POST /v/api/v1/item/list "));
+        assert!(requests[1].contains("\"parent_guid\":\"series-9\""));
+        assert!(requests[2].starts_with("POST /v/api/v1/item/list "));
+        assert!(
+            !requests[2].contains("/episode/list"),
+            "负缓存命中后不应再探测专用接口"
+        );
+    }
+
+    /// 专用接口返回的形状不对（给剧集 guid 拿回整部剧的集）时不用它，
+    /// 回退通用路径。
+    #[test]
+    fn children_ignores_dedicated_results_that_are_not_one_season() {
+        let wrong = serde_json::json!({
+            "code": 0,
+            "data": [
+                { "guid": "ep-1", "title": "E1", "type": "Episode", "parent_guid": "season-other" }
+            ]
+        })
+        .to_string();
+        let generic = serde_json::json!({
+            "code": 0,
+            "data": { "total": 1, "list": [
+                { "guid": "s1", "title": "第 1 季", "type": "Season" }
+            ] }
+        })
+        .to_string();
+        let (address, rx) = mock_server(vec![("200 OK", wrong), ("200 OK", generic)]);
+
+        let mut src = source();
+        src.base = format!("http://{address}");
+        src.token = Some("test-token".into());
+
+        let paged = src
+            .children("series-9", 1, 80, &ListQuery::default())
+            .unwrap();
+        wait_requests(rx);
+
+        assert_eq!(paged.items.len(), 1);
+        assert_eq!(paged.items[0].kind, MediaKind::Season);
+    }
+
+    // —— 真服务器对照（联网冒烟，默认跳过，CI 不联网）——
+    //
+    // 用法：cargo test -p dvplayer-media --lib live_season_episodes -- --ignored --nocapture
+    // 从本机 DvPlayer settings.json 读 fnos 源；凭据只进内存，不打印不落盘。
+    // 用配置里真实的源 id：与用户 app 同一设备。
+
+    /// 与 `send_with_timeout` 同认证口径的裸请求，返回响应文本与耗时。
+    /// 生产 `send` 不透出原始文本，而对照要量响应大小。
+    fn live_raw(
+        src: &FnOsSource,
+        method: Method,
+        path: &str,
+        body: Option<&str>,
+    ) -> Result<(String, Duration)> {
+        let full_path = format!("{}{}", API_PREFIX, path);
+        let url = format!("{}{}", src.base, full_path);
+        let mut request = src.http.request(method.clone(), &url);
+        if let Some(token) = &src.token {
+            request = request
+                .header("Authorization", token)
+                .header(
+                    "authx",
+                    sign(&full_path, &BTreeMap::new(), body, method.as_str()),
+                );
+        }
+        if let Some(body) = body {
+            request = request
+                .header("Content-Type", "application/json")
+                .body(body.to_string());
+        }
+        let started = Instant::now();
+        let response = request.send().map_err(crate::sources::http_error)?;
+        crate::sources::ensure_same_host(&response, &src.base)?;
+        let text = response.text()?;
+        Ok((text, started.elapsed()))
+    }
+
+    #[test]
+    #[ignore = "network: needs a configured fnos source and cargo test -- --ignored"]
+    fn live_season_episodes_match_the_generic_path() {
+        let home = std::env::var("HOME").expect("HOME");
+        let settings = std::fs::read_to_string(format!(
+            "{home}/Library/Application Support/DvPlayer/settings.json"
+        ))
+        .expect("读不到 settings.json");
+        let value: serde_json::Value = serde_json::from_str(&settings).unwrap();
+        let source = value["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["kind"] == "fnos")
+            .expect("settings 里没有 fnos 源")
+            .clone();
+
+        let mut src = FnOsSource::new(
+            source["id"].as_str().unwrap_or("live-probe").to_string(),
+            "live".into(),
+            source["base"].as_str().unwrap_or_default().to_string(),
+            source["username"].as_str().unwrap_or_default().to_string(),
+            source["password"].as_str().unwrap_or_default().to_string(),
+            source["proxy"].as_str().unwrap_or_default().to_string(),
+        );
+        src.login().expect("登录失败");
+        println!("登录成功：{}", src.name);
+
+        // 扫库找季集最多的季；顺带找 ≥200 集的季；记下所有季候选。
+        let libraries = src.libraries().expect("libraries");
+        let mut best: Option<(String, String, i64)> = None; // (series, season, total)
+        let mut big: Option<(String, String, i64)> = None;
+        let mut candidates: Vec<(String, String, i64)> = Vec::new();
+        let mut series_scanned = 0;
+        'libs: for library in &libraries {
+            for page in 1..=5 {
+                let paged = match src.items(&library.id, page, 60, &ListQuery::default()) {
+                    Ok(p) => p,
+                    Err(_) => break,
+                };
+                for item in &paged.items {
+                    if item.kind != MediaKind::Series || series_scanned >= 30 {
+                        continue;
+                    }
+                    series_scanned += 1;
+                    let seasons = match src.children(&item.id, 1, 60, &ListQuery::default()) {
+                        Ok(s) => s,
+                        Err(_) => continue,
+                    };
+                    for season in &seasons.items {
+                        if season.kind != MediaKind::Season {
+                            continue;
+                        }
+                        let probe = match src.list_items(
+                            "parent_guid",
+                            &season.id,
+                            1,
+                            1,
+                            &ListQuery::default(),
+                        ) {
+                            Ok(p) => p,
+                            Err(_) => continue,
+                        };
+                        let candidate = (item.id.clone(), season.id.clone(), probe.total);
+                        if best.as_ref().is_none_or(|b| probe.total > b.2) {
+                            best = Some(candidate.clone());
+                        }
+                        if probe.total >= 200 && big.is_none() {
+                            big = Some(candidate.clone());
+                        }
+                        candidates.push(candidate);
+                    }
+                    if series_scanned >= 30 {
+                        break 'libs;
+                    }
+                }
+                if !paged.has_more() {
+                    break;
+                }
+            }
+        }
+        let best = best.expect("所有库里都没找到带季的剧集");
+        println!(
+            "扫描 {} 部剧；最大季：series={} season={} 共 {} 集",
+            series_scanned, best.0, best.1, best.2
+        );
+
+        live_compare_season(&src, &best.0, &best.1);
+
+        let mut compared: HashSet<String> = HashSet::from([best.1.clone()]);
+        if let Some((s, sn, total)) = big.filter(|b| {
+            (b.0.as_str(), b.1.as_str()) != (best.0.as_str(), best.1.as_str())
+        }) {
+            println!("—— ≥200 集大季（{total} 集）——");
+            live_compare_season(&src, &s, &sn);
+            compared.insert(sn);
+        } else {
+            println!("（没有 ≥200 集的季）");
+        }
+
+        // 有观看数据的季：前面选的最大季往往没看过（已看 / 进度全为空），
+        // 逐季抽查专用接口的返回：优先拿有播放记录的季（watched / ts 的
+        // 非零映射只有真数据能验证），没有就退回第一个带收藏 / 简介的季。
+        let mut candidates: Vec<(String, String, i64)> = candidates
+            .into_iter()
+            .filter(|c| !compared.contains(&c.1))
+            .collect();
+        candidates.sort_by_key(|c| c.2);
+        let mut tried = 0;
+        let mut found = false;
+        let mut fallback: Option<(String, String, i64, usize)> = None;
+        for (series_guid, season_guid, total) in &candidates {
+            if tried >= 40 {
+                break;
+            }
+            tried += 1;
+            let Ok(dtos) = live_dedicated_dtos(&src, season_guid) else {
+                continue;
+            };
+            let items: Vec<MediaItem> = dtos.into_iter().map(|d| src.map_item(d)).collect();
+            let playback = items
+                .iter()
+                .filter(|i| i.is_watched == Some(true) || i.progress > 0.0)
+                .count();
+            if playback > 0 {
+                println!("—— 有播放记录的季（{total} 集，{playback} 集已看 / 有进度）——");
+                live_compare_season(&src, series_guid, season_guid);
+                found = true;
+                break;
+            }
+            let live_count = items
+                .iter()
+                .filter(|i| i.is_watched == Some(true) || i.progress > 0.0 || i.is_favorite || i.overview.is_some())
+                .count();
+            if live_count > 0 && fallback.is_none() {
+                fallback = Some((series_guid.clone(), season_guid.clone(), *total, live_count));
+            }
+        }
+        if !found {
+            if let Some((series_guid, season_guid, total, live_count)) = fallback {
+                println!("—— 有收藏 / 简介的季（{total} 集，{live_count} 条带数据）——");
+                live_compare_season(&src, &series_guid, &season_guid);
+            } else {
+                println!(
+                    "（抽查了 {tried} 个季都没有已看 / 进度 / 收藏 / 简介数据；\
+                     非零字段的映射由单元测试 fixture 覆盖）"
+                );
+            }
+        }
+    }
+
+    /// 专用接口的裸取 + 解析（不计时，用于抽查季有没有观看数据）。
+    fn live_dedicated_dtos(src: &FnOsSource, season_guid: &str) -> Result<Vec<ItemDto>> {
+        let path = format!("/episode/list/{season_guid}");
+        let (text, _) = live_raw(src, Method::GET, &path, None)?;
+        let env: ApiEnvelope<serde_json::Value> =
+            serde_json::from_str(&text).map_err(|e| MediaError::Api {
+                code: -1,
+                msg: format!("专用接口响应解析失败：{e}"),
+            })?;
+        if env.code != 0 {
+            return Err(MediaError::Api {
+                code: env.code,
+                msg: env.msg.unwrap_or_else(|| "专用接口返回错误".into()),
+            });
+        }
+        let raw = match env.data {
+            Some(serde_json::Value::Array(list)) => list,
+            Some(other) => other
+                .get("list")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        Ok(raw
+            .iter()
+            .filter_map(|v| serde_json::from_value(v.clone()).ok())
+            .collect())
+    }
+
+    /// 对一个季做「专用接口 vs 通用 /item/list（80 / 500）」三方对照：
+    /// 计时、响应大小、形状校验、逐字段映射一致性。
+    fn live_compare_season(src: &FnOsSource, series_guid: &str, season_guid: &str) {
+        println!("季：{season_guid}（所属剧 {series_guid}）");
+
+        // ① 专用接口：GET /episode/list/<季guid>，一次全量。
+        let path = format!("/episode/list/{season_guid}");
+        let (text, dedicated_ms) =
+            live_raw(src, Method::GET, &path, None).expect("专用接口请求失败");
+        let dedicated_bytes = text.len();
+        let env: ApiEnvelope<serde_json::Value> =
+            serde_json::from_str(&text).expect("专用接口响应解析失败");
+        assert_eq!(env.code, 0, "专用接口 code 非零");
+        let raw = match env.data {
+            Some(serde_json::Value::Array(list)) => list,
+            Some(other) => other
+                .get("list")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let dtos: Vec<ItemDto> = raw
+            .iter()
+            .filter_map(|v| serde_json::from_value(v.clone()).ok())
+            .collect();
+        assert!(!dtos.is_empty(), "专用接口返回空列表");
+
+        // 形状校验：必须全是这一季的集（不回整部剧）。
+        let types: std::collections::BTreeSet<&str> = dtos
+            .iter()
+            .filter_map(|d| d.item_type.as_deref())
+            .collect();
+        let wrong_parent = dtos
+            .iter()
+            .filter(|d| d.parent_guid.as_deref() != Some(season_guid))
+            .count();
+        println!(
+            "形状：{} 条，type 分布 {:?}，parent_guid 不符 {} 条，season_list_consistent={}",
+            dtos.len(),
+            types,
+            wrong_parent,
+            season_list_consistent(&dtos, season_guid)
+        );
+        assert!(
+            season_list_consistent(&dtos, season_guid),
+            "真服务器上形状校验未通过"
+        );
+        let dedicated_items: Vec<MediaItem> = dtos.into_iter().map(|d| src.map_item(d)).collect();
+
+        // ② 通用路径逐页：POST /item/list（page_size 80 / 500）。
+        let (items_80, requests_80, ms_80, bytes_80) = live_generic_paginate(src, season_guid, 80);
+        let (items_500, requests_500, ms_500, bytes_500) =
+            live_generic_paginate(src, season_guid, 500);
+
+        // ③ 集成路径：children(season) 应走专用接口（含形状校验）。
+        let started = Instant::now();
+        src.children(season_guid, 1, 80, &ListQuery::default())
+            .expect("children(season)");
+        let integrated_ms = started.elapsed().as_millis();
+
+        println!(
+            "耗时/大小：专用 {} 集 / 1 请求 / {} ms / {} B；通用80 {} 集 / {} 请求 / {} ms / {} B；通用500 {} 集 / {} 请求 / {} ms / {} B；集成 children {} ms",
+            dedicated_items.len(),
+            dedicated_ms.as_millis(),
+            dedicated_bytes,
+            items_80.len(),
+            requests_80,
+            ms_80,
+            bytes_80,
+            items_500.len(),
+            requests_500,
+            ms_500,
+            bytes_500,
+            integrated_ms,
+        );
+
+        // ④ 逐字段一致性：专用 vs 通用（以通用 500 为基准，覆盖最全）。
+        let baseline = &items_500;
+        assert_eq!(
+            dedicated_items.len(),
+            baseline.len(),
+            "集数不一致：专用 {} vs 通用 {}",
+            dedicated_items.len(),
+            baseline.len()
+        );
+        let base_map: HashMap<&str, &MediaItem> =
+            baseline.iter().map(|i| (i.id.as_str(), i)).collect();
+        let mut mismatched = 0;
+        for item in &dedicated_items {
+            let Some(base) = base_map.get(item.id.as_str()) else {
+                println!("  专用接口多出集：{} {}", item.id, item.title);
+                mismatched += 1;
+                continue;
+            };
+            let mut diffs = Vec::new();
+            if item.title != base.title {
+                diffs.push(format!("title {:?} vs {:?}", item.title, base.title));
+            }
+            if item.episode_number != base.episode_number {
+                diffs.push(format!(
+                    "episode_number {:?} vs {:?}",
+                    item.episode_number, base.episode_number
+                ));
+            }
+            if item.season_number != base.season_number {
+                diffs.push(format!(
+                    "season_number {:?} vs {:?}",
+                    item.season_number, base.season_number
+                ));
+            }
+            if item.is_watched != base.is_watched {
+                diffs.push(format!(
+                    "is_watched {:?} vs {:?}",
+                    item.is_watched, base.is_watched
+                ));
+            }
+            if (item.progress - base.progress).abs() > 1e-9 {
+                diffs.push(format!(
+                    "progress {} vs {}",
+                    item.progress, base.progress
+                ));
+            }
+            if item.is_favorite != base.is_favorite {
+                diffs.push(format!(
+                    "is_favorite {} vs {}",
+                    item.is_favorite, base.is_favorite
+                ));
+            }
+            if item.overview != base.overview {
+                diffs.push("overview 不一致".to_string());
+            }
+            if item.runtime_seconds != base.runtime_seconds {
+                diffs.push(format!(
+                    "runtime {:?} vs {:?}",
+                    item.runtime_seconds, base.runtime_seconds
+                ));
+            }
+            if item.parent_id != base.parent_id {
+                diffs.push(format!(
+                    "parent_id {:?} vs {:?}",
+                    item.parent_id, base.parent_id
+                ));
+            }
+            if !diffs.is_empty() {
+                mismatched += 1;
+                if mismatched <= 5 {
+                    println!("  集 {}（{}）字段不一致：{}", item.id, item.title, diffs.join("；"));
+                }
+            }
+        }
+        assert_eq!(mismatched, 0, "{mismatched} 集字段不一致");
+        let watched = dedicated_items.iter().filter(|i| i.is_watched == Some(true)).count();
+        let with_progress = dedicated_items.iter().filter(|i| i.progress > 0.0).count();
+        println!(
+            "逐字段比对通过（{} 集）；已看 {}、有进度 {}、收藏 {}、有简介 {}",
+            dedicated_items.len(),
+            watched,
+            with_progress,
+            dedicated_items.iter().filter(|i| i.is_favorite).count(),
+            dedicated_items.iter().filter(|i| i.overview.is_some()).count(),
+        );
+    }
+
+    /// 通用路径逐页取全（裸请求口径，计耗时与响应字节数）。
+    fn live_generic_paginate(
+        src: &FnOsSource,
+        season_guid: &str,
+        page_size: i32,
+    ) -> (Vec<MediaItem>, u32, u128, usize) {
+        #[derive(Deserialize)]
+        struct ListDto {
+            #[serde(default)]
+            total: i64,
+            #[serde(default)]
+            list: Option<Vec<ItemDto>>,
+        }
+
+        let started = Instant::now();
+        let mut items: Vec<MediaItem> = Vec::new();
+        let mut bytes = 0usize;
+        let mut requests = 0u32;
+        let mut page = 1;
+        let mut total = i64::MAX;
+        while (items.len() as i64) < total && page <= 30 {
+            let body = serde_json::json!({
+                "parent_guid": season_guid,
+                "page": page,
+                "page_size": page_size,
+            })
+            .to_string();
+            let (text, _) = live_raw(src, Method::POST, "/item/list", Some(&body))
+                .expect("通用路径请求失败");
+            requests += 1;
+            bytes += text.len();
+            let env: ApiEnvelope<ListDto> = serde_json::from_str(&text).expect("通用响应解析失败");
+            assert_eq!(env.code, 0, "通用路径 code 非零");
+            let data = env.data.expect("通用路径无 data");
+            total = data.total;
+            let list = data.list.unwrap_or_default();
+            let got = list.len();
+            items.extend(list.into_iter().map(|d| src.map_item(d)));
+            if got < page_size as usize {
+                break;
+            }
+            page += 1;
+        }
+        (items, requests, started.elapsed().as_millis(), bytes)
     }
 }
