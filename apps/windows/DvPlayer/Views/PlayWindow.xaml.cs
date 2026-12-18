@@ -3950,6 +3950,12 @@ public partial class PlayWindow : Window
             });
         }
 
+        // 媒体信息面板读的是同一套回退值：开着就同步重建（探测值是 mpv
+        // 异步报的，面板要跟着刷新，不必等关掉重开）。
+        if (MediaInfoPanel.Visibility == Visibility.Visible)
+        {
+            UpdateMediaInfoText();
+        }
     }
 
     private void UpdateMediaInfoText()
@@ -3969,17 +3975,41 @@ public partial class PlayWindow : Window
         Add("时长", Format(EffectiveDuration));
         Add("硬解码", _hardwareDecode ? "开" : "关");
 
+        // 视频区块逐字段回退（与规格行 UpdateChips 同口径）：服务端有值用服务
+        // 端的，缺的字段回退 mpv 探测值（本地文件 / 原盘没有服务端媒体信息），
+        // 都没有就不画该行（本面板的占位语义：空行省略，不写「未提供」）。
         var video = _mediaInfo?.Video;
-        if (video is not null)
+        var codec = video?.Codec;
+        if (string.IsNullOrWhiteSpace(codec) && _videoCodec.Length > 0)
+        {
+            codec = _videoCodec.ToUpperInvariant();
+        }
+        var resolution = video is { Width: > 0, Height: > 0 }
+            ? $"{video.Width} × {video.Height}"
+            : _videoWidth > 0 && _videoHeight > 0
+                ? $"{_videoWidth} × {_videoHeight}"
+                : null;
+        var frameRate = video?.FrameRate is { } serverFps && serverFps > 0
+            ? $"{serverFps:0.##} fps"
+            : _videoFps > 0 ? $"{_videoFps:0.##} fps" : null;
+        var bitRate = video?.BitRate is { } serverRate && serverRate > 0
+            ? $"{serverRate / 1_000_000.0:0.0} mbps"
+            : _videoBitrate > 0 ? $"{_videoBitrate / 1_000_000.0:0.0} mbps" : null;
+        var colorRange = video?.ColorRange
+            ?? (video?.DolbyVision == true ? "Dolby Vision" : null)
+            ?? OutputRange();
+        var bitDepth = video?.BitDepth is { } depth && depth > 0 ? $"{depth} bit" : null;
+        if (codec is not null || resolution is not null || frameRate is not null ||
+            bitRate is not null || colorRange is not null || bitDepth is not null)
         {
             lines.Add("");
             lines.Add("视频");
-            Add("编码", video.Codec);
-            Add("分辨率", video.Width is > 0 && video.Height is > 0 ? $"{video.Width} × {video.Height}" : null);
-            Add("帧率", video.FrameRate is { } fps && fps > 0 ? $"{fps:0.##} fps" : null);
-            Add("比特率", video.BitRate is { } rate && rate > 0 ? $"{rate / 1_000_000.0:0.0} mbps" : null);
-            Add("动态范围", video.ColorRange ?? (video.DolbyVision ? "Dolby Vision" : null));
-            Add("位深", video.BitDepth is { } depth && depth > 0 ? $"{depth} bit" : null);
+            Add("编码", codec);
+            Add("分辨率", resolution);
+            Add("帧率", frameRate);
+            Add("比特率", bitRate);
+            Add("动态范围", colorRange);
+            Add("位深", bitDepth);
         }
 
         var audios = _mediaInfo?.Audios ?? new List<AudioInfoDto>();

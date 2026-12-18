@@ -6,7 +6,10 @@ import com.dvplayer.core.MediaDetail
 import com.dvplayer.core.MediaInfo
 import com.dvplayer.core.PlaySource
 import com.dvplayer.core.SubtitleInfo
+import com.dvplayer.core.VideoInfo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 /**
@@ -189,5 +192,113 @@ class PlayerUiModelFactoryTest {
         assertEquals("PGS · 图形", model.subtitles[1].detail)
         assertEquals("SRT · 外挂", model.subtitles[2].detail)
         assertEquals("", model.subtitles[3].detail)
+    }
+
+    // —— 媒体信息面板视频区块：逐字段回退 ——
+    //
+    // 口径同桌面端 InfoPanelContentTests：服务端有值用服务端的、缺的回退内核
+    // 探测值（与底部规格条同源）、都没有才保持「未提供」占位。
+
+    /** 服务端快照的视频区块；info 为 null 时全「未提供」（本地播放场景）。 */
+    private fun sheetOf(info: MediaInfo?) = modelOf(info).video
+
+    /** 内核探测值全收齐：编码 mpeg4 / 720p24 / 2Mbps / SDR。 */
+    private val fullProbe = PlayerVideoProbe(
+        codec = "mpeg4",
+        width = 1280,
+        height = 720,
+        frameRate = 24.0,
+        bitRate = 2_000_000,
+        colorRange = "SDR",
+    )
+
+    @Test
+    fun `服务端齐全时探测不参与`() {
+        // 在线正常路径：服务端字段齐全，探测值再全也不参与，输出逐行不变。
+        val server = sheetOf(
+            MediaInfo(
+                video = VideoInfo(
+                    codec = "hevc",
+                    profile = "Main 10",
+                    width = 3840,
+                    height = 2160,
+                    frameRate = 23.976,
+                    bitRate = 40_000_000,
+                    colorRange = "HDR10",
+                    bitDepth = 10,
+                ),
+            ),
+        )
+        val merged = PlayerUiModelFactory.videoSheetWithProbe(server, fullProbe)
+        assertEquals("hevc Main 10", merged.codec)
+        assertEquals("3840 × 2160", merged.resolution)
+        assertEquals("HDR10", merged.colorRange)
+        assertEquals("23.98 fps", merged.frameRate)
+        assertEquals("40.0 Mbps", merged.bitRate)
+        assertEquals("10 bit", merged.bitDepth)
+    }
+
+    @Test
+    fun `本地播放无服务端时全字段回退探测`() {
+        // 用户实测场景：本地播放没有服务端 mediaInfo，视频区块吃探测值。
+        val merged = PlayerUiModelFactory.videoSheetWithProbe(sheetOf(null), fullProbe)
+        assertEquals("MPEG4", merged.codec)
+        assertEquals("1280 × 720", merged.resolution)
+        assertEquals("SDR", merged.colorRange)
+        assertEquals("24 fps", merged.frameRate)
+        assertEquals("2.0 Mbps", merged.bitRate)
+        // 位深没有内核探测源（mpv 不报该属性）：保持占位。
+        assertEquals("未提供", merged.bitDepth)
+        // 动态范围被探测补上后，warning 行不再出现。
+        assertNull(merged.warning)
+    }
+
+    @Test
+    fun `服务端部分缺失时缺的字段回退探测`() {
+        // 逐字段回退的核心：服务端给了的字段保持服务端的，缺的吃探测值。
+        val merged = PlayerUiModelFactory.videoSheetWithProbe(
+            sheetOf(MediaInfo(video = VideoInfo(codec = "h264", width = 1920, height = 1080))),
+            fullProbe,
+        )
+        assertEquals("h264", merged.codec)
+        assertEquals("1920 × 1080", merged.resolution)
+        assertEquals("24 fps", merged.frameRate)
+        assertEquals("2.0 Mbps", merged.bitRate)
+    }
+
+    @Test
+    fun `探测为null时原样返回`() {
+        // 预览 / 没接内核：合并不生效，面板维持服务端快照。
+        val server = sheetOf(null)
+        assertSame(server, PlayerUiModelFactory.videoSheetWithProbe(server, null))
+    }
+
+    @Test
+    fun `探测缺字段时保持占位`() {
+        // 内核只报了编码：其余字段维持「未提供」，不编。
+        val merged = PlayerUiModelFactory.videoSheetWithProbe(
+            sheetOf(null),
+            PlayerVideoProbe(codec = "hevc"),
+        )
+        assertEquals("HEVC", merged.codec)
+        assertEquals("未提供", merged.resolution)
+        assertEquals("未提供", merged.colorRange)
+        assertEquals("未提供", merged.frameRate)
+        assertEquals("未提供", merged.bitRate)
+        // 色彩范围最终没值：warning 行语义保持。
+        assertEquals(
+            "源未提供「色彩范围」，动态范围以设备实际输出为准",
+            merged.warning,
+        )
+    }
+
+    @Test
+    fun `动态范围服务端优先于探测`() {
+        val merged = PlayerUiModelFactory.videoSheetWithProbe(
+            sheetOf(MediaInfo(video = VideoInfo(colorRange = "HLG"))),
+            fullProbe,
+        )
+        assertEquals("HLG", merged.colorRange)
+        assertNull(merged.warning)
     }
 }

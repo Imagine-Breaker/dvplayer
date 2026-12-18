@@ -92,8 +92,31 @@ data class PlayerPlaybackState(
     val hardwareDecode: Boolean? = null,
     /** 视频编码（hevc / h264 …），规格行接在内核后面。 */
     val videoCodec: String? = null,
+    /**
+     * 内核探测值（mpv 回报的画面参数）。本地播放没有服务端 mediaInfo，
+     * 媒体信息面板的视频区块逐字段回退到它（与底部规格条同源，
+     * 见 [PlayerUiModelFactory.videoSheetWithProbe]）；null = 内核还没接上。
+     */
+    val videoProbe: PlayerVideoProbe? = null,
     val audios: List<PlayerTrack> = emptyList(),
     val subtitles: List<PlayerTrack> = emptyList(),
+)
+
+/**
+ * 内核探测的视频参数：媒体信息面板视频区块的回退来源，与底部规格条同源。
+ *
+ * 各项由内核异步报出（轨道先到，帧率 / 码率随后），null = 对应项还没报；
+ * 收集逻辑见 [com.dvplayer.app.PlaybackSession]。
+ */
+data class PlayerVideoProbe(
+    val codec: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val frameRate: Double? = null,
+    /** 码率（比特每秒）；内核没报 video-bitrate 时按文件大小 / 时长估算。 */
+    val bitRate: Long? = null,
+    /** 动态范围：由 mpv 的 gamma 映射（pq → HDR10、hlg → HLG 等），认不出为 null。 */
+    val colorRange: String? = null,
 )
 
 /** 媒体信息面板的「视频」一页。 */

@@ -15,6 +15,9 @@ import com.dvplayer.data.TrackLabels
  */
 object PlayerUiModelFactory {
 
+    /** 字段缺失占位：服务端与内核探测都没有值时面板原样显示。 */
+    const val NOT_PROVIDED = "未提供"
+
     fun from(
         detail: MediaDetail?,
         play: PlaySource,
@@ -57,21 +60,7 @@ object PlayerUiModelFactory {
             videoAspect = aspect(video),
             hasNext = hasNext,
             episodes = episodes,
-            video = VideoSheet(
-                codec = listOfNotNull(video?.codec, video?.profile).joinToString(" ")
-                    .ifBlank { "未提供" },
-                resolution = resolution(video) ?: "未提供",
-                colorRange = colorRange(play, video) ?: "未提供",
-                frameRate = frameRate(video?.frameRate) ?: "未提供",
-                bitRate = bitRate(video?.bitRate) ?: "未提供",
-                bitDepth = video?.bitDepth?.let { "$it bit" } ?: "未提供",
-                engine = engineNote?.let { "$engine（$it）" } ?: engine,
-                warning = if (colorRange(play, video) == null) {
-                    "源未提供「色彩范围」，动态范围以设备实际输出为准"
-                } else {
-                    null
-                },
-            ),
+            video = videoSheet(video, play, engine, engineNote),
             audios = audioTracks(play, info),
             subtitles = subtitleTracks(play, info),
             source = SourceSheet(
@@ -81,6 +70,79 @@ object PlayerUiModelFactory {
                 headers = play.headers.size,
                 resumeAtMs = positionMs.takeIf { it > 5_000 },
             ),
+        )
+    }
+
+    // —— 媒体信息面板视频区块 ——
+
+    /**
+     * 服务端快照里的视频区块（起播时调 [from] 生成）：有值用服务端的，
+     * 缺的字段写 [NOT_PROVIDED]。内核探测值的逐字段回退见
+     * [videoSheetWithProbe]，渲染时再合并。
+     */
+    private fun videoSheet(
+        video: com.dvplayer.core.VideoInfo?,
+        play: PlaySource,
+        engine: String,
+        engineNote: String?,
+    ): VideoSheet = VideoSheet(
+        codec = listOfNotNull(video?.codec, video?.profile).joinToString(" ")
+            .ifBlank { NOT_PROVIDED },
+        resolution = resolution(video) ?: NOT_PROVIDED,
+        colorRange = colorRange(play, video) ?: NOT_PROVIDED,
+        frameRate = frameRate(video?.frameRate) ?: NOT_PROVIDED,
+        bitRate = bitRate(video?.bitRate) ?: NOT_PROVIDED,
+        bitDepth = video?.bitDepth?.let { "$it bit" } ?: NOT_PROVIDED,
+        engine = engineNote?.let { "$engine（$it）" } ?: engine,
+        warning = if (colorRange(play, video) == null) {
+            "源未提供「色彩范围」，动态范围以设备实际输出为准"
+        } else {
+            null
+        },
+    )
+
+    /**
+     * 媒体信息面板视频区块的逐字段回退（口径同桌面端 `InfoPanelContent.videoLines`）：
+     * 服务端字段有值用服务端的；写了 [NOT_PROVIDED] 的字段回退内核探测值
+     * （与底部规格条同源，见 [PlayerVideoProbe]）；探测也没有才保持占位。
+     *
+     * 服务端快照在起播时由 [from] 生成，探测值由内核异步报出
+     * （[com.dvplayer.app.PlaybackSession] 收集进播放状态），所以本函数在渲染时
+     * 再合并一次；[probe] 为 null（预览 / 没接内核）原样返回，在线字段齐全的路径
+     * 逐行不变——合并只填 [NOT_PROVIDED] 的字段。
+     *
+     * 位深没有内核探测源（mpv 不报该属性），只认服务端值。
+     */
+    fun videoSheetWithProbe(server: VideoSheet, probe: PlayerVideoProbe?): VideoSheet {
+        if (probe == null) return server
+        val codec = server.codec.takeUnless { it == NOT_PROVIDED }
+            ?: probe.codec?.let { shortCodecName(it) }?.ifBlank { null }
+            ?: NOT_PROVIDED
+        val resolution = server.resolution.takeUnless { it == NOT_PROVIDED }
+            ?: if (probe.width != null && probe.height != null) {
+                "${probe.width} × ${probe.height}"
+            } else {
+                null
+            }
+            ?: NOT_PROVIDED
+        val range = server.colorRange.takeUnless { it == NOT_PROVIDED }
+            ?: probe.colorRange?.ifBlank { null }
+            ?: NOT_PROVIDED
+        val frameRate = server.frameRate.takeUnless { it == NOT_PROVIDED }
+            ?: frameRate(probe.frameRate)
+            ?: NOT_PROVIDED
+        val bitRate = server.bitRate.takeUnless { it == NOT_PROVIDED }
+            ?: bitRate(probe.bitRate)
+            ?: NOT_PROVIDED
+        // warning 行与动态范围字段同口径：字段最终有值（探测补上了）就不再提醒。
+        val warning = if (range == NOT_PROVIDED) server.warning else null
+        return server.copy(
+            codec = codec,
+            resolution = resolution,
+            colorRange = range,
+            frameRate = frameRate,
+            bitRate = bitRate,
+            warning = warning,
         )
     }
 

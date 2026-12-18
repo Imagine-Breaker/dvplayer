@@ -464,12 +464,14 @@ fun PlayerScreen(
         }
     }
 
-    // 时长 / 倍速 / 缓冲用内核的值。
+    // 时长 / 倍速 / 缓冲用内核的值。视频区块逐字段回退内核探测值
+    // （本地播放没有服务端 mediaInfo；服务端字段齐全时合并是空操作）。
     val shownModel = model.copy(
         durationMs = durationMs,
         bufferedMs = playback?.bufferedMs ?: model.bufferedMs,
         bufferSpeedBps = playback?.bufferSpeedBps ?: model.bufferSpeedBps,
         speed = playback?.speed ?: model.speed,
+        video = PlayerUiModelFactory.videoSheetWithProbe(model.video, playback?.videoProbe),
         chips = liveChips,
     )
 
@@ -1105,7 +1107,8 @@ fun PlayerScreen(
             modifier = Modifier.align(if (landscape) Alignment.CenterEnd else Alignment.BottomCenter),
         ) {
             PlayerInfoPanel(
-                model = model.copy(audios = shownAudios, subtitles = shownSubtitles),
+                // 视频区块吃内核探测值的逐字段回退（shownModel 已合并）。
+                model = shownModel.copy(audios = shownAudios, subtitles = shownSubtitles),
                 onDismiss = { panel = PlayerPanel.None },
                 onPickAudio = { selectedAudio = it },
                 onPickSubtitle = { selectedSubtitle = it },

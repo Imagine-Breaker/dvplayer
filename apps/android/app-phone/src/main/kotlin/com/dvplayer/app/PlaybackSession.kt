@@ -35,6 +35,7 @@ import com.dvplayer.ui.phone.player.PlayerAspect
 import com.dvplayer.ui.phone.player.PlayerChapter
 import com.dvplayer.ui.phone.player.PlayerPlaybackState
 import com.dvplayer.ui.phone.player.PlayerTrack
+import com.dvplayer.ui.phone.player.PlayerVideoProbe
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -104,6 +105,9 @@ class PlaybackSession(
 
         /** 进度上报间隔，和桌面端 `PlayerSession.reportEvery` 一致。 */
         const val REPORT_EVERY_MS = 10_000L
+
+        /** 探测值收集窗口（毫秒）：内核各项报出时机不同，起播后这个窗口内补读。 */
+        const val PROBE_WINDOW_MS = 15_000L
     }
 
     private val appContext = context.applicationContext
@@ -169,6 +173,9 @@ class PlaybackSession(
     @Volatile private var danmakuImported = false
     /** 时长：优先用播放地址里已知的，内核报出后再兜底。 */
     @Volatile private var knownDurationMs = mediaDurationMs
+
+    /** 起播时刻：探测值收集窗口（[PROBE_WINDOW_MS]）从它起算。 */
+    private val startedAtMs = SystemClock.elapsedRealtime()
 
     /** 上次上报的时间和位置：暂停时位置不动，不重复上报同一个点。 */
     @Volatile private var lastReportAtMs = 0L
@@ -881,6 +888,10 @@ class PlaybackSession(
                         PlayerChapter(index = it.index, title = it.title, startMs = it.startMs)
                     }
                 }
+
+                // 探测值补读：内核各项报出时机不同（帧率 / 码率常晚于轨道），
+                // 状态事件里在窗口内继续试，收齐即停。
+                collectVideoProbe()
             }
 
             is PlayerEvent.Tracks -> {
@@ -972,7 +983,11 @@ class PlaybackSession(
                         )
                     },
                     videoCodec = video?.codec ?: _state.value.videoCodec,
+                    videoProbe = video?.codec?.let {
+                        (_state.value.videoProbe ?: PlayerVideoProbe()).copy(codec = it)
+                    } ?: _state.value.videoProbe,
                 )
+                collectVideoProbe()
                 // 新文件已打开（起播 / 换集 / 重试都会重新报一次轨道）。
                 // `video-aspect-override` 是逐文件属性，mpv 打开新文件时会重置，
                 // 这里把用户选的比例重套一次，避免画面回到默认而菜单还显示旧值。
@@ -1063,6 +1078,70 @@ class PlaybackSession(
         }
 
         return subtitles.firstOrNull { isChinese(it.language, it.title) }
+    }
+
+    /**
+     * 读内核探测值（mpv 画面参数）写进 [PlayerPlaybackState.videoProbe]。
+     *
+     * 本地播放没有服务端 mediaInfo，媒体信息面板的视频区块逐字段回退到这些
+     * 值（与底部规格条同源，见
+     * [com.dvplayer.ui.phone.player.PlayerUiModelFactory.videoSheetWithProbe]）。
+     * 内核各项报出时机不同（轨道先到，帧率 / 码率随后），在 Tracks / State
+     * 事件里调用，收齐或超出 [PROBE_WINDOW_MS] 就停。
+     *
+     * Media3 没有这些属性：探测保持空，面板维持占位（与修复前一致）。
+     */
+    private fun collectVideoProbe() {
+        if (closed) return
+        if (SystemClock.elapsedRealtime() - startedAtMs > PROBE_WINDOW_MS) return
+        val current = _state.value.videoProbe ?: PlayerVideoProbe()
+        // 编码 / 宽高 / 帧率 / 码率都收齐就不必读属性了（动态范围认不出时
+        // 本就保持占位，不参与判定）。
+        if (current.codec != null && current.width != null && current.height != null &&
+            current.frameRate != null && current.bitRate != null
+        ) return
+        val size = engine.videoSize()
+        var probe = current.copy(
+            width = current.width ?: size?.first,
+            height = current.height ?: size?.second,
+        )
+        val mpv = engine as? MpvPlayer ?: run {
+            publishVideoProbe(probe)
+            return
+        }
+        probe = probe.copy(
+            frameRate = probe.frameRate ?: mpv.getProperty("container-fps")
+                ?.toDoubleOrNull()?.takeIf { it > 1.0 && !it.isNaN() },
+            bitRate = probe.bitRate ?: mpvBitRateBps(mpv),
+            colorRange = probe.colorRange ?: gammaToColorRange(mpv.getProperty("video-params/gamma")),
+        )
+        publishVideoProbe(probe)
+    }
+
+    /**
+     * 码率（比特每秒）：mpv 的 `video-bitrate` 优先；没报时按 file-size / duration
+     * 估（与缓存预算精化同一口径，本地源首播常见）。直播流没有 file-size，估不出。
+     */
+    private fun mpvBitRateBps(mpv: MpvPlayer): Long? {
+        val reported = mpv.getProperty("video-bitrate")?.toDoubleOrNull()
+        if (reported != null && reported > 0 && !reported.isNaN()) return reported.toLong()
+        val fileSize = mpv.getProperty("file-size")?.trim()?.toLongOrNull() ?: 0L
+        val durationS = mpv.getProperty("duration")?.trim()?.toDoubleOrNull() ?: 0.0
+        if (fileSize <= 0 || durationS <= 0 || durationS.isNaN()) return null
+        return (fileSize * 8 / durationS).toLong()
+    }
+
+    /** mpv 的 gamma（传递函数）→ 动态范围标签，口径同桌面端 `OutputRange`。 */
+    private fun gammaToColorRange(gamma: String?): String? = when (gamma?.trim()) {
+        "pq" -> "HDR10"
+        "hlg" -> "HLG"
+        "bt.1886", "srgb", "bt.709" -> "SDR"
+        else -> null
+    }
+
+    private fun publishVideoProbe(probe: PlayerVideoProbe) {
+        if (_state.value.videoProbe == probe) return
+        _state.value = _state.value.copy(videoProbe = probe)
     }
 
     /**
