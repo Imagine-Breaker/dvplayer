@@ -757,14 +757,27 @@ class PlaybackSession(
     override fun close() {
         // No engine property reads: a stalled mpv poll cannot block progress capture.
         val (position, duration) = progress.closeSnapshot() ?: return
-        engine.setListener(null)
-        if (duration > 0) memory.save(source.url, position, duration)
-        reportStopped(position, duration)
-        danmakuPrefsObserver()
-        reportScope.cancel()
-        danmakuScope.cancel()
-        audioControl.release()
-        engine.close()
+        try {
+            engine.setListener(null)
+            // 存进度是尽力而为：本地 IO 失败只记日志，不能挡住下面的停止上报，
+            // 更不能挡住 finally 里的引擎释放（进度丢失可接受，引擎泄漏不可接受）。
+            if (duration > 0) {
+                runCatching { memory.save(source.url, position, duration) }
+                    .onFailure { Log.w(TAG, "退出保存进度失败：${it.message}") }
+            }
+            reportStopped(position, duration)
+            danmakuPrefsObserver()
+        } finally {
+            // 无论上面是否抛异常，都要取消 scope、释放音频焦点、关闭引擎。
+            // 调用方（PlaybackHolder.close）的 runCatching 会吞掉异常，但若不放在
+            // finally 里，内核和音频焦点会残留，后台继续出声（见 PiP 关窗音频泄漏）。
+            reportScope.cancel()
+            danmakuScope.cancel()
+            // release 万一抛异常（ducked=true 时回调 setVolume、引擎异常态的极窄边界）
+            // 也不能挡住下面的 engine.close()——本次修复的主题正是「释放必执行」。
+            runCatching { audioControl.release() }
+            engine.close()
+        }
     }
 
     /**

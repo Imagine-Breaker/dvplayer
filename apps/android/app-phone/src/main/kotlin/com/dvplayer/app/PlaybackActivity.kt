@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Rational
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -121,6 +123,13 @@ class PlaybackActivity : ComponentActivity() {
 
         /** 续播门槛，和桌面版 `PlayerSession.resumeThreshold` 一致（5 秒）。 */
         const val RESUME_MIN_MS = 5_000L
+
+        /**
+         * 「点小窗 × 关闭」的确认宽限：退出 PiP 后这么久仍没回到前台，就判定用户点了 ×。
+         * 正常路径由 [onStop] 立即停播，这里只是 onStop 不来时的兜底；取值要明显大于
+         * 「点小窗回全屏」onResume 的常见延迟，避免误关。
+         */
+        const val PIP_EXIT_GRACE_MS = 1200L
     }
 
     /** 最近一次内核报出的视频宽高比，PiP 窗口按它定形状。 */
@@ -139,6 +148,31 @@ class PlaybackActivity : ComponentActivity() {
 
     /** 起播之后才允许按 Home 自动进 PiP，加载页 / 错误页不进。 */
     private var playbackReady = false
+
+    /**
+     * 「点小窗 × 关闭」判定状态机：组合 onStop / onResume / onPictureInPictureModeChanged
+     * 判定「退了 PiP 又没回前台」才停播，不依赖单一回调的先后（系统不保证顺序）。
+     * 逻辑在 [PipExitGate]（纯 Kotlin，可单测），这里只负责驱动和执行。
+     */
+    private val pipExitGate = PipExitGate()
+
+    /** 「点小窗 × 关闭」延迟兜底用的主线程 handler。 */
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * 「点小窗 × 关闭」的延迟兜底：宽限期后仍没回到前台，判定用户点了 ×。
+     * 不主动释放的话引擎 / 前台服务 / MediaSession 都会残留，音频在后台继续放。
+     * 正常由 [onStop] 先命中立即停；这里兜的是 onStop 不来的情形（如进 PiP 时已 STOPPED）。
+     */
+    private val pipExitConfirm = Runnable {
+        // lifecycle 已 RESUMED 说明其实回了全屏（onResume 晚到的边界），不停。
+        val inForeground = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        if (pipExitGate.onGraceElapsed(inForeground)) {
+            android.util.Log.i(TAG, "点小窗 × 关闭，停播退出（延迟兜底）")
+            PlaybackHolder.close()
+            finish()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -296,7 +330,39 @@ class PlaybackActivity : ComponentActivity() {
         PlaybackTransitions.close(this)
     }
 
+    /**
+     * 退出 PiP 后回到前台 = 点小窗回全屏：继续播放，撤销「点 × 关窗」的停播确认。
+     * [onResume] 与 [onPictureInPictureModeChanged] 的先后系统不保证；无论哪个先到，
+     * 延迟兜底里还会再核对一次 lifecycle 状态，不会误关。
+     */
+    override fun onResume() {
+        super.onResume()
+        if (pipExitGate.onResume()) {
+            android.util.Log.i(TAG, "退出 PiP 后回全屏，继续播放")
+            mainHandler.removeCallbacks(pipExitConfirm)
+        }
+    }
+
+    /**
+     * 退出 PiP 后进后台（没回前台）= 用户点了 × 关小窗：立即停播退出。
+     * 只按 Home 进后台、或正常后台（没退 PiP）时 pending 为 false，不走这里，
+     * 现状行为（前台服务保活、播放继续）不变。
+     */
+    override fun onStop() {
+        super.onStop()
+        android.util.Log.i(TAG, "onStop finishing=$isFinishing pending=${pipExitGate.pending} inPip=$inPip")
+        if (pipExitGate.onStop(isFinishing)) {
+            mainHandler.removeCallbacks(pipExitConfirm)
+            android.util.Log.i(TAG, "点小窗 × 关闭，停播退出（onStop）")
+            PlaybackHolder.close()
+            finish()
+        }
+    }
+
     override fun onDestroy() {
+        // 清掉「点 × 关窗」的延迟兜底任务：正常路径（onResume / onStop）已撤销它，
+        // 这里是兜底——避免 Activity 销毁后 Handler 仍短暂持有它、任务也不会在销毁后再执行。
+        mainHandler.removeCallbacks(pipExitConfirm)
         // 只有真正退出（finish）才停播。旋转 / 进后台也会走到 onDestroy，
         // 那时 isFinishing 是 false，播放要继续（画面由 detachSurface 断开）。
         // 这里再兜一次底：无论从哪条路 finish（关闭按钮、定时关闭、返回键），
@@ -378,10 +444,17 @@ class PlaybackActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
-        android.util.Log.i(TAG, "PiP 模式：$isInPictureInPictureMode")
+        android.util.Log.i(TAG, "PiP 模式：$isInPictureInPictureMode pending=${pipExitGate.pending}")
         // PiP 里不显示系统栏，退出时按方向恢复。
         if (!isInPictureInPictureMode) {
             applySystemBars(hide = true)
+            // 退出 PiP 有两种后续：点小窗回全屏（接着 onResume，继续播），或点 × 关窗
+            // （Activity 停在后台，需停播）。置 pending，由 onResume 撤销 / onStop 立即停 /
+            // 延迟兜底确认。已在退出流程（finish）里就不必再判定。
+            if (pipExitGate.onPipExit(isFinishing)) {
+                mainHandler.removeCallbacks(pipExitConfirm)
+                mainHandler.postDelayed(pipExitConfirm, PIP_EXIT_GRACE_MS)
+            }
         }
     }
 
