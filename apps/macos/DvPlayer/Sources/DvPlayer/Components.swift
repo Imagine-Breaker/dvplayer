@@ -113,7 +113,7 @@ struct PosterCard: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.black.opacity(0.35),
-                                        in: RoundedRectangle(cornerRadius: 5))
+                                        in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
                             .padding(8)
                     }
                 }
@@ -133,7 +133,7 @@ struct PosterCard: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.black.opacity(0.45),
-                                        in: RoundedRectangle(cornerRadius: 5))
+                                        in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
                             .padding(8)
                     }
                 }
@@ -155,7 +155,7 @@ struct PosterCard: View {
                         .padding(6)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.radiusPoster))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -695,9 +695,10 @@ struct DvSwitchStyle: ToggleStyle {
     @Environment(\.controlSize) private var controlSize
     @Environment(\.isEnabled) private var isEnabled
 
-    private var trackWidth: CGFloat { controlSize == .small ? 32 : 44 }
-    private var trackHeight: CGFloat { controlSize == .small ? 20 : 26 }
-    private var knobSize: CGFloat { controlSize == .small ? 14 : 20 }
+    // 常规档尺寸走令牌（ctrl.switch，三端已一致）；small 是紧凑变体，单列。
+    private var trackWidth: CGFloat { controlSize == .small ? 32 : Tokens.switchTrackWidth }
+    private var trackHeight: CGFloat { controlSize == .small ? 20 : Tokens.switchTrackHeight }
+    private var knobSize: CGFloat { controlSize == .small ? 14 : Tokens.switchKnob }
 
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 10) {

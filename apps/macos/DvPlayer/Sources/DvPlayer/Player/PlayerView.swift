@@ -250,13 +250,14 @@ struct PlayerView: View {
                 .frame(height: 100)
                 .allowsHitTesting(false)
 
+            // 播放顶栏高 48（三端裁决写死，chrome.top-h）：片名水平居中、垂直居中。
             Text(session.title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: Tokens.card, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.95))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: 560)
-                .padding(.top, 14)
+                .frame(height: Theme.chromeTopHeight)
                 .allowsHitTesting(false)
         }
         .overlay(alignment: .topTrailing) {
@@ -270,7 +271,7 @@ struct PlayerView: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(Color.black.opacity(0.4),
-                                    in: RoundedRectangle(cornerRadius: 5))
+                                    in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
                 }
 
                 if abs(session.speed - 1) > 0.01 {
@@ -281,7 +282,7 @@ struct PlayerView: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(Color.black.opacity(0.4),
-                                    in: RoundedRectangle(cornerRadius: 5))
+                                    in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
                 }
 
                 if session.muted {
@@ -291,7 +292,7 @@ struct PlayerView: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
                         .background(Color.black.opacity(0.4),
-                                    in: RoundedRectangle(cornerRadius: 5))
+                                    in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
                 }
 
                 // 窗口置顶（播放页的图钉）：置顶后切到别的 App 也盖在上面。
@@ -306,12 +307,13 @@ struct PlayerView: View {
                                          : Color.white.opacity(0.92))
                         .frame(width: 26, height: 22)
                         .background(Color.black.opacity(0.4),
-                                    in: RoundedRectangle(cornerRadius: 5))
+                                    in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
                 }
                 .buttonStyle(.plain)
                 .help(session.isAlwaysOnTop ? "取消置顶" : "窗口置顶")
             }
-            .padding(.top, 13)
+            // 48 顶栏内垂直居中：控件高 22，(48 - 22) / 2 = 13。
+            .padding(.top, (Theme.chromeTopHeight - 22) / 2)
             .padding(.trailing, 18)
         }
         .opacity(session.chromeVisible ? 1 : 0)
@@ -325,7 +327,8 @@ struct PlayerView: View {
             PlayerDot(color: Color(hex: 0x28C840), glyph: "plus") { actions.zoom() }
         }
         .padding(.leading, 18)
-        .padding(.top, 14)
+        // 48 顶栏内垂直居中：圆点 12，(48 - 12) / 2 = 18。
+        .padding(.top, (Theme.chromeTopHeight - 12) / 2)
     }
 
     private var rightActions: some View {
@@ -359,7 +362,7 @@ struct PlayerView: View {
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
                                 .background(Color.black.opacity(0.4),
-                                            in: RoundedRectangle(cornerRadius: 4))
+                                            in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
                                 .allowsHitTesting(false)
                         }
                     }
@@ -400,13 +403,13 @@ struct PlayerView: View {
     // 宽度按窗口收窄（最窄 280），高度按窗口限高（最矮 200，列表自己滚动）。
 
     private var panelWidth: CGFloat {
-        min(380, max(280, viewWidth - 74 - 12))
+        min(Theme.panelWidth, max(280, viewWidth - 74 - 12))
     }
 
     private var panelInsetV: CGFloat { viewHeight >= 640 ? 40 : 16 }
 
     private var panelMaxHeight: CGFloat {
-        max(200, min(580, viewHeight - panelInsetV * 2))
+        max(200, min(Theme.panelMaxHeight, viewHeight - panelInsetV * 2))
     }
 
     /// 面板窄的时候缩略图跟着缩，别把标题 / 时长挤没。
@@ -415,7 +418,7 @@ struct PlayerView: View {
 
     private var playRow: some View {
         HStack(spacing: 6) {
-            PlayerBarButton(icon: "backward.end.fill", size: 13) {
+            PlayerBarButton(icon: "backward.end.fill", size: 14) {
                 session.previousEpisode()
             }
             .help("上一集（PageUp）")
@@ -425,7 +428,7 @@ struct PlayerView: View {
             }
             .help("播放 / 暂停（空格）")
 
-            PlayerBarButton(icon: "forward.end.fill", size: 13) {
+            PlayerBarButton(icon: "forward.end.fill", size: 14) {
                 session.nextEpisode()
             }
             .help("下一集（PageDown）")
@@ -554,9 +557,9 @@ struct PlayerView: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(Color.black.opacity(0.9),
-                        in: RoundedRectangle(cornerRadius: 5))
+                        in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
             .overlay(
-                RoundedRectangle(cornerRadius: 5)
+                RoundedRectangle(cornerRadius: Theme.radiusBadge)
                     .stroke(Color.white.opacity(0.2), lineWidth: 1)
             )
             .fixedSize()
@@ -574,7 +577,7 @@ struct PlayerView: View {
     private var toolsRow: some View {
         HStack(spacing: 6) {
             PlayerBarButton(icon: session.muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                            size: 13) {
+                            size: 14) {
                 session.toggleMute()
             }
             .help("静音（M）")
@@ -596,7 +599,7 @@ struct PlayerView: View {
             PlayerBarButton(icon: session.isFullscreen
                                 ? "arrow.down.right.and.arrow.up.left"
                                 : "arrow.up.left.and.arrow.down.right",
-                            size: 13) {
+                            size: 14) {
                 session.toggleFullscreen()
             }
             .help("全屏（F / 回车）")
@@ -621,9 +624,9 @@ struct PlayerView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(Color.black.opacity(0.62),
-                        in: RoundedRectangle(cornerRadius: 8))
+                        in: RoundedRectangle(cornerRadius: Theme.radiusControl))
             .overlay {
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: Theme.radiusControl)
                     .stroke(Color.white.opacity(0.18), lineWidth: 1)
             }
         }
@@ -791,7 +794,7 @@ struct PlayerView: View {
             speedMenuItems
         } label: {
             Text(speedLabel(session.speed))
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: Tokens.control, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.9))
                 .frame(width: 34, height: 26)
         }
@@ -983,9 +986,9 @@ struct PlayerView: View {
                 .buttonStyle(.plain)
                 .padding(.leading, 8)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.top, 12)
-            .padding(.bottom, 8)
+            .padding(.bottom, 10)
 
             if let error = session.subtitleError {
                 Text(error)
@@ -1025,7 +1028,7 @@ struct PlayerView: View {
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 9)
                                 .background(Color.white.opacity(0.05),
-                                            in: RoundedRectangle(cornerRadius: 7))
+                                            in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
                             }
                             .buttonStyle(.plain)
                         }
@@ -1063,9 +1066,9 @@ struct PlayerView: View {
                 .buttonStyle(.plain)
                 .padding(.leading, 8)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.top, 12)
-            .padding(.bottom, 8)
+            .padding(.bottom, 10)
 
             VStack(alignment: .leading, spacing: 16) {
                 subtitleStyleSlider(
@@ -1082,7 +1085,7 @@ struct PlayerView: View {
                     range: 0...100, step: 1,
                     valueText: "\(Int(session.subtitlePosition.rounded()))")
 
-                Divider().overlay(Color.white.opacity(0.12))
+                SettingsDivider()
 
                 subtitleStyleSlider(
                     title: "辅字幕字号",
@@ -1111,8 +1114,8 @@ struct PlayerView: View {
                         .foregroundStyle(Theme.accentInk)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 14)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
         }
         .frame(width: panelWidth)
         .background(Theme.onImagePanelBg,
@@ -1164,9 +1167,9 @@ struct PlayerView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.top, 12)
-            .padding(.bottom, 8)
+            .padding(.bottom, 10)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -1215,7 +1218,7 @@ struct PlayerView: View {
                         .fixedSize()
                     }
 
-                    Divider().overlay(Theme.line)
+                    SettingsDivider()
 
                     Button(danmakuSearchOpen ? "收起搜索" : "手动搜索…") {
                         danmakuSearchOpen.toggle()
@@ -1284,13 +1287,13 @@ struct PlayerView: View {
                         }
                     }
 
-                    Divider().overlay(Theme.line)
+                    SettingsDivider()
 
                     DanmakuDisplayEditor(settings: session.danmakuSettings) { next in
                         session.updateDanmakuSettings(next)
                     }
 
-                    Divider().overlay(Theme.line)
+                    SettingsDivider()
 
                     HStack {
                         Text("过滤关键词")
@@ -1340,8 +1343,8 @@ struct PlayerView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 14)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
             }
             .frame(maxHeight: 480)
         }
@@ -1403,9 +1406,9 @@ struct PlayerView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(Theme.faint)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.top, 12)
-            .padding(.bottom, 8)
+            .padding(.bottom, 10)
 
             if session.playlist.isEmpty {
                 Text("正在读取选集…")
@@ -1455,7 +1458,7 @@ struct PlayerView: View {
                 ZStack(alignment: .topTrailing) {
                     PosterImage(path: episode.posterPath, title: episode.title)
                         .frame(width: thumbWidth, height: thumbHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusBadge))
 
                     // 已看角标：和详情页选集卡同一条口径（Emby / 飞牛 watched 透传）。
                     if episode.watched {
@@ -1481,7 +1484,7 @@ struct PlayerView: View {
                         .lineLimit(1)
                     if !episode.meta.isEmpty {
                         Text(episode.meta)
-                            .font(.system(size: 12))
+                            .font(.system(size: Tokens.caption))
                             .foregroundStyle(Theme.faint)
                             .lineLimit(1)
                     }
@@ -1491,15 +1494,15 @@ struct PlayerView: View {
             }
             .padding(6)
             .background(active ? Color.white.opacity(0.08) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 10))
+                        in: RoundedRectangle(cornerRadius: Theme.radiusControl))
             .overlay {
                 if active {
-                    RoundedRectangle(cornerRadius: 9)
+                    RoundedRectangle(cornerRadius: Theme.radiusControl)
                         .stroke(Theme.accent, lineWidth: 2)
                         .padding(-1)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.radiusControl))
         }
         .buttonStyle(.plain)
     }
@@ -1520,8 +1523,8 @@ struct PlayerView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 14)
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
             .padding(.bottom, 10)
 
             ScrollView {
@@ -1537,12 +1540,12 @@ struct PlayerView: View {
                             .padding(.vertical, 4)
                     }
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 16)
                 .padding(.bottom, 16)
             }
         }
         .frame(width: panelWidth)
-        .frame(maxHeight: min(panelMaxHeight, 520))
+        .frame(maxHeight: panelMaxHeight)
         .background(Theme.onImagePanelBg,
                     in: RoundedRectangle(cornerRadius: Theme.radiusCard))
         .overlay {
@@ -1600,11 +1603,11 @@ struct PlayerView: View {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 HStack(alignment: .top, spacing: 12) {
                     Text(line.0)
-                        .font(.system(size: 12))
+                        .font(.system(size: Tokens.caption))
                         .foregroundStyle(Theme.faint)
                         .frame(width: 72, alignment: .leading)
                     Text(line.1)
-                        .font(.system(size: 12))
+                        .font(.system(size: Tokens.caption))
                         .foregroundStyle(Color.white.opacity(0.82))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -1670,7 +1673,7 @@ struct PlayerView: View {
                 .controlSize(.small)
                 .tint(Color.white.opacity(0.9))
             Text("正在缓冲…")
-                .font(.system(size: 13))
+                .font(.system(size: Tokens.caption))
                 .foregroundStyle(Color.white.opacity(0.92))
         }
         .padding(.horizontal, 18)
@@ -1687,7 +1690,7 @@ struct PlayerView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Theme.danger)
             Text(message)
-                .font(.system(size: 13))
+                .font(.system(size: Tokens.caption))
                 .foregroundStyle(Color.white.opacity(0.75))
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
@@ -1700,7 +1703,7 @@ struct PlayerView: View {
         }
         .padding(24)
         .frame(maxWidth: 560, alignment: .leading)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusCard))
     }
 
     private func toastView(_ text: String) -> some View {
@@ -1752,7 +1755,7 @@ private struct PlayerCircleButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 15))
+                .font(.system(size: 14))
                 .foregroundStyle(Color.white.opacity(0.9))
                 .frame(width: 36, height: 36)
                 .background(hovering || active ? Color.white.opacity(0.16) : Color.black.opacity(0.3),
@@ -1778,7 +1781,7 @@ private struct PlayerBarButton: View {
                 .foregroundStyle(Color.white.opacity(0.92))
                 .frame(width: 30, height: 26)
                 .background(hovering ? Color.white.opacity(0.14) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 7))
+                            in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -1798,7 +1801,7 @@ private struct PlayerMenuIcon: View {
             .foregroundStyle(active ? Theme.accent : Color.white.opacity(0.9))
             .frame(width: 30, height: 26)
             .background(hovering ? Color.white.opacity(0.14) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 7))
+                        in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
             .onHover { hovering = $0 }
     }
 
@@ -1806,7 +1809,7 @@ private struct PlayerMenuIcon: View {
     private var label: some View {
         if let text {
             Text(text)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: Tokens.control, weight: .semibold))
         } else {
             Image(systemName: icon)
                 .font(.system(size: 14))

@@ -223,7 +223,7 @@ struct RecordsPage: View {
                         PosterImage(path: record.posterPath,
                                     title: record.seriesTitle ?? record.title)
                             .frame(width: 128, height: 72)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.radiusPoster))
                             .overlay(alignment: .bottom) {
                                 ProgressBar(value: record.progress, height: 3)
                             }

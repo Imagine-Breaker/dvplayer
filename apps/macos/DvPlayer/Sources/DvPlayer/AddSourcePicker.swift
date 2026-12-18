@@ -53,7 +53,7 @@ struct AddSourcePicker: View {
                     let entries = SourceKindCatalog.entries(in: group)
                     if !entries.isEmpty {
                         Text(group.title)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: Tokens.caption, weight: .semibold))
                             .foregroundStyle(Theme.faint)
                             .padding(.leading, 2)
                             .padding(.top, 18)
@@ -77,9 +77,9 @@ struct AddSourcePicker: View {
                 }
                 .padding(24)
                 .frame(width: min(560, geo.size.width - 48), alignment: .leading)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusCard))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16).stroke(Theme.line, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: Theme.radiusCard).stroke(Theme.line, lineWidth: 1)
                 )
                 .rotation3DEffect(.degrees(flipping ? -90 : 0),
                                   axis: (x: 0, y: 1, z: 0), perspective: 0.35)
@@ -142,7 +142,7 @@ struct AddSourcePicker: View {
     private func icon(_ entry: SourceKindEntry) -> some View {
         if entry.id == "iptv" {
             // 直播页固定琥珀，和添加订阅的表单是同一套颜色。
-            RoundedRectangle(cornerRadius: 11)
+            RoundedRectangle(cornerRadius: Theme.radiusControl)
                 .fill(IptvColors.accent.opacity(0.14))
                 .overlay(
                     Image(systemName: "dot.radiowaves.left.and.right")

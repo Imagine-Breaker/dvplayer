@@ -34,7 +34,7 @@ private struct SourceCard: View {
                             .foregroundStyle(Theme.muted)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(Theme.surfaceHover, in: RoundedRectangle(cornerRadius: 5))
+                            .background(Theme.surfaceHover, in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
                     }
 
                     Text(source.progress > 0.01
@@ -47,9 +47,9 @@ private struct SourceCard: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             // 半透明：详情页的模糊横版图透一点上来，别切出一块死板的实色。
-            .background(Theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 10))
+            .background(Theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: Theme.radiusPoster))
             .overlay {
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: Theme.radiusPoster)
                     .stroke(current ? Theme.accent : Theme.line.opacity(0.6),
                             lineWidth: current ? 1.5 : 1)
             }
@@ -64,7 +64,7 @@ private struct SourceCard: View {
             .foregroundStyle(color)
             .padding(.horizontal, 6)
             .padding(.vertical, 1.5)
-            .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+            .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
     }
 }
 
@@ -2511,9 +2511,9 @@ private struct EpisodeCard: View {
                     }
                 }
                 .frame(width: 296, height: 166)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.radiusPoster))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: Theme.radiusPoster)
                         .stroke(active ? Theme.accent : .clear, lineWidth: 2)
                 }
                 .overlay(alignment: .bottom) {
@@ -2586,9 +2586,9 @@ private struct CastCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 PosterImage(path: person.imagePath, title: person.name)
                     .frame(width: 96, height: 118)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.radiusPoster))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10)
+                        RoundedRectangle(cornerRadius: Theme.radiusPoster)
                             .stroke(hovering ? Color.white.opacity(0.22) : .clear, lineWidth: 1)
                     )
 
@@ -2757,7 +2757,7 @@ private struct PersonWorksPanel: View {
 
                         Spacer()
 
-                        Caption(text: "\(works.items.count) 部作品", size: 12)
+                        Caption(text: "\(works.items.count) 部作品")
                     }
                     .padding(.leading, state.immersiveLeading)
                     .padding(.trailing, 32)

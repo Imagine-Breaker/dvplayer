@@ -121,10 +121,10 @@ struct DailyPage: View {
             if store.matching && !store.items.isEmpty {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Caption(text: "正在匹配媒体源…", size: 12)
+                    Caption(text: "正在匹配媒体源…")
                 }
             } else if let fetchedAt = store.fetchedAt {
-                Caption(text: "\(dayText(fetchedAt)) · \(store.items.count) 条", size: 12)
+                Caption(text: "\(dayText(fetchedAt)) · \(store.items.count) 条")
             }
 
             Spacer()
@@ -241,7 +241,7 @@ struct DailyPage: View {
     private var loadingBlock: some View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small)
-            Caption(text: "正在获取今日热门…", size: 12)
+            Caption(text: "正在获取今日热门…")
         }
         .padding(.vertical, 24)
     }
@@ -332,7 +332,7 @@ private struct DailyCard: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(Theme.onImageBadgeBg,
-                                    in: RoundedRectangle(cornerRadius: 5))
+                                    in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
                             .padding(8)
                     }
                 }
@@ -343,7 +343,7 @@ private struct DailyCard: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Theme.onImagePillBg,
-                                    in: RoundedRectangle(cornerRadius: 5))
+                                    in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
                         .padding(8)
                 }
                 .overlay(alignment: .bottomLeading) {
@@ -357,11 +357,11 @@ private struct DailyCard: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(Theme.onImageBadgeBg,
-                                    in: RoundedRectangle(cornerRadius: 5))
+                                    in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
                         .padding(8)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.radiusPoster))
                 .contentShape(Rectangle())
 
                 Text(item.title)

@@ -18,7 +18,7 @@ struct SourceIcon: View {
                     .interpolation(.high)
             } else {
                 // 直接跑 Swift 可执行文件（没有 .app 资源）时的兜底。
-                RoundedRectangle(cornerRadius: size * 0.24)
+                RoundedRectangle(cornerRadius: Theme.radiusControl)
                     .fill(Theme.surfaceHover)
                     .overlay(
                         Image(systemName: "externaldrive.connected.to.line.below")

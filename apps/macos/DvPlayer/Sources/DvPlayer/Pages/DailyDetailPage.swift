@@ -137,9 +137,9 @@ struct DailyDetailPage: View {
             }
         }
         .frame(width: 178, height: 267)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusPoster))
         .overlay {
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: Theme.radiusPoster)
                 .stroke(Color.white.opacity(0.14), lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
@@ -153,7 +153,7 @@ struct DailyDetailPage: View {
                     .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
-                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 5))
+                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
 
                 if loading {
                     ProgressView().controlSize(.small)

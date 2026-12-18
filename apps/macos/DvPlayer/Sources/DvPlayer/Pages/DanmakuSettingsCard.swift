@@ -34,7 +34,7 @@ struct DanmakuSettingsCard: View {
                         .font(.system(size: 14))
                         .foregroundStyle(Theme.text)
                     Text("总开关；关闭后播放器不显示弹幕按钮，也不会加载弹幕")
-                        .font(.system(size: 12))
+                        .font(.system(size: Tokens.caption))
                         .foregroundStyle(Theme.faint)
                 }
                 Spacer()
@@ -46,11 +46,11 @@ struct DanmakuSettingsCard: View {
             }
             .padding(.top, 16)
 
-            Divider().overlay(Theme.line).padding(.vertical, 14)
+            SettingsDivider()
 
             DanmakuDisplayEditor(settings: settings, onChange: update)
 
-            Divider().overlay(Theme.line).padding(.vertical, 12)
+            SettingsDivider()
 
             SwitchLine(title: "匹配时带年份", on: settings.matchYear) {
                 update(settings.with(\.matchYear, $0))
@@ -80,7 +80,7 @@ struct DanmakuSettingsCard: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
                             .background(
-                                RoundedRectangle(cornerRadius: 6)
+                                RoundedRectangle(cornerRadius: Theme.radiusBadge)
                                     .fill(Color.white.opacity(selected ? 0.16 : 0.06))
                             )
                             .foregroundStyle(selected ? Theme.accentInk : Theme.text)
@@ -90,7 +90,7 @@ struct DanmakuSettingsCard: View {
             }
             .padding(.top, 8)
 
-            Divider().overlay(Theme.line).padding(.vertical, 12)
+            SettingsDivider()
 
             HStack {
                 Text("搜索记录")
@@ -108,7 +108,7 @@ struct DanmakuSettingsCard: View {
             }
             if settings.searchHistory.isEmpty {
                 Text("还没有搜索记录；播放页「弹幕 → 搜索」里搜过的片会记在这里。")
-                    .font(.system(size: 12))
+                    .font(.system(size: Tokens.caption))
                     .foregroundStyle(Theme.faint)
                     .padding(.top, 4)
             } else {
@@ -116,7 +116,7 @@ struct DanmakuSettingsCard: View {
                     let entry = settings.searchHistory[index]
                     HStack(spacing: 8) {
                         Text(historyLabel(entry))
-                            .font(.system(size: 12))
+                            .font(.system(size: Tokens.caption))
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                         Spacer()
@@ -126,14 +126,14 @@ struct DanmakuSettingsCard: View {
                             update(next)
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: 12))
+                        .font(.system(size: Tokens.control))
                         .foregroundStyle(Theme.faint)
                     }
                     .padding(.top, 4)
                 }
             }
 
-            Divider().overlay(Theme.line).padding(.vertical, 12)
+            SettingsDivider()
 
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -141,7 +141,7 @@ struct DanmakuSettingsCard: View {
                         .font(.system(size: 14))
                         .foregroundStyle(Theme.text)
                     Text("填弹弹play 兼容地址；内置源始终保留。")
-                        .font(.system(size: 12))
+                        .font(.system(size: Tokens.caption))
                         .foregroundStyle(Theme.faint)
                 }
                 Spacer()
@@ -174,7 +174,7 @@ struct DanmakuSettingsCard: View {
                 .padding(.top, 8)
                 if let sourceError {
                     Text(sourceError)
-                        .font(.system(size: 12))
+                        .font(.system(size: Tokens.caption))
                         .foregroundStyle(Theme.faint)
                         .padding(.top, 4)
                 }
@@ -184,7 +184,7 @@ struct DanmakuSettingsCard: View {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(source.name)
-                            .font(.system(size: 13))
+                            .font(.system(size: Tokens.card))
                             .foregroundStyle(source.enabled ? Theme.text : Theme.faint)
                         Text(source.url)
                             .font(.system(size: 11.5))
@@ -206,7 +206,7 @@ struct DanmakuSettingsCard: View {
                         check(source.url)
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12))
+                    .font(.system(size: Tokens.control))
                     .foregroundStyle(Theme.accentInk)
                     .disabled(checking.contains(source.url))
                     Toggle("", isOn: Binding(
@@ -230,13 +230,13 @@ struct DanmakuSettingsCard: View {
                         update(next)
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12))
+                    .font(.system(size: Tokens.control))
                     .foregroundStyle(Theme.faint)
                 }
                 .padding(.top, 8)
             }
 
-            Divider().overlay(Theme.line).padding(.vertical, 12)
+            SettingsDivider()
 
             HStack {
                 Text("关键词屏蔽")
@@ -281,7 +281,7 @@ struct DanmakuSettingsCard: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(
-                                RoundedRectangle(cornerRadius: 6)
+                                RoundedRectangle(cornerRadius: Theme.radiusBadge)
                                     .fill(Color.white.opacity(0.06))
                             )
                         }
@@ -435,7 +435,7 @@ struct DanmakuDisplayEditor: View {
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
                     .background(
-                        RoundedRectangle(cornerRadius: 6)
+                        RoundedRectangle(cornerRadius: Theme.radiusBadge)
                             .fill(Color.white.opacity(selected ? 0.16 : 0.06))
                     )
                     .foregroundStyle(selected ? Theme.accentInk : Theme.text)
@@ -510,27 +510,24 @@ private struct StepperRow: View {
                 onChange(max(range.lowerBound, value - step))
             }
             Text(text)
-                .font(.system(size: 12, design: .monospaced))
+                .font(.system(size: Tokens.caption, design: .monospaced))
                 .foregroundStyle(Theme.faint)
                 .frame(width: 62, alignment: .center)
             StepButton(label: "+", enabled: value < range.upperBound) {
                 onChange(min(range.upperBound, value + step))
             }
-            Group {
-                if value != defaultValue {
-                    Button {
-                        onChange(defaultValue)
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(Theme.faint)
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Color.clear
+            // 重置按钮只在值偏离默认时出现，不留预留列：
+            // 默认态 + 与内容右缘齐平，和字体 / 类型行同一右缘（§11.3）。
+            if value != defaultValue {
+                Button {
+                    onChange(defaultValue)
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Theme.faint)
                 }
+                .buttonStyle(.plain)
             }
-            .frame(width: 18)
         }
         .padding(.vertical, 3)
     }
@@ -544,15 +541,15 @@ private struct StepButton: View {
     var body: some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: Tokens.control, weight: .medium))
                 .foregroundStyle(enabled ? Theme.text : Theme.faint)
                 .frame(width: 24, height: 24)
                 .background(
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: Theme.radiusBadge)
                         .fill(Color.white.opacity(enabled ? 0.08 : 0.03))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: Theme.radiusBadge)
                         .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
                 )
         }
@@ -575,7 +572,7 @@ private struct TypeToggle: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .background(
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: Theme.radiusBadge)
                         .fill(Color.white.opacity(on ? 0.16 : 0.06))
                 )
                 .foregroundStyle(on ? Theme.accentInk : Theme.text)

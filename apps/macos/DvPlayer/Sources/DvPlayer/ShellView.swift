@@ -236,7 +236,7 @@ private struct RailView: View {
                     state.railOpen = false
                 } label: {
                     Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: Tokens.card, weight: .medium))
                         .foregroundStyle(Theme.muted)
                         .frame(width: 30, height: 30)
                         .contentShape(RoundedRectangle(cornerRadius: Theme.radiusControl))
@@ -318,7 +318,7 @@ private struct RailView: View {
                 state.railOpen.toggle()
             } label: {
                 Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: Tokens.card, weight: .medium))
                     .foregroundStyle(Theme.muted)
                     .frame(width: 30, height: 30)
                     .background(Theme.glassPanel,
@@ -644,7 +644,7 @@ private struct TopBar: View {
                         .frame(width: 6, height: 6)
                 }
                 Text(state.scopeName)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: Tokens.control, weight: .medium))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
@@ -688,7 +688,7 @@ private struct TopBar: View {
                         .foregroundStyle(Theme.muted)
                         .frame(width: 18)
                     Text("管理服务器…")
-                        .font(.system(size: 13))
+                        .font(.system(size: Tokens.control))
                         .foregroundStyle(Theme.text)
                     Spacer(minLength: 0)
                 }
@@ -724,7 +724,7 @@ private struct TopBar: View {
                         .frame(width: 18)
                 }
                 Text(name)
-                    .font(.system(size: 13))
+                    .font(.system(size: Tokens.control))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -771,7 +771,7 @@ private struct GlobalSearchField: View {
 
             TextField("搜索片名、剧名或关键词", text: $text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(.system(size: Tokens.control))
                 .focused($focused)
                 .frame(width: 200)
                 .onSubmit {

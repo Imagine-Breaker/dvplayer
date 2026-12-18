@@ -202,7 +202,7 @@ struct BrowseView: View {
                 .buttonStyle(.plain)
 
                 if !items.isEmpty {
-                    Caption(text: "共 \(total) 条", size: 12)
+                    Caption(text: "共 \(total) 条")
                 }
             }
 

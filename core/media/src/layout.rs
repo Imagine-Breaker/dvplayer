@@ -150,6 +150,126 @@ impl Default for TypeScale {
     }
 }
 
+/// 设计令牌总表（UI-DESIGN.md v4 §8）：**三端唯一的数值来源**。
+///
+/// 字号阶梯、圆角四档、间距、控件尺寸、播放浮层与顶栏高度全在这张表里；
+/// 各端令牌文件（macOS `Theme.swift`、Windows `AppTheme.xaml`、
+/// Android `DvTheme.kt`）只做引用 / 换算，不再各自写一套数。
+/// 带 `_android` 后缀的字段是 Android 端的换算值（手机正文、Gutter 等
+/// 与桌面不同），其余三端同一个数。
+///
+/// 硬规则（v4 §1 / §7）：字号**禁用 12 / 13 / 15**；圆角只有
+/// 14 / 12 / 9 / 6 四档 + Capsule。单测会盯着这两条。
+#[derive(Clone, Copy, Serialize)]
+pub struct Tokens {
+    // —— 字号阶梯（桌面 pt；Android sp 同值，例外见 _android）——
+    /// 页面标题（「服务器」「设置」这类整页标题）。
+    pub type_page: f32,
+    /// 详情页片名（整页唯一最大号）。桌面 27。
+    pub type_display: f32,
+    /// 详情页片名（Android 30，字重更粗的补偿）。
+    pub type_display_android: f32,
+    /// 卡片 / 区块标题。
+    pub type_section: f32,
+    /// 列表行主标题（设置项、集名）。
+    pub type_card: f32,
+    /// 按钮 / 输入 / 分段控件。
+    pub type_control: f32,
+    /// 说明 / 次级文字。
+    pub type_caption: f32,
+    /// 状态 / 角标文字。
+    pub type_micro: f32,
+
+    // —— 圆角四档 + Capsule ——
+    /// 设置卡 / 播放面板。
+    pub radius_card: f32,
+    /// 海报 / 面板内容卡。
+    pub radius_poster: f32,
+    /// 输入 / chip / 分段。
+    pub radius_control: f32,
+    /// 角标。
+    pub radius_badge: f32,
+    /// 胶囊（高度一半以上即归这档，不是新档位）。
+    pub radius_capsule: f32,
+
+    // —— 间距阶梯 ——
+    /// 页面左右边距（对称）。桌面 40。
+    pub space_gutter: f32,
+    /// 页面左右边距（Android Gutter 18）。
+    pub space_gutter_android: f32,
+    /// 卡内 padding。桌面 16。
+    pub space_card_pad: f32,
+    /// 卡内 padding（Android 12）。
+    pub space_card_pad_android: f32,
+    /// 卡内行间距。桌面 14。
+    pub space_row_gap: f32,
+    /// 卡内行间距（Android 12）。
+    pub space_row_gap_android: f32,
+    /// 分隔线上下 margin（单值，全端统一）。
+    pub space_divider_margin: f32,
+
+    // —— 控件尺寸 ——
+    /// 输入框高（设置页 / 搜索框 / 菜单项同档）。
+    pub ctrl_input_h: f32,
+    /// 开关轨道宽（三端已一致）。
+    pub ctrl_switch_track_w: f32,
+    /// 开关轨道高。
+    pub ctrl_switch_track_h: f32,
+    /// 开关旋钮直径。
+    pub ctrl_switch_knob: f32,
+    /// 右键 / 弹出菜单项高。
+    pub ctrl_menu_item_h: f32,
+
+    // —— 播放浮层 ——
+    /// 播放面板宽（桌面固定 380）。
+    pub panel_width: f32,
+    /// 播放面板宽上限（Android ≤38% 屏宽）。
+    pub panel_width_ratio: f32,
+    /// 播放面板高上限（桌面 580）。
+    pub panel_max_h: f32,
+    /// 播放面板高上限（Android ≤76% 屏高）。
+    pub panel_max_h_ratio: f32,
+    /// 播放顶栏高（三端统一，裁决写死 48）。
+    pub chrome_top_h: f32,
+}
+
+impl Default for Tokens {
+    fn default() -> Self {
+        Self {
+            type_page: 27.0,
+            type_display: 27.0,
+            type_display_android: 30.0,
+            type_section: 16.0,
+            type_card: 14.0,
+            type_control: 13.5,
+            type_caption: 12.5,
+            type_micro: 11.5,
+            radius_card: 14.0,
+            radius_poster: 12.0,
+            radius_control: 9.0,
+            radius_badge: 6.0,
+            radius_capsule: 99.0,
+            space_gutter: 40.0,
+            space_gutter_android: 18.0,
+            space_card_pad: 16.0,
+            space_card_pad_android: 12.0,
+            space_row_gap: 14.0,
+            space_row_gap_android: 12.0,
+            space_divider_margin: 8.0,
+            ctrl_input_h: 34.0,
+            ctrl_switch_track_w: 44.0,
+            ctrl_switch_track_h: 26.0,
+            ctrl_switch_knob: 20.0,
+            ctrl_menu_item_h: 34.0,
+            panel_width: 380.0,
+            panel_width_ratio: 0.38,
+            panel_max_h: 580.0,
+            panel_max_h_ratio: 0.76,
+            chrome_top_h: 48.0,
+        }
+    }
+}
+
 /// hero 上的显示级字号：只由横幅高度决定，同样不随字数变化。
 pub fn hero_title_size(hero_height: f32) -> f32 {
     (hero_height * 0.125).clamp(40.0, 64.0)
@@ -165,11 +285,17 @@ pub fn hero_subtitle_size(hero_height: f32) -> f32 {
 pub struct Layout {
     pub metrics: Metrics,
     pub type_scale: TypeScale,
+    /// v4 设计令牌总表（§8 的 21 项 + 各端换算值）。
+    pub tokens: Tokens,
 }
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { metrics: Metrics::default(), type_scale: TypeScale::default() }
+        Self {
+            metrics: Metrics::default(),
+            type_scale: TypeScale::default(),
+            tokens: Tokens::default(),
+        }
     }
 }
 
@@ -229,6 +355,84 @@ mod tests {
         assert!(t.page > t.section && t.section > t.card);
         assert!(t.card > t.subtitle && t.subtitle >= t.meta);
         assert!(t.meta > t.badge);
+    }
+
+    #[test]
+    fn token_table_is_the_single_source_of_truth() {
+        let t = Tokens::default();
+        // §8 的 21 项，逐项钉死：改这张表等于改三端，单测是最后一道闸。
+        assert_eq!(t.type_page, 27.0);
+        assert_eq!(t.type_display, 27.0);
+        assert_eq!(t.type_section, 16.0);
+        assert_eq!(t.type_card, 14.0);
+        assert_eq!(t.type_control, 13.5);
+        assert_eq!(t.type_caption, 12.5);
+        assert_eq!(t.type_micro, 11.5);
+        assert_eq!(t.radius_card, 14.0);
+        assert_eq!(t.radius_poster, 12.0);
+        assert_eq!(t.radius_control, 9.0);
+        assert_eq!(t.radius_badge, 6.0);
+        assert_eq!(t.radius_capsule, 99.0);
+        assert_eq!(t.space_gutter, 40.0);
+        assert_eq!(t.space_card_pad, 16.0);
+        assert_eq!(t.space_row_gap, 14.0);
+        assert_eq!(t.space_divider_margin, 8.0);
+        assert_eq!(t.ctrl_input_h, 34.0);
+        assert_eq!(t.ctrl_menu_item_h, 34.0);
+        assert_eq!(t.panel_width, 380.0);
+        assert_eq!(t.panel_max_h, 580.0);
+        assert_eq!(t.chrome_top_h, 48.0);
+    }
+
+    #[test]
+    fn android_overrides_differ_only_where_platform_demands() {
+        let t = Tokens::default();
+        // 手机正文 / Gutter / 卡内距 / 行距是平台惯例，与桌面不同源但同源登记。
+        assert_eq!(t.type_display_android, 30.0);
+        assert_eq!(t.space_gutter_android, 18.0);
+        assert_eq!(t.space_card_pad_android, 12.0);
+        assert_eq!(t.space_row_gap_android, 12.0);
+        assert!((t.panel_width_ratio - 0.38).abs() < f32::EPSILON);
+        assert!((t.panel_max_h_ratio - 0.76).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn type_ladder_has_no_forbidden_sizes() {
+        let t = Tokens::default();
+        let ladder = [t.type_page, t.type_display, t.type_section, t.type_card,
+                      t.type_control, t.type_caption, t.type_micro];
+        // v4 §1：12 / 13 / 15 全端禁用；层级必须严格递减。
+        for size in ladder {
+            assert!(size != 12.0 && size != 13.0 && size != 15.0, "越档字号 {size}");
+        }
+        assert!(t.type_page > t.type_section
+            && t.type_section > t.type_card
+            && t.type_card > t.type_control
+            && t.type_control > t.type_caption
+            && t.type_caption > t.type_micro);
+    }
+
+    #[test]
+    fn radii_are_only_the_four_tiers_plus_capsule() {
+        let t = Tokens::default();
+        let tiers = [t.radius_card, t.radius_poster, t.radius_control,
+                     t.radius_badge, t.radius_capsule];
+        for r in tiers {
+            assert!(r == 14.0 || r == 12.0 || r == 9.0 || r == 6.0 || r == 99.0,
+                    "越档圆角 {r}");
+        }
+        assert!(t.radius_card > t.radius_poster
+            && t.radius_poster > t.radius_control
+            && t.radius_control > t.radius_badge);
+    }
+
+    #[test]
+    fn layout_json_carries_tokens_for_each_platform() {
+        let json = serde_json::to_string(&Layout::default()).unwrap();
+        // 三端经 dv_ui_layout 拿的就是这份 JSON：字段名是跨端契约。
+        assert!(json.contains("\"tokens\""));
+        assert!(json.contains("\"chrome_top_h\":48"));
+        assert!(json.contains("\"type_caption\":12.5"));
     }
 
     #[test]

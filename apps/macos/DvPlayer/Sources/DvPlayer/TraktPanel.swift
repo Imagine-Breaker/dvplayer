@@ -97,7 +97,7 @@ struct TraktPanel: View {
                            _ action: @escaping (Bool) -> Void) -> some View {
         Toggle(isOn: Binding(get: { on }, set: { action($0) })) {
             Label(label, systemImage: icon)
-                .font(.system(size: 12))
+                .font(.system(size: Tokens.caption))
                 .foregroundStyle(Theme.text)
         }
         .toggleStyle(DvSwitchStyle())

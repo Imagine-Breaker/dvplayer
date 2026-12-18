@@ -90,7 +90,7 @@ struct IptvEditSheet: View {
                         if draft.autoRefresh {
                             HStack {
                                 Text("刷新间隔")
-                                    .font(.system(size: 13))
+                                    .font(.system(size: Tokens.caption))
                                     .foregroundStyle(Theme.text)
                                 Spacer()
                                 Picker("", selection: $draft.refreshMinutes) {
@@ -207,7 +207,7 @@ struct IptvEditSheet: View {
     private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
         HStack {
             Text(title)
-                .font(.system(size: 13))
+                .font(.system(size: Tokens.card))
                 .foregroundStyle(Theme.text)
             Spacer()
             Toggle("", isOn: isOn)

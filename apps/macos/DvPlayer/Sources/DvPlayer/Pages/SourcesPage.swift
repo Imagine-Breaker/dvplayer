@@ -457,7 +457,7 @@ struct SourcesPage: View {
                 ProgressView()
                     .controlSize(.small)
                     .padding(.trailing, 4)
-                Caption(text: "正在连接…", size: 12)
+                Caption(text: "正在连接…")
             }
 
             // 和 Windows 一样：工具条右侧一个「重新连接全部」，再是「添加服务器」。
@@ -565,7 +565,7 @@ struct SourcesPage: View {
                             .foregroundStyle(Theme.muted)
                             .frame(width: 26, height: 26)
                             .background(Theme.surfaceHover,
-                                        in: RoundedRectangle(cornerRadius: 8))
+                                        in: RoundedRectangle(cornerRadius: Theme.radiusControl))
                     }
                     .buttonStyle(.plain)
                     .help("刮削并缓存：只读已扫描的文件名与同目录 NFO/海报")
@@ -578,7 +578,7 @@ struct SourcesPage: View {
                         .foregroundStyle(Theme.muted)
                         .frame(width: 26, height: 26)
                         .background(Theme.surfaceHover,
-                                    in: RoundedRectangle(cornerRadius: 8))
+                                    in: RoundedRectangle(cornerRadius: Theme.radiusControl))
                 }
                 .buttonStyle(.plain)
                 .help("编辑这个源")
@@ -598,7 +598,7 @@ struct SourcesPage: View {
                         .foregroundStyle(Theme.danger)
                         .frame(width: 26, height: 26)
                         .background(Theme.surfaceHover,
-                                    in: RoundedRectangle(cornerRadius: 8))
+                                    in: RoundedRectangle(cornerRadius: Theme.radiusControl))
                 }
                 .buttonStyle(.plain)
                 .help("删除这个源")
@@ -686,9 +686,9 @@ struct SourcesPage: View {
             .foregroundStyle(Theme.muted)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(Theme.surfaceHover, in: RoundedRectangle(cornerRadius: 7))
+            .background(Theme.surfaceHover, in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
             .overlay(
-                RoundedRectangle(cornerRadius: 7)
+                RoundedRectangle(cornerRadius: Theme.radiusBadge)
                     .stroke(Theme.hairline, lineWidth: 1)
             )
         }
@@ -797,7 +797,7 @@ struct SourcesPage: View {
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Plex 账号")
-                                .font(.system(size: 13))
+                                .font(.system(size: Tokens.caption))
                                 .foregroundStyle(Theme.text)
                             Text(plexAccountLine)
                                 .font(.system(size: 11.5))
@@ -865,7 +865,7 @@ struct SourcesPage: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Theme.muted)
                     Text(advancedExpanded ? "收起高级选项" : "高级选项")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: Tokens.control, weight: .semibold))
                         .foregroundStyle(Theme.text)
                     Spacer(minLength: 0)
                 }
@@ -927,7 +927,7 @@ struct SourcesPage: View {
                 // 联网刮削（STRM）：可选项，从目录地址区挪进来。
                 if kind == "strm" {
                     Toggle("联网刮削（TMDB，默认关）", isOn: $onlineScrape)
-                        .font(.system(size: 13))
+                        .font(.system(size: Tokens.card))
                         .foregroundStyle(Theme.text)
                         .toggleStyle(DvSwitchStyle())
                         .help("手动刮削时用 TMDB 补齐标题/海报；只在点「刮削」时请求，不访问网盘。")
@@ -948,7 +948,7 @@ struct SourcesPage: View {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("为此媒体库生成海报墙")
-                            .font(.system(size: 13))
+                            .font(.system(size: Tokens.card))
                             .foregroundStyle(Theme.text)
                         Text("用库里的海报拼成一张合成封面，替换服务器自带的封面图")
                             .font(.system(size: 11.5))
@@ -965,7 +965,7 @@ struct SourcesPage: View {
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("海报墙风格")
-                                .font(.system(size: 13))
+                                .font(.system(size: Tokens.card))
                                 .foregroundStyle(Theme.text)
                             Text("17 款构图，按服务器分别保存")
                                 .font(.system(size: 11.5))
@@ -1005,9 +1005,9 @@ struct SourcesPage: View {
         // 的弹框）。不挂投影：投影在 ScrollView 里会把子元素的影子合成到
         // 卡片内容上（灰斑），Windows 侧 PanelCard 也是同样理由不挂投影。
         // 翻转旋转挂在这条链上，和 AddSourcePicker 同构。
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusCard))
         .overlay(
-            RoundedRectangle(cornerRadius: 16).stroke(Theme.line, lineWidth: 1)
+            RoundedRectangle(cornerRadius: Theme.radiusCard).stroke(Theme.line, lineWidth: 1)
         )
         .rotation3DEffect(.degrees(formFlip), axis: (x: 0, y: 1, z: 0),
                           perspective: 0.35)

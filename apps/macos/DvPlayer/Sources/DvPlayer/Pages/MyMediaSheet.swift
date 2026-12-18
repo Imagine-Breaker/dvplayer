@@ -67,7 +67,7 @@ struct MyMediaSheet: View {
                     if !editing { showHidden = false }
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: Tokens.control, weight: .medium))
                 .foregroundStyle(Theme.accent)
             }
 
@@ -91,7 +91,7 @@ struct MyMediaSheet: View {
             VStack {
                 Spacer()
                 Text("这个源还没有媒体库")
-                    .font(.system(size: 13))
+                    .font(.system(size: Tokens.caption))
                     .foregroundStyle(Theme.faint)
                 Spacer()
             }
@@ -152,7 +152,7 @@ struct MyMediaSheet: View {
     private func hiddenHeader(expanded: Bool, clickable: Bool) -> some View {
         HStack(spacing: 8) {
             Text("已隐藏")
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: Tokens.caption, weight: .medium))
                 .foregroundStyle(Theme.muted)
             Spacer()
             Text("\(hidden.count) 个")
@@ -184,7 +184,7 @@ struct MyMediaSheet: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: Tokens.card, weight: .medium))
                     .foregroundStyle(hiddenRow ? Theme.muted : Theme.text)
                     .lineLimit(1)
                 Text(subtitle(item, hiddenRow: hiddenRow))
@@ -198,7 +198,7 @@ struct MyMediaSheet: View {
             if editing {
                 Button(action: { toggleHidden(item) }) {
                     Image(systemName: item.hidden ? "eye.slash" : "eye")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: Tokens.card, weight: .medium))
                         .foregroundStyle(item.hidden ? Theme.faint : Theme.accent)
                         .frame(width: 30, height: 30)
                         .contentShape(Rectangle())
@@ -216,10 +216,10 @@ struct MyMediaSheet: View {
         .padding(.vertical, 7)
         .background(
             (hiddenRow ? Theme.surface.opacity(0.6) : Theme.surface),
-            in: RoundedRectangle(cornerRadius: 10)
+            in: RoundedRectangle(cornerRadius: Theme.radiusControl)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: Theme.radiusControl)
                 .stroke(Theme.line.opacity(hiddenRow ? 0.6 : 1), lineWidth: 1)
         )
         .contentShape(Rectangle())
@@ -258,7 +258,7 @@ struct MyMediaSheet: View {
             }
         }
         .frame(width: 56, height: 28)
-        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusBadge))
     }
 
     private func subtitle(_ item: ResolvedHomeLibrary, hiddenRow: Bool) -> String {
@@ -348,7 +348,7 @@ struct MyMediaSheet: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 Text("重命名媒体库")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: Tokens.card, weight: .semibold))
                     .foregroundStyle(Theme.text)
 
                 InputField(placeholder: MediaText.clean(item.library.title), text: $aliasDraft)

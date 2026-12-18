@@ -26,7 +26,7 @@ struct ConfirmDialogView: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 12) {
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: Theme.radiusControl)
                         .fill(tint.opacity(0.15))
                         .frame(width: 34, height: 34)
                         .overlay(
@@ -64,9 +64,9 @@ struct ConfirmDialogView: View {
             }
             .padding(24)
             .frame(width: 460, alignment: .leading)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusCard))
             .overlay(
-                RoundedRectangle(cornerRadius: 16).stroke(Theme.line, lineWidth: 1)
+                RoundedRectangle(cornerRadius: Theme.radiusCard).stroke(Theme.line, lineWidth: 1)
             )
             // 与类型选择对话框同一档（0.35），不再 55% 重黑。
             .shadow(color: .black.opacity(0.35), radius: 26, x: 0, y: 10)

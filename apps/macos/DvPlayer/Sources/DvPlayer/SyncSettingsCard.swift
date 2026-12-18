@@ -21,8 +21,8 @@ struct SyncSettingsCard: View {
     @State private var scrapeItems = 0
 
     var body: some View {
-        SurfaceCard(padding: 18) {
-            VStack(alignment: .leading, spacing: 14) {
+        SurfaceCard() {
+            VStack(alignment: .leading, spacing: Tokens.rowGap) {
                 SectionTitle(text: "WebDAV 同步")
 
                 Text("把本机配置加密后同步到 WebDAV。口令只在本机使用；清单和状态不同步。")
@@ -32,29 +32,29 @@ struct SyncSettingsCard: View {
 
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
                     GridRow {
-                        Text("地址").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        Text("地址").font(.system(size: Tokens.caption)).foregroundStyle(Theme.muted)
                         InputField(placeholder: "https://dav.example.com/remote.php/dav/files/me",
                                    text: $remoteURL)
                     }
                     GridRow {
-                        Text("用户名").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        Text("用户名").font(.system(size: Tokens.caption)).foregroundStyle(Theme.muted)
                         InputField(placeholder: "WebDAV 用户名", text: $username)
                     }
                     GridRow {
-                        Text("密码").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        Text("密码").font(.system(size: Tokens.caption)).foregroundStyle(Theme.muted)
                         SecretInputField(placeholder: "WebDAV 密码", text: $password)
                     }
                     GridRow {
-                        Text("同步口令").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        Text("同步口令").font(.system(size: Tokens.caption)).foregroundStyle(Theme.muted)
                         SecretInputField(placeholder: "至少 8 位，所有设备一致", text: $passphrase)
                     }
                 }
 
-                Divider().overlay(Theme.hairline)
+                SettingsDivider()
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("同步哪些数据")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: Tokens.caption, weight: .semibold))
                         .foregroundStyle(Theme.text)
 
                     ForEach(SyncCatalog.categories) { category in
@@ -112,7 +112,7 @@ struct SyncSettingsCard: View {
 
                     if let status {
                         Text(status)
-                            .font(.system(size: 12))
+                            .font(.system(size: Tokens.caption))
                             .foregroundStyle(statusIsError ? Theme.accent : Theme.faint)
                             .lineLimit(2)
                     }

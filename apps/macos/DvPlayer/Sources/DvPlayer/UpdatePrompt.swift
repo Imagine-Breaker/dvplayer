@@ -30,7 +30,7 @@ struct UpdatePromptView: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 12) {
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: Theme.radiusControl)
                         .fill(Theme.accent.opacity(0.15))
                         .frame(width: 34, height: 34)
                         .overlay(
@@ -94,9 +94,9 @@ struct UpdatePromptView: View {
             }
             .padding(24)
             .frame(width: 500, alignment: .leading)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusCard))
             .overlay(
-                RoundedRectangle(cornerRadius: 16).stroke(Theme.line, lineWidth: 1)
+                RoundedRectangle(cornerRadius: Theme.radiusCard).stroke(Theme.line, lineWidth: 1)
             )
             .shadow(color: .black.opacity(0.55), radius: 26, x: 0, y: 10)
         }

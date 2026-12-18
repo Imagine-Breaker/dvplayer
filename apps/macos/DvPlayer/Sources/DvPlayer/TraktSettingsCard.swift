@@ -17,8 +17,8 @@ struct TraktSettingsCard: View {
     @State private var pollTask: Task<Void, Never>?
 
     var body: some View {
-        SurfaceCard(padding: 18) {
-            VStack(alignment: .leading, spacing: 14) {
+        SurfaceCard() {
+            VStack(alignment: .leading, spacing: Tokens.rowGap) {
                 SectionTitle(text: "Trakt（观看记录）")
                 Text("连接自己的 Trakt 账号：播放时自动上报进度，详情页可以评分、"
                      + "加入收藏 / 待看。数据只写到你的 Trakt 里，不经过我们的服务器。")

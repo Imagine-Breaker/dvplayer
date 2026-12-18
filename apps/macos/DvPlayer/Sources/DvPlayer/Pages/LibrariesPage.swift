@@ -472,7 +472,7 @@ struct LibrariesPage: View {
                         if hint.spinner {
                             ProgressView().controlSize(.small)
                         }
-                        Caption(text: hint.text, size: 13)
+                        Caption(text: hint.text)
                     }
                 }
             }
@@ -740,7 +740,7 @@ struct LibrariesPage: View {
                     .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 5))
+                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
             }
 
             Text(item.title)
@@ -770,7 +770,7 @@ struct LibrariesPage: View {
 
             if let overview = item.overview, !overview.isEmpty {
                 Text(overview)
-                    .font(.system(size: 13))
+                    .font(.system(size: Tokens.caption))
                     .foregroundStyle(Theme.onImageSecondary.opacity(0.92))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -1105,7 +1105,7 @@ struct LibrariesPage: View {
 
                 if !renderedSections.isEmpty {
                     Text("\(renderedSections.count) 个")
-                        .font(.system(size: 13))
+                        .font(.system(size: Tokens.caption))
                         .foregroundStyle(Theme.faint)
                         .padding(.trailing, 6)
                 }
@@ -1113,7 +1113,7 @@ struct LibrariesPage: View {
                 if !rawLibraries.isEmpty {
                     Button("管理") { managingLibraries = true }
                         .buttonStyle(.plain)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: Tokens.control, weight: .medium))
                         .foregroundStyle(Theme.accent)
                         .padding(.horizontal, 10)
                         .frame(height: 30)
@@ -1138,7 +1138,7 @@ struct LibrariesPage: View {
                             if !rawLibraries.isEmpty {
                                 Button("管理媒体库") { managingLibraries = true }
                                     .buttonStyle(.plain)
-                                    .font(.system(size: 13, weight: .medium))
+                                    .font(.system(size: Tokens.control, weight: .medium))
                                     .foregroundStyle(Theme.accent)
                             }
                         }
@@ -1190,12 +1190,12 @@ struct LibrariesPage: View {
                                 .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundStyle(Theme.text)
                             Text("\(rawLibraries.count) 个媒体库不在首页显示")
-                                .font(.system(size: 12))
+                                .font(.system(size: Tokens.caption))
                                 .foregroundStyle(Theme.faint)
                         }
                         Spacer()
                         Text("管理")
-                            .font(.system(size: 13))
+                            .font(.system(size: Tokens.control))
                             .foregroundStyle(Theme.accent)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .semibold))

@@ -13,8 +13,8 @@ struct DailySettingsCard: View {
     @State private var testOK = false
 
     var body: some View {
-        SurfaceCard(padding: 18) {
-            VStack(alignment: .leading, spacing: 14) {
+        SurfaceCard() {
+            VStack(alignment: .leading, spacing: Tokens.rowGap) {
                 SectionTitle(text: "每日推荐")
                 Text("打开应用时取 TMDB 和豆瓣的热门。媒体源里有的点开直接进详情，"
                      + "没有的可以一键推到 MoviePilot 订阅。")
@@ -41,7 +41,7 @@ struct DailySettingsCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Divider().overlay(Theme.line)
+                SettingsDivider()
 
                 VStack(alignment: .leading, spacing: 6) {
                     FieldLabel(text: "MoviePilot 地址")

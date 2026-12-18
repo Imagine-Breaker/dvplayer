@@ -195,7 +195,7 @@ struct LinePicker: View {
         .frame(width: 14, height: 14)
         .frame(width: 26, height: 26)
         .background(kindTint(line).opacity(0.12),
-                    in: RoundedRectangle(cornerRadius: 8))
+                    in: RoundedRectangle(cornerRadius: Theme.radiusControl))
     }
 
     private func kindTint(_ line: LineInfo) -> Color {

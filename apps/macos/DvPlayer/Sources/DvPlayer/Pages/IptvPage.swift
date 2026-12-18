@@ -130,7 +130,7 @@ struct IptvPage: View {
                 // 阴影垫在独立形状层上：IptvEditSheet 内含 ScrollView，
                 // 直接挂投影会把滚动内容合成出灰斑（服务器页表单卡片同因
                 // 不挂投影），档位与类型选择弹框 / 确认卡片一致（0.35）。
-                RoundedRectangle(cornerRadius: 16)
+                RoundedRectangle(cornerRadius: Theme.radiusCard)
                     .fill(Theme.bg)
                     .frame(width: 680, height: cardHeight)
                     .shadow(color: .black.opacity(0.35), radius: 26, x: 0, y: 10)
@@ -151,9 +151,9 @@ struct IptvPage: View {
                     }
                 }
                 .frame(width: 680, height: cardHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.radiusCard))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16).stroke(Theme.line, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: Theme.radiusCard).stroke(Theme.line, lineWidth: 1)
                 )
                 .offset(y: shift)
             }
@@ -219,7 +219,7 @@ struct IptvPage: View {
             HStack(alignment: .top, spacing: 10) {
                 // 和服务器卡片同一套：左上类型图标（电视 + 天线），名称与地址在右。
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: Theme.radiusControl)
                         .fill(IptvColors.accent.opacity(0.14))
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.system(size: 16, weight: .medium))
@@ -245,7 +245,7 @@ struct IptvPage: View {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 12, weight: .semibold))
                         Text("使用中")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: Tokens.caption, weight: .medium))
                     }
                     .foregroundStyle(Theme.success)
                     .help("当前使用中的订阅")
@@ -516,7 +516,7 @@ struct IptvPage: View {
                     .foregroundStyle(Theme.text)
                     .frame(width: 30, height: 28)
                     .background(Theme.surfaceHover,
-                                in: RoundedRectangle(cornerRadius: 8))
+                                in: RoundedRectangle(cornerRadius: Theme.radiusControl))
             }
             .buttonStyle(.plain)
             .help("播放 \(channel.name)")
@@ -537,7 +537,7 @@ struct IptvPage: View {
     }
 
     private var logoPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 7)
+        RoundedRectangle(cornerRadius: Theme.radiusControl)
             .fill(Theme.surfaceHover)
             .frame(width: 34, height: 34)
             .overlay(
@@ -788,7 +788,7 @@ enum IptvColors {
 struct IptvAccentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: Tokens.control, weight: .semibold))
             .foregroundStyle(IptvColors.onAccent)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
@@ -913,7 +913,7 @@ private struct RemoteLogo: View {
                     .resizable()
                     .scaledToFit()
             } else {
-                RoundedRectangle(cornerRadius: 7)
+                RoundedRectangle(cornerRadius: Theme.radiusControl)
                     .fill(Theme.surfaceHover)
                     .overlay(
                         Image(systemName: "tv")
@@ -923,7 +923,7 @@ private struct RemoteLogo: View {
             }
         }
         .frame(width: 34, height: 34)
-        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusControl))
         .task(id: url) {
             image = await IptvLogoLoader.shared.image(url: url)
         }

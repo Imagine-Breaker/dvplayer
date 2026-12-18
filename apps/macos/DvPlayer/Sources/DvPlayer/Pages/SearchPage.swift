@@ -38,14 +38,14 @@ struct SearchPage: View {
             // 页头那一行不再要：顶栏已经有搜索框，重复一个只会把结果往下推。
             PageTitle(text: "搜索")
                 .padding(.leading, state.contentLeading)
-                .padding(.trailing, 32)
-                .padding(.top, 18)
+                .padding(.trailing, Theme.pageMargin)
+                .padding(.top, 20)
 
             // 输入框为空时把「最近搜索」放在标题下面，点一下就能重搜。
             if showIdle && !history.isEmpty {
                 historyPanel
                     .padding(.leading, state.contentLeading)
-                    .padding(.trailing, 32)
+                    .padding(.trailing, Theme.pageMargin)
                     .padding(.top, 14)
             }
 
@@ -54,7 +54,7 @@ struct SearchPage: View {
                     if searching {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Caption(text: "正在搜索…", size: 12)
+                            Caption(text: "正在搜索…")
                         }
                     } else if searched && results.isEmpty {
                         HStack(spacing: 10) {
@@ -64,13 +64,13 @@ struct SearchPage: View {
                                     .foregroundStyle(Theme.danger)
                                     .lineLimit(2)
                             } else {
-                                Caption(text: "没有找到匹配的内容。", size: 12)
+                                Caption(text: "没有找到匹配的内容。")
                             }
                             failureNote
                         }
                     } else if !results.isEmpty {
                         HStack(spacing: 10) {
-                            Caption(text: "\(results.count) 个结果 · 跨 \(sourceCount) 个源", size: 12)
+                            Caption(text: "\(results.count) 个结果 · 跨 \(sourceCount) 个源")
                             failureNote
                         }
                     }
@@ -85,7 +85,7 @@ struct SearchPage: View {
                     }
                 }
                 .padding(.leading, state.contentLeading)
-                .padding(.trailing, 32)
+                .padding(.trailing, Theme.pageMargin)
                 .padding(.top, 20)
                 .padding(.bottom, 40)
             }
@@ -163,7 +163,7 @@ struct SearchPage: View {
     private var historyPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                Caption(text: "最近搜索", size: 12)
+                Caption(text: "最近搜索")
                 Button("清空") { clearHistory() }
                     .buttonStyle(.plain)
                     .font(.system(size: 12.5))
@@ -283,13 +283,13 @@ struct SettingsPage: View {
         VStack(alignment: .leading, spacing: 0) {
             PageTitle(text: "设置")
                 .padding(.leading, state.contentLeading)
-                .padding(.trailing, 32)
-                .padding(.top, 18)
+                .padding(.trailing, Theme.pageMargin)
+                .padding(.top, 20)
 
             PageScroll {
                 VStack(alignment: .leading, spacing: 16) {
-                    SurfaceCard(padding: 18) {
-                        VStack(alignment: .leading, spacing: 12) {
+                    SurfaceCard() {
+                        VStack(alignment: .leading, spacing: Tokens.rowGap) {
                             SectionTitle(text: "外观")
 
                             Text("跟随系统，或固定深色 / 浅色。播放窗始终深色——视频是暗场，"
@@ -308,7 +308,7 @@ struct SettingsPage: View {
                                         mode.apply()
                                     } label: {
                                         Text(mode.title)
-                                            .font(.system(size: 13.5,
+                                            .font(.system(size: Tokens.control,
                                                           weight: appearanceRaw == mode.rawValue
                                                               ? .semibold : .regular))
                                             .foregroundStyle(appearanceRaw == mode.rawValue
@@ -316,7 +316,7 @@ struct SettingsPage: View {
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 6)
                                             .background(
-                                                RoundedRectangle(cornerRadius: 9)
+                                                RoundedRectangle(cornerRadius: Theme.radiusControl)
                                                     .fill(appearanceRaw == mode.rawValue
                                                           ? Theme.accentSoft : .clear)
                                             )
@@ -325,7 +325,7 @@ struct SettingsPage: View {
                                 }
                             }
                             .padding(2)
-                            .background(Theme.surfaceHover, in: RoundedRectangle(cornerRadius: 9))
+                            .background(Theme.surfaceHover, in: RoundedRectangle(cornerRadius: Theme.radiusControl))
 
                             HStack(spacing: 10) {
                                 Text("主题色")
@@ -364,8 +364,8 @@ struct SettingsPage: View {
 
                     SyncSettingsCard()
 
-                    SurfaceCard(padding: 18) {
-                        VStack(alignment: .leading, spacing: 14) {
+                    SurfaceCard() {
+                        VStack(alignment: .leading, spacing: Tokens.rowGap) {
                             SectionTitle(text: "播放")
 
                             Toggle("从上次停下的位置继续", isOn: $state.settings.resumePlayback)
@@ -439,7 +439,7 @@ struct SettingsPage: View {
                                 }
                                 .labelsHidden()
                                 .pickerStyle(.menu)
-                                .frame(width: 112)
+                                .frame(width: 160)
                             }
 
                             VStack(alignment: .leading, spacing: 8) {
@@ -502,8 +502,8 @@ struct SettingsPage: View {
                         }
                     }
 
-                    SurfaceCard(padding: 18) {
-                        VStack(alignment: .leading, spacing: 14) {
+                    SurfaceCard() {
+                        VStack(alignment: .leading, spacing: Tokens.rowGap) {
                             SectionTitle(text: "字幕")
                             Text("预设只改描边 / 阴影；字体、字号、粗体和透明度会保留。"
                                  + "位置 0 在最上、100 在底部（默认）。"
@@ -536,7 +536,7 @@ struct SettingsPage: View {
                                 }
                                 .pickerStyle(.menu)
                                 .labelsHidden()
-                                .frame(width: 132)
+                                .frame(width: 160)
                             }
 
                             Toggle("粗体", isOn: subtitleBoldBinding)
@@ -562,10 +562,10 @@ struct SettingsPage: View {
                                 range: SubtitleStyle.positionRange, step: 1,
                                 valueText: "\(Int(subtitlePositionBinding.wrappedValue.rounded()))")
 
-                            Divider().overlay(Theme.line)
+                            SettingsDivider()
 
                             Text("描边")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: Tokens.caption, weight: .semibold))
                                 .foregroundStyle(Theme.text)
 
                             subtitleSlider(
@@ -580,10 +580,10 @@ struct SettingsPage: View {
                                 selected: subtitleOutlineColorBinding.wrappedValue,
                                 pick: { subtitleOutlineColorBinding.wrappedValue = $0 })
 
-                            Divider().overlay(Theme.line)
+                            SettingsDivider()
 
                             Text("阴影")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: Tokens.caption, weight: .semibold))
                                 .foregroundStyle(Theme.text)
 
                             subtitleSlider(
@@ -610,14 +610,14 @@ struct SettingsPage: View {
                                 .foregroundStyle(Theme.text)
                             Text("关闭时只缩放内嵌 ASS；打开后字体、粗体、颜色、描边和阴影也会强制套用，"
                                  + "少数复杂特效字幕可能变形。")
-                                .font(.system(size: 11.5))
+                                .font(.system(size: Tokens.caption))
                                 .foregroundStyle(Theme.faint)
                                 .fixedSize(horizontal: false, vertical: true)
 
-                            Divider().overlay(Theme.line)
+                            SettingsDivider()
 
                             Text("辅字幕")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: Tokens.caption, weight: .semibold))
                                 .foregroundStyle(Theme.text)
 
                             subtitleSlider(
@@ -642,7 +642,7 @@ struct SettingsPage: View {
                         }
                     }
 
-                    SurfaceCard(padding: 18) {
+                    SurfaceCard() {
                         DanmakuSettingsCard()
                     }
 
@@ -650,8 +650,8 @@ struct SettingsPage: View {
 
                     TraktSettingsCard()
 
-                    SurfaceCard(padding: 18) {
-                        VStack(alignment: .leading, spacing: 14) {
+                    SurfaceCard() {
+                        VStack(alignment: .leading, spacing: Tokens.rowGap) {
                             SectionTitle(text: "在线字幕（OpenSubtitles）")
                             Text("注册 OpenSubtitles 后就能拿到 API Key；用户名 / 密码可以不填，"
                                  + "填了下载更稳。")
@@ -691,8 +691,8 @@ struct SettingsPage: View {
                         }
                     }
 
-                    SurfaceCard(padding: 18) {
-                        VStack(alignment: .leading, spacing: 10) {
+                    SurfaceCard() {
+                        VStack(alignment: .leading, spacing: Tokens.rowGap) {
                             SectionTitle(text: "关于")
 
                             KeyValueRow(key: "共享核心", value: state.coreVersion)
@@ -729,7 +729,7 @@ struct SettingsPage: View {
                                     InputField(placeholder: UpdateProxy.defaultValue,
                                                text: githubProxyBinding)
                                     Text("更新包下载走这个 GitHub 加速代理；留空则直连。")
-                                        .font(.system(size: 12))
+                                        .font(.system(size: Tokens.caption))
                                         .foregroundStyle(Theme.faint)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
@@ -782,7 +782,7 @@ struct SettingsPage: View {
                     Spacer(minLength: 20)
                 }
                 .padding(.leading, state.contentLeading)
-                .padding(.trailing, 32)
+                .padding(.trailing, Theme.pageMargin)
                 .padding(.top, 20)
                 .padding(.bottom, 32)
                 .frame(maxWidth: 880, alignment: .leading)
@@ -1060,9 +1060,9 @@ struct SettingsPage: View {
                 .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
                 .foregroundStyle(selected ? Theme.accentInk : Theme.faint)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 5)
+                .padding(.vertical, 6)
                 .background(selected ? Theme.accent.opacity(0.18) : Color.white.opacity(0.05),
-                            in: Capsule())
+                            in: RoundedRectangle(cornerRadius: Theme.radiusControl))
         }
         .buttonStyle(.plain)
     }

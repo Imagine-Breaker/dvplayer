@@ -29,7 +29,7 @@ struct CloudLoginPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(isP115 ? "115 账号" : "夸克账号")
-                    .font(.system(size: 13))
+                    .font(.system(size: Tokens.caption))
                     .foregroundStyle(Theme.text)
                 Text(subtitle)
                     .font(.system(size: 11.5))
@@ -52,9 +52,9 @@ struct CloudLoginPanel: View {
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 5)
                                 .background(app == item.id ? Theme.accentSoft : Theme.surface,
-                                            in: RoundedRectangle(cornerRadius: 7))
+                                            in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 7)
+                                    RoundedRectangle(cornerRadius: Theme.radiusBadge)
                                         .stroke(app == item.id ? Theme.accent.opacity(0.5) : Theme.hairline,
                                                 lineWidth: 1)
                                 )
@@ -70,7 +70,7 @@ struct CloudLoginPanel: View {
                     QrCanvas(qr: qr)
                         .frame(width: 188, height: 188)
                         .padding(10)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 10))
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: Theme.radiusControl))
                     Spacer(minLength: 0)
                 }
             }

@@ -120,14 +120,15 @@ enum Theme {
     static let onImageBuffer = Color(hex: 0xFFFFFF, alpha: 0.65)
 
     // 圆角四档（清缴目标：代码里不再出现 7 / 8 / 4 / 2 / 1.5）。
+    // 数值单一来源是 core/media/src/layout.rs 的 `Tokens`，这里只做换算。
     /// 大卡片：设置面板、服务器卡、聚焦横幅。v2 从 12 提到 14。
-    static let radiusCard: CGFloat = 14
+    static let radiusCard: CGFloat = Tokens.radiusCard
     /// 海报 / 封面缩略图。v2 从 10 提到 12。
-    static let radiusPoster: CGFloat = 12
+    static let radiusPoster: CGFloat = Tokens.radiusPoster
     /// 按钮 / 输入框 / 下拉 / 分段。
-    static let radiusControl: CGFloat = 9
+    static let radiusControl: CGFloat = Tokens.radiusControl
     /// 小角标（时长、在库、4K）。v2 从 5 提到 6。
-    static let radiusBadge: CGFloat = 6
+    static let radiusBadge: CGFloat = Tokens.radiusBadge
 
     // 结构与间距（v3：默认收起的导航 + ☰ 胶囊）。
     /// 展开面板宽度（v3：216 → 224，8pt 网格）。
@@ -144,14 +145,61 @@ enum Theme {
     static let pageSwitch: Animation = .easeOut(duration: 0.2)
     /// 页面过渡的轻微位移量级（10–20 之间）：主导航换页垂直、详情水平。
     static let pageSwitchShift: CGFloat = 14
-    /// 页面左右边距（v2：32 → 40，8pt 网格）。
-    static let pageMargin: CGFloat = 40
+    /// 页面左右边距（v2：32 → 40，8pt 网格；左右对称）。
+    static let pageMargin: CGFloat = Tokens.gutter
     /// 区块之间距离（v2：24 → 32）。
     static let sectionGap: CGFloat = 32
     /// 顶栏高度（源胶囊 + 全局搜索所在的一行）。
     static let topBarHeight: CGFloat = 52
+    /// 播放窗顶栏高度（v4 裁决写死 48，三端统一；片名居中）。
+    static let chromeTopHeight: CGFloat = Tokens.chromeTopHeight
+    /// 播放面板宽（桌面固定 380，窄窗口收窄见 PlayerView.panelWidth）。
+    static let panelWidth: CGFloat = Tokens.panelWidth
+    /// 播放面板高上限（桌面统一 580）。
+    static let panelMaxHeight: CGFloat = Tokens.panelMaxHeight
     // 正文左内边距不再是常量：展开 / 收起两种状态不一样，
     // 走 `AppState.contentLeading`（展开 = 224 + pageMargin，收起 = pageMargin）。
+}
+
+/// v4 设计令牌总表（docs/UI-DESIGN.md v4 §8）。
+///
+/// **单一数值来源是 `core/media/src/layout.rs` 的 `Tokens`**，这里是 macOS 端的
+/// 换算副本（pt 1:1 采用）；两处必须逐值一致，`DesignTokensTests` 会拿核心
+/// `dv_ui_layout()` 的 JSON 逐项对账，改一边不改另一边会直接红。
+enum Tokens {
+    // —— 字号阶梯（v4 §1：禁 12 / 13 / 15）——
+    static let page: CGFloat = 27        // type.page：整页标题
+    static let display: CGFloat = 27     // type.display：详情页片名（桌面）
+    static let section: CGFloat = 16     // type.section：卡片 / 区块标题
+    static let card: CGFloat = 14        // type.card：列表行主标题 / 设置项
+    static let control: CGFloat = 13.5   // type.control：按钮 / 输入 / 分段
+    static let caption: CGFloat = 12.5   // type.caption：说明 / 次级
+    static let micro: CGFloat = 11.5     // type.micro：状态 / 角标文字
+
+    // —— 圆角四档 + Capsule（v4 §7）——
+    static let radiusCard: CGFloat = 14
+    static let radiusPoster: CGFloat = 12
+    static let radiusControl: CGFloat = 9
+    static let radiusBadge: CGFloat = 6
+    static let radiusCapsule: CGFloat = 99
+
+    // —— 间距阶梯（v4 §3）——
+    static let gutter: CGFloat = 40          // space.gutter：页面左右边距（对称）
+    static let cardPad: CGFloat = 16         // space.card-pad：卡内 padding
+    static let rowGap: CGFloat = 14          // space.row-gap：卡内行间距
+    static let dividerMargin: CGFloat = 8    // space.divider-margin：分隔线上下
+
+    // —— 控件尺寸（v4 §2）——
+    static let inputHeight: CGFloat = 34     // ctrl.input-h：输入框 / 搜索框 / 菜单项
+    static let menuItemHeight: CGFloat = 34  // ctrl.menu-item-h
+    static let switchTrackWidth: CGFloat = 44   // ctrl.switch：轨道宽
+    static let switchTrackHeight: CGFloat = 26  // ctrl.switch：轨道高
+    static let switchKnob: CGFloat = 20         // ctrl.switch：旋钮
+
+    // —— 播放浮层（v4 §6）——
+    static let panelWidth: CGFloat = 380      // panel.width
+    static let panelMaxHeight: CGFloat = 580  // panel.max-h
+    static let chromeTopHeight: CGFloat = 48  // chrome.top-h：播放顶栏高
 }
 
 extension NSColor {
@@ -177,7 +225,7 @@ extension Color {
 
 struct PageTitle: View {
     let text: String
-    var size: CGFloat = 27
+    var size: CGFloat = Tokens.page
 
     var body: some View {
         Text(text)
@@ -197,7 +245,7 @@ struct SectionTitle: View {
     var body: some View {
         HStack(alignment: .bottom) {
             Text(text)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: Tokens.section, weight: .semibold))
                 .foregroundStyle(Theme.text)
             Spacer(minLength: 8)
             if let trailing, !trailing.isEmpty {
@@ -230,7 +278,7 @@ struct SectionTitle: View {
 
 struct Caption: View {
     let text: String
-    var size: CGFloat = 12.5
+    var size: CGFloat = Tokens.caption
 
     var body: some View {
         Text(text)
@@ -248,18 +296,19 @@ struct Chip: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 12.5))
+            .font(.system(size: Tokens.caption))
             .foregroundStyle(ink)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(tint, in: RoundedRectangle(cornerRadius: 5))
+            .background(tint, in: RoundedRectangle(cornerRadius: Theme.radiusBadge))
     }
 }
 
 // MARK: - 容器
 
 struct SurfaceCard<Content: View>: View {
-    var padding: CGFloat = 18
+    // 卡内 padding 单值走令牌（space.card-pad），调用方不再逐处裸覆写。
+    var padding: CGFloat = Tokens.cardPad
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -269,11 +318,24 @@ struct SurfaceCard<Content: View>: View {
     }
 }
 
+/// 设置卡内的分组分隔线。
+///
+/// 使用判据：只在同一张卡内的并列子组之间画（子组内仅两行、卡片之间、
+/// 列表项之间都不画）；犹豫就不画。颜色与几何全走令牌——`Theme.line` +
+/// `space.divider-margin`，禁止逐处硬编码。
+struct SettingsDivider: View {
+    var body: some View {
+        Divider()
+            .overlay(Theme.line)
+            .padding(.vertical, Tokens.dividerMargin)
+    }
+}
+
 /// 主按钮（琥珀底黑字）。
 struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13.5, weight: .semibold))
+            .font(.system(size: Tokens.control, weight: .semibold))
             .foregroundStyle(Theme.onAccent)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -286,10 +348,10 @@ struct PrimaryButtonStyle: ButtonStyle {
 struct SecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13.5))
+            .font(.system(size: Tokens.control))
             .foregroundStyle(Theme.text)
             .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            .padding(.vertical, 8)
             // 半透明：详情页背后是模糊大图，实底按钮会变成一块黑胶布。
             // 深色页面上半透明看着和不透明几乎一样，不影响其它页面。
             .background(Theme.surface.opacity(configuration.isPressed ? 0.7 : 0.55),
@@ -305,7 +367,7 @@ struct SecondaryButtonStyle: ButtonStyle {
 struct DangerButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13.5, weight: .semibold))
+            .font(.system(size: Tokens.control, weight: .semibold))
             .foregroundStyle(Color.white)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -338,10 +400,10 @@ struct InputField: View {
     var body: some View {
         TextField("", text: $text)
             .textFieldStyle(.plain)
-            .font(.system(size: 13.5))
+            .font(.system(size: Tokens.control))
             .foregroundStyle(Theme.text)
             .padding(.horizontal, 11)
-            .frame(height: 34)
+            .frame(height: Tokens.inputHeight)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusControl))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.radiusControl)
@@ -353,7 +415,7 @@ struct InputField: View {
             .overlay {
                 if text.isEmpty {
                     Text(placeholder)
-                        .font(.system(size: 13.5))
+                        .font(.system(size: Tokens.control))
                         .foregroundStyle(Theme.faint)
                         .lineLimit(1)
                         .padding(.leading, 11)
@@ -376,7 +438,7 @@ struct SearchField: View {
 
     var body: some View {
         SearchFieldControl(placeholder: placeholder, text: $text)
-            .frame(width: width, height: 34)
+            .frame(width: width, height: Tokens.inputHeight)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusControl))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.radiusControl)
@@ -395,7 +457,7 @@ private struct SearchFieldControl: NSViewRepresentable {
             string: text,
             attributes: [
                 .foregroundColor: NSColor(Theme.faint),
-                .font: NSFont.systemFont(ofSize: 13.5),
+                .font: NSFont.systemFont(ofSize: Tokens.control),
             ]
         )
     }
@@ -411,7 +473,7 @@ private struct SearchFieldControl: NSViewRepresentable {
         // 就变成只读、点不进去。
         field.isEditable = true
         field.isSelectable = true
-        field.font = .systemFont(ofSize: 13.5)
+        field.font = .systemFont(ofSize: Tokens.control)
         field.textColor = NSColor(Theme.text)
         // 占位文字**不设** field.placeholderAttributedString：NSSearchFieldCell
         // 会把它画在贴顶的位置，且设 nil 也拦不住（回退到内部 placeholderString）。
@@ -437,7 +499,7 @@ private struct SearchFieldControl: NSViewRepresentable {
                       nsView: NSSearchField,
                       context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? nsView.intrinsicContentSize.width,
-               height: proposal.height ?? 34)
+               height: proposal.height ?? Tokens.inputHeight)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -525,7 +587,7 @@ private final class SearchFieldCell: NSSearchFieldCell {
         // 高度必须用**文字行高**并垂直居中，不能用整个 rect.height：
         // field editor 从 frame 顶部开始排文字，给它 34pt 高就会把光标顶到
         // 框的上边缘（实测光标 y 59..72，框是 57..93）。
-        let font = self.font ?? NSFont.systemFont(ofSize: 13.5)
+        let font = self.font ?? NSFont.systemFont(ofSize: Tokens.control)
         let lineHeight = ceil(font.ascender - font.descender + font.leading)
         let frame = NSRect(x: text.origin.x,
                            y: rect.origin.y + (rect.height - lineHeight) / 2,
