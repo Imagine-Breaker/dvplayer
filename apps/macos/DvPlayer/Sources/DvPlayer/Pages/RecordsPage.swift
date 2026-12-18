@@ -178,10 +178,10 @@ struct RecordsPage: View {
                                          onPlay: { PlayerLauncher.shared.play(record: record) },
                                          onOpenDetail: {
                                              // 详情页要条目 id；单集记录优先跳它所在的季，
-                                             // 由详情页上溯整部剧并选中这一季。
-                                             state.openDetail(record.parentId
-                                                              ?? record.seriesId
-                                                              ?? record.itemId)
+                                             // 由详情页上溯整部剧并选中这一季；电影等
+                                             // 其余记录取它自己（与首页同口径）。
+                                             state.openDetail(
+                                                 AppState.continueDetailId(for: record))
                                          })
                         }
                     }

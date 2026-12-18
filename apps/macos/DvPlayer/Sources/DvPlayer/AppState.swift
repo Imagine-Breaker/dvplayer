@@ -210,6 +210,21 @@ final class AppState: ObservableObject {
     func openDetail(_ itemId: String) {
         detailItemId = itemId
     }
+
+    /// 「继续观看」记录进详情的入口 id（首页 / 记录页共用；纯判定，可单测）。
+    ///
+    /// 单集 / 季记录（带集号或季号）：parentId 是它所在的季 / 剧，优先跟着上溯，
+    /// 详情页会上溯到整部剧并默认选中那一季；没有 parentId 才退回 seriesId。
+    /// 电影 / 单视频等其余记录不能跟 parentId——Emby 等源的 ParentId 恒为条目
+    /// 所在的库 / 目录（如「电影」库根），跟过去进的是目录浏览器，看起来就是
+    /// 「点继续观看跳到了媒体库列表」；这类记录取它自己。
+    nonisolated static func continueDetailId(for record: PlayRecord) -> String {
+        guard (record.episodeNumber ?? 0) > 0 || (record.seasonNumber ?? 0) > 0 else {
+            return record.itemId
+        }
+        return record.parentId ?? record.seriesId ?? record.itemId
+    }
+
     @Published var connections: [SourceConnection] = []
     /// 还在建连的源。卡片 / 侧栏据此显示「正在连接…」和灰点。
     @Published var pendingConnections: Set<String> = []

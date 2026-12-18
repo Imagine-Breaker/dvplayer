@@ -1306,9 +1306,11 @@ struct LibrariesPage: View {
     }
 
     /// 「继续观看」卡片点画面进详情：单集记录优先跳它所在的季，
-    /// 详情页再上溯到整部剧并选中这一季；没有季 id 才退回剧 id。
+    /// 详情页再上溯到整部剧并选中这一季；电影等其余记录取它自己
+    /// （ parentId 是所在库 / 目录，跟过去会进目录浏览器），
+    /// 判定收在 AppState.continueDetailId 里，与记录页同口径。
     private func openDetail(_ record: PlayRecord) {
-        setDetail(record.parentId ?? record.seriesId ?? record.itemId)
+        setDetail(AppState.continueDetailId(for: record))
     }
 
     private func clearRecord(_ record: PlayRecord) {
