@@ -564,22 +564,17 @@ public partial class RecordsPage : Page
             return;
         }
 
-        // 单集记录优先跳它所在的季（详情页再上溯整部剧并选中这一季），
-        // 没有季 id 才退回剧集 id；电影 / 单文件就是它自己。
+        // 单集 / 季记录优先跳它所在的季 / 剧（详情页再上溯整部剧并选中这一季），
+        // 电影等其余记录取它自己（parentId 是所在库 / 目录，跟过去会进目录浏览器），
+        // 判定收在 ContinueDetailTarget.For 里，与首页同口径。
         var target = id;
         string? resume = null;
         if (_records.FirstOrDefault(r => r.ItemId == id) is { } record)
         {
-            if (record.ParentId is { Length: > 0 } parent)
-            {
-                target = parent;
-                resume = record.EpisodeNumber is > 0 ? id : null;
-            }
-            else if (record.SeriesId is { Length: > 0 } seriesId)
-            {
-                target = seriesId;
-                resume = record.EpisodeNumber is > 0 ? id : null;
-            }
+            target = ContinueDetailTarget.For(record);
+            // 上溯到季 / 剧时把那一集带上，详情页优先选中它；
+            // 取自己的记录（电影等）没有集可选。
+            resume = record.EpisodeNumber is > 0 && target != id ? id : null;
         }
 
         NavigationService?.Navigate(new SeriesPage(target, 0, resume));
