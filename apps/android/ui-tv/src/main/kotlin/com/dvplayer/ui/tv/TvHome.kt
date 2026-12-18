@@ -70,7 +70,11 @@ import kotlinx.coroutines.launch
  * TV 首页：Hero 轮播 + 跨源聚合行（继续观看 / 最近添加）。
  *
  * Hero 占视口大部分高度、底部留一条露出带让行区首屏可见（纯 Hero 不行）；
- * 导航走遥控器菜单键弹出的侧边抽屉（顶栏已撤），左上角一枚「当前源」胶囊。信息区构成
+ * 导航走遥控器菜单键弹出的侧边抽屉（顶栏已撤）。「当前源」胶囊悬浮在 Hero
+ * 左上（盖在 Hero 图上、与 Hero 信息区同层），随内容一起滚动；它与 Hero
+ * 动作钮同属滚动内容子树，焦点 traversal 自然上下往返，↑ 回到胶囊 / Hero
+ * 动作钮时页面复位回顶，回顶即 Hero 完整可见。胶囊 OK 跳设置页媒体源区块。
+ * 信息区构成
  * 对齐手机首页 Hero（SourceHomeScreen）：大号标题（≤2 行）→ 英文原名（大写
  * 小字）→ meta 一行 → 简介（≤2 行）→ 评分徽章 ★ + 类型 chips（≤3 个玻璃
  * 小胶囊）；缺数据的行不渲染、不留空位。Hero 提供播放 / 详情两个入口钮；
@@ -91,6 +95,8 @@ fun HomeScreen(
     onAddSource: () -> Unit,
     /** 播放按钮焦点请求器：TvRoot 的初始焦点落它（信息区第一个可交互元素）。 */
     heroPlayFocus: FocusRequester,
+    /** 悬浮源胶囊标签（当前源名或「全部源」）；胶囊 OK 同 onAddSource 跳设置页。 */
+    sourceLabel: String = "全部源",
 ) {
     val palette = DvTheme.palette
     val repo = LocalDvRepo.current
@@ -171,6 +177,7 @@ fun HomeScreen(
         // 首屏不能是纯 Hero（ATV 惯例：行区在 Hero 下方可见）：Hero 仍是
         // 主视觉但让出视口底部一条露出带（= 一行卡片行完整高度：行标题 + 海报 +
         // 卡片标题 ≈ 210dp），继续观看 / 最近添加首屏就可见，往下滚再沉浸。
+        // 胶囊悬浮盖在 Hero 左上、不占内容流高度。
         val rowPeek = 195.dp
         val heroHeight = with(density) {
             (constraints.maxHeight - rowPeek.toPx()).coerceAtLeast(0f).toDp()
@@ -202,28 +209,65 @@ fun HomeScreen(
                 .verticalScroll(scrollState),
         ) {
             if (slides.isNotEmpty()) {
-                TvHero(
-                    slides = slides,
-                    index = safeIndex,
-                    onControlsFocusChange = { focused = it },
-                    onPlay = { hero -> onPlayItem(hero.itemId) },
-                    onDetail = { hero -> onOpenDetail(hero.itemId) },
-                    fadeEnd = washTop,
-                    playFocus = heroPlayFocus,
-                    modifier = Modifier
+                // Hero + 胶囊同层 Box：胶囊悬浮盖在 Hero 图左上（与 Hero 信息区
+                // 同层、只是位在最顶上），随内容一起滚动；两者同属滚动子树，
+                // 焦点 traversal 自然上下往返（↑ 从播放钮回胶囊、↓ 进内容）。
+                Box(
+                    Modifier
                         .fillMaxWidth()
                         .height(heroHeight),
-                )
+                ) {
+                    TvHero(
+                        slides = slides,
+                        index = safeIndex,
+                        onControlsFocusChange = { hasFocus ->
+                            focused = hasFocus
+                            // 焦点回到 Hero 动作钮 = 回顶路径的终点之一：页面
+                            // 复位回顶，回顶即 Hero 完整可见。
+                            if (hasFocus) focusScope.launch { scrollState.scrollTo(0) }
+                        },
+                        onPlay = { hero -> onPlayItem(hero.itemId) },
+                        onDetail = { hero -> onOpenDetail(hero.itemId) },
+                        fadeEnd = washTop,
+                        playFocus = heroPlayFocus,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    TvHomeSourceChip(
+                        modifier = Modifier.align(Alignment.TopStart),
+                        label = sourceLabel,
+                        onClick = onAddSource,
+                        onFocusChange = { hasFocus ->
+                            // 焦点落胶囊 = 回顶路径终点：页面复位回顶，Hero 完整可见。
+                            if (hasFocus) focusScope.launch { scrollState.scrollTo(0) }
+                        },
+                    )
+                }
             }
             if (slides.isEmpty() && repo.ready && repo.configs.isEmpty()) {
                 // 没有源：显示添加源引导（不留空白首页），
                 // 按钮跳设置页媒体源区块；连上源后 feed 重拉、引导自动退场。
-                // 引导占满视口高度、内容居中。
-                TvHomeNoSourceGuide(height = viewportHeight, onAddSource = onAddSource)
+                // 引导占满视口高度、内容居中；胶囊同 Hero 态口径悬浮在顶部。
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(viewportHeight),
+                ) {
+                    TvHomeNoSourceGuide(height = viewportHeight, onAddSource = onAddSource)
+                    TvHomeSourceChip(
+                        modifier = Modifier.align(Alignment.TopStart),
+                        label = sourceLabel,
+                        onClick = onAddSource,
+                    )
+                }
             }
             if (slides.isEmpty() && !(repo.ready && repo.configs.isEmpty())) {
-                // 有源但无 Hero（空库 / 连接中）：让出左上角源胶囊的位置。
-                Spacer(Modifier.height(56.dp))
+                // 有源但无 Hero（空库 / 连接中）：没有 Hero 图可悬浮，胶囊
+                // 单独占顶部一条（仍随内容滚动）。
+                TvHomeSourceChip(
+                    modifier = Modifier,
+                    label = sourceLabel,
+                    onClick = onAddSource,
+                )
             }
             // 卡片行区域：背景由视口锚定的氛围 wash 层接管（见 washBrush，垫在
             // 内容底下）；无图回退页面纯色，不留整屏空白。无源引导态不渲染行
@@ -369,6 +413,55 @@ private fun TvHomeAddSourceButton(
         DvGlyph(DvGlyph.Plus, tint = if (focused) palette.text else palette.muted, sizeDp = 13)
         Spacer(Modifier.width(7.dp))
         Text("添加源", color = if (focused) palette.text else palette.muted, fontSize = 14.sp)
+    }
+}
+
+/**
+ * 首页源胶囊：玻璃底 + 发丝边 + 焦点环；OK 跳设置页媒体源区块。
+ *
+ * 悬浮盖在 Hero 图左上（与 Hero 信息区同层、位在最顶上）、随内容一起滚动
+ * （见 [HomeScreen]）。与 Hero 动作钮同属滚动内容子树，焦点 traversal 自然
+ * 上下往返，无需显式键路由。胶囊是单枚入口，没有并列源项，←→ 不动。
+ */
+@Composable
+private fun TvHomeSourceChip(
+    modifier: Modifier,
+    label: String,
+    onClick: () -> Unit,
+    onFocusChange: (Boolean) -> Unit = {},
+) {
+    val palette = DvTheme.palette
+    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        modifier
+            .padding(start = TvSafeEdge, top = 20.dp)
+            .onFocusChanged {
+                focused = it.isFocused
+                onFocusChange(it.isFocused)
+            }
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .background(palette.glass, shape)
+            .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
+            .tvFocusRing(focused, shape)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            color = if (focused) palette.text else palette.subtle,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(6.dp))
+        DvGlyph(
+            DvGlyph.ChevronDown,
+            tint = if (focused) palette.text else palette.muted,
+            sizeDp = 12,
+        )
     }
 }
 

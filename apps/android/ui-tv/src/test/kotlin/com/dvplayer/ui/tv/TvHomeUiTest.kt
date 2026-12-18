@@ -78,11 +78,12 @@ class TvHomeUiTest : TvScreenTestBase() {
         onOpenDetail: (String) -> Unit = {},
         onPlayItem: (String) -> Unit = {},
         onAddSource: () -> Unit = {},
+        sourceLabel: String = "全部源",
     ) {
         compose.setContent {
             CompositionLocalProvider(LocalDvRepo provides repo) {
                 DvTheme(darkTheme = true) {
-                    HomeScreen(feed, onOpenDetail, onPlayItem, onAddSource, FocusRequester())
+                    HomeScreen(feed, onOpenDetail, onPlayItem, onAddSource, FocusRequester(), sourceLabel)
                 }
             }
         }
@@ -98,6 +99,17 @@ class TvHomeUiTest : TvScreenTestBase() {
         compose.onNodeWithText("还没有源").assertExists()
         compose.onNodeWithText("先添加一个媒体源，首页才会展示内容。").assertExists()
         compose.onNode(hasText("添加源") and hasClickAction()).performClick()
+        assertTrue(added)
+    }
+
+    @Test
+    fun `source chip overlays the home and fires the callback`() {
+        // 胶囊悬浮盖在 Hero 左上、随内容滚动（自定义标签上屏），OK 走 onAddSource。
+        val repo = FakeDvRepo(context).apply { makeReady() }
+        var added = false
+        render(repo, HomeFeed(repo), sourceLabel = "源一", onAddSource = { added = true })
+        compose.onNodeWithText("源一").assertExists()
+        compose.onNode(hasText("源一") and hasClickAction()).performClick()
         assertTrue(added)
     }
 

@@ -10,7 +10,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -41,15 +40,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
@@ -79,10 +74,11 @@ internal val TvSafeEdge = 32.dp
  * TV 端入口：侧边导航抽屉 + 六个页面（导航改遥控器菜单键弹出抽屉，无常驻顶栏）。
  *
  * 顶栏（含 logo / 页签 / 源入口）撤掉：导航改为按遥控器的菜单键从侧边弹出
- * 抽屉；遥控器设置键进应用内设置页（路由口径见 [tvNavKeyFor]）。首页左上角
- * 一枚「当前源」胶囊，OK 直接跳设置页的媒体源区块（源管理不再做弹出层）；
- * 没有源时首页显示添加源引导，不留空白首页。仅深色：TV 暗环境观看，不跟
- * 手机双档外观（见概念稿与 UI-DESIGN §5）。焦点环 2dp 主色、永不隐藏。
+ * 抽屉；遥控器设置键进应用内设置页（路由口径见 [tvNavKeyFor]）。首页「当前源」
+ * 胶囊悬浮盖在 Hero 左上、随内容滚动，OK 直接跳设置页的
+ * 媒体源区块（源管理不再做弹出层）；没有源时首页显示添加源引导，不留空白首页。
+ * 仅深色：TV 暗环境观看，不跟手机双档外观（见概念稿与 UI-DESIGN §5）。焦点环
+ * 2dp 主色、永不隐藏。
  *
  * 偏好实例与手机侧同源（[:data] 的 [SearchPrefs] / [PlaybackPrefs] /
  * [AppearancePrefs]）：主题色喂给 [DvTheme]，设置页改了整棵界面立刻跟着换。
@@ -162,7 +158,7 @@ internal fun TvHomeFeedEffect(
 }
 
 /**
- * TV 根骨架：tab 路由 + 侧边抽屉 + 源胶囊 + BACK 两级语义。
+ * TV 根骨架：tab 路由 + 侧边抽屉 + BACK 两级语义。
  *
  * `internal`：骨架交互的 Robolectric 测试直接组 prefs / feed 调它，不必经
  * [TvApp] 的整包装配（TvApp 只多一层 DvTheme / 建仓 / connect / feed 首拉）。
@@ -199,8 +195,6 @@ internal fun TvRoot(
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     // 设置页入口计数：递增即触发设置页把焦点送进媒体源区块。
     var sourceFocusTick by rememberSaveable { mutableIntStateOf(0) }
-    // 首页左上角源胶囊的焦点请求器（胶囊仍可聚焦，UP 可回）。
-    val chipFocus = remember { FocusRequester() }
     // 播放按钮焦点请求器：进首页初始焦点落它（信息区第一个可交互元素；
     // 环不能干等顶部胶囊）。
     val heroPlayFocus = remember { FocusRequester() }
@@ -232,52 +226,26 @@ internal fun TvRoot(
     // 更晚、先命中，BACK 永远先收页内弹层。
     BackHandler(enabled = drawerOpen) { drawerOpen = false }
     BackHandler(enabled = !drawerOpen && tab != 0) { tab = 0 }
-    val focusManager = LocalFocusManager.current
     Box(
         Modifier
             .fillMaxSize()
             .background(palette.background),
     ) {
         // 页级切换：淡入为主 + 轻微位移；系统减少动态效果时直接切换。
-        // 首页源胶囊属于首页页面的一部分，随页面一起淡入、同进同出。
         TvPageSwitch(pageKey = tab, modifier = Modifier.fillMaxSize()) {
             if (tab == 0) {
                 // 首页：内容全屏铺满（Hero 从视口顶开始，没有顶栏让位）。
+                // 「当前源」胶囊悬浮盖在 Hero 左上、随内容滚动（组合在
+                // HomeScreen 内），OK 跳设置页的媒体源区块（源管理入口，
+                // 弹出层观感已撤）。
+                val activeId = sourcePrefs.activeSourceId.takeIf { id -> repo.configs.any { it.id == id } }
                 HomeScreen(
                     feed = feed,
                     onOpenDetail = onOpenDetail,
                     onPlayItem = onPlayItem,
                     onAddSource = openSettingsPage,
                     heroPlayFocus = heroPlayFocus,
-                )
-                // 首页左上角「当前源」胶囊：OK 跳设置页的媒体源区块（源管理入口，
-                // 弹出层观感已撤）。
-                //
-                // DOWN 显式路由：胶囊是内容之上的覆盖兄弟节点，焦点搜索从胶囊往下
-                // 落不进内容子树（实测 UP 到胶囊后 DOWN 按不动，master 同样卡死），
-                // 这里补一条确定性下路：moveFocus 几何下搜（无内容时落无源引导），
-                // 落空再兜底要播放按钮的焦点。
-                val activeId = sourcePrefs.activeSourceId.takeIf { id -> repo.configs.any { it.id == id } }
-                TvHomeSourceChip(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .onPreviewKeyEvent { event ->
-                            val key = event.nativeKeyEvent
-                            if (
-                                key.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN &&
-                                key.action == android.view.KeyEvent.ACTION_DOWN
-                            ) {
-                                if (!focusManager.moveFocus(FocusDirection.Down)) {
-                                    runCatching { heroPlayFocus.requestFocus() }
-                                }
-                                true
-                            } else {
-                                false
-                            }
-                        },
-                    label = repo.configs.firstOrNull { it.id == activeId }?.name ?: "全部源",
-                    focusRequester = chipFocus,
-                    onClick = openSettingsPage,
+                    sourceLabel = repo.configs.firstOrNull { it.id == activeId }?.name ?: "全部源",
                 )
             } else {
                 Box(
@@ -329,47 +297,6 @@ internal fun TvRoot(
         }
         view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
         onDispose { view.viewTreeObserver.removeOnWindowFocusChangeListener(listener) }
-    }
-}
-
-/** 首页左上角源胶囊：玻璃底 + 发丝边 + 焦点环；OK 跳设置页媒体源区块。 */
-@Composable
-private fun TvHomeSourceChip(
-    modifier: Modifier,
-    label: String,
-    focusRequester: FocusRequester,
-    onClick: () -> Unit,
-) {
-    val palette = DvTheme.palette
-    var focused by remember { mutableStateOf(false) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(999.dp)
-    Row(
-        modifier
-            .padding(start = TvSafeEdge, top = 20.dp)
-            .focusRequester(focusRequester)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .background(palette.glass, shape)
-            .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
-            .tvFocusRing(focused, shape)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            label,
-            color = if (focused) palette.text else palette.subtle,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.width(6.dp))
-        DvGlyph(
-            DvGlyph.ChevronDown,
-            tint = if (focused) palette.text else palette.muted,
-            sizeDp = 12,
-        )
     }
 }
 
