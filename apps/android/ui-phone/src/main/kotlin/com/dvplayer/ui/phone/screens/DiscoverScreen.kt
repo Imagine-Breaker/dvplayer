@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvOnImage
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
@@ -284,7 +285,7 @@ private fun DiscoverCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(DvSpace.CardRadius)),
+                .clip(RoundedCornerShape(DvRadius.Card)),
         ) {
             DiscoverImage(item = item, prefs = prefs, modifier = Modifier.fillMaxSize())
 
@@ -292,7 +293,7 @@ private fun DiscoverCard(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(6.dp)
-                    .clip(RoundedCornerShape(5.dp))
+                    .clip(RoundedCornerShape(DvRadius.Badge))
                     .background(Color.Black.copy(alpha = 0.6f))
                     .padding(horizontal = 5.dp, vertical = 2.dp),
             ) {
@@ -304,7 +305,7 @@ private fun DiscoverCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(RoundedCornerShape(DvRadius.Badge))
                         .background(Color.Black.copy(alpha = 0.6f))
                         .padding(horizontal = 5.dp, vertical = 2.dp),
                 ) {
@@ -317,7 +318,7 @@ private fun DiscoverCard(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(6.dp)
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(RoundedCornerShape(DvRadius.Badge))
                         .background(Color.Black.copy(alpha = 0.62f))
                         .padding(horizontal = 5.dp, vertical = 2.dp),
                 ) {
@@ -329,7 +330,7 @@ private fun DiscoverCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .clip(RoundedCornerShape(99.dp))
+                        .clip(RoundedCornerShape(DvRadius.Capsule))
                         .background(Color.Black.copy(alpha = 0.6f))
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                 ) {
@@ -632,9 +633,9 @@ private fun DiscoverGlassPill(text: String, glyph: DvGlyph, onClick: () -> Unit)
     Row(
         modifier = Modifier
             .height(36.dp)
-            .clip(RoundedCornerShape(DvSpace.ControlRadius))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .background(glassCardFill(p))
-            .border(1.dp, glassCardStroke(p), RoundedCornerShape(DvSpace.ControlRadius))
+            .border(1.dp, glassCardStroke(p), RoundedCornerShape(DvRadius.Control))
             .clickableNoRipple(onClick)
             .padding(horizontal = 11.dp),
         verticalAlignment = Alignment.CenterVertically,

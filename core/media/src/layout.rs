@@ -179,6 +179,13 @@ pub struct Tokens {
     pub type_caption: f32,
     /// 状态 / 角标文字。
     pub type_micro: f32,
+    /// 大号数字（集数 / 码率 / 时长）。§2 Numeral 档，桌面 / Android 同值。
+    pub type_numeral: f32,
+    /// 视频画面角标（§2 Badge 档，桌面 10.5）。
+    pub type_badge: f32,
+    /// Android 角标只到缩略图角标这一处，用 9（§2 Android 列）；
+    /// 画面角标仍走 [Self::type_badge]。
+    pub type_badge_android: f32,
 
     // —— 圆角四档 + Capsule ——
     /// 设置卡 / 播放面板。
@@ -244,6 +251,9 @@ impl Default for Tokens {
             type_control: 13.5,
             type_caption: 12.5,
             type_micro: 11.5,
+            type_numeral: 17.0,
+            type_badge: 10.5,
+            type_badge_android: 9.0,
             radius_card: 14.0,
             radius_poster: 12.0,
             radius_control: 9.0,
@@ -368,6 +378,8 @@ mod tests {
         assert_eq!(t.type_control, 13.5);
         assert_eq!(t.type_caption, 12.5);
         assert_eq!(t.type_micro, 11.5);
+        assert_eq!(t.type_numeral, 17.0);
+        assert_eq!(t.type_badge, 10.5);
         assert_eq!(t.radius_card, 14.0);
         assert_eq!(t.radius_poster, 12.0);
         assert_eq!(t.radius_control, 9.0);
@@ -389,6 +401,7 @@ mod tests {
         let t = Tokens::default();
         // 手机正文 / Gutter / 卡内距 / 行距是平台惯例，与桌面不同源但同源登记。
         assert_eq!(t.type_display_android, 30.0);
+        assert_eq!(t.type_badge_android, 9.0);
         assert_eq!(t.space_gutter_android, 18.0);
         assert_eq!(t.space_card_pad_android, 12.0);
         assert_eq!(t.space_row_gap_android, 12.0);
@@ -400,7 +413,8 @@ mod tests {
     fn type_ladder_has_no_forbidden_sizes() {
         let t = Tokens::default();
         let ladder = [t.type_page, t.type_display, t.type_section, t.type_card,
-                      t.type_control, t.type_caption, t.type_micro];
+                      t.type_control, t.type_caption, t.type_micro,
+                      t.type_numeral, t.type_badge, t.type_badge_android];
         // v4 §1：12 / 13 / 15 全端禁用；层级必须严格递减。
         for size in ladder {
             assert!(size != 12.0 && size != 13.0 && size != 15.0, "越档字号 {size}");

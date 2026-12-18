@@ -104,7 +104,7 @@ fun DvSlider(
             Modifier
                 .fillMaxWidth()
                 .height(3.dp)
-                .clip(RoundedCornerShape(99.dp))
+                .clip(RoundedCornerShape(DvRadius.Capsule))
                 .background(p.surfaceAlt),
         )
         if (value > 0f) {
@@ -112,7 +112,7 @@ fun DvSlider(
                 Modifier
                     .fillMaxWidth(value)
                     .height(3.dp)
-                    .clip(RoundedCornerShape(99.dp))
+                    .clip(RoundedCornerShape(DvRadius.Capsule))
                     .background(color),
             )
         }

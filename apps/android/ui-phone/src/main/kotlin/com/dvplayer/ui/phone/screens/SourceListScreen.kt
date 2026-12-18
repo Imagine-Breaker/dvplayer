@@ -70,6 +70,7 @@ import com.dvplayer.core.Native
 import com.dvplayer.core.SourceCounts
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvPageInset
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
@@ -582,7 +583,7 @@ private fun MenuRow(
         text = {
             Text(
                 label,
-                fontSize = 13.sp,
+                style = DvType.Control,
                 color = when {
                     danger -> p.danger
                     else -> p.text
@@ -897,7 +898,7 @@ private fun SourceGridCard(
     val state = sourceState(conn, busy)
     val connected = state == SourceState.Connected
     val tint = sourceBrandColor(config.kind, p.accent)
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(DvRadius.Card)
     val interaction = remember { MutableInteractionSource() }
 
     // 卡高全状态恒定：meta 两行各占 [GridMetaSlotHeight] 固定槽，
@@ -924,7 +925,7 @@ private fun SourceGridCard(
             Spacer(Modifier.width(7.dp))
             Text(
                 config.name,
-                fontSize = 13.5.sp,
+                fontSize = DvType.Control.fontSize,
                 fontWeight = FontWeight.SemiBold,
                 color = p.text,
                 maxLines = 1,
@@ -955,7 +956,6 @@ private fun SourceGridCard(
                 LineChip(
                     name = subtitle,
                     count = config.allLines.size,
-                    fontSize = 9.5.sp,
                     onClick = onOpenLines,
                     modifier = Modifier.weight(1f, fill = false),
                 )
@@ -963,7 +963,7 @@ private fun SourceGridCard(
                 Text(
                     if (SourceAddress.supportsLines(config.kind)) subtitle
                     else sourceSubtitle(config.kind, config.base, config.paths),
-                    fontSize = 9.5.sp,
+                    fontSize = DvType.Micro.fontSize,
                     color = p.faint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -979,7 +979,7 @@ private fun SourceGridCard(
                 Spacer(Modifier.width(5.dp))
                 Text(
                     latencyLabel(latency),
-                    fontSize = 9.5.sp,
+                    fontSize = DvType.Micro.fontSize,
                     color = p.muted,
                     maxLines = 1,
                     lineHeight = MetaLineHeight,
@@ -989,7 +989,7 @@ private fun SourceGridCard(
                 Spacer(Modifier.width(5.dp))
                 Text(
                     friendlyError(conn?.error).substringBefore('，'),
-                    fontSize = 9.5.sp,
+                    fontSize = DvType.Micro.fontSize,
                     color = p.danger,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1014,7 +1014,7 @@ private fun SourceGridCard(
                 } else {
                     ""
                 },
-                fontSize = 9.5.sp,
+                fontSize = DvType.Micro.fontSize,
                 color = p.faint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1028,7 +1028,7 @@ private fun SourceGridCard(
                 .heightIn(min = GridMetaSlotHeight),
         ) {
             // 库统计：没加载出来显示「—」（与「管理我的媒体」同口径）。
-            CountsLine(stats, fontSize = 9.5.sp, placeholder = "—")
+            CountsLine(stats, placeholder = "—")
         }
     }
 }
@@ -1055,7 +1055,7 @@ private fun SourceListRow(
     val state = sourceState(conn, busy)
     val connected = state == SourceState.Connected
     val tint = sourceBrandColor(config.kind, p.accent)
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(DvRadius.Card)
     val interaction = remember { MutableInteractionSource() }
 
     Row(
@@ -1095,7 +1095,6 @@ private fun SourceListRow(
                     LineChip(
                         name = subtitle,
                         count = config.allLines.size,
-                        fontSize = 10.sp,
                         onClick = onOpenLines,
                         modifier = Modifier.weight(1f, fill = false),
                     )
@@ -1103,7 +1102,7 @@ private fun SourceListRow(
                     Text(
                         if (SourceAddress.supportsLines(config.kind)) subtitle
                         else sourceSubtitle(config.kind, config.base, config.paths),
-                        fontSize = 10.sp,
+                        fontSize = DvType.Micro.fontSize,
                         color = p.faint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1116,7 +1115,7 @@ private fun SourceListRow(
                     Spacer(Modifier.width(5.dp))
                     Text(
                         latencyLabel(latency),
-                        fontSize = 10.sp,
+                        fontSize = DvType.Micro.fontSize,
                         color = p.muted,
                         maxLines = 1,
                         modifier = Modifier.weight(1f, fill = false),
@@ -1125,7 +1124,7 @@ private fun SourceListRow(
                     Spacer(Modifier.width(5.dp))
                     Text(
                         "连接失败 · 点一下重试",
-                        fontSize = 10.sp,
+                        fontSize = DvType.Micro.fontSize,
                         color = p.danger,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1137,7 +1136,7 @@ private fun SourceListRow(
             if (lastPlayed != null && lastPlayed > 0) {
                 Text(
                     "最后播放 ${relativeTime(lastPlayed)}",
-                    fontSize = 10.sp,
+                    fontSize = DvType.Micro.fontSize,
                     color = p.faint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1147,7 +1146,6 @@ private fun SourceListRow(
         }
         CountsLine(
             stats,
-            fontSize = 9.5.sp,
             alignEnd = true,
             modifier = Modifier.padding(start = 8.dp),
         )
@@ -1185,7 +1183,6 @@ private fun CardOnlineDot(connected: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun CountsLine(
     stats: SourceCounts?,
-    fontSize: androidx.compose.ui.unit.TextUnit,
     alignEnd: Boolean = false,
     placeholder: String? = null,
     modifier: Modifier = Modifier,
@@ -1194,7 +1191,7 @@ private fun CountsLine(
     val text = stats?.displayText ?: placeholder ?: return
     Text(
         text,
-        fontSize = fontSize,
+        fontSize = DvType.Micro.fontSize,
         color = p.muted,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -1281,20 +1278,19 @@ internal fun StateDot(
 private fun LineChip(
     name: String,
     count: Int,
-    fontSize: androidx.compose.ui.unit.TextUnit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val p = DvTheme.palette
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(DvRadius.Badge))
             .clickableNoRipple(onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             name,
-            fontSize = fontSize,
+            style = DvType.Micro,
             color = p.muted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1302,7 +1298,7 @@ private fun LineChip(
         )
         Text(
             " · $count 条",
-            fontSize = fontSize,
+            style = DvType.Micro,
             color = p.faint,
         )
         Spacer(Modifier.width(2.dp))

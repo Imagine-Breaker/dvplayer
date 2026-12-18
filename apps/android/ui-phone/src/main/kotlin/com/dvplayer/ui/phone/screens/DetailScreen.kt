@@ -72,8 +72,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvOnImage
 import com.dvplayer.design.DvPalette
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvSafeTop
-import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.LocalDvWindow
@@ -509,7 +509,7 @@ private fun DetailBody(
                                 modifier = Modifier
                                     .width(posterWidth)
                                     .aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(14.dp)),
+                                    .clip(RoundedCornerShape(DvRadius.Card)),
                             )
                         }
                         Box(
@@ -971,9 +971,9 @@ private fun DetailBody(
                                     modifier = Modifier
                                         .padding(top = 10.dp)
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(DvRadius.Poster))
                                         .background(glassCardFill(p))
-                                        .border(1.dp, glassCardStroke(p), RoundedCornerShape(12.dp))
+                                        .border(1.dp, glassCardStroke(p), RoundedCornerShape(DvRadius.Poster))
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.Top,
                                 ) {
@@ -1221,12 +1221,12 @@ private fun RoundAction(
 private fun EpisodeCard(ep: MediaItem, active: Boolean = false, onClick: () -> Unit) {
     val p = DvTheme.palette
     val number = ep.episodeNumber?.takeIf { it > 0 }
-    val shape = RoundedCornerShape(DvSpace.PosterRadius)
+    val shape = RoundedCornerShape(DvRadius.Poster)
     val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .width(176.dp)
-            .clip(RoundedCornerShape(DvSpace.PosterRadius))
+            .clip(RoundedCornerShape(DvRadius.Poster))
             .clickableNoRipple(interaction, onClick)
             .pressScale(interaction, pressed = 0.96f),
     ) {
@@ -1248,7 +1248,7 @@ private fun EpisodeCard(ep: MediaItem, active: Boolean = false, onClick: () -> U
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(6.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(DvRadius.Badge))
                         .background(Color.Black.copy(alpha = 0.55f))
                         .padding(horizontal = 5.dp, vertical = 1.dp),
                 )
@@ -1295,7 +1295,7 @@ private fun CastCard(person: Person) {
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(9.dp)),
+                .clip(RoundedCornerShape(DvRadius.Control)),
         ) {
             if (person.imagePath != null) {
                 RemoteImage(person.imagePath, Modifier.fillMaxSize())
@@ -1343,7 +1343,7 @@ private fun CastCard(person: Person) {
 /** 单个质量 badge（CapyPlayer 的 PG chip 形态）：描线小片、不填充、白字。 */
 @Composable
 private fun QualityBadge(text: String) {
-    val shape = RoundedCornerShape(4.dp)
+    val shape = RoundedCornerShape(DvRadius.Badge)
     Text(
         text = text,
         // 规格全是拉丁（1080p / SDR / DTS）；汉字会自然回落系统字体。
@@ -1388,7 +1388,7 @@ private fun SectionTitle(
                 style = DvType.Micro,
                 color = DvOnImage.Tertiary,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(99.dp))
+                    .clip(RoundedCornerShape(DvRadius.Capsule))
                     .background(Color.White.copy(alpha = 0.08f))
                     .padding(horizontal = 8.dp, vertical = 3.dp),
             )
@@ -1418,9 +1418,9 @@ private fun InfoCardBody(
         modifier = Modifier
             .width(220.dp)
             .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(DvRadius.Poster))
             .background(glassCardFill(p))
-            .border(1.dp, glassCardStroke(p), RoundedCornerShape(12.dp))
+            .border(1.dp, glassCardStroke(p), RoundedCornerShape(DvRadius.Poster))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         // 信息卡要有底色但不回实心色块——半透玻璃底（低 alpha
         // 透氛围 wash）+ 细描边，两主题白字都读得住。
@@ -1511,9 +1511,9 @@ private fun SourceCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(DvRadius.Poster))
             .background(glassCardFill(p))
-            .border(1.dp, glassCardStroke(p), RoundedCornerShape(12.dp))
+            .border(1.dp, glassCardStroke(p), RoundedCornerShape(DvRadius.Poster))
             .then(if (current) Modifier else Modifier.clickableNoRipple(onTap))
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
@@ -1545,7 +1545,7 @@ private fun SourceCard(
                     fontSize = DvType.Micro.fontSize,
                     color = DvOnImage.Secondary,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(RoundedCornerShape(DvRadius.Badge))
                         .background(Color.White.copy(alpha = 0.10f))
                         .padding(horizontal = 7.dp, vertical = 2.dp),
                 )
@@ -1572,7 +1572,7 @@ private fun SourceTag(text: String, fill: Color, ink: Color) {
         color = ink,
         modifier = Modifier
             .padding(start = 8.dp)
-            .clip(RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(DvRadius.Badge))
             .background(fill)
             .padding(horizontal = 6.dp, vertical = 1.5.dp),
     )

@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
 import com.dvplayer.design.DvGlyph
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.data.DiscoverPrefs
@@ -124,7 +125,7 @@ internal fun SettingsField(
         } else {
             null
         },
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(9.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(DvRadius.Control),
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
     )
 }

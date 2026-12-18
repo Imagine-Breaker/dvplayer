@@ -36,6 +36,7 @@ import com.dvplayer.core.MediaItem
 import com.dvplayer.core.PlayRecord
 import com.dvplayer.design.DvColors
 import com.dvplayer.design.DvGlyph
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
@@ -56,12 +57,12 @@ fun DvPill(
     val p = DvTheme.palette
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(DvSpace.PillRadius))
+            .clip(RoundedCornerShape(DvRadius.Capsule))
             .background(if (selected) p.accent else p.surface)
             .border(
                 1.dp,
                 if (selected) Color.Transparent else p.divider,
-                RoundedCornerShape(DvSpace.PillRadius),
+                RoundedCornerShape(DvRadius.Capsule),
             )
             .then(if (onClick != null) Modifier.clickableNoRipple(onClick) else Modifier)
             .padding(horizontal = 11.dp, vertical = 6.dp),
@@ -80,7 +81,7 @@ fun DvPill(
                 style = DvType.Micro,
                 color = if (selected) p.onAccent else p.accentInk,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(RoundedCornerShape(DvRadius.Badge))
                     .background(if (selected) p.onAccent.copy(alpha = 0.18f) else p.accentSoft)
                     .padding(horizontal = 4.dp, vertical = 1.dp),
             )
@@ -111,7 +112,7 @@ fun SectionHeader(
             Row(
                 modifier = Modifier
                     .height(30.dp)
-                    .clip(RoundedCornerShape(99.dp))
+                    .clip(RoundedCornerShape(DvRadius.Capsule))
                     .background(
                         if (p.isDark) Color.White.copy(alpha = 0.07f)
                         else Color.Black.copy(alpha = 0.045f),
@@ -152,12 +153,12 @@ fun RoundIconButton(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(99.dp))
+            .clip(RoundedCornerShape(DvRadius.Capsule))
             .background(bg)
             .border(
                 1.dp,
                 if (onImage) Color.White.copy(alpha = 0.18f) else p.divider,
-                RoundedCornerShape(99.dp),
+                RoundedCornerShape(DvRadius.Capsule),
             )
             .clickableNoRipple(onClick),
         contentAlignment = Alignment.Center,
@@ -220,7 +221,7 @@ fun PrimaryButton(
     Row(
         modifier = modifier
             .height(36.dp)
-            .clip(RoundedCornerShape(DvSpace.ControlRadius))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .background(bg)
             .clickableNoRipple(onClick)
             .padding(horizontal = 12.dp),
@@ -254,7 +255,7 @@ fun SoftButton(
     Row(
         modifier = modifier
             .height(36.dp)
-            .clip(RoundedCornerShape(DvSpace.ControlRadius))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .background(if (active) p.accentSoft else p.surface)
             .clickableNoRipple(onClick)
             .padding(horizontal = 11.dp),
@@ -291,7 +292,7 @@ fun IconAction(
     val tint = tintOverride ?: if (active) p.accentInk else p.muted
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .background(if (active) p.accentSoft else Color.Transparent)
             .clickableNoRipple(onClick)
             .padding(vertical = 6.dp),
@@ -322,7 +323,7 @@ fun ProgressLine(
     Box(
         modifier = modifier
             .height(height)
-            .clip(RoundedCornerShape(2.dp))
+            .clip(RoundedCornerShape(DvRadius.Capsule))
             .background(track),
     ) {
         Box(
@@ -377,7 +378,7 @@ fun WatchedBadge(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .padding(3.dp)
-            .clip(RoundedCornerShape(3.dp))
+            .clip(RoundedCornerShape(DvRadius.Badge))
             .background(Color.Black.copy(alpha = 0.62f))
             .padding(horizontal = 4.dp, vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -433,11 +434,11 @@ fun PosterCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(DvSpace.PosterRadius))
+                .clip(RoundedCornerShape(DvRadius.Poster))
                 .border(
                     1.dp,
                     if (p.isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f),
-                    RoundedCornerShape(DvSpace.PosterRadius),
+                    RoundedCornerShape(DvRadius.Poster),
                 ),
         ) {
             RemoteImage(posterPath, Modifier.fillMaxSize())
@@ -455,7 +456,7 @@ fun PosterCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(3.dp)
-                        .clip(RoundedCornerShape(3.dp))
+                        .clip(RoundedCornerShape(DvRadius.Badge))
                         .background(Color.Black.copy(alpha = 0.62f))
                         .padding(horizontal = 4.dp, vertical = 1.dp),
                 )
@@ -574,7 +575,7 @@ fun HeroCard(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .clip(RoundedCornerShape(DvSpace.CardRadius))
+            .clip(RoundedCornerShape(DvRadius.Card))
             .clickableNoRipple(onClick),
     ) {
         RemoteImage(posterPath, Modifier.fillMaxSize(), ContentScale.Crop)
@@ -599,7 +600,7 @@ fun HeroCard(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(9.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(RoundedCornerShape(DvRadius.Badge))
                     .background(p.accent)
                     .padding(horizontal = 5.dp, vertical = 2.dp),
             )
@@ -632,7 +633,7 @@ fun HeroCard(
                 .align(Alignment.BottomEnd)
                 .padding(9.dp)
                 .size(26.dp)
-                .clip(RoundedCornerShape(99.dp))
+                .clip(RoundedCornerShape(DvRadius.Capsule))
                 .background(Color.White.copy(alpha = 0.95f)),
             contentAlignment = Alignment.Center,
         ) {
@@ -670,7 +671,7 @@ fun WideCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(10.dp)),
+                .clip(RoundedCornerShape(DvRadius.Poster)),
         ) {
             RemoteImage(posterPath, Modifier.fillMaxSize())
             if (badge != null) {
@@ -832,7 +833,7 @@ fun EmptyHint(
         Box(
             modifier = Modifier
                 .size(46.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(DvRadius.Card))
                 .background(p.accentSoft),
             contentAlignment = Alignment.Center,
         ) {

@@ -59,6 +59,7 @@ import com.dvplayer.design.DvAccent
 import com.dvplayer.design.DvAccentPreset
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvPageInset
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvSlider
 import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
@@ -127,6 +128,7 @@ internal fun SettingsSourcesPage(
             val sources = remember(repo.configs) { repo.configs.sortedBy { it.name } }
             CardBox {
                 sources.forEachIndexed { index, cfg ->
+                    if (index > 0) SettingDivider()
                     val conn = repo.connections[cfg.id]
                     SourceRow(
                         kind = cfg.kind,
@@ -135,7 +137,6 @@ internal fun SettingsSourcesPage(
                         failed = conn != null && !conn.ok,
                         onClick = { onReconnect(cfg.id) },
                         onRemove = { onRemoveSource(cfg) },
-                        showDivider = index != sources.lastIndex,
                     )
                 }
                 if (sources.isEmpty()) {
@@ -149,11 +150,11 @@ internal fun SettingsSourcesPage(
                         Text(
                             "还没有源，点这里添加",
                             style = DvType.Caption,
-                            fontSize = 13.sp,
                             color = p.muted,
                         )
                     }
                 }
+                if (sources.isNotEmpty()) SettingDivider()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -163,7 +164,7 @@ internal fun SettingsSourcesPage(
                 ) {
                     IconBox(DvGlyph.Plus)
                     Spacer(Modifier.width(8.dp))
-                    Text("添加", style = DvType.Caption, fontSize = 13.sp, color = p.accentInk)
+                    Text("添加", style = DvType.Caption, color = p.accentInk)
                 }
             }
         }
@@ -181,13 +182,18 @@ internal fun SettingsPlaybackPage(
     SettingsSubPage(title = "播放", onBack = onBack) {
         item {
             CardBox {
-                SettingRow(DvGlyph.Media, "默认内核", "自动", showDivider = true)
-                CacheDurationRow(playback, showDivider = true)
-                BufferSizeRow(playback, showDivider = true)
-                SettingRow(DvGlyph.CheckCircle, "HDR10+ 切 Media3", null, showDivider = true) {
+                // 分组卡内行与行之间留细线（用户裁决：线条留着）。
+                SettingRow(DvGlyph.Media, "默认内核", "自动")
+                SettingDivider()
+                CacheDurationRow(playback)
+                SettingDivider()
+                BufferSizeRow(playback)
+                SettingDivider()
+                SettingRow(DvGlyph.CheckCircle, "HDR10+ 切 Media3", null) {
                     DvToggle(playback.hdr10PlusToMedia3) { playback.chooseHdr10PlusToMedia3(it) }
                 }
-                SettingRow(DvGlyph.Play, "播完自动下一集", null, showDivider = false) {
+                SettingDivider()
+                SettingRow(DvGlyph.Play, "播完自动下一集", null) {
                     DvToggle(playback.autoNext) { playback.chooseAutoNext(it) }
                 }
             }
@@ -207,14 +213,13 @@ internal fun SettingsPlaybackPage(
  * 行排版并入设置页统一的 [SettingRow]。
  */
 @Composable
-private fun CacheDurationRow(prefs: PlaybackPrefs, showDivider: Boolean) {
+private fun CacheDurationRow(prefs: PlaybackPrefs) {
     var sheet by remember { mutableStateOf(false) }
     SettingRow(
         glyph = DvGlyph.Clock,
         label = "缓存时长",
         value = PlaybackPrefs.cacheLabel(prefs.cacheMinutes),
         subtitle = "只预读这些分钟，小片不拉满",
-        showDivider = showDivider,
         onClick = { sheet = true },
     )
     if (sheet) {
@@ -245,14 +250,13 @@ private fun CacheDurationRow(prefs: PlaybackPrefs, showDivider: Boolean) {
  * 行排版并入设置页统一的 [SettingRow]。
  */
 @Composable
-private fun BufferSizeRow(prefs: PlaybackPrefs, showDivider: Boolean) {
+private fun BufferSizeRow(prefs: PlaybackPrefs) {
     var sheet by remember { mutableStateOf(false) }
     SettingRow(
         glyph = DvGlyph.Refresh,
         label = "播放缓冲",
         value = PlaybackPrefs.label(prefs.bufferSizeMb),
         subtitle = "单文件缓存上限，原盘调大",
-        showDivider = showDivider,
         onClick = { sheet = true },
     )
     if (sheet) {
@@ -318,40 +322,41 @@ internal fun SettingsAppearancePage(
     val p = DvTheme.palette
     SettingsSubPage(title = "外观", onBack = onBack) {
         item {
+            // 分组标题在卡片外面（灰色小字），三页统一。
+            GroupTitle("主题")
+            Spacer(Modifier.height(8.dp))
             CardBox {
                 Column(Modifier.padding(CardContentPadding)) {
-                    // 分组标题迁到弹幕/字幕同款卡内纯文本（去图标），三页统一。
-                    GroupTitle("主题", Modifier)
-                    Spacer(Modifier.height(8.dp))
                     ThemeModePicker(appearance.mode) { appearance.chooseMode(it) }
                 }
             }
         }
         item { Spacer(Modifier.height(12.dp)) }
         item {
+            GroupTitle("主题色")
+            Spacer(Modifier.height(8.dp))
             CardBox {
                 Column(Modifier.padding(CardContentPadding)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        GroupTitle("主题色", Modifier.weight(1f))
+                        Text(
+                            text = "当前预设",
+                            style = DvType.Body,
+                            fontWeight = FontWeight.Medium,
+                            color = p.text,
+                        )
+                        Spacer(Modifier.weight(1f))
                         Text(
                             text = appearance.preset?.label
                                 ?: if (appearance.isCustom) "自定义" else DvAccent.Default.label,
                             style = DvType.Caption,
-                            fontSize = 13.sp,
-                            color = p.text,
+                            color = p.muted,
                         )
                     }
                     Spacer(Modifier.height(8.dp))
                     AccentSwatches(appearance)
                     if (appearance.isCustom) {
-                        Spacer(Modifier.height(12.dp))
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(p.divider),
-                        )
-                        Spacer(Modifier.height(12.dp))
+                        // ① 并列子组分隔（§11.4）：色板与自定义编辑器之间。
+                        SettingDivider()
                         CustomAccentEditor(appearance)
                     }
                 }
@@ -516,10 +521,10 @@ private fun CustomAccentEditor(appearance: AppearancePrefs) {
         Spacer(Modifier.weight(1f))
         Text(
             text = "恢复默认",
-            fontSize = 13.sp,
+            style = DvType.Caption,
             color = p.accentInk,
             modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(DvRadius.Badge))
                 .settingsClickable {
                     appearance.resetAccent()
                     rgb = AppearancePrefs.rgbOf(appearance.accentBase)
@@ -538,7 +543,7 @@ private fun AccentPreview(base: Color) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(DvSpace.ControlRadius))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .background(p.surfaceAlt)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -554,7 +559,7 @@ private fun AccentPreview(base: Color) {
         Spacer(Modifier.weight(1f))
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(99.dp))
+                .clip(RoundedCornerShape(DvRadius.Capsule))
                 .background(colors.fill)
                 .padding(horizontal = 9.dp, vertical = 3.dp),
         ) {
@@ -626,18 +631,14 @@ internal fun SettingsSyncPage(
     onBack: () -> Unit,
 ) {
     SettingsSubPage(title = "同步", onBack = onBack) {
+        // 分组（连接 / 同步哪些数据）由 SyncSettingsSection 自己出卡。
         item {
-            // 补上统一卡片内衬——原来这一段直接贴着卡片边。
-            CardBox {
-                Column(Modifier.padding(CardContentPadding)) {
-                    SyncSettingsSection(
-                        repo = repo,
-                        playback = playback,
-                        subtitleStyle = subtitleStyle,
-                        danmaku = danmaku,
-                    )
-                }
-            }
+            SyncSettingsSection(
+                repo = repo,
+                playback = playback,
+                subtitleStyle = subtitleStyle,
+                danmaku = danmaku,
+            )
         }
     }
 }
@@ -718,8 +719,10 @@ internal fun SettingsAboutPage(
     SettingsSubPage(title = "关于", onBack = onBack) {
         item {
             CardBox {
-                SettingRow(DvGlyph.Star, "版本", version, showDivider = true)
-                SettingRow(DvGlyph.Grid, "核心", coreVersion, showDivider = true)
+                SettingRow(DvGlyph.Star, "版本", version)
+                SettingDivider()
+                SettingRow(DvGlyph.Grid, "核心", coreVersion)
+                SettingDivider()
                 UpdateRow(updateState) {
                     when (val state = updateState) {
                         is UpdateUiState.Available -> updateDialog = state.release
@@ -759,15 +762,14 @@ private fun SourceRow(
     failed: Boolean,
     onClick: () -> Unit,
     onRemove: () -> Unit,
-    showDivider: Boolean,
 ) {
     val p = DvTheme.palette
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .settingsClickable(onClick)
-            // 视觉规格：内衬对齐设置行基线 12/12，图标槽 32dp 与分割线缩进对齐。
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            // 视觉规格：内衬对齐设置行基线（DvSpace.CardPad），图标槽 32dp。
+            .padding(horizontal = DvSpace.CardPad, vertical = DvSpace.CardPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SourceIcon(kind, 32.dp)
@@ -784,7 +786,6 @@ private fun SourceRow(
             Text(
                 detail,
                 style = DvType.Caption,
-                fontSize = 13.sp,
                 color = p.muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -792,16 +793,13 @@ private fun SourceRow(
         }
         Text(
             text = if (failed) "删除" else "重连",
-            fontSize = 13.sp,
+            style = DvType.Caption,
             color = if (failed) p.danger else p.muted,
             modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(DvRadius.Badge))
                 .settingsClickable(if (failed) onRemove else onClick)
                 .minimumInteractiveComponentSize()
                 .padding(horizontal = 6.dp, vertical = 3.dp),
         )
-    }
-    if (showDivider) {
-        SettingDivider()
     }
 }

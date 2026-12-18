@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.dvplayer.core.SourceConfig
 import com.dvplayer.core.SourceConnection
 import com.dvplayer.design.DvGlyph
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.clickableNoRipple
@@ -127,7 +128,7 @@ fun SourceSwitchSheet(
         ) {
             val hostWidth = maxWidth
             val maxSheetHeight = maxHeight * 0.78f
-            val shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+            val shape = RoundedCornerShape(topStart = DvRadius.Panel, topEnd = DvRadius.Panel)
             val surfaceTop = if (p.isDark) Color(0xFF171C26) else Color.White
 
             Column(
@@ -215,7 +216,7 @@ fun SourceSwitchSheet(
                         style = DvType.Micro,
                         color = p.muted,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(RoundedCornerShape(DvRadius.Control))
                             .clickableNoRipple { dismiss() }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                     )
@@ -240,7 +241,7 @@ fun SourceSwitchSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
+                                .clip(RoundedCornerShape(DvRadius.Card))
                                 .background(
                                     if (p.isDark) Color.White.copy(alpha = 0.06f)
                                     else Color.Black.copy(alpha = 0.045f),
@@ -258,7 +259,7 @@ fun SourceSwitchSheet(
                             Box(
                                 modifier = Modifier
                                     .size(30.dp)
-                                    .clip(RoundedCornerShape(9.dp))
+                                    .clip(RoundedCornerShape(DvRadius.Control))
                                     .background(
                                         if (p.isDark) Color.White.copy(alpha = 0.10f)
                                         else Color.Black.copy(alpha = 0.06f),
@@ -318,7 +319,7 @@ fun SourceSwitchSheet(
                             style = DvType.Micro,
                             color = p.accentInk,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(9.dp))
+                                .clip(RoundedCornerShape(DvRadius.Control))
                                 .clickableNoRipple {
                                     // 先收面板再开添加抽屉，两个全屏层别叠在一起。
                                     closing = true
@@ -346,7 +347,7 @@ private fun SwitchRow(
 ) {
     val p = DvTheme.palette
     val tint = sourceBrandColor(config.kind, p.accent)
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(DvRadius.Card)
     val interaction = remember { MutableInteractionSource() }
 
     Row(
@@ -389,7 +390,7 @@ private fun SwitchRow(
                         SourceState.Idle -> append(" · 未连接")
                     }
                 },
-                fontSize = 10.sp,
+                style = DvType.Micro,
                 color = if (state == SourceState.Failed) p.danger else p.faint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

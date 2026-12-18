@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvSlider
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
@@ -91,7 +92,7 @@ fun CastSheet(
                     .widthIn(max = 620.dp)
                     .fillMaxWidth()
                     .heightIn(max = maxHeight * 0.92f)
-                    .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                    .clip(RoundedCornerShape(topStart = DvRadius.Panel, topEnd = DvRadius.Panel))
                     .background(p.surface)
                     .clickableNoRipple { }
                     .navigationBarsPadding()
@@ -104,7 +105,7 @@ fun CastSheet(
                         style = DvType.Caption,
                         color = p.muted,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(DvRadius.Control))
                             .clickableNoRipple(onDismiss)
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                     )
@@ -197,7 +198,7 @@ private fun DeviceRow(device: DlnaRenderer, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(DvRadius.Poster))
             .clickableNoRipple(onClick)
             .padding(vertical = 9.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -233,7 +234,7 @@ private fun Pill(text: String, onClick: () -> Unit, danger: Boolean = false) {
     val fg = if (danger) p.danger else p.onAccent
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(11.dp))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .background(bg)
             .clickableNoRipple(onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
@@ -404,7 +405,7 @@ private fun RemoteCard(
     onStop: () -> Unit,
 ) {
     val p = DvTheme.palette
-    val shape = RoundedCornerShape(26.dp)
+    val shape = RoundedCornerShape(DvRadius.Panel)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -417,7 +418,7 @@ private fun RemoteCard(
             Box(
                 modifier = Modifier
                     .size(52.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(DvRadius.Control))
                     .background(p.accentSoft),
                 contentAlignment = Alignment.Center,
             ) {
@@ -454,8 +455,7 @@ private fun RemoteCard(
         Spacer(Modifier.height(5.dp))
         Text(
             displayTitle(title),
-            fontSize = 15.sp,
-            lineHeight = 21.sp,
+            style = DvType.Body,
             fontWeight = FontWeight.Medium,
             color = p.text,
             maxLines = 2,
@@ -515,9 +515,9 @@ private fun RemoteCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(46.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(DvRadius.Card))
                 .background(p.surfaceAlt)
-                .border(1.dp, p.divider, RoundedCornerShape(14.dp))
+                .border(1.dp, p.divider, RoundedCornerShape(DvRadius.Card))
                 .clickableNoRipple(onStop),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
@@ -548,7 +548,7 @@ private fun CompactRemoteCard(
     onStop: () -> Unit,
 ) {
     val p = DvTheme.palette
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(DvRadius.Panel)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -561,7 +561,7 @@ private fun CompactRemoteCard(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(13.dp))
+                    .clip(RoundedCornerShape(DvRadius.Control))
                     .background(p.accentSoft),
                 contentAlignment = Alignment.Center,
             ) {
@@ -571,7 +571,7 @@ private fun CompactRemoteCard(
             Column(Modifier.weight(1f)) {
                 Text(
                     deviceName,
-                    fontSize = 16.sp,
+                    fontSize = DvType.SectionTitle.fontSize,
                     lineHeight = 20.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = p.text,
@@ -637,9 +637,9 @@ private fun CompactRemoteCard(
             Row(
                 modifier = Modifier
                     .height(40.dp)
-                    .clip(RoundedCornerShape(99.dp))
+                    .clip(RoundedCornerShape(DvRadius.Capsule))
                     .background(p.surfaceAlt)
-                    .border(1.dp, p.divider, RoundedCornerShape(99.dp))
+                    .border(1.dp, p.divider, RoundedCornerShape(DvRadius.Capsule))
                     .clickableNoRipple(onStop)
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -676,7 +676,7 @@ private fun StatusPill(paused: Boolean) {
     }
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(99.dp))
+            .clip(RoundedCornerShape(DvRadius.Capsule))
             .background(tone.copy(alpha = 0.14f))
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

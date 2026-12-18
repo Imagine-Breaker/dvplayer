@@ -49,6 +49,8 @@ import com.dvplayer.data.PlaybackPrefs
 import com.dvplayer.design.DvAccent
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvPageInset
+import com.dvplayer.design.DvRadius
+import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.TabReserve
@@ -223,64 +225,63 @@ private fun SettingsHome(
                     glyph = DvGlyph.Folder,
                     label = "媒体源",
                     subtitle = if (sourceCount == 0) "还没有源" else "$sourceCount 个源",
-                    showDivider = true,
                     onClick = { onOpen(SettingsRoute.Sources) },
                     trailing = { EntryChevron() },
                 )
+                SettingDivider()
                 SettingRow(
                     glyph = DvGlyph.Play,
                     label = "播放",
                     subtitle = "缓存 ${PlaybackPrefs.cacheLabel(playback.cacheMinutes)}" +
                         " · 缓冲 ${PlaybackPrefs.label(playback.bufferSizeMb)}",
-                    showDivider = true,
                     onClick = { onOpen(SettingsRoute.Playback) },
                     trailing = { EntryChevron() },
                 )
+                SettingDivider()
                 SettingRow(
                     glyph = DvGlyph.Subtitle,
                     label = "字幕",
                     subtitle = "当前样式：${subtitleStyle.style.preset.label}",
-                    showDivider = true,
                     onClick = { onOpen(SettingsRoute.Subtitle) },
                     trailing = { EntryChevron() },
                 )
+                SettingDivider()
                 SettingRow(
                     glyph = DvGlyph.Audio,
                     label = "弹幕",
                     subtitle = if (danmaku.settings.enabled) "已启用" else "已关闭",
-                    showDivider = true,
                     onClick = { onOpen(SettingsRoute.Danmaku) },
                     trailing = { EntryChevron() },
                 )
+                SettingDivider()
                 SettingRow(
                     glyph = DvGlyph.Star,
                     label = "外观",
                     subtitle = "${appearance.mode.label} · $accentLabel",
-                    showDivider = true,
                     onClick = { onOpen(SettingsRoute.Appearance) },
                     trailing = { EntryChevron() },
                 )
+                SettingDivider()
                 SettingRow(
                     glyph = DvGlyph.Link,
                     label = "发现",
                     subtitle = discoverSummary,
-                    showDivider = true,
                     onClick = { onOpen(SettingsRoute.Discover) },
                     trailing = { EntryChevron() },
                 )
+                SettingDivider()
                 SettingRow(
                     glyph = DvGlyph.Refresh,
                     label = "同步",
                     subtitle = syncSummary,
-                    showDivider = true,
                     onClick = { onOpen(SettingsRoute.Sync) },
                     trailing = { EntryChevron() },
                 )
+                SettingDivider()
                 SettingRow(
                     glyph = DvGlyph.Settings,
                     label = "关于",
                     subtitle = version,
-                    showDivider = false,
                     onClick = { onOpen(SettingsRoute.About) },
                     trailing = { EntryChevron() },
                 )
@@ -304,13 +305,16 @@ private fun EntryChevron() {
 
 // ------------------------------------------------------------------ 统一行样式
 //
-// 设置页风格基线：
+// 设置页风格基线（UI-DESIGN v4 令牌化，数值对账见 DesignTokensTests）：
 //   行内边距 横 12dp / 竖 12dp（4dp 节奏，行高 ≥48dp）；图标 32dp 圆角 9dp 槽 + 8dp 间距；
-//   行标题 15sp（Body）+ Medium；副标题 13sp、muted（≥4.5:1），与标题间距 4dp；
-//   右侧静态当前值 13sp 一律 p.text（accent 只留给选中/激活态；添加/清除这类
+//   行标题 15sp（Body）+ Medium；副标题 12.5sp（Caption）、muted（≥4.5:1），与标题间距 4dp；
+//   右侧静态当前值 12.5sp（Caption）一律 p.text（accent 只留给选中/激活态；添加/清除这类
 //   动作链接才用 accentInk）；
-//   分割线 1dp 浅色、左缩进 52dp（= 12 + 32 + 8，和新文本 x 对齐）；
-//   卡片圆角 13dp。主页入口与所有子页面的设置行都走下面的 [SettingRow]。
+//   分割线 1dp p.divider、上下 margin 8（space.divider-margin）、indent 对齐文本 x，
+//   按 §11.4 判据只在「≥4 个无图标纯设置行」或「并列子组」之间画——带图标的入口行 /
+//   列表项之间不画；
+//   卡片圆角 DvRadius.Card 14dp（跟桌面）。主页入口与所有子页面的设置行都走下面的
+//   [SettingRow]。
 //   可点行按压反馈用 [settingsClickable]（按下变淡 ~100ms），不用全局无反馈的 clickableNoRipple。
 //   小尺寸交互点（chip/色点/文本链接）视觉可小于 48dp，但触控用
 //   [minimumInteractiveComponentSize] 扩到 ≥48dp、不改布局尺寸。
@@ -319,7 +323,8 @@ private fun EntryChevron() {
  * 设置页统一设置行：图标 + 标题（+ 可选副标题）+ 右侧值 / 控件。
  *
  * 主页分组入口、播放 / 关于等子页面的行都用这一条；新的设置项也加在这里，
- * 不要再各写一份内边距和字号。
+ * 不要再各写一份内边距和字号。带图标的行之间不画分割线（UI-DESIGN §11.4：
+ * 图标行自带视觉节奏，分割线只给无图标纯设置行 / 并列子组兜底）。
  */
 @Composable
 internal fun SettingRow(
@@ -327,7 +332,6 @@ internal fun SettingRow(
     label: String,
     value: String? = null,
     subtitle: String? = null,
-    showDivider: Boolean = false,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -336,7 +340,7 @@ internal fun SettingRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.settingsClickable(onClick) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = DvSpace.CardPad, vertical = DvSpace.CardPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconBox(glyph)
@@ -354,7 +358,6 @@ internal fun SettingRow(
                 Text(
                     subtitle,
                     style = DvType.Caption,
-                    fontSize = 13.sp,
                     color = p.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -377,27 +380,26 @@ internal fun SettingRow(
             Text(
                 value,
                 style = DvType.Caption,
-                fontSize = 13.sp,
                 color = p.text,
             )
         }
         trailing?.invoke()
     }
-    if (showDivider) {
-        SettingDivider()
-    }
 }
 
 /**
- * 设置行之间的分割线：1dp，左缩进默认 52dp（=12+32+8，和新文本 x 对齐）；
- * 无图标的行（开关行等）传 [indent] = 12.dp 对齐其文本 x。
+ * 设置页分割线（UI-DESIGN §11.4）：1dp、颜色走 p.divider、上下 margin
+ * [DvSpace.DividerMargin] 单值。只在判据命中时画（无图标纯设置行 ≥4 / 并列
+ * 子组之间）；[indent] 对齐文本 x——无图标行传卡内衬（12dp），0 = 通栏
+ * （子组分隔线，与桌面 SettingsDivider 同构）。
  */
 @Composable
-internal fun SettingDivider(indent: Dp = 52.dp) {
+internal fun SettingDivider(indent: Dp = 0.dp) {
     Box(
         Modifier
             .padding(start = indent)
             .fillMaxWidth()
+            .padding(vertical = DvSpace.DividerMargin)
             .height(1.dp)
             .background(DvTheme.palette.divider),
     )
@@ -425,7 +427,8 @@ internal fun Modifier.settingsClickable(onClick: () -> Unit): Modifier {
 
 /**
  * 设置页同款 chip（外观页 [ThemeModePicker] 也复用这一个，选中态观感统一）：
- * 视觉 36dp 高、8dp 圆角；选中=主题色整体填充（accent 底 + onAccent 字，≥4.5:1），
+ * 视觉 36dp 高、圆角 [DvRadius.Control] 9dp、字 [DvType.Control] 13.5sp（分段
+ * 选择器同档）；选中=主题色整体填充（accent 底 + onAccent 字，≥4.5:1），
  * 未选=surfaceAlt 弱底 + muted 字；带 [settingsClickable] 按压反馈；视觉尺寸不变、
  * 触控用 [minimumInteractiveComponentSize] 扩到 ≥48dp。
  *
@@ -451,7 +454,7 @@ internal fun SettingsChip(
             modifier = Modifier
                 .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
                 .height(36.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(DvRadius.Control))
                 .background(if (selected) p.accent else p.surfaceAlt)
                 .padding(horizontal = 10.dp),
             contentAlignment = Alignment.Center,
@@ -459,7 +462,7 @@ internal fun SettingsChip(
             Text(
                 label,
                 color = if (selected) p.onAccent else p.muted,
-                fontSize = 13.sp,
+                style = DvType.Control,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
             )
@@ -468,34 +471,33 @@ internal fun SettingsChip(
 }
 
 /**
- * 设置子页面统一的分组标题：15sp medium、p.text，默认横 12dp 内衬和卡内容对齐。
- * 弹幕/字幕/外观三页共用，卡内顶部放；自带内衬的列（[CardContentPadding]）里
- * 传 [modifier] = [Modifier] 抵消默认内衬。
+ * 分组标题：放在卡片**外面**（卡片上方、与卡边对齐的灰色小字），
+ * 卡片只装行；三页统一。
  */
 @Composable
 internal fun GroupTitle(
     text: String,
-    modifier: Modifier = Modifier.padding(horizontal = 12.dp),
+    modifier: Modifier = Modifier,
 ) {
     Text(
         text,
-        color = DvTheme.palette.text,
-        style = DvType.Body,
+        color = DvTheme.palette.muted,
+        style = DvType.Caption,
         fontWeight = FontWeight.Medium,
         modifier = modifier,
     )
 }
 
-/** 设置卡片的容器：13dp 圆角 + 主题色底 + 一圈极浅描边。 */
+/** 设置卡片的容器：[DvRadius.Card] 14dp 圆角（跟桌面）+ 主题色底 + 一圈极浅描边。 */
 @Composable
 internal fun CardBox(content: @Composable () -> Unit) {
     val p = DvTheme.palette
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(13.dp))
+            .clip(RoundedCornerShape(DvRadius.Card))
             .background(p.surface)
-            .border(1.dp, if (p.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.035f), RoundedCornerShape(13.dp)),
+            .border(1.dp, if (p.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.035f), RoundedCornerShape(DvRadius.Card)),
     ) {
         content()
     }
@@ -508,7 +510,7 @@ internal fun IconBox(glyph: DvGlyph) {
     Box(
         modifier = Modifier
             .size(32.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .background(p.accentSoft),
         contentAlignment = Alignment.Center,
     ) {
@@ -542,7 +544,7 @@ fun DvToggle(on: Boolean, onChange: (Boolean) -> Unit) {
             modifier = Modifier
                 .width(44.dp)
                 .height(26.dp)
-                .clip(RoundedCornerShape(99.dp))
+                .clip(RoundedCornerShape(DvRadius.Capsule))
                 .background(trackColor),
         ) {
             // 滑块横移行程 = 44 - 20 - 3×2 = 18dp，随 pos 插值。
@@ -553,7 +555,7 @@ fun DvToggle(on: Boolean, onChange: (Boolean) -> Unit) {
                     .align(Alignment.CenterStart)
                     .padding(start = (3 + 18 * pos).dp)
                     .size(20.dp)
-                    .clip(RoundedCornerShape(99.dp))
+                    .clip(RoundedCornerShape(DvRadius.Capsule))
                     .background(Color.White),
             )
         }

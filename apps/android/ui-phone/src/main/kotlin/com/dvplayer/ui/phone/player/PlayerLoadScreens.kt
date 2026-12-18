@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.DvOnImage
@@ -128,10 +129,10 @@ fun PlayerPlaybackErrorOverlay(
                 Text(
                     text = "重试",
                     color = p.onAccent,
-                    fontSize = 14.sp,
+                    fontSize = DvType.CardTitle.fontSize,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(DvRadius.Poster))
                         .background(p.accent)
                         .clickable(onClick = onRetry)
                         .padding(horizontal = 26.dp, vertical = 11.dp),
@@ -139,9 +140,9 @@ fun PlayerPlaybackErrorOverlay(
                 Text(
                     text = "返回",
                     color = titleColor,
-                    fontSize = 14.sp,
+                    fontSize = DvType.CardTitle.fontSize,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(DvRadius.Poster))
                         .background(Color.White.copy(alpha = 0.10f))
                         .clickable(onClick = onBack)
                         .padding(horizontal = 22.dp, vertical = 11.dp),

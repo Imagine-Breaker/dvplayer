@@ -45,9 +45,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.dvplayer.design.DvColors
 import com.dvplayer.design.DvGlassSurface
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.clickableNoRipple
@@ -151,7 +151,7 @@ fun PlayerBottomSheet(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = if (wide) Alignment.CenterEnd else Alignment.BottomCenter,
         ) {
-            val shape = if (wide) RoundedCornerShape(16.dp) else RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            val shape = if (wide) RoundedCornerShape(DvRadius.Panel) else RoundedCornerShape(topStart = DvRadius.Panel, topEnd = DvRadius.Panel)
             val hostHeight = maxHeight
             // 面板本体的高度上限：横屏右侧竖面板 76%，竖屏底部 sheet 2/3。
             val panelMax = if (wide) hostHeight * 0.76f else hostHeight * 0.66f
@@ -290,7 +290,7 @@ fun PlayerRatioMenu(
 ) {
     PlayerGlass(
         backdrop = backdrop,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(DvRadius.Poster),
         modifier = modifier.width(172.dp),
     ) {
         Column(modifier = Modifier.padding(vertical = 4.dp)) {
@@ -359,7 +359,7 @@ fun PlayerDanmakuMenu(
 
     PlayerGlass(
         backdrop = backdrop,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(DvRadius.Poster),
         modifier = modifier.width(300.dp),
     ) {
         Column(
@@ -409,7 +409,7 @@ fun PlayerDanmakuMenu(
                 Spacer(Modifier.weight(1f))
                 Text(sourceName, color = muted, fontSize = DvType.Micro.fontSize)
                 Spacer(Modifier.width(5.dp))
-                Text("›", color = faintText, fontSize = 13.sp)
+                Text("›", color = faintText, style = DvType.Caption)
                 Box {
                     androidx.compose.material3.DropdownMenu(
                         expanded = sourceOpen,
@@ -440,8 +440,7 @@ fun PlayerDanmakuMenu(
             Text(
                 "自定义源在设置页「弹幕」里添加。",
                 color = faintText,
-                fontSize = 10.sp,
-                lineHeight = 14.sp,
+                style = DvType.Micro,
             )
 
             SectionDivider()
@@ -593,7 +592,7 @@ fun PlayerDanmakuMenu(
                         settings.blockKeywords.forEach { word ->
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(DvRadius.Badge))
                                     .background(Color.White.copy(alpha = 0.06f))
                                     .clickableNoRipple {
                                         onChange(
@@ -625,7 +624,7 @@ private fun PanelAction(label: String, onClick: () -> Unit) {
         color = DvTheme.palette.accentInk,
         fontSize = DvType.Micro.fontSize,
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(DvRadius.Badge))
             .background(Color.White.copy(alpha = 0.07f))
             .clickableNoRipple(onClick)
             .padding(horizontal = 9.dp, vertical = 5.dp),
@@ -641,9 +640,9 @@ private fun PanelField(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(DvRadius.Badge))
             .background(Color.White.copy(alpha = 0.05f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(6.dp))
+            .border(0.5.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(DvRadius.Badge))
             .padding(horizontal = 7.dp, vertical = 5.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -738,7 +737,7 @@ fun PlayerSettingsMenu(
 ) {
     PlayerGlass(
         backdrop = backdrop,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(DvRadius.Poster),
         modifier = modifier.width(184.dp),
     ) {
         Column(modifier = Modifier.padding(vertical = 4.dp)) {
@@ -845,9 +844,9 @@ fun PlayerInfoPanel(
         PlayerGlass(
             backdrop = backdrop,
             shape = if (wide) {
-                RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
+                RoundedCornerShape(topStart = DvRadius.Panel, bottomStart = DvRadius.Panel)
             } else {
-                RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+                RoundedCornerShape(topStart = DvRadius.Panel, topEnd = DvRadius.Panel)
             },
             dense = true,
             modifier = Modifier
@@ -962,7 +961,7 @@ fun PlayerInfoPanel(
                                 .padding(top = 12.dp)
                                 .background(
                                     DvTheme.palette.accent.copy(alpha = 0.10f),
-                                    RoundedCornerShape(8.dp),
+                                    RoundedCornerShape(DvRadius.Control),
                                 )
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                         )
@@ -1036,7 +1035,7 @@ private fun PickRow(track: PlayerTrack, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .background(if (track.selected) accent.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -1104,9 +1103,9 @@ fun PlayerMarkersPanel(
             contentAlignment = if (wide) Alignment.CenterEnd else Alignment.BottomCenter,
         ) {
             val shape = if (wide) {
-                RoundedCornerShape(18.dp)
+                RoundedCornerShape(DvRadius.Panel)
             } else {
-                RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                RoundedCornerShape(topStart = DvRadius.Panel, topEnd = DvRadius.Panel)
             }
             val panelMax = if (wide) maxHeight * 0.9f else maxHeight * 0.66f
             val outer = if (wide) {
@@ -1238,7 +1237,7 @@ private fun MarkerSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
         modifier = Modifier
             .width(44.dp)
             .height(26.dp)
-            .clip(RoundedCornerShape(99.dp))
+            .clip(RoundedCornerShape(DvRadius.Capsule))
             .background(if (on) p.accent else Color.White.copy(alpha = 0.16f))
             .clickableNoRipple { onChange(!on) },
     ) {
@@ -1247,7 +1246,7 @@ private fun MarkerSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
                 .align(if (on) Alignment.CenterEnd else Alignment.CenterStart)
                 .padding(3.dp)
                 .size(20.dp)
-                .clip(RoundedCornerShape(99.dp))
+                .clip(RoundedCornerShape(DvRadius.Capsule))
                 .background(Color.White),
         )
     }
@@ -1263,7 +1262,7 @@ private fun MarkerSegments(
     Row(
         modifier = modifier
             .height(36.dp)
-            .clip(RoundedCornerShape(99.dp))
+            .clip(RoundedCornerShape(DvRadius.Capsule))
             .background(Color.White.copy(alpha = 0.07f))
             .padding(3.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1283,7 +1282,7 @@ private fun SegmentButton(
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .clip(RoundedCornerShape(99.dp))
+            .clip(RoundedCornerShape(DvRadius.Capsule))
             .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
             .clickableNoRipple(onClick),
         contentAlignment = Alignment.Center,
@@ -1330,7 +1329,7 @@ private fun MarkerSection(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(99.dp))
+                    .clip(RoundedCornerShape(DvRadius.Capsule))
                     .background(Color.White.copy(alpha = 0.08f))
                     .clickableNoRipple(onSet)
                     .padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1342,7 +1341,7 @@ private fun MarkerSection(
                     color = muted,
                     fontSize = DvType.Caption.fontSize,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(DvRadius.Badge))
                         .clickableNoRipple(onClear)
                         .padding(horizontal = 6.dp, vertical = 3.dp),
                 )

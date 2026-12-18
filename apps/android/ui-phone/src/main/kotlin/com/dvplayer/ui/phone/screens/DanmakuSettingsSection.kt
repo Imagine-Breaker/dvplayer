@@ -32,10 +32,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.dvplayer.core.DanmakuConvert
 import com.dvplayer.core.DanmakuSettings
 import com.dvplayer.core.DanmakuSource
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.ui.phone.danmaku.DanmakuPrefs
@@ -104,7 +104,7 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                     Text(
                         "总开关；关闭后播放器不显示弹幕按钮，也不会加载弹幕",
                         color = p.muted,
-                        fontSize = 13.sp,
+                        style = DvType.Caption,
                     )
                 }
                 DvToggle(settings.enabled) { update(settings.copy(enabled = it)) }
@@ -114,14 +114,15 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
         Spacer(Modifier.height(12.dp))
 
         // ---- 卡 2：显示参数（DanmakuSettingsEditor 整段）----
+        GroupTitle("显示参数")
+        Spacer(Modifier.height(8.dp))
         CardBox {
             Column(Modifier.padding(vertical = 12.dp)) {
-                GroupTitle("显示参数")
-                Spacer(Modifier.height(8.dp))
                 Column(Modifier.padding(horizontal = 12.dp)) {
                     DanmakuSettingsEditor(
                         settings = settings,
                         onChange = { update(it) },
+                        rowDividers = true,
                         // 按钮文案是「恢复显示默认」：只重置显示项，和播放器面板一致；
                         // 全量重置由「转换与来源」卡底部的「恢复默认」按钮（prefs.reset()）负责。
                         onResetAll = { update(settings.resetDisplay()) },
@@ -133,10 +134,10 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
         Spacer(Modifier.height(12.dp))
 
         // ---- 卡 3：加载行为（开关组 + 搜索记录）----
+        GroupTitle("加载行为")
+        Spacer(Modifier.height(8.dp))
         CardBox {
             Column(Modifier.padding(vertical = 12.dp)) {
-                GroupTitle("加载行为")
-                Spacer(Modifier.height(4.dp))
                 SwitchLine("匹配时带年份", settings.matchYear) { update(settings.copy(matchYear = it)) }
                 SettingDivider(indent = 12.dp)
                 SwitchLine("短视频（< 10 分钟）不自动加载", settings.skipShortVideos) {
@@ -156,7 +157,7 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                     update(settings.copy(pipDanmaku = it))
                 }
 
-                Spacer(Modifier.height(8.dp))
+                SettingDivider()
                 Column(Modifier.padding(horizontal = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -170,9 +171,9 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                             Text(
                                 "清除",
                                 color = p.accentInk,
-                                fontSize = 13.sp,
+                                style = DvType.Caption,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(DvRadius.Badge))
                                     .settingsClickable { update(settings.copy(searchHistory = emptyList())) }
                                     .minimumInteractiveComponentSize()
                                     .padding(horizontal = 6.dp, vertical = 3.dp),
@@ -183,7 +184,7 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                         Text(
                             "还没有搜索记录；播放页「弹幕 → 搜索」里搜过的片会记在这里。",
                             color = p.muted,
-                            fontSize = 13.sp,
+                            style = DvType.Caption,
                             modifier = Modifier.padding(top = 4.dp),
                         )
                     } else {
@@ -198,7 +199,7 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                                         entry.episode?.let { "第 $it 集" },
                                     ).joinToString(""),
                                     color = p.muted,
-                                    fontSize = 13.sp,
+                                    style = DvType.Caption,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
@@ -208,7 +209,7 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                                     color = p.muted,
                                     fontSize = DvType.Caption.fontSize,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .clip(RoundedCornerShape(DvRadius.Badge))
                                         .settingsClickable {
                                             update(
                                                 settings.copy(
@@ -229,10 +230,10 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
         Spacer(Modifier.height(12.dp))
 
         // ---- 卡 4：转换与来源（简繁 + 自定义源 + 关键词 + 恢复默认）----
+        GroupTitle("转换与来源")
+        Spacer(Modifier.height(8.dp))
         CardBox {
             Column(Modifier.padding(vertical = 12.dp)) {
-                GroupTitle("转换与来源")
-                Spacer(Modifier.height(8.dp))
                 Column(Modifier.padding(horizontal = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -253,7 +254,7 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    SettingDivider()
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -265,15 +266,15 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                             Text(
                                 "填弹弹play 兼容地址；内置源始终保留。",
                                 color = p.muted,
-                                fontSize = 13.sp,
+                                style = DvType.Caption,
                             )
                         }
                         Text(
                             if (addingSource) "收起" else "添加",
                             color = p.accentInk,
-                            fontSize = 13.sp,
+                            style = DvType.Caption,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(DvRadius.Badge))
                                 .settingsClickable {
                                     addingSource = !addingSource
                                     sourceError = null
@@ -304,9 +305,9 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                             Text(
                                 "添加",
                                 color = p.accentInk,
-                                fontSize = 13.sp,
+                                style = DvType.Caption,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(DvRadius.Badge))
                                     .settingsClickable {
                                         val source = DanmakuSource(sourceName, sourceUrl).normalized()
                                         when {
@@ -334,7 +335,7 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                             )
                         }
                         sourceError?.let {
-                            Text(it, color = p.muted, fontSize = 13.sp)
+                            Text(it, color = p.muted, style = DvType.Caption)
                         }
                     }
 
@@ -352,23 +353,23 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                                 Text(
                                     source.url,
                                     color = p.muted,
-                                    fontSize = 13.sp,
+                                    style = DvType.Caption,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 val status = checks[source.url]
                                 if (status != null) {
-                                    Text(status, color = p.muted, fontSize = 13.sp)
+                                    Text(status, color = p.muted, style = DvType.Caption)
                                 } else if (source.url in checking) {
-                                    Text("检测中…", color = p.muted, fontSize = 13.sp)
+                                    Text("检测中…", color = p.muted, style = DvType.Caption)
                                 }
                             }
                             Text(
                                 if (source.url in checking) "…" else "检测",
                                 color = p.accentInk,
-                                fontSize = 13.sp,
+                                style = DvType.Caption,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(DvRadius.Badge))
                                     .settingsClickable { check(source.url) }
                                     .minimumInteractiveComponentSize()
                                     .padding(horizontal = 7.dp, vertical = 3.dp),
@@ -390,7 +391,7 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                                 color = p.muted,
                                 fontSize = DvType.Caption.fontSize,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(DvRadius.Badge))
                                     .settingsClickable {
                                         update(
                                             settings.copy(
@@ -405,7 +406,7 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    SettingDivider()
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             "关键词屏蔽",
@@ -417,7 +418,7 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                         Text(
                             "${settings.blockKeywords.size}/${DanmakuSettings.MAX_KEYWORDS}",
                             color = p.muted,
-                            fontSize = 13.sp,
+                            style = DvType.Caption,
                         )
                     }
                     Row(
@@ -434,9 +435,9 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                         Text(
                             "添加",
                             color = p.accentInk,
-                            fontSize = 13.sp,
+                            style = DvType.Caption,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(DvRadius.Badge))
                                 .settingsClickable {
                                     update(settings.addingKeyword(keyword))
                                     keyword = ""
@@ -464,14 +465,14 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                                 ) {
                                     Row(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
+                                            .clip(RoundedCornerShape(DvRadius.Badge))
                                             .background(p.surfaceAlt)
                                             .padding(horizontal = 8.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text(word, color = p.muted, fontSize = 13.sp)
+                                        Text(word, color = p.muted, style = DvType.Control)
                                         Spacer(Modifier.width(4.dp))
-                                        Text("×", color = p.muted, fontSize = 13.sp)
+                                        Text("×", color = p.muted, style = DvType.Control)
                                     }
                                 }
                             }
@@ -489,7 +490,7 @@ fun DanmakuSettingsSection(prefs: DanmakuPrefs) {
                             color = p.accentInk,
                             fontSize = DvType.Caption.fontSize,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(DvRadius.Badge))
                                 .settingsClickable { prefs.reset() }
                                 .minimumInteractiveComponentSize()
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -529,9 +530,9 @@ private fun InlineField(
     val p = DvTheme.palette
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .background(p.surfaceAlt)
-            .border(0.5.dp, p.divider, RoundedCornerShape(6.dp))
+            .border(0.5.dp, p.divider, RoundedCornerShape(DvRadius.Control))
             // minimumInteractiveComponentSize 是布局扩展：视觉盒（底色/描边）随之
             // 扩到 ≥48dp、内容居中——与同步页输入框同高。
             .minimumInteractiveComponentSize()
@@ -539,16 +540,13 @@ private fun InlineField(
         contentAlignment = Alignment.CenterStart,
     ) {
         if (value.isEmpty()) {
-            Text(placeholder, color = p.muted, fontSize = 13.sp)
+            Text(placeholder, color = p.muted, style = DvType.Control)
         }
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
-            textStyle = androidx.compose.ui.text.TextStyle(
-                color = p.text,
-                fontSize = 13.sp,
-            ),
+            textStyle = DvType.Control.copy(color = p.text),
             cursorBrush = SolidColor(p.accentInk),
             modifier = Modifier.fillMaxWidth(),
         )

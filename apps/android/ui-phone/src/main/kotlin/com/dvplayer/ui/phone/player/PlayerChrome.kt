@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.DvOnImage
@@ -75,7 +77,7 @@ private val white55 = DvOnImage.Tertiary
 private val white22 = Color(0x38FFFFFF)
 private val glass = Color(0xCC000000)
 
-/** 无涟漪的图标按钮；播放页的点击区 40dp，视觉大小另给。 */
+/** 无涟漪的图标按钮；视觉 40dp，命中区用布局扩到 ≥48（docs §5 触控规格）。 */
 @Composable
 fun IconAction(
     icon: DvIcon,
@@ -88,13 +90,17 @@ fun IconAction(
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
-            .size(40.dp)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
                 onClickLabel = contentDescription,
                 onClick = onClick,
-            ),
+            )
+            // A6：视觉保留 40dp、命中区 ≥48——minimumInteractiveComponentSize 是
+            // 布局扩展（测 40 报 48、内容居中），会溢出 40dp 栏高但不改视觉；
+            // enforcement 被关掉时至少还有 40dp 视觉盒兜底。
+            .minimumInteractiveComponentSize()
+            .size(40.dp),
         contentAlignment = Alignment.Center,
     ) {
         DvIcon(icon, tint = tint, sizeDp = iconSize)
@@ -172,7 +178,7 @@ fun PlayerTopBar(
             Text(
                 text = speed,
                 color = Color.White,
-                fontSize = 10.sp,
+                fontSize = DvType.Micro.fontSize,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 modifier = Modifier.padding(end = 6.dp),
@@ -198,19 +204,21 @@ private fun DanmakuAction(onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .size(40.dp)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
                 onClickLabel = "弹幕",
                 onClick = onClick,
-            ),
+            )
+            // A6：同 [IconAction]——视觉 40dp、命中 ≥48。
+            .minimumInteractiveComponentSize()
+            .size(40.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = "弹",
             color = Color.White,
-            fontSize = 16.sp,
+            fontSize = DvType.SectionTitle.fontSize,
             fontWeight = FontWeight.SemiBold,
         )
     }
@@ -283,8 +291,10 @@ private fun SpeedAction(speed: Float, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .height(40.dp)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            // A6：同 [IconAction]——视觉 40dp、命中 ≥48。
+            .minimumInteractiveComponentSize()
+            .height(40.dp)
             .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -312,21 +322,22 @@ private fun bufferSpeedLabel(bytesPerSecond: Long): String? {
 /**
  * 规格行的一格。
  *
- * 字号必须显式给：不写就继承 Material 的 16sp，比下面的时间码（10–11sp）
- * 还大，HEVC / 1080p 这行会喧宾夺主。这里固定 10sp，只比角标略大。
+ * 字号必须显式给：不写就继承 Material 的 16sp，比下面的时间码还大，
+ * HEVC / 1080p 这行会喧宾夺主。这里走 [DvType.Micro] 11.5sp
+ * （v4 审计 A3：播放浮层状态文字 ≥10.5，9sp 仅留给缩略图角标）。
  */
 @Composable
 fun SpecChip(text: String, accent: Boolean = false) {
     Text(
         text = text,
         color = Color.White,
-        fontSize = 10.sp,
+        fontSize = DvType.Micro.fontSize,
         lineHeight = 12.sp,
         fontWeight = FontWeight.Medium,
         modifier = Modifier
             .background(
                 if (accent) DvTheme.palette.accent.copy(alpha = 0.24f) else Color(0x66000000),
-                RoundedCornerShape(4.dp),
+                RoundedCornerShape(DvRadius.Badge),
             )
             .padding(horizontal = 5.dp, vertical = 2.dp),
     )
@@ -500,8 +511,8 @@ fun PlayerBottomChrome(
     onSubtitle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val titleSize = if (overlay) 12.sp else 14.sp
-    val timeSize = if (overlay) 10.sp else 11.sp
+    val titleSize = if (overlay) DvType.Caption.fontSize else DvType.CardTitle.fontSize
+    val timeSize = DvType.Micro.fontSize
 
     // 透明：叠在画面上，不铺底色。
     Column(
@@ -665,12 +676,12 @@ private fun EpisodeCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(7.dp))
+                .clip(RoundedCornerShape(DvRadius.Poster))
                 .background(stillBrush(index))
                 .border(
                     width = if (current) 1.5.dp else 0.5.dp,
                     color = if (current) Color.White else Color(0x1FFFFFFF),
-                    shape = RoundedCornerShape(7.dp),
+                    shape = RoundedCornerShape(DvRadius.Poster),
                 ),
         ) {
             // 有真剧照就铺上；没有时用一角柔光占位。
@@ -727,7 +738,7 @@ private fun EpisodeCard(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(5.dp)
-                        .background(Color(0xB3000000), RoundedCornerShape(3.dp))
+                        .background(Color(0xB3000000), RoundedCornerShape(DvRadius.Badge))
                         .padding(horizontal = 4.dp, vertical = 2.dp),
                 )
             }
@@ -844,12 +855,12 @@ private fun EpisodeRecordRow(
         Box(
             modifier = Modifier
                 .size(width = 96.dp, height = 54.dp)
-                .clip(RoundedCornerShape(7.dp))
+                .clip(RoundedCornerShape(DvRadius.Poster))
                 .background(stillBrush(index))
                 .border(
                     width = if (current) 1.5.dp else 0.5.dp,
                     color = if (current) Color.White else Color(0x1FFFFFFF),
-                    shape = RoundedCornerShape(7.dp),
+                    shape = RoundedCornerShape(DvRadius.Poster),
                 ),
         ) {
             // 有真剧照就铺上；没有时用一角柔光占位（和横排卡片条一致）。
@@ -878,7 +889,7 @@ private fun EpisodeRecordRow(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(4.dp)
-                        .background(Color(0xB3000000), RoundedCornerShape(3.dp))
+                        .background(Color(0xB3000000), RoundedCornerShape(DvRadius.Badge))
                         .padding(horizontal = 4.dp, vertical = 1.dp),
                 )
             }
@@ -1019,17 +1030,19 @@ fun PlayerSideActions(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxWidth().height(64.dp)) {
+        // A7：同栏两枚圆钮统一 40dp；A6：命中区 ≥48（视觉 40 居中）。
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = 10.dp)
-                .size(36.dp)
-                .background(glass, RoundedCornerShape(18.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onToggleLock,
-                ),
+                )
+                .minimumInteractiveComponentSize()
+                .size(40.dp)
+                .background(glass, RoundedCornerShape(DvRadius.Capsule)),
             contentAlignment = Alignment.Center,
         ) {
             DvIcon(
@@ -1042,13 +1055,14 @@ fun PlayerSideActions(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 10.dp)
-                .size(40.dp)
-                .background(glass, RoundedCornerShape(20.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onRotate,
-                ),
+                )
+                .minimumInteractiveComponentSize()
+                .size(40.dp)
+                .background(glass, RoundedCornerShape(DvRadius.Capsule)),
             contentAlignment = Alignment.Center,
         ) {
             DvIcon(
@@ -1068,7 +1082,7 @@ fun PlayerHintBubble(text: String, modifier: Modifier = Modifier) {
         color = Color.White,
         fontSize = DvType.Micro.fontSize,
         modifier = modifier
-            .background(glass, RoundedCornerShape(6.dp))
+            .background(glass, RoundedCornerShape(DvRadius.Badge))
             .padding(horizontal = 10.dp, vertical = 5.dp),
     )
 }
@@ -1084,7 +1098,7 @@ fun PlayerPillButton(
     val p = DvTheme.palette
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(DvRadius.Capsule))
             .background(if (accent) p.accent else glass)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

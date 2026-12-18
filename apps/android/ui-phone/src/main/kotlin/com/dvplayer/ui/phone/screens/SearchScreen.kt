@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dvplayer.core.MediaItem
 import com.dvplayer.design.DvGlyph
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
@@ -110,7 +111,7 @@ fun SearchScreen(
                         .widthIn(max = 560.dp)
                         .fillMaxWidth()
                         .height(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
+                        .clip(RoundedCornerShape(DvRadius.Control))
                         .background(p.surface)
                         .padding(horizontal = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -166,7 +167,7 @@ fun SearchScreen(
                             style = DvType.Micro,
                             color = p.faint,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(DvRadius.Badge))
                                 .clickableNoRipple { search.clear() }
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                         )

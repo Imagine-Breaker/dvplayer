@@ -36,6 +36,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.dvplayer.core.MediaItem
 import com.dvplayer.core.PlayRecord
 import com.dvplayer.design.DvGlyph
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvSkeleton
 import com.dvplayer.design.DvSpace
 import com.dvplayer.design.DvTheme
@@ -269,7 +270,7 @@ private fun SkeletonPoster() {
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f),
-            corner = DvSpace.PosterRadius,
+            corner = DvRadius.Poster,
         )
         DvSkeleton(
             Modifier

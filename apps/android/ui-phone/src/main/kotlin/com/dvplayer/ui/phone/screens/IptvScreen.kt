@@ -61,7 +61,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.dvplayer.core.IptvChannel
 import com.dvplayer.core.IptvChannels
 import com.dvplayer.core.IptvCore
@@ -71,6 +70,7 @@ import com.dvplayer.core.IptvProgramme
 import com.dvplayer.core.IptvSubscription
 import com.dvplayer.design.DvGlyph
 import com.dvplayer.design.DvPageInset
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.TabReserve
@@ -220,7 +220,6 @@ fun IptvScreen(
                 Text(
                     "订阅直播源，管理频道、节目单与请求头。",
                     style = DvType.Caption,
-                    fontSize = 13.sp,
                     color = p.muted,
                     modifier = Modifier.padding(top = 4.dp),
                 )
@@ -230,14 +229,14 @@ fun IptvScreen(
                 ) {
                     OutlinedButton(
                         onClick = { globalEpgOpen = true },
-                        shape = RoundedCornerShape(9.dp),
+                        shape = RoundedCornerShape(DvRadius.Control),
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text("默认节目单", style = DvType.Caption)
                     }
                     Button(
                         onClick = onAdd,
-                        shape = RoundedCornerShape(9.dp),
+                        shape = RoundedCornerShape(DvRadius.Control),
                         modifier = Modifier.heightIn(min = 48.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                     ) {
@@ -256,7 +255,7 @@ fun IptvScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 8.dp)
-                        .background(p.surface, RoundedCornerShape(10.dp))
+                        .background(p.surface, RoundedCornerShape(DvRadius.Poster))
                         .padding(12.dp),
                 )
             }
@@ -274,7 +273,7 @@ fun IptvScreen(
                     Modifier
                         .fillMaxWidth()
                         .padding(top = 18.dp)
-                        .background(p.surface, RoundedCornerShape(14.dp))
+                        .background(p.surface, RoundedCornerShape(DvRadius.Card))
                         .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -350,7 +349,6 @@ fun IptvScreen(
                         Text(
                             "全部 ${active.channelCount} 个",
                             style = DvType.Caption,
-                            fontSize = 13.sp,
                             color = p.muted,
                             modifier = Modifier.padding(start = 8.dp),
                         )
@@ -372,7 +370,7 @@ fun IptvScreen(
                             },
                             placeholder = { Text("搜索频道", style = DvType.Caption, color = p.faint) },
                             textStyle = DvType.Caption.copy(color = p.text),
-                            shape = RoundedCornerShape(9.dp),
+                            shape = RoundedCornerShape(DvRadius.Control),
                         )
                         // 触控区 48dp、视觉仍是小胶囊：外层 Box 吃点击与按压回弹。
                         val favInteraction = remember { MutableInteractionSource() }
@@ -380,16 +378,16 @@ fun IptvScreen(
                             Modifier
                                 .heightIn(min = 48.dp)
                                 .pressScale(favInteraction, pressed = 0.97f)
-                                .clip(RoundedCornerShape(9.dp))
+                                .clip(RoundedCornerShape(DvRadius.Control))
                                 .clickableNoRipple(favInteraction) { favoritesOnly = !favoritesOnly },
                             contentAlignment = Alignment.Center,
                         ) {
                             Row(
                                 Modifier
-                                    .clip(RoundedCornerShape(9.dp))
+                                    .clip(RoundedCornerShape(DvRadius.Control))
                                     .background(if (favoritesOnly) p.accent else p.surface)
                                     .border(1.dp, if (favoritesOnly) Color.Transparent else p.divider,
-                                        RoundedCornerShape(9.dp))
+                                        RoundedCornerShape(DvRadius.Control))
                                     .padding(horizontal = 10.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -539,11 +537,11 @@ private fun SubscriptionCard(
         Modifier
             .fillMaxWidth()
             .padding(top = 12.dp)
-            .background(p.surface, RoundedCornerShape(14.dp))
+            .background(p.surface, RoundedCornerShape(DvRadius.Card))
             .border(
                 if (sub.active) 1.5.dp else 1.dp,
                 if (sub.active) p.accent else p.divider,
-                RoundedCornerShape(14.dp),
+                RoundedCornerShape(DvRadius.Card),
             )
             .padding(14.dp),
     ) {
@@ -552,7 +550,7 @@ private fun SubscriptionCard(
             Box(
                 Modifier
                     .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(DvRadius.Control))
                     .background(p.accentSoft),
                 contentAlignment = Alignment.Center,
             ) {
@@ -572,7 +570,6 @@ private fun SubscriptionCard(
                 Text(
                     sub.urlMasked,
                     style = DvType.Caption,
-                    fontSize = 13.sp,
                     color = p.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -588,7 +585,6 @@ private fun SubscriptionCard(
                     Text(
                         "使用中",
                         style = DvType.Caption,
-                        fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         color = p.text,
                     )
@@ -638,7 +634,7 @@ private fun SubscriptionCard(
             OutlinedButton(
                 onClick = onRefresh,
                 enabled = !busy,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(DvRadius.Control),
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -649,7 +645,7 @@ private fun SubscriptionCard(
             }
             OutlinedButton(
                 onClick = onEdit,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(DvRadius.Control),
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text("编辑", style = DvType.Caption)
@@ -675,7 +671,7 @@ private fun IptvChip(text: String, selected: Boolean, onClick: () -> Unit) {
         Modifier
             .heightIn(min = 48.dp)
             .pressScale(interaction, pressed = 0.97f)
-            .clip(RoundedCornerShape(99.dp))
+            .clip(RoundedCornerShape(DvRadius.Capsule))
             .clickableNoRipple(interaction, onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -685,9 +681,9 @@ private fun IptvChip(text: String, selected: Boolean, onClick: () -> Unit) {
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) p.onAccent else p.muted,
             modifier = Modifier
-                .clip(RoundedCornerShape(99.dp))
+                .clip(RoundedCornerShape(DvRadius.Capsule))
                 .background(if (selected) p.accent else p.surface)
-                .border(1.dp, if (selected) Color.Transparent else p.divider, RoundedCornerShape(99.dp))
+                .border(1.dp, if (selected) Color.Transparent else p.divider, RoundedCornerShape(DvRadius.Capsule))
                 .padding(horizontal = 11.dp, vertical = 6.dp),
         )
     }
@@ -701,7 +697,7 @@ private fun Tag(text: String) {
         style = DvType.Micro,
         color = p.muted,
         modifier = Modifier
-            .background(p.surfaceAlt, RoundedCornerShape(99.dp))
+            .background(p.surfaceAlt, RoundedCornerShape(DvRadius.Capsule))
             .padding(horizontal = 8.dp, vertical = 3.dp),
     )
 }
@@ -720,7 +716,7 @@ private fun ChannelRowView(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .pressScale(rowInteraction, pressed = 0.98f)
             .clickableNoRipple(rowInteraction, onPlay)
             .padding(vertical = 8.dp, horizontal = 4.dp),
@@ -730,7 +726,7 @@ private fun ChannelRowView(
             Box(
                 Modifier
                     .size(32.dp)
-                    .background(p.surfaceAlt, RoundedCornerShape(7.dp)),
+                    .background(p.surfaceAlt, RoundedCornerShape(DvRadius.Control)),
                 contentAlignment = Alignment.Center,
             ) {
                 RemoteLogo(channel.logo)
@@ -765,7 +761,7 @@ private fun ChannelRowView(
                         color = p.faint,
                         modifier = Modifier
                             .padding(start = 6.dp)
-                            .background(p.surfaceAlt, RoundedCornerShape(99.dp))
+                            .background(p.surfaceAlt, RoundedCornerShape(DvRadius.Capsule))
                             .padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                 }
@@ -776,7 +772,6 @@ private fun ChannelRowView(
                     Text(
                         line,
                         style = DvType.Caption,
-                        fontSize = 13.sp,
                         color = p.muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -791,7 +786,6 @@ private fun ChannelRowView(
             Text(
                 "$latencyMs ms",
                 style = DvType.Caption,
-                fontSize = 13.sp,
                 color = when {
                     latencyMs < 200 -> p.success
                     latencyMs >= 600 -> p.danger
@@ -807,7 +801,7 @@ private fun ChannelRowView(
             Modifier
                 .size(48.dp)
                 .pressScale(starInteraction, pressed = 0.9f)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(DvRadius.Control))
                 .clickableNoRipple(starInteraction, onFavorite),
             contentAlignment = Alignment.Center,
         ) {
@@ -822,14 +816,14 @@ private fun ChannelRowView(
             Modifier
                 .size(48.dp)
                 .pressScale(playInteraction, pressed = 0.9f)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(DvRadius.Control))
                 .clickableNoRipple(playInteraction, onPlay),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 Modifier
                     .size(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(DvRadius.Control))
                     .background(p.surfaceAlt),
                 contentAlignment = Alignment.Center,
             ) {
@@ -851,7 +845,7 @@ private fun RemoteLogo(url: String?) {
         Image(
             bitmap.asImageBitmap(),
             contentDescription = null,
-            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(7.dp)),
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(DvRadius.Control)),
             contentScale = ContentScale.Fit,
         )
     } else {
@@ -1065,7 +1059,7 @@ private fun IptvEditSheet(
                 Modifier
                     .padding(top = 10.dp, bottom = 4.dp)
                     .size(width = 36.dp, height = 4.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(RoundedCornerShape(DvRadius.Capsule))
                     .background(p.divider),
             )
         },
@@ -1121,7 +1115,7 @@ private fun IptvEditSheet(
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
                                     .pressScale(intervalInteraction, pressed = 0.98f)
-                                    .clip(RoundedCornerShape(9.dp))
+                                    .clip(RoundedCornerShape(DvRadius.Control))
                                     .clickableNoRipple(intervalInteraction) { intervalOpen = true },
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -1130,7 +1124,6 @@ private fun IptvEditSheet(
                                 Text(
                                     refreshLabel(refreshMinutes),
                                     style = DvType.Caption,
-                                    fontSize = 13.sp,
                                     color = p.muted,
                                 )
                             }
@@ -1181,7 +1174,7 @@ private fun IptvEditSheet(
                     OutlinedButton(
                         onClick = { save(false) },
                         enabled = !saving,
-                        shape = RoundedCornerShape(9.dp),
+                        shape = RoundedCornerShape(DvRadius.Control),
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text("仅保存", style = DvType.Caption, maxLines = 1)
@@ -1190,7 +1183,7 @@ private fun IptvEditSheet(
                     Button(
                         onClick = { save(true) },
                         enabled = !saving,
-                        shape = RoundedCornerShape(9.dp),
+                        shape = RoundedCornerShape(DvRadius.Control),
                         modifier = Modifier.heightIn(min = 48.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                     ) { Text("保存并刷新", style = DvType.Caption, fontWeight = FontWeight.SemiBold, maxLines = 1) }
@@ -1235,7 +1228,7 @@ private fun IptvField(
             singleLine = singleLine,
             placeholder = { Text(placeholder, style = DvType.Caption, color = p.faint) },
             textStyle = DvType.Caption.copy(color = p.text),
-            shape = RoundedCornerShape(9.dp),
+            shape = RoundedCornerShape(DvRadius.Control),
         )
     }
 }
@@ -1286,7 +1279,7 @@ private fun GlobalEpgSheet(initial: String, onDismiss: () -> Unit, onSave: (Stri
                 Modifier
                     .padding(top = 10.dp, bottom = 4.dp)
                     .size(width = 36.dp, height = 4.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(RoundedCornerShape(DvRadius.Capsule))
                     .background(p.divider),
             )
         },
@@ -1308,7 +1301,6 @@ private fun GlobalEpgSheet(initial: String, onDismiss: () -> Unit, onSave: (Stri
             Text(
                 "订阅与源文件（url-tvg）都没填节目单地址时使用；支持 XMLTV 与 DIYP。",
                 style = DvType.Caption,
-                fontSize = 13.sp,
                 color = p.muted,
             )
             Spacer(Modifier.height(12.dp))
@@ -1332,7 +1324,7 @@ private fun GlobalEpgSheet(initial: String, onDismiss: () -> Unit, onSave: (Stri
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = { onSave(value.trim()) },
-                    shape = RoundedCornerShape(9.dp),
+                    shape = RoundedCornerShape(DvRadius.Control),
                     modifier = Modifier.heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                 ) {

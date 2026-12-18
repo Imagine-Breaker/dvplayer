@@ -31,8 +31,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.dvplayer.design.DvGlyph
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.clickableNoRipple
@@ -77,7 +77,7 @@ fun AddSourceKindDialog(
                 Modifier
                     .padding(top = 10.dp, bottom = 4.dp)
                     .size(width = 36.dp, height = 4.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(RoundedCornerShape(DvRadius.Capsule))
                     .background(p.divider),
             )
         },
@@ -103,7 +103,7 @@ fun AddSourceKindDialog(
                     style = DvType.Micro,
                     color = p.muted,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(DvRadius.Control))
                         .clickableNoRipple(onDismiss)
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
@@ -164,7 +164,7 @@ fun AddSourceKindDialog(
 @Composable
 private fun KindTile(entry: SourceKindEntry, width: Dp, onClick: () -> Unit) {
     val p = DvTheme.palette
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(DvRadius.Poster)
     Column(
         modifier = Modifier
             .width(width)
@@ -181,7 +181,7 @@ private fun KindTile(entry: SourceKindEntry, width: Dp, onClick: () -> Unit) {
             Box(
                 modifier = Modifier
                     .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(DvRadius.Control))
                     .background(LiveAccent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -193,7 +193,7 @@ private fun KindTile(entry: SourceKindEntry, width: Dp, onClick: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text(
             entry.label,
-            fontSize = 12.sp,
+            style = DvType.Caption,
             fontWeight = FontWeight.Medium,
             color = p.text,
             maxLines = 1,

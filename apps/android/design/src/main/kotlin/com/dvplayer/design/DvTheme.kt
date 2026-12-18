@@ -180,30 +180,60 @@ object DvColors {
     val Success = Color(0xFF4ADE80)
 }
 
-/** 圆角：卡片 12、按钮 / 输入框 / 下拉框 9、小角标 5–6（UI-DESIGN.md §3）。 */
+/**
+ * 圆角令牌（UI-DESIGN v4 §11.6：四档 + Capsule）。
+ *
+ * 数值单一来源是 `core/media/src/layout.rs` 的 `Tokens`，这里是 Android 端
+ * 换算（dp 1:1 采用）；`DesignTokensTests` 逐项对账。代码里禁止越档裸值，
+ * 一律引用这里的档位。
+ */
 object DvRadius {
-    const val Card = 12
-    const val Control = 9
-    const val Badge = 6
+    /** 设置卡 / 对话框：radius_card 14（跟桌面）。 */
+    val Card = 14.dp
+    /**
+     * 大面板档：播放顶部大面板 / 底部抽屉（v4 §11.5 的 Android 裁决值 16）。
+     * 不属于四档，是文档写死的端侧专用档，单独对账。
+     */
+    val Panel = 16.dp
+    /** 海报 / 面板内容卡 / 封面裁剪：radius_poster 12。 */
+    val Poster = 12.dp
+    /** 输入 / chip / 分段 / 图标瓦片 / 小按钮：radius_control 9。 */
+    val Control = 9.dp
+    /** 角标 / 小标签：radius_badge 6。 */
+    val Badge = 6.dp
+    /** 胶囊：高度一半以上即归这档，不是新档位。 */
+    val Capsule = 99.dp
 }
 
-/** 页面级尺寸。屏幕宽 360dp，左右留 18dp。 */
+/**
+ * 页面级尺寸与间距令牌（UI-DESIGN v4 §11.2 / §11.5）。
+ *
+ * 数值单一来源是 `core/media/src/layout.rs` 的 `Tokens`（带 `_android` 后缀
+ * 的字段是 Android 换算值）；`DesignTokensTests` 逐项对账。
+ */
 object DvSpace {
+    /** 页面左右边距（对称）：space.gutter_android 18。 */
     val Gutter = 18.dp
-    val CardRadius = 14.dp
-    /** 海报 / 缩略图：比卡片小一号，网格里不显笨。 */
-    val PosterRadius = 12.dp
-    val ControlRadius = 9.dp
-    val PillRadius = 99.dp
+    /** 卡内 padding：space.card_pad_android 12。 */
+    val CardPad = 12.dp
+    /** 卡内行间距：space.row_gap_android 12。 */
+    val RowGap = 12.dp
+    /** 分隔线上下 margin（单值，全端统一）：space.divider-margin 8。 */
+    val DividerMargin = 8.dp
+    /** 播放顶栏高：chrome.top-h 48（v4 §11.5 裁决写死，三端统一）。 */
+    val ChromeTopHeight = 48.dp
     val TabHeight = 60.dp
-    val TabRadius = 26.dp
     val TabInset = 11.dp
     /** 宽屏底部胶囊的最大宽度：不跟着屏幕拉满，也不会挤成一团。 */
     val TabBarMaxWidth = 500.dp
 }
 
 object DvType {
-    /** 详情页片名：整页唯一的最大号。 */
+    // 字号阶梯与 core `Tokens`（layout.rs）逐项对账（UI-DESIGN v4 §11.1）：
+    // 禁 12 / 13 / 15；Body 15sp 是手机正文惯例（v4 §11.1 Android 例外），
+    // 只用于「桌面同语义」之外的手机端正文，不得挪给徽章等桌面语义文本。
+
+    /** 详情页片名：整页唯一的最大号（type.display_android 30）。 */
     val Display = TextStyle(
         fontSize = 30.sp,
         lineHeight = 36.sp,
@@ -230,7 +260,14 @@ object DvType {
         lineHeight = 18.sp,
         fontWeight = FontWeight.Medium,
     )
+    /** 按钮 / 输入 / 分段 / chip（type.control 13.5）。 */
+    val Control = TextStyle(
+        fontSize = 13.5.sp,
+        lineHeight = 19.sp,
+        fontWeight = FontWeight.Normal,
+    )
     val Body = TextStyle(
+        // 手机正文惯例 15sp（v4 §11.1 Android 例外；桌面正文 13.5–14）。
         fontSize = 15.sp,
         lineHeight = 21.sp,
         fontWeight = FontWeight.Normal,
@@ -248,14 +285,14 @@ object DvType {
         fontWeight = FontWeight.Medium,
         letterSpacing = 0.2.sp,
     )
-    /** 缩略图角标（1080p / 播放中 / 时长）：唯一允许小于 10.5sp 的地方。 */
+    /** 缩略图角标（1080p / 播放中 / 时长）：唯一允许小于 10.5sp 的地方（type.badge 9）。 */
     val Badge = TextStyle(
         fontSize = 9.sp,
         lineHeight = 11.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = 0.3.sp,
     )
-    /** 大号数字（集数、时长、码率）：表格数字，滚动时不跳。 */
+    /** 大号数字（集数、时长、码率）：表格数字，滚动时不跳（type.numeral 17）。 */
     val Numeral = TextStyle(
         fontSize = 17.sp,
         lineHeight = 20.sp,

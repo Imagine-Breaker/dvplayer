@@ -63,11 +63,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.dvplayer.core.PlexLogin
 import com.dvplayer.core.PlexLoginException
 import com.dvplayer.core.PlexServer
 import com.dvplayer.core.SourceConfig
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.clickableNoRipple
@@ -415,7 +415,7 @@ fun AddSourceSheet(
             // 高度跟着内容走：网络源多了代理一栏，一屏基本放得下；
             // 表单短（本地目录）时抽屉自己收，别留一大块空白。
             val maxSheetHeight = maxHeight * 0.92f
-            val shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+            val shape = RoundedCornerShape(topStart = DvRadius.Panel, topEnd = DvRadius.Panel)
             val surfaceTop = if (p.isDark) Color(0xFF171C26) else Color.White
             val footerBg = if (p.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.045f)
 
@@ -524,7 +524,7 @@ fun AddSourceSheet(
                         style = DvType.Micro,
                         color = p.muted,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(RoundedCornerShape(DvRadius.Control))
                             .clickableNoRipple { dismiss() }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                     )
@@ -607,7 +607,7 @@ fun AddSourceSheet(
                                     color = p.muted,
                                     modifier = Modifier
                                         .padding(start = 4.dp)
-                                        .clip(RoundedCornerShape(9.dp))
+                                        .clip(RoundedCornerShape(DvRadius.Control))
                                         .clickableNoRipple {
                                             moreDirs = moreDirs.toMutableList().also {
                                                 it.removeAt(index)
@@ -622,7 +622,7 @@ fun AddSourceSheet(
                             style = DvType.Micro,
                             color = p.accentInk,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(9.dp))
+                                .clip(RoundedCornerShape(DvRadius.Control))
                                 .clickableNoRipple { moreDirs = moreDirs + "" }
                                 .padding(vertical = 6.dp, horizontal = 2.dp),
                         )
@@ -893,7 +893,7 @@ fun AddSourceSheet(
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 12.dp)
                         .height(46.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(DvRadius.Card))
                         .background(if (canSubmit) p.accent else footerBg)
                         .pressScale(interaction, pressed = 0.985f)
                         .clickableNoRipple(interaction) { submit() },
@@ -902,7 +902,7 @@ fun AddSourceSheet(
                 ) {
                     Text(
                         if (editing) "保存" else "添加并连接",
-                        fontSize = 14.sp,
+                        fontSize = DvType.CardTitle.fontSize,
                         fontWeight = FontWeight.SemiBold,
                         color = if (canSubmit) p.onAccent else p.faint,
                     )
@@ -964,7 +964,7 @@ private fun AddressFields(
                 )
             },
             textStyle = DvType.Caption.copy(color = p.text),
-            shape = RoundedCornerShape(9.dp),
+            shape = RoundedCornerShape(DvRadius.Control),
             modifier = Modifier
                 .fillMaxWidth()
                 .then(
@@ -989,7 +989,7 @@ private fun AddressFields(
                 )
             },
             textStyle = DvType.Caption.copy(color = p.text),
-            shape = RoundedCornerShape(9.dp),
+            shape = RoundedCornerShape(DvRadius.Control),
             modifier = Modifier.width(140.dp),
         )
         if (!compact) {
@@ -1072,12 +1072,12 @@ private fun BackupLines(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(DvRadius.Poster))
                 .background(p.surfaceAlt.copy(alpha = if (p.isDark) 0.8f else 0.75f))
                 .border(
                     1.dp,
                     if (errorCount > 0) p.danger.copy(alpha = 0.55f) else p.divider,
-                    RoundedCornerShape(10.dp),
+                    RoundedCornerShape(DvRadius.Poster),
                 )
                 .clickableNoRipple { if (lines.isEmpty()) onAdd() else onExpand() }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1132,7 +1132,7 @@ private fun BackupLines(
             style = DvType.Micro,
             color = p.muted,
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(DvRadius.Control))
                 .clickableNoRipple(onCollapse)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
         )
@@ -1151,12 +1151,12 @@ private fun BackupLines(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(DvRadius.Poster))
                 .background(p.surfaceAlt.copy(alpha = if (p.isDark) 0.65f else 0.6f))
                 .border(
                     1.dp,
                     if (error != null) p.danger.copy(alpha = 0.55f) else p.divider,
-                    RoundedCornerShape(10.dp),
+                    RoundedCornerShape(DvRadius.Poster),
                 )
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1181,7 +1181,7 @@ private fun BackupLines(
                     Text("线路 ${index + 2}", style = DvType.Caption, color = p.faint)
                 },
                 textStyle = DvType.Caption.copy(color = p.text),
-                shape = RoundedCornerShape(9.dp),
+                shape = RoundedCornerShape(DvRadius.Control),
                 modifier = Modifier.fillMaxWidth(),
             )
             if (error != null) {
@@ -1233,7 +1233,7 @@ private fun BackupLines(
             style = DvType.Micro,
             color = p.accentInk,
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(DvRadius.Control))
                 .clickableNoRipple(onAdd)
                 .padding(vertical = 6.dp, horizontal = 2.dp),
         )
@@ -1242,8 +1242,8 @@ private fun BackupLines(
             style = DvType.Micro,
             color = p.muted,
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, p.divider, RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(DvRadius.Control))
+                .border(1.dp, p.divider, RoundedCornerShape(DvRadius.Control))
                 .clickableNoRipple {
                     scope.launch {
                         val text = runCatching {
@@ -1277,7 +1277,7 @@ private fun LineAction(label: String, enabled: Boolean, onClick: () -> Unit) {
         style = DvType.Micro,
         color = if (enabled) p.muted else p.faint.copy(alpha = 0.4f),
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .then(if (enabled) Modifier.clickableNoRipple(onClick) else Modifier)
             .padding(horizontal = 8.dp, vertical = 10.dp),
     )
@@ -1409,7 +1409,7 @@ private fun Field(
         } else {
             null
         },
-        shape = RoundedCornerShape(9.dp),
+        shape = RoundedCornerShape(DvRadius.Control),
         modifier = Modifier.fillMaxWidth(),
     )
 }

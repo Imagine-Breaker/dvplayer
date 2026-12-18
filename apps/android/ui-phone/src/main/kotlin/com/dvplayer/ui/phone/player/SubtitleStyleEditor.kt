@@ -30,16 +30,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.dvplayer.core.SubtitleColor
 import com.dvplayer.core.SubtitlePreset
 import com.dvplayer.core.SubtitleStyle
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvSlider
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.ui.phone.screens.CardBox
 import com.dvplayer.ui.phone.screens.DvToggle
 import com.dvplayer.ui.phone.screens.GroupTitle
+import com.dvplayer.ui.phone.screens.SettingDivider
 import com.dvplayer.ui.phone.screens.SettingsChip
 import com.dvplayer.ui.phone.screens.settingsClickable
 
@@ -73,8 +74,9 @@ fun SubtitleStyleEditor(
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            RowGap(cards)
             FontRow(style, onStyleChange)
+            RowGap(cards)
             SwitchRow("粗体", style.bold) { onStyleChange(style.copy(bold = it)) }
         }
 
@@ -83,10 +85,12 @@ fun SubtitleStyleEditor(
                 "字号", style.size, SubtitleStyle.MIN_SIZE, SubtitleStyle.MAX_SIZE,
                 "${(style.size * 100).toInt()}%",
             ) { onStyleChange(style.copy(size = it)) }
+            RowGap(cards)
             StyleSlider(
                 "不透明度", style.opacity, SubtitleStyle.MIN_OPACITY, SubtitleStyle.MAX_OPACITY,
                 "${(style.opacity * 100).toInt()}%",
             ) { onStyleChange(style.copy(opacity = it)) }
+            RowGap(cards)
             StyleSlider(
                 "位置", style.position, 0.0, 100.0, "${style.position.toInt()}",
             ) { onStyleChange(style.copy(position = it)) }
@@ -97,6 +101,7 @@ fun SubtitleStyleEditor(
                 "描边大小", style.outlineSize, 0.0, SubtitleStyle.MAX_OUTLINE_SIZE,
                 "%.1f".format(style.outlineSize),
             ) { onStyleChange(style.copy(outlineSize = it)) }
+            RowGap(cards)
             ColorRow(
                 title = "描边颜色",
                 colors = SubtitleStyle.outlinePalette,
@@ -109,10 +114,12 @@ fun SubtitleStyleEditor(
                 "阴影位置", style.shadowOffset, 0.0, SubtitleStyle.MAX_SHADOW_OFFSET,
                 "%.1f".format(style.shadowOffset),
             ) { onStyleChange(style.copy(shadowOffset = it)) }
+            RowGap(cards)
             StyleSlider(
                 "阴影柔和度", style.shadowSize, 0.0, SubtitleStyle.MAX_SHADOW_SIZE,
                 "%.1f".format(style.shadowSize),
             ) { onStyleChange(style.copy(shadowSize = it)) }
+            RowGap(cards)
             ColorRow(
                 title = "阴影颜色",
                 colors = SubtitleStyle.shadowPalette,
@@ -126,10 +133,9 @@ fun SubtitleStyleEditor(
                 text = "字号缩放对 mpv 内核生效；Media3 内核下内嵌 ASS 的字号以脚本自带为准。" +
                     "打开「覆盖 ASS 样式」后字体、粗体、颜色、描边和阴影也会强制套用。",
                 color = DvTheme.palette.muted,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
+                style = DvType.Caption,
             )
-            Spacer(Modifier.height(8.dp))
+            RowGap(cards)
             StyleSlider(
                 "辅字幕字号",
                 style.secondaryRatio,
@@ -137,6 +143,7 @@ fun SubtitleStyleEditor(
                 SubtitleStyle.MAX_SECONDARY_RATIO,
                 "${(style.secondaryRatio * 100).toInt()}%",
             ) { onStyleChange(style.copy(secondaryRatio = it)) }
+            RowGap(cards)
             StyleSlider(
                 "辅字幕位置", style.secondaryPosition, 0.0, 100.0,
                 "${style.secondaryPosition.toInt()}",
@@ -150,7 +157,7 @@ fun SubtitleStyleEditor(
                         color = DvTheme.palette.accentInk,
                         fontSize = DvType.Caption.fontSize,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(DvRadius.Badge))
                             .settingsClickable(onReset)
                             // 视觉链接小，可点区扩到 ≥48dp、不改布局。
                             .minimumInteractiveComponentSize()
@@ -163,7 +170,7 @@ fun SubtitleStyleEditor(
 }
 
 /**
- * 分组容器：[cards] 模式包一张卡（分组标题 15sp medium + 12dp 内衬 + 卡间 12dp）；
+ * 分组容器：[cards] 模式分组标题放卡片外面（灰色小字）+ 卡片 12dp 内衬 + 卡间 12dp；
  * 单列模式用细线分隔（播放页观感不变）。[first] 跳过开头那条线。
  */
 @Composable
@@ -175,14 +182,13 @@ private fun SubtitleSection(
 ) {
     val p = DvTheme.palette
     if (cards) {
+        // 分组标题在卡片外面（灰色小字），卡片只装行。
+        if (title != null) {
+            GroupTitle(title)
+            Spacer(Modifier.height(8.dp))
+        }
         CardBox {
-            Column(Modifier.padding(vertical = 12.dp)) {
-                if (title != null) {
-                    GroupTitle(title)
-                    Spacer(Modifier.height(8.dp))
-                }
-                Column(Modifier.padding(horizontal = 12.dp)) { content() }
-            }
+            Column(Modifier.padding(vertical = 12.dp, horizontal = 12.dp)) { content() }
         }
         Spacer(Modifier.height(12.dp))
     } else {
@@ -194,6 +200,12 @@ private fun SubtitleSection(
 }
 
 // 分组标题用共享的 [GroupTitle]（SettingsScreen.kt），三页统一。
+
+/** 卡内行与行之间：cards 模式画细线，单列模式保持 8dp 间距。 */
+@Composable
+private fun RowGap(cards: Boolean) {
+    if (cards) SettingDivider() else Spacer(Modifier.height(8.dp))
+}
 
 @Composable
 private fun FontRow(style: SubtitleStyle, onStyleChange: (SubtitleStyle) -> Unit) {
@@ -210,9 +222,9 @@ private fun FontRow(style: SubtitleStyle, onStyleChange: (SubtitleStyle) -> Unit
         ) {
             Text("字体", color = p.text, style = DvType.Body, fontWeight = FontWeight.Medium)
             Spacer(Modifier.weight(1f))
-            Text(label, color = p.muted, fontSize = 13.sp)
+            Text(label, color = p.muted, style = DvType.Caption)
             Spacer(Modifier.width(6.dp))
-            Text("›", color = p.muted, fontSize = 14.sp)
+            Text("›", color = p.muted, fontSize = DvType.CardTitle.fontSize)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             SubtitleStyle.fontOptions.forEach { option ->
@@ -274,7 +286,7 @@ private fun StyleSlider(
         Text(
             text = valueText,
             color = p.muted,
-            fontSize = 13.sp,
+            style = DvType.Caption,
             modifier = Modifier.width(48.dp),
         )
     }
@@ -302,7 +314,7 @@ private fun ColorRow(
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(DvRadius.Control))
                         .settingsClickable { onPick(hex) },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -329,7 +341,7 @@ private fun ColorRow(
                             Text(
                                 text = "✓",
                                 color = if ((color?.luminance ?: 255.0) > 150) Color.Black else Color.White,
-                                fontSize = 9.sp,
+                                style = DvType.Micro,
                             )
                         }
                     }

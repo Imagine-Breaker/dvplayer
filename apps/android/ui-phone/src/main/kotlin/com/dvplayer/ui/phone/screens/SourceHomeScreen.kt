@@ -85,6 +85,7 @@ import com.dvplayer.ui.phone.R
 import com.dvplayer.core.MediaLibrary
 import com.dvplayer.core.PlayRecord
 import com.dvplayer.design.DvGlyph
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvSkeleton
 import com.dvplayer.design.DvSafeTop
 import com.dvplayer.design.DvSpace
@@ -375,7 +376,7 @@ fun SourceHomeScreen(
                             style = DvType.Caption,
                             color = p.accent,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(99.dp))
+                                .clip(RoundedCornerShape(DvRadius.Capsule))
                                 .clickableNoRipple { onManageMedia() }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                         )
@@ -558,14 +559,14 @@ fun SourceHomeScreen(
                             // 沉浸式下状态栏 inset 是 0，靠刘海安全边把它压到镜头下面。
                             .padding(start = 16.dp, top = 10.dp + DvSafeTop)
                             .height(40.dp)
-                            .clip(RoundedCornerShape(percent = 50))
+                            .clip(RoundedCornerShape(DvRadius.Capsule))
                             .background(
                                 if (onImage) Color.Black.copy(alpha = 0.40f) else p.surface,
                             )
                             .border(
                                 1.dp,
                                 if (onImage) Color.White.copy(alpha = 0.18f) else p.divider,
-                                RoundedCornerShape(percent = 50),
+                                RoundedCornerShape(DvRadius.Capsule),
                             )
                             .clickableNoRipple(onOpenSwitcher)
                             .padding(start = 7.dp, end = 12.dp),
@@ -700,18 +701,18 @@ fun SourceHomeScreen(
                                     // 星与数字同色（白）、11.5，与 mac / Windows 一致。
                                     Text(
                                         "★ %.1f".format(hero.rating),
-                                        fontSize = 11.5.sp,
+                                        fontSize = DvType.Micro.fontSize,
                                         fontWeight = FontWeight.SemiBold,
                                         color = onHero,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(percent = 50))
+                                            .clip(RoundedCornerShape(DvRadius.Capsule))
                                             .background(chipBg)
-                                            .border(1.dp, chipLine, RoundedCornerShape(percent = 50))
+                                            .border(1.dp, chipLine, RoundedCornerShape(DvRadius.Capsule))
                                             .padding(horizontal = 9.dp, vertical = 3.dp),
                                     )
                                 }
                                 hero.chips.take(3).forEach { text ->
-                                    val chipShape = RoundedCornerShape(6.dp)
+                                    val chipShape = RoundedCornerShape(DvRadius.Badge)
                                     Text(
                                         text,
                                         fontSize = DvType.Caption.fontSize,
@@ -760,7 +761,7 @@ fun SourceHomeScreen(
                                     modifier = Modifier
                                         .width(dotWidth)
                                         .height(6.dp)
-                                        .clip(RoundedCornerShape(percent = 50))
+                                        .clip(RoundedCornerShape(DvRadius.Capsule))
                                         .background(
                                             (if (DvTheme.palette.isDark) Color.White else DvTheme.palette.text)
                                                 .copy(alpha = if (active) 0.92f else 0.30f),
@@ -1024,7 +1025,7 @@ private fun LibraryCard(
                 // 2:1；宽高由 core 的 Metrics 换算（窄屏 2/3）。
                 .fillMaxWidth()
                 .height(cardHeight)
-                .clip(RoundedCornerShape(12.dp)),
+                .clip(RoundedCornerShape(DvRadius.Poster)),
         ) {
             val generated = cover
             if (generated != null) {
@@ -1091,9 +1092,9 @@ private fun AllLibrariesHidden(hidden: Int, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = DvSpace.Gutter)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(DvRadius.Card))
             .background(p.surface)
-            .border(1.dp, p.divider, RoundedCornerShape(14.dp))
+            .border(1.dp, p.divider, RoundedCornerShape(DvRadius.Card))
             .clickableNoRipple(onClick)
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1251,7 +1252,7 @@ private fun SkeletonPoster() {
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f),
-            corner = DvSpace.PosterRadius,
+            corner = DvRadius.Poster,
         )
         DvSkeleton(
             Modifier

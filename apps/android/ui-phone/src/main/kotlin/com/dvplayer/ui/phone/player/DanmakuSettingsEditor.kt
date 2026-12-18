@@ -24,11 +24,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.dvplayer.core.DanmakuFont
 import com.dvplayer.core.DanmakuSettings
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
+import com.dvplayer.ui.phone.screens.SettingDivider
 import com.dvplayer.ui.phone.screens.SettingsChip
 import com.dvplayer.ui.phone.screens.settingsClickable
 
@@ -44,6 +45,8 @@ fun DanmakuSettingsEditor(
     onChange: (DanmakuSettings) -> Unit,
     modifier: Modifier = Modifier,
     onResetAll: (() -> Unit)? = null,
+    /** 设置页分组卡内行与行之间画细线；播放面板保持无线（玻璃面板上更干净）。 */
+    rowDividers: Boolean = false,
 ) {
     val p = DvTheme.palette
     Column(modifier = modifier.fillMaxWidth()) {
@@ -56,6 +59,7 @@ fun DanmakuSettingsEditor(
             "${settings.delaySeconds} 秒",
             default = 0,
         ) { onChange(settings.copy(delaySeconds = it)) }
+        if (rowDividers) SettingDivider()
         StepperRow(
             "字号",
             settings.fontPercent,
@@ -65,6 +69,7 @@ fun DanmakuSettingsEditor(
             "${settings.fontPercent}%",
             default = 100,
         ) { onChange(settings.copy(fontPercent = it)) }
+        if (rowDividers) SettingDivider()
         StepperRow(
             "描边",
             settings.strokeWidth,
@@ -74,6 +79,7 @@ fun DanmakuSettingsEditor(
             if (settings.strokeWidth == 0) "无" else "${settings.strokeWidth}",
             default = 2,
         ) { onChange(settings.copy(strokeWidth = it)) }
+        if (rowDividers) SettingDivider()
         StepperRow(
             "行距",
             settings.lineSpacingPercent,
@@ -83,6 +89,7 @@ fun DanmakuSettingsEditor(
             "${settings.lineSpacingPercent}%",
             default = 100,
         ) { onChange(settings.copy(lineSpacingPercent = it)) }
+        if (rowDividers) SettingDivider()
         StepperRow(
             "速度",
             settings.speedPercent,
@@ -92,6 +99,7 @@ fun DanmakuSettingsEditor(
             "${settings.speedPercent}%",
             default = 100,
         ) { onChange(settings.copy(speedPercent = it)) }
+        if (rowDividers) SettingDivider()
         StepperRow(
             "不透明度",
             settings.opacityPercent,
@@ -101,6 +109,7 @@ fun DanmakuSettingsEditor(
             "${settings.opacityPercent}%",
             default = 100,
         ) { onChange(settings.copy(opacityPercent = it)) }
+        if (rowDividers) SettingDivider()
         StepperRow(
             "显示区域",
             settings.areaPercent,
@@ -110,6 +119,7 @@ fun DanmakuSettingsEditor(
             if (settings.areaPercent == 100) "全屏" else "${settings.areaPercent}%",
             default = 50,
         ) { onChange(settings.copy(areaPercent = it)) }
+        if (rowDividers) SettingDivider()
         StepperRow(
             "行数",
             settings.lanes,
@@ -120,7 +130,7 @@ fun DanmakuSettingsEditor(
             default = 0,
         ) { onChange(settings.copy(lanes = it)) }
 
-        Spacer(Modifier.height(8.dp))
+        if (rowDividers) SettingDivider() else Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "字体",
@@ -140,7 +150,7 @@ fun DanmakuSettingsEditor(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        if (rowDividers) SettingDivider() else Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "类型",
@@ -168,9 +178,9 @@ fun DanmakuSettingsEditor(
                 Text(
                     text = "恢复显示默认",
                     color = p.accentInk,
-                    fontSize = 13.sp,
+                    style = DvType.Caption,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(DvRadius.Badge))
                         .settingsClickable(onResetAll)
                         // 视觉链接小，可点区扩到 ≥48dp、不改布局。
                         .minimumInteractiveComponentSize()
@@ -218,7 +228,7 @@ private fun StepperRow(
         Text(
             text = valueText,
             color = p.muted,
-            fontSize = 14.sp,
+            fontSize = DvType.CardTitle.fontSize,
             textAlign = androidx.compose.ui.text.style.TextAlign.End,
             modifier = Modifier.width(64.dp),
         )
@@ -230,9 +240,9 @@ private fun StepperRow(
                 Text(
                     text = "↺",
                     color = p.muted,
-                    fontSize = 14.sp,
+                    fontSize = DvType.CardTitle.fontSize,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(DvRadius.Badge))
                         .settingsClickable { onChange(default) }
                         .minimumInteractiveComponentSize()
                         .padding(6.dp),
@@ -249,7 +259,7 @@ private fun StepButton(label: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(44.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .then(if (enabled) Modifier.settingsClickable(onClick) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
@@ -264,7 +274,7 @@ private fun StepButton(label: String, enabled: Boolean, onClick: () -> Unit) {
             Text(
                 text = label,
                 color = if (enabled) p.text else p.faint,
-                fontSize = 16.sp,
+                fontSize = DvType.SectionTitle.fontSize,
                 fontWeight = FontWeight.Medium,
             )
         }

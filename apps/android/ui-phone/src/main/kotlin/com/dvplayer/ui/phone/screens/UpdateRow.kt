@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dvplayer.design.DvGlyph
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.clickableNoRipple
@@ -91,7 +92,7 @@ internal fun UpdateRow(
         Box(
             modifier = Modifier
                 .size(22.dp)
-                .clip(RoundedCornerShape(6.5.dp))
+                .clip(RoundedCornerShape(DvRadius.Badge))
                 .background(p.accentSoft),
             contentAlignment = Alignment.Center,
         ) {
@@ -125,7 +126,7 @@ internal fun UpdateRow(
                 style = DvType.Micro,
                 color = p.onAccent,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(DvRadius.Capsule))
                     .background(p.accent)
                     .padding(horizontal = 9.dp, vertical = 4.dp),
             )
@@ -184,7 +185,7 @@ internal fun UpdateDialog(
     val lines = notesLines(release.notes)
     val size = formatSize(release.sizeBytes)
     val busy = downloading != null
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(DvRadius.Card)
 
     Dialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -209,7 +210,7 @@ internal fun UpdateDialog(
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .clip(RoundedCornerShape(11.dp))
+                        .clip(RoundedCornerShape(DvRadius.Control))
                         .background(p.accentSoft),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -252,7 +253,7 @@ internal fun UpdateDialog(
                         .weight(1f, fill = false)
                         .fillMaxWidth()
                         .heightIn(max = 252.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(DvRadius.Poster))
                         .background(p.surfaceAlt),
                 ) {
                     Column(
@@ -311,7 +312,7 @@ internal fun UpdateDialog(
                         Modifier
                             .fillMaxWidth()
                             .height(5.dp)
-                            .clip(RoundedCornerShape(3.dp))
+                            .clip(RoundedCornerShape(DvRadius.Capsule))
                             .background(p.surfaceAlt),
                     ) {
                         Box(
@@ -340,14 +341,14 @@ internal fun UpdateDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(46.dp)
-                    .clip(RoundedCornerShape(13.dp))
+                    .clip(RoundedCornerShape(DvRadius.Control))
                     .background(if (busy) p.surfaceAlt else p.accent)
                     .then(if (busy) Modifier else Modifier.clickableNoRipple(onDownload)),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     if (busy) "下载中…" else "下载并安装",
-                    fontSize = 14.sp,
+                    fontSize = DvType.CardTitle.fontSize,
                     fontWeight = FontWeight.SemiBold,
                     color = if (busy) p.faint else p.onAccent,
                 )

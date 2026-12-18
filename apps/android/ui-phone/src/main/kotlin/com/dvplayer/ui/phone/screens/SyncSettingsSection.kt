@@ -28,7 +28,7 @@ import com.dvplayer.core.Native
 import com.dvplayer.core.SourceConfig
 import com.dvplayer.core.SubtitleStyleCodec
 import com.dvplayer.design.DvGlyph
-import com.dvplayer.design.DvSpace
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.clickableNoRipple
@@ -110,26 +110,38 @@ fun SyncSettingsSection(
     }
     androidx.compose.runtime.LaunchedEffect(Unit) { refreshStats() }
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
-        Text("WebDAV 同步", style = DvType.CardTitle, color = p.text)
-        Text(
-            "配置加密后同步到 WebDAV。口令只在本机使用；清单和状态不同步。",
-            style = DvType.Micro,
-            color = p.faint,
-        )
-        SettingsField("WebDAV 地址", remoteUrl) { remoteUrl = it }
-        SettingsField("用户名", username) { username = it }
-        SettingsField("密码", password, isSecret = true) { password = it }
-        SettingsField("同步口令（至少 8 位）", passphrase, isSecret = true) { passphrase = it }
+    Column(Modifier.fillMaxWidth()) {
+        // —— 组 1：连接（地址 / 用户名 / 密码 / 口令）——
+        GroupTitle("连接")
+        Spacer(Modifier.height(8.dp))
+        CardBox {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
+                Text(
+                    "配置加密后同步到 WebDAV。口令只在本机使用；清单和状态不同步。",
+                    style = DvType.Micro,
+                    color = p.faint,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                SettingsField("WebDAV 地址", remoteUrl) { remoteUrl = it }
+                SettingDivider()
+                SettingsField("用户名", username) { username = it }
+                SettingDivider()
+                SettingsField("密码", password, isSecret = true) { password = it }
+                SettingDivider()
+                SettingsField("同步口令（至少 8 位）", passphrase, isSecret = true) { passphrase = it }
+            }
+        }
 
-        Text(
-            "同步哪些数据",
-            style = DvType.CardTitle,
-            color = p.text,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        SyncCatalog.categories.forEach { category ->
-            Row(
+        Spacer(Modifier.height(12.dp))
+
+        // —— 组 2：同步哪些数据（清单开关）——
+        GroupTitle("同步哪些数据")
+        Spacer(Modifier.height(8.dp))
+        CardBox {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
+                SyncCatalog.categories.forEachIndexed { index, category ->
+                    if (index > 0) SettingDivider()
+                    Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -151,33 +163,39 @@ fun SyncSettingsSection(
                 }
             }
         }
-        if (categories.contains("servers")) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "包含服务器登录凭据（加密上传）",
-                    style = DvType.Caption,
-                    fontSize = DvType.CardTitle.fontSize,
-                    color = p.text,
-                    modifier = Modifier.weight(1f),
-                )
-                DvToggle(includeCredentials) { includeCredentials = it }
+                if (categories.contains("servers")) {
+                    SettingDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "包含服务器登录凭据（加密上传）",
+                            style = DvType.Caption,
+                            fontSize = DvType.CardTitle.fontSize,
+                            color = p.text,
+                            modifier = Modifier.weight(1f),
+                        )
+                        DvToggle(includeCredentials) { includeCredentials = it }
+                    }
+                }
+                if (categories.contains("scrapes")) {
+                    SettingDivider()
+                    Text(
+                        "刮削缓存：$scrapeItems 条 · ${formatBytes(scrapeBytes)}",
+                        style = DvType.Micro,
+                        color = p.faint,
+                    )
+                }
             }
         }
-        if (categories.contains("scrapes")) {
-            Text(
-                "刮削缓存：$scrapeItems 条 · ${formatBytes(scrapeBytes)}",
-                style = DvType.Micro,
-                color = p.faint,
-            )
-        }
+
+        Spacer(Modifier.height(12.dp))
 
         val syncEnabled = !busy && remoteUrl.isNotBlank() &&
             passphrase.length >= 8 && categories.isNotEmpty()
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SyncActionButton(
@@ -321,7 +339,7 @@ private fun SyncActionButton(enabled: Boolean, busy: Boolean, onClick: () -> Uni
     Row(
         modifier = Modifier
             .height(36.dp)
-            .clip(RoundedCornerShape(DvSpace.ControlRadius))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .background(if (enabled) p.accentSoft else p.surfaceAlt)
             .then(if (enabled) Modifier.clickableNoRipple(onClick) else Modifier)
             .padding(horizontal = 11.dp),

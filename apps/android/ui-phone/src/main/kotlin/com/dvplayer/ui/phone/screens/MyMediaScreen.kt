@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.dvplayer.design.DvGlyph
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.DvSpace
@@ -122,7 +123,7 @@ fun MyMediaScreen(
                         style = DvType.Caption,
                         color = p.accent,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
+                            .clip(RoundedCornerShape(DvRadius.Capsule))
                             .clickableNoRipple {
                                 editing = !editing
                                 dragId = null
@@ -345,7 +346,7 @@ private fun LibraryRow(
     dragHandle: @Composable () -> Modifier,
 ) {
     val p = DvTheme.palette
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(DvRadius.Poster)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -379,7 +380,7 @@ private fun LibraryRow(
                             Modifier
                                 .width(13.dp)
                                 .height(1.5.dp)
-                                .clip(RoundedCornerShape(1.dp))
+                                .clip(RoundedCornerShape(DvRadius.Capsule))
                                 .background(p.faint),
                         )
                     }
@@ -448,7 +449,7 @@ private fun LibraryThumb(item: HomeLibraryItem, dimmed: Boolean) {
         modifier = Modifier
             .width(64.dp)
             .height(32.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(DvRadius.Badge))
             .background(p.surfaceAlt),
         contentAlignment = Alignment.Center,
     ) {
@@ -501,7 +502,7 @@ private fun RenameLibraryDialog(
                     label = { Text("显示名称", style = DvType.Micro, color = p.faint) },
                     placeholder = { Text(original, style = DvType.Caption, color = p.faint) },
                     textStyle = DvType.Caption.copy(color = p.text),
-                    shape = RoundedCornerShape(9.dp),
+                    shape = RoundedCornerShape(DvRadius.Control),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(

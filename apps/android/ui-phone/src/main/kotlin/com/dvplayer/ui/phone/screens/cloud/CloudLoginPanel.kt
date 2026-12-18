@@ -40,6 +40,7 @@ import com.dvplayer.core.CloudAccount
 import com.dvplayer.core.CloudLogin
 import com.dvplayer.core.CloudLoginApp
 import com.dvplayer.core.CloudQr
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.clickableNoRipple
@@ -264,12 +265,12 @@ fun CloudLoginPanel(
                         modifier = Modifier
                             .background(
                                 if (selected) p.accent.copy(alpha = 0.14f) else p.surface,
-                                RoundedCornerShape(8.dp),
+                                RoundedCornerShape(DvRadius.Control),
                             )
                             .border(
                                 1.dp,
                                 if (selected) p.accent.copy(alpha = 0.5f) else p.divider,
-                                RoundedCornerShape(8.dp),
+                                RoundedCornerShape(DvRadius.Control),
                             )
                             .clickableNoRipple {
                                 if (app != item.id) {
@@ -288,7 +289,7 @@ fun CloudLoginPanel(
                 Modifier
                     .padding(top = 12.dp)
                     .size(188.dp)
-                    .background(Color.White, RoundedCornerShape(10.dp))
+                    .background(Color.White, RoundedCornerShape(DvRadius.Poster))
                     .padding(10.dp),
                 contentAlignment = Alignment.Center,
             ) {

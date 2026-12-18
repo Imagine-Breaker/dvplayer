@@ -49,13 +49,13 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.dvplayer.core.DvCore
 import com.dvplayer.core.LineInfo
 import com.dvplayer.core.LineProbeReport
 import com.dvplayer.core.ProbedLine
 import com.dvplayer.core.SourceConfig
 import com.dvplayer.design.DvGlyph
+import com.dvplayer.design.DvRadius
 import com.dvplayer.design.DvTheme
 import com.dvplayer.design.DvType
 import com.dvplayer.design.clickableNoRipple
@@ -127,7 +127,7 @@ fun LineSheet(
                 Modifier
                     .padding(top = 10.dp, bottom = 4.dp)
                     .size(width = 36.dp, height = 4.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(RoundedCornerShape(DvRadius.Capsule))
                     .background(p.divider),
             )
         },
@@ -310,7 +310,7 @@ private fun LineRowItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .background(if (line.current) LineColors.selectedBackground(p.isDark) else Color.Transparent)
             .clickableNoRipple(onClick)
             .padding(horizontal = 10.dp, vertical = 9.dp),
@@ -323,7 +323,7 @@ private fun LineRowItem(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(DvRadius.Badge))
                         .background(tint.copy(alpha = 0.14f))
                         .padding(horizontal = 6.dp, vertical = 1.dp),
                 ) {
@@ -394,7 +394,7 @@ private fun LineKindMark(kind: String, tint: Color) {
     Box(
         Modifier
             .size(26.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(DvRadius.Control))
             .background(tint.copy(alpha = 0.12f)),
         contentAlignment = Alignment.Center,
     ) {
@@ -467,7 +467,7 @@ private fun LineActionButton(
     onClick: () -> Unit,
 ) {
     val p = DvTheme.palette
-    val shape = RoundedCornerShape(9.dp)
+    val shape = RoundedCornerShape(DvRadius.Control)
     Row(
         modifier = Modifier
             .height(36.dp)
@@ -494,7 +494,7 @@ private fun LineActionButton(
         }
         Text(
             text,
-            fontSize = 12.5.sp,
+            fontSize = DvType.Caption.fontSize,
             fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Normal,
             color = if (primary) LineColors.onAccent else p.text,
             maxLines = 1,
