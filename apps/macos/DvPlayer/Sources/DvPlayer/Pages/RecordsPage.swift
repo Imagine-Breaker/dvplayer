@@ -215,34 +215,44 @@ struct RecordsPage: View {
         VStack(spacing: 0) {
             ForEach(state.records) { record in
                 HStack(spacing: 14) {
-                    PosterImage(path: record.posterPath,
-                                title: record.seriesTitle ?? record.title)
-                        .frame(width: 128, height: 72)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay(alignment: .bottom) {
-                            ProgressBar(value: record.progress, height: 3)
-                        }
+                    // 行 body（海报 + 标题）点画面进详情，和继续观看卡、Windows
+                    // 记录页的 OnRecordBodyClick 同口径：单集 / 季跟着 parentId
+                    // 上溯整部剧，电影等取记录自己（AppState.continueDetailId）。
+                    // 「播放」「×」是行内独立按钮，不吃这里的命中区。
+                    HStack(spacing: 14) {
+                        PosterImage(path: record.posterPath,
+                                    title: record.seriesTitle ?? record.title)
+                            .frame(width: 128, height: 72)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .overlay(alignment: .bottom) {
+                                ProgressBar(value: record.progress, height: 3)
+                            }
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(record.seriesTitle ?? MediaText.seriesTitle(from: record.title))
-                            .font(.system(size: 14))
-                            .foregroundStyle(Theme.text)
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(record.seriesTitle ?? MediaText.seriesTitle(from: record.title))
+                                .font(.system(size: 14))
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(1)
 
-                        HStack(spacing: 8) {
-                            if let badge = MediaText.badge(season: record.seasonNumber,
-                                                           episode: record.episodeNumber) {
-                                Text(badge)
-                                    .font(.system(size: 11.5))
+                            HStack(spacing: 8) {
+                                if let badge = MediaText.badge(season: record.seasonNumber,
+                                                               episode: record.episodeNumber) {
+                                    Text(badge)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(Theme.faint)
+                                }
+                                Text("看到 \(MediaText.duration(Double(record.positionSeconds)))")
+                                    .font(.system(size: 12.5))
                                     .foregroundStyle(Theme.faint)
                             }
-                            Text("看到 \(MediaText.duration(Double(record.positionSeconds)))")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(Theme.faint)
                         }
                     }
-
-                    Spacer()
+                    // 命中区铺满行 body（含标题右侧空白），点行内任何地方都进详情。
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        state.openDetail(AppState.continueDetailId(for: record))
+                    }
 
                     Button("播放") {
                         PlayerLauncher.shared.play(record: record)

@@ -91,4 +91,22 @@ final class ContinueDetailTargetTests: XCTestCase {
         let episode = record(itemId: "\(source):59", episodeNumber: 3)
         XCTAssertEqual(AppState.continueDetailId(for: episode), "\(source):59")
     }
+
+    // MARK: 观看分段行 body：与继续观看卡同一条入口规则
+
+    func testWatchRowMovieRecordOpensItself() {
+        // 观看分段的行 body 点击走同一条 continueDetailId：电影行（父级=库根）
+        // 进影片自己，不许进库列表。
+        let movie = record(itemId: "\(source):24", parentId: "\(source):7")
+        XCTAssertEqual(AppState.continueDetailId(for: movie), "\(source):24")
+    }
+
+    func testWatchRowEpisodeRecordFollowsSeasonParent() {
+        // 观看分段的单集行（S01E03 形态）：入口跳季，详情页上溯整部剧。
+        let episode = record(itemId: "\(source):59",
+                             parentId: "\(source):42",
+                             seriesId: "\(source):41",
+                             seasonNumber: 1, episodeNumber: 3)
+        XCTAssertEqual(AppState.continueDetailId(for: episode), "\(source):42")
+    }
 }
