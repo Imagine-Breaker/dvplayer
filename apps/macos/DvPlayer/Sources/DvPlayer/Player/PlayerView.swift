@@ -1526,16 +1526,15 @@ struct PlayerView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if let source = session.source {
-                        infoSection("视频", lines: videoLines(source))
+                    ForEach(Array(infoSections.enumerated()), id: \.offset) { _, section in
+                        infoSection(section.title, lines: section.lines)
                     }
-                    if let info = session.mediaInfo, !info.audios.isEmpty {
-                        infoSection("音频 · \(info.audios.count) 条",
-                                    lines: audioLines(info))
-                    }
-                    if let info = session.mediaInfo, !info.subtitles.isEmpty {
-                        infoSection("字幕 · \(info.subtitles.count) 条",
-                                    lines: subtitleLines(info))
+                    if infoSections.isEmpty {
+                        // 三区块全空：画一行占位，面板不再整块空白。
+                        Text(InfoPanelContent.placeholderText(loading: session.loading))
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.muted)
+                            .padding(.vertical, 4)
                     }
                 }
                 .padding(.horizontal, 18)
@@ -1550,6 +1549,47 @@ struct PlayerView: View {
             RoundedRectangle(cornerRadius: Theme.radiusCard)
                 .stroke(Color.white.opacity(0.15), lineWidth: 1)
         }
+    }
+
+    /// 信息面板的区块（视频 / 音频 / 字幕）。source / 媒体信息缺失时
+    /// （本地播放没有服务端媒体信息，在线取数也可能失败）回退读 mpv 探测
+    /// 数据与内核轨表——零新增请求；三区块全空时返回空数组，由面板画占位行。
+    private var infoSections: [(title: String, lines: [(String, String)])] {
+        var sections: [(title: String, lines: [(String, String)])] = []
+
+        if let lines = InfoPanelContent.videoLines(
+            video: session.mediaInfo?.video,
+            source: session.source,
+            codec: session.videoCodecName,
+            width: session.videoWidth,
+            height: session.videoHeight,
+            fps: session.videoFps,
+            bitrate: session.videoBitrate,
+            range: session.outputRange) {
+            sections.append((title: "视频", lines: lines))
+        }
+
+        if let info = session.mediaInfo, !info.audios.isEmpty {
+            sections.append((title: "音频 · \(info.audios.count) 条",
+                             lines: audioLines(info)))
+        } else if !session.audioTracks.isEmpty {
+            sections.append((title: "音频 · \(session.audioTracks.count) 条",
+                             lines: InfoPanelContent.kernelTrackLines(
+                                 tracks: session.audioTracks,
+                                 selectedId: session.selectedAudioId)))
+        }
+
+        if let info = session.mediaInfo, !info.subtitles.isEmpty {
+            sections.append((title: "字幕 · \(info.subtitles.count) 条",
+                             lines: subtitleLines(info)))
+        } else if !session.subtitleTracks.isEmpty {
+            sections.append((title: "字幕 · \(session.subtitleTracks.count) 条",
+                             lines: InfoPanelContent.kernelTrackLines(
+                                 tracks: session.subtitleTracks,
+                                 selectedId: session.selectedSubtitleId)))
+        }
+
+        return sections
     }
 
     private func infoSection(_ title: String, lines: [(String, String)]) -> some View {
@@ -1570,32 +1610,6 @@ struct PlayerView: View {
                 }
             }
         }
-    }
-
-    private func videoLines(_ source: PlaySource) -> [(String, String)] {
-        let video = session.mediaInfo?.video
-        var lines: [(String, String)] = []
-        lines.append(("编码", video?.codec ?? source.videoCodec ?? "--"))
-        let size: String? = {
-            guard let width = video?.width, let height = video?.height,
-                  width > 0, height > 0 else { return nil }
-            return "\(width)x\(height)"
-        }()
-        lines.append(("分辨率", video?.resolutionLabel ?? source.resolution ?? size ?? "--"))
-        lines.append(("动态范围", video?.colorRange ?? source.colorRange ?? "SDR"))
-        if source.dolbyVision || video?.dolbyVision == true {
-            lines.append(("杜比视界", "是"))
-        }
-        if let fps = video?.frameRate, fps > 0 {
-            lines.append(("帧率", "\(Int(fps.rounded())) FPS"))
-        }
-        if let bitRate = video?.bitRate, bitRate > 0 {
-            lines.append(("码率", String(format: "%.1f Mbps", Double(bitRate) / 1_000_000)))
-        }
-        if let audio = video?.title, !audio.isEmpty {
-            lines.append(("标题", audio))
-        }
-        return lines
     }
 
     private func audioLines(_ info: MediaInfo) -> [(String, String)] {

@@ -3230,7 +3230,8 @@ final class PlayerSession: ObservableObject {
 
     /// 底部的规格标签：HW / 编码 / HDR / 2160p / 帧率 / 码率。
     /// 实际输出：DV P5/P7/P8 → HDR10（PQ）→ HLG → SDR。
-    private var outputRange: String? {
+    /// 媒体信息面板的视频回退行也读它，两处同源。
+    var outputRange: String? {
         if dvProfile > 0 {
             if dvProfile == 7, let el = dvElType {
                 return "DV P7 (\(el.uppercased()))"
